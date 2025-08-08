@@ -55,6 +55,8 @@ defmodule App10eProxyWeb.Router do
       #
       # If an authenticated user must *not* be present:
       # on_mount {App10eProxyWeb.LiveUserAuth, :live_no_user}
+
+      live "/monitor", ProxyMonitorLive, :index
     end
   end
 

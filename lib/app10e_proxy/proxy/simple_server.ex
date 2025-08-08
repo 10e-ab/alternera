@@ -66,16 +66,17 @@ defmodule App10eProxy.Proxy.SimpleServer do
       {:ok, client_socket} ->
         # Handle connection in separate process with proper socket ownership transfer
         handler_pid = spawn(fn -> handle_connection(client_socket) end)
-        
+
         # CRITICAL: Transfer socket ownership to the handler process
         case :gen_tcp.controlling_process(client_socket, handler_pid) do
           :ok ->
             Logger.debug("Socket ownership transferred to handler process")
+
           {:error, reason} ->
             Logger.error("Failed to transfer socket ownership: #{inspect(reason)}")
             :gen_tcp.close(client_socket)
         end
-        
+
         accept_loop(listen_socket)
 
       {:error, :closed} ->
@@ -297,19 +298,19 @@ defmodule App10eProxy.Proxy.SimpleServer do
     # DO NOT spawn a separate process - handle SSL in the current process that owns the socket
     try do
       # Step 1: Ensure socket is in the right state for SSL (we already own it)
-      :inet.setopts(client_socket, [active: false, mode: :binary, packet: :raw])
-      
+      :inet.setopts(client_socket, active: false, mode: :binary, packet: :raw)
+
       # Step 2: Try SSL handshake directly (no ownership transfer needed)
       case :ssl.handshake(client_socket, ssl_opts, 10_000) do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
-          
+
           # Set up for HTTP packet parsing
-          :ssl.setopts(ssl_socket, [packet: :http_bin, active: false])
-          
+          :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
           # Handle SSL requests directly in this process, passing real client IP
           handle_ssl_requests(ssl_socket, host, port, client_ip)
-          
+
         {:error, reason} ->
           Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
           Logger.info("Falling back to tunnel mode for #{host}")
@@ -328,29 +329,35 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
     # CRITICAL: Transfer socket ownership to current process first
     current_pid = self()
-    
+
     try do
       # Step 1: Transfer socket ownership to this process
       case :gen_tcp.controlling_process(socket, current_pid) do
         :ok ->
           Logger.debug("Socket ownership transferred successfully for #{host}")
-          
+
           # Step 2: Ensure socket is in the right state for SSL
-          :inet.setopts(socket, [active: false, mode: :binary, packet: :raw])
-          
+          :inet.setopts(socket, active: false, mode: :binary, packet: :raw)
+
           # Step 3: Now try SSL handshake as the socket owner
           case :ssl.handshake(socket, ssl_opts, 10_000) do
             {:ok, ssl_socket} ->
               Logger.info("🔓 SSL handshake SUCCESS with controlling_process for #{host}!")
               {:ok, ssl_socket}
-              
+
             {:error, reason} ->
-              Logger.error("SSL handshake failed after ownership transfer for #{host}: #{inspect(reason)}")
+              Logger.error(
+                "SSL handshake failed after ownership transfer for #{host}: #{inspect(reason)}"
+              )
+
               {:error, reason}
           end
-          
+
         {:error, ownership_reason} ->
-          Logger.error("Failed to transfer socket ownership for #{host}: #{inspect(ownership_reason)}")
+          Logger.error(
+            "Failed to transfer socket ownership for #{host}: #{inspect(ownership_reason)}"
+          )
+
           {:error, {:ownership_transfer_failed, ownership_reason}}
       end
     rescue
@@ -396,7 +403,6 @@ defmodule App10eProxy.Proxy.SimpleServer do
         {:error, reason}
     end
   end
-
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip) do
     case parse_ssl_request(ssl_socket, client_ip) do
@@ -452,7 +458,6 @@ defmodule App10eProxy.Proxy.SimpleServer do
         :gen_tcp.close(client_socket)
     end
   end
-
 
   defp handle_http_request(socket, request_data) do
     url = build_url(request_data)
@@ -806,7 +811,8 @@ defmodule App10eProxy.Proxy.SimpleServer do
                   version: version,
                   headers: headers,
                   body: body,
-                  client_ip: client_ip  # Use real client IP
+                  # Use real client IP
+                  client_ip: client_ip
                 }
 
                 {:ok, request_data}
@@ -862,13 +868,14 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
   defp make_upstream_https_request(request_data, host, port) do
     # Build the full URL for the upstream request - handle URI tuple properly
-    path = case request_data.uri do
-      {:abs_path, path} -> path
-      {:absoluteURI, _scheme, _host, _port, path} -> path
-      uri when is_binary(uri) -> uri
-      other -> to_string(other)
-    end
-    
+    path =
+      case request_data.uri do
+        {:abs_path, path} -> path
+        {:absoluteURI, _scheme, _host, _port, path} -> path
+        uri when is_binary(uri) -> uri
+        other -> to_string(other)
+      end
+
     url = "https://#{host}:#{port}#{path}"
     Logger.debug("Making upstream HTTPS request to: #{url}")
 
@@ -878,13 +885,14 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
   defp record_decrypted_request(request_data, host, port) do
     # Handle URI tuple properly for URL building
-    path = case request_data.uri do
-      {:abs_path, path} -> path
-      {:absoluteURI, _scheme, _host, _port, path} -> path
-      uri when is_binary(uri) -> uri
-      other -> to_string(other)
-    end
-    
+    path =
+      case request_data.uri do
+        {:abs_path, path} -> path
+        {:absoluteURI, _scheme, _host, _port, path} -> path
+        uri when is_binary(uri) -> uri
+        other -> to_string(other)
+      end
+
     url = "https://#{host}:#{port}#{path}"
 
     attrs = %{
@@ -892,7 +900,8 @@ defmodule App10eProxy.Proxy.SimpleServer do
       url: url,
       headers: request_data.headers,
       body: request_data.body,
-      client_ip: request_data.client_ip,  # Use real client IP from request_data
+      # Use real client IP from request_data
+      client_ip: request_data.client_ip,
       user_agent: Map.get(request_data.headers, "User-Agent"),
       requested_at: DateTime.utc_now()
     }
