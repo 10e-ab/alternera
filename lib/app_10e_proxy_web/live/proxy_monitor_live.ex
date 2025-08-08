@@ -24,20 +24,45 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:request_pairs, request_pairs)
 
     if connected?(socket) do
-      # Set up a timer to poll for new data every 2 seconds
-      Process.send_after(self(), :poll_new_data, 2000)
+      # Subscribe to real-time proxy events
+      Phoenix.PubSub.subscribe(App10eProxy.PubSub, "proxy_monitor")
     end
 
     {:ok, socket}
   end
 
   @impl true
-  def handle_info(:poll_new_data, socket) do
-    # Poll for new data and update the stream
-    socket = poll_and_update(socket)
+  def handle_info({:new_request, request}, socket) do
+    # Add the new request to the beginning of the list
+    new_pair = %{
+      id: request.id,
+      request: request,
+      response: nil
+    }
 
-    # Schedule next poll
-    Process.send_after(self(), :poll_new_data, 2000)
+    updated_pairs = [new_pair | socket.assigns.request_pairs]
+
+    socket =
+      socket
+      |> assign(:request_pairs, updated_pairs)
+      |> assign(:last_request_id, request.id)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_info({:new_response, request_id, response}, socket) do
+    # Find and update the matching request with the response
+    updated_pairs =
+      Enum.map(socket.assigns.request_pairs, fn pair ->
+        if pair.request.id == request_id do
+          %{pair | response: response}
+        else
+          pair
+        end
+      end)
+
+    socket = assign(socket, :request_pairs, updated_pairs)
 
     {:noreply, socket}
   end
@@ -46,7 +71,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   def handle_event("refresh", _params, socket) do
     # Reload all data
     request_pairs = load_request_response_pairs()
-    
+
     socket =
       socket
       |> assign(:last_request_id, get_last_request_id(request_pairs))
@@ -56,16 +81,31 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  def handle_event("reset", _params, socket) do
+    # Delete all requests and responses from the database
+    delete_all_proxy_data()
+    
+    # Reset the UI
+    socket =
+      socket
+      |> assign(:request_pairs, [])
+      |> assign(:last_request_id, nil)
+      |> assign(:expanded_rows, MapSet.new())
+
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_event("toggle_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
-    
-    updated_rows = 
+
+    updated_rows =
       if MapSet.member?(expanded_rows, row_id) do
         MapSet.delete(expanded_rows, row_id)
       else
         MapSet.put(expanded_rows, row_id)
       end
-    
+
     {:noreply, assign(socket, :expanded_rows, updated_rows)}
   end
 
@@ -84,9 +124,14 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                 Real-time monitoring of proxy requests and responses
               </p>
             </div>
-            <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700">
-              Refresh
-            </.button>
+            <div class="flex space-x-2">
+              <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700">
+                Refresh
+              </.button>
+              <.button type="button" phx-click="reset" class="bg-red-600 hover:bg-red-700">
+                Reset
+              </.button>
+            </div>
           </div>
 
           <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
@@ -94,34 +139,55 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               <table class="w-full table-auto divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="bg-gray-50 dark:bg-gray-700">
                   <tr>
-                    <th scope="col" class="w-40 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                    <th
+                      scope="col"
+                      class="w-40 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                    >
                       Timestamp
                     </th>
-                    <th scope="col" class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                    <th
+                      scope="col"
+                      class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                    >
                       Method
                     </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                    <th
+                      scope="col"
+                      class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                    >
                       URL
                     </th>
-                    <th scope="col" class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                    <th
+                      scope="col"
+                      class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                    >
                       Status
                     </th>
-                    <th scope="col" class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                    <th
+                      scope="col"
+                      class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                    >
                       Response Time
                     </th>
                   </tr>
                 </thead>
                 <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
                   <%= for pair <- @request_pairs do %>
-                    <tr id={"row-#{pair.id}"} 
-                        class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
-                        phx-click="toggle_row" 
-                        phx-value-id={pair.id}>
+                    <tr
+                      id={"row-#{pair.id}"}
+                      class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+                      phx-click="toggle_row"
+                      phx-value-id={pair.id}
+                    >
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
                         {format_timestamp(pair.request.requested_at)}
                       </td>
                       <td class="px-6 py-4 whitespace-nowrap">
-                        <.badge color={method_color(pair.request.method)} variant="solid" class="text-xs">
+                        <.badge
+                          color={method_color(pair.request.method)}
+                          variant="solid"
+                          class="text-xs"
+                        >
                           {pair.request.method}
                         </.badge>
                       </td>
@@ -130,7 +196,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                       </td>
                       <td class="px-6 py-4 whitespace-nowrap">
                         <%= if pair.response do %>
-                          <.badge color={status_color(pair.response.status_code)} variant="solid" class="text-xs">
+                          <.badge
+                            color={status_color(pair.response.status_code)}
+                            variant="solid"
+                            class="text-xs"
+                          >
                             {pair.response.status_code}
                           </.badge>
                         <% else %>
@@ -147,8 +217,10 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                     </tr>
                     <!-- Expanded row details -->
                     <%= if MapSet.member?(@expanded_rows, pair.id) do %>
-                      <tr id={"details-#{pair.id}"} 
-                          class="bg-gray-50 dark:bg-gray-750">
+                      <tr
+                        id={"details-#{pair.id}"}
+                        class="bg-gray-50 dark:bg-gray-750"
+                      >
                         <td colspan="5" class="px-6 py-4">
                           <.row_details pair={pair} />
                         </td>
@@ -158,7 +230,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                 </tbody>
               </table>
             </div>
-            
+
             <div :if={@request_pairs == []} class="text-center py-12">
               <div class="text-gray-500 dark:text-gray-400">
                 <h3 class="text-lg font-medium">No requests yet</h3>
@@ -208,19 +280,21 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             </div>
 
             <div :if={@pair.request.headers && map_size(@pair.request.headers) > 0}>
-              <.collapsible_headers 
-                id={"req-headers-#{@pair.id}"} 
-                label="Request Headers" 
+              <.collapsible_headers
+                id={"req-headers-#{@pair.id}"}
+                label="Request Headers"
                 headers={@pair.request.headers}
-                expanded={@req_headers_expanded} />
+                expanded={@req_headers_expanded}
+              />
             </div>
 
             <div :if={@pair.request.body && String.trim(@pair.request.body) != ""}>
-              <.collapsible_body 
-                id={"req-body-#{@pair.id}"} 
-                label="Request Body" 
+              <.collapsible_body
+                id={"req-body-#{@pair.id}"}
+                label="Request Body"
                 body={@pair.request.body}
-                expanded={@req_body_expanded} />
+                expanded={@req_body_expanded}
+              />
             </div>
           </div>
         </div>
@@ -244,19 +318,21 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
             <div class="space-y-3">
               <div :if={@pair.response.headers && map_size(@pair.response.headers) > 0}>
-                <.collapsible_headers 
-                  id={"resp-headers-#{@pair.id}"} 
-                  label="Response Headers" 
+                <.collapsible_headers
+                  id={"resp-headers-#{@pair.id}"}
+                  label="Response Headers"
                   headers={@pair.response.headers}
-                  expanded={@resp_headers_expanded} />
+                  expanded={@resp_headers_expanded}
+                />
               </div>
 
               <div :if={@pair.response.body && String.trim(@pair.response.body) != ""}>
-                <.collapsible_body 
-                  id={"resp-body-#{@pair.id}"} 
-                  label="Response Body" 
+                <.collapsible_body
+                  id={"resp-body-#{@pair.id}"}
+                  label="Response Body"
                   body={@pair.response.body}
-                  expanded={@resp_body_expanded} />
+                  expanded={@resp_body_expanded}
+                />
               </div>
 
               <div :if={@pair.response.retry_count > 0}>
@@ -270,7 +346,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
           <div :if={!@pair.response} class="h-full flex items-center justify-center">
             <div class="text-center">
-              <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2"></div>
+              <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2">
+              </div>
               <p class="text-sm text-gray-500 dark:text-gray-400">
                 Waiting for response...
               </p>
@@ -294,19 +371,19 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   defp collapsible_headers(assigns) do
     ~H"""
     <div>
-      <button 
+      <button
         type="button"
-        phx-click="toggle_headers" 
+        phx-click="toggle_headers"
         phx-value-id={@id}
         class="flex items-center space-x-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
       >
-        <.icon 
-          name={if @expanded, do: "hero-chevron-down", else: "hero-chevron-right"} 
-          class="w-4 h-4" 
+        <.icon
+          name={if @expanded, do: "hero-chevron-down", else: "hero-chevron-right"}
+          class="w-4 h-4"
         />
         <span>{@label} ({map_size(@headers)})</span>
       </button>
-      
+
       <div :if={@expanded} class="mt-2 max-h-32 overflow-y-auto">
         <dl class="text-sm bg-gray-50 dark:bg-gray-800 rounded p-2">
           <div :for={{key, value} <- @headers} class="flex py-1">
@@ -324,33 +401,34 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   end
 
   defp collapsible_body(assigns) do
-    body_preview = if String.length(assigns.body) > 100 do
-      String.slice(assigns.body, 0, 100) <> "..."
-    else
-      assigns.body
-    end
-    
+    body_preview =
+      if String.length(assigns.body) > 100 do
+        String.slice(assigns.body, 0, 100) <> "..."
+      else
+        assigns.body
+      end
+
     assigns = assign(assigns, :body_preview, body_preview)
-    
+
     ~H"""
     <div>
-      <button 
+      <button
         type="button"
-        phx-click="toggle_headers" 
+        phx-click="toggle_headers"
         phx-value-id={@id}
         class="flex items-center space-x-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
       >
-        <.icon 
-          name={if @expanded, do: "hero-chevron-down", else: "hero-chevron-right"} 
-          class="w-4 h-4" 
+        <.icon
+          name={if @expanded, do: "hero-chevron-down", else: "hero-chevron-right"}
+          class="w-4 h-4"
         />
         <span>{@label} ({String.length(@body)} chars)</span>
       </button>
-      
+
       <div :if={!@expanded} class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
         {@body_preview}
       </div>
-      
+
       <div :if={@expanded} class="mt-2">
         <pre class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-2 max-h-64 overflow-auto whitespace-pre-wrap break-all">
           {@body}
@@ -406,7 +484,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       <!-- Request Details -->
       <div class="space-y-4">
         <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
-        
+
         <div class="space-y-3">
           <div>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
@@ -451,11 +529,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
           </div>
         </div>
       </div>
-
-      <!-- Response Details -->
+      
+    <!-- Response Details -->
       <div class="space-y-4">
         <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
-        
+
         <div :if={@pair.response} class="space-y-3">
           <div class="grid grid-cols-2 gap-4">
             <div>
@@ -505,7 +583,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
         <div :if={!@pair.response} class="flex items-center justify-center py-8">
           <div class="text-center">
-            <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2"></div>
+            <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2">
+            </div>
             <p class="text-sm text-gray-500 dark:text-gray-400">
               Waiting for response...
             </p>
@@ -527,17 +606,17 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp load_request_response_pairs do
     # Load recent requests with their responses, ordered by newest first
-    case Ash.read(ProxyRequest, 
-          actor: :system, 
-          authorize?: false
-        ) do
+    case Ash.read(ProxyRequest,
+           actor: :system,
+           authorize?: false
+         ) do
       {:ok, requests} ->
         # Sort and limit in memory for now
-        sorted_requests = 
+        sorted_requests =
           requests
           |> Enum.sort_by(& &1.requested_at, {:desc, DateTime})
           |> Enum.take(20)
-        
+
         build_pairs(sorted_requests)
 
       {:error, reason} ->
@@ -550,79 +629,17 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   defp get_last_request_id([]), do: nil
   defp get_last_request_id([%{request: %{id: id}} | _]), do: id
 
-  defp poll_and_update(socket) do
-    current_last_id = socket.assigns.last_request_id
-
-    # Load new requests since the last known ID
-    socket_with_new = case load_new_requests(current_last_id) do
-      [] ->
-        socket
-
-      new_pairs ->
-        new_last_id = get_last_request_id(new_pairs)
-
-        # Add new pairs to the beginning of the existing list
-        updated_pairs = new_pairs ++ socket.assigns.request_pairs
-
-        socket
-        |> assign(:request_pairs, updated_pairs)
-        |> assign(:last_request_id, new_last_id)
-    end
-
-    # Also check for response updates to existing requests
-    update_existing_responses(socket_with_new)
-  end
-
-  defp load_new_requests(nil) do
-    # If no last_request_id, return empty (we already loaded initial data)
-    []
-  end
-
-  defp load_new_requests(last_request_id) do    
-    # For now, let's use a simpler approach - load all recent requests and filter in memory
-    case Ash.read(ProxyRequest,
-           actor: :system,
-           authorize?: false
-         ) do
-      {:ok, all_requests} ->        
-        # Sort by newest first
-        sorted_requests = Enum.sort_by(all_requests, & &1.requested_at, {:desc, DateTime})
-        
-        case last_request_id do
-          nil -> 
-            []
-          _ ->
-            # Find the index of the last known request
-            last_index = Enum.find_index(sorted_requests, fn req -> req.id == last_request_id end)
-            
-            case last_index do
-              nil -> 
-                build_pairs(Enum.take(sorted_requests, 3))
-              0 ->
-                []
-              index ->
-                new_requests = Enum.take(sorted_requests, index)
-                build_pairs(new_requests)
-            end
-        end
-
-      {:error, reason} ->
-        require Logger
-        Logger.error("Failed to load requests: #{inspect(reason)}")
-        []
-    end
-  end
-
   defp build_pairs(requests) do
     Enum.map(requests, fn request ->
       # Load the response relationship using Ash.load
-      response = 
+      response =
         case Ash.load(request, :response, actor: :system, authorize?: false) do
           {:ok, loaded_request} ->
             case loaded_request.response do
               %ProxyResponse{} = resp -> resp
               nil -> nil
             end
+
           {:error, reason} ->
             require Logger
             Logger.error("Failed to load response for request #{request.id}: #{inspect(reason)}")
@@ -638,32 +655,25 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     end)
   end
 
-  defp update_existing_responses(socket) do
-    # Get pairs that don't have responses yet
-    pairs_without_responses = 
-      socket.assigns.request_pairs
-      |> Enum.filter(fn pair -> is_nil(pair.response) end)
-      |> Enum.take(5)  # Only check the 5 most recent pairs without responses
+  defp delete_all_proxy_data do
+    require Logger
+    
+    # Delete all responses first (due to foreign key constraints)
+    try do
+      App10eProxy.Repo.delete_all("proxy_responses")
+      Logger.info("All proxy responses deleted")
+    rescue
+      error ->
+        Logger.error("Failed to delete proxy responses: #{inspect(error)}")
+    end
 
-    # Check if any of them now have responses and update the list
-    updated_pairs = Enum.map(socket.assigns.request_pairs, fn pair ->
-      if is_nil(pair.response) && Enum.any?(pairs_without_responses, &(&1.id == pair.id)) do
-        case Ash.load(pair.request, :response, actor: :system, authorize?: false) do
-          {:ok, loaded_request} ->
-            case loaded_request.response do
-              %ProxyResponse{} = response ->
-                %{pair | response: response}
-              nil ->
-                pair
-            end
-          _ ->
-            pair
-        end
-      else
-        pair
-      end
-    end)
-
-    assign(socket, :request_pairs, updated_pairs)
+    # Then delete all requests
+    try do
+      App10eProxy.Repo.delete_all("proxy_requests")
+      Logger.info("All proxy requests deleted")
+    rescue
+      error ->
+        Logger.error("Failed to delete proxy requests: #{inspect(error)}")
+    end
   end
 end

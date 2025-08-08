@@ -659,7 +659,20 @@ defmodule App10eProxy.Proxy.SimpleServer do
       requested_at: DateTime.utc_now()
     }
 
-    App10eProxy.Proxy.ProxyRequest.create(attrs)
+    case App10eProxy.Proxy.ProxyRequest.create(attrs) do
+      {:ok, request} = result ->
+        # Broadcast the new request
+        Phoenix.PubSub.broadcast(
+          App10eProxy.PubSub,
+          "proxy_monitor",
+          {:new_request, request}
+        )
+
+        result
+
+      error ->
+        error
+    end
   end
 
   defp record_request_async(request_data, url) do
@@ -740,6 +753,12 @@ defmodule App10eProxy.Proxy.SimpleServer do
         case App10eProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Response recorded successfully: #{response.id}")
+            # Broadcast the new response
+            Phoenix.PubSub.broadcast(
+              App10eProxy.PubSub,
+              "proxy_monitor",
+              {:new_response, request_id, response}
+            )
 
           {:error, reason} ->
             Logger.error("Failed to record response: #{inspect(reason)}")
@@ -768,6 +787,12 @@ defmodule App10eProxy.Proxy.SimpleServer do
           {:ok, response} ->
             Logger.debug(
               "CONNECT response recorded successfully: #{response.id} (#{status_code})"
+            )
+            # Broadcast the new CONNECT response
+            Phoenix.PubSub.broadcast(
+              App10eProxy.PubSub,
+              "proxy_monitor",
+              {:new_response, request_id, response}
             )
 
           {:error, reason} ->
@@ -910,7 +935,20 @@ defmodule App10eProxy.Proxy.SimpleServer do
       requested_at: DateTime.utc_now()
     }
 
-    App10eProxy.Proxy.ProxyRequest.create(attrs)
+    case App10eProxy.Proxy.ProxyRequest.create(attrs) do
+      {:ok, request} = result ->
+        # Broadcast the new request
+        Phoenix.PubSub.broadcast(
+          App10eProxy.PubSub,
+          "proxy_monitor",
+          {:new_request, request}
+        )
+
+        result
+
+      error ->
+        error
+    end
   end
 
   defp send_ssl_response_to_client(ssl_socket, %Req.Response{} = response) do
