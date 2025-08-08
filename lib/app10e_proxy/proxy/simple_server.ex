@@ -543,7 +543,14 @@ defmodule App10eProxy.Proxy.SimpleServer do
       # 1 second delay
       retry_delay: 1000,
       # Log retries so we can see them
-      retry_log_level: :info
+      retry_log_level: :info,
+      # Disable SSL verification for upstream requests (MITM proxy behavior)
+      connect_options: [
+        transport_opts: [
+          verify: :verify_none,
+          versions: [:"tlsv1.2", :"tlsv1.3"]
+        ]
+      ]
     ]
 
     method = String.downcase(request_data.method)
@@ -568,25 +575,42 @@ defmodule App10eProxy.Proxy.SimpleServer do
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
     :gen_tcp.send(socket, status_line)
 
-    # Send headers
-    Enum.each(response.headers, fn {key, values} when is_list(values) ->
+    # Prepare body
+    body_binary =
+      if response.body do
+        case response.body do
+          binary when is_binary(binary) -> binary
+          other -> Jason.encode!(other)
+        end
+      else
+        ""
+      end
+
+    # Filter headers and add Content-Length
+    filtered_headers =
+      response.headers
+      |> Enum.reject(fn {key, _values} ->
+        # Remove transfer encoding headers since we're sending decoded body
+        String.downcase(key) in ["transfer-encoding", "content-encoding"]
+      end)
+
+    # Send filtered headers
+    Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
       Enum.each(values, fn value ->
         header_line = "#{key}: #{value}\r\n"
         :gen_tcp.send(socket, header_line)
       end)
     end)
 
+    # Add Content-Length header
+    content_length_line = "Content-Length: #{byte_size(body_binary)}\r\n"
+    :gen_tcp.send(socket, content_length_line)
+
     # End headers
     :gen_tcp.send(socket, "\r\n")
 
     # Send body
-    if response.body do
-      body_binary =
-        case response.body do
-          binary when is_binary(binary) -> binary
-          other -> Jason.encode!(other)
-        end
-
+    if byte_size(body_binary) > 0 do
       :gen_tcp.send(socket, body_binary)
     end
   end
@@ -649,11 +673,32 @@ defmodule App10eProxy.Proxy.SimpleServer do
   end
 
   defp record_request(request_data, url) do
+    # Handle binary body data safely for database storage
+    safe_body = case request_data.body do
+      nil -> nil
+      "" -> ""
+      body when is_binary(body) ->
+        # Check if the body is valid UTF-8
+        if String.valid?(body) do
+          # Truncate very long text bodies for database storage
+          if String.length(body) > 10_000 do
+            String.slice(body, 0, 10_000) <> "\n... [truncated]"
+          else
+            body
+          end
+        else
+          # For binary data, store a description instead of the actual data
+          content_type = Map.get(request_data.headers, "content-type", "unknown")
+          "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
+        end
+      other -> inspect(other)
+    end
+
     attrs = %{
       method: request_data.method,
       url: url,
       headers: request_data.headers,
-      body: request_data.body,
+      body: safe_body,
       client_ip: request_data.client_ip,
       user_agent: Map.get(request_data.headers, "User-Agent"),
       requested_at: DateTime.utc_now()
@@ -924,11 +969,32 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
     url = "https://#{host}:#{port}#{path}"
 
+    # Handle binary body data safely for database storage
+    safe_body = case request_data.body do
+      nil -> nil
+      "" -> ""
+      body when is_binary(body) ->
+        # Check if the body is valid UTF-8
+        if String.valid?(body) do
+          # Truncate very long text bodies for database storage
+          if String.length(body) > 10_000 do
+            String.slice(body, 0, 10_000) <> "\n... [truncated]"
+          else
+            body
+          end
+        else
+          # For binary data, store a description instead of the actual data
+          content_type = Map.get(request_data.headers, "content-type", "unknown")
+          "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
+        end
+      other -> inspect(other)
+    end
+
     attrs = %{
       method: request_data.method,
       url: url,
       headers: request_data.headers,
-      body: request_data.body,
+      body: safe_body,
       # Use real client IP from request_data
       client_ip: request_data.client_ip,
       user_agent: Map.get(request_data.headers, "User-Agent"),
@@ -956,25 +1022,42 @@ defmodule App10eProxy.Proxy.SimpleServer do
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
     :ssl.send(ssl_socket, status_line)
 
-    # Send headers
-    Enum.each(response.headers, fn {key, values} when is_list(values) ->
+    # Prepare body
+    body_binary =
+      if response.body do
+        case response.body do
+          binary when is_binary(binary) -> binary
+          other -> Jason.encode!(other)
+        end
+      else
+        ""
+      end
+
+    # Filter headers and add Content-Length
+    filtered_headers =
+      response.headers
+      |> Enum.reject(fn {key, _values} ->
+        # Remove transfer encoding headers since we're sending decoded body
+        String.downcase(key) in ["transfer-encoding", "content-encoding"]
+      end)
+
+    # Send filtered headers
+    Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
       Enum.each(values, fn value ->
         header_line = "#{key}: #{value}\r\n"
         :ssl.send(ssl_socket, header_line)
       end)
     end)
 
+    # Add Content-Length header
+    content_length_line = "Content-Length: #{byte_size(body_binary)}\r\n"
+    :ssl.send(ssl_socket, content_length_line)
+
     # End headers
     :ssl.send(ssl_socket, "\r\n")
 
     # Send body
-    if response.body do
-      body_binary =
-        case response.body do
-          binary when is_binary(binary) -> binary
-          other -> Jason.encode!(other)
-        end
-
+    if byte_size(body_binary) > 0 do
       :ssl.send(ssl_socket, body_binary)
     end
   end

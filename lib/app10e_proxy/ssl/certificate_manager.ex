@@ -66,6 +66,24 @@ defmodule App10eProxy.SSL.CertificateManager do
   defp generate_ca_certificate do
     Logger.info("Generating CA certificate using openssl...")
 
+    # Create a config file for the CA with proper extensions
+    ca_config = """
+    [req]
+    distinguished_name = req_distinguished_name
+    x509_extensions = v3_ca
+    
+    [req_distinguished_name]
+    
+    [v3_ca]
+    subjectKeyIdentifier = hash
+    authorityKeyIdentifier = keyid:always,issuer
+    basicConstraints = critical,CA:true
+    keyUsage = critical, digitalSignature, keyCertSign, cRLSign
+    """
+    
+    config_file = "priv/ssl/ca.conf"
+    File.write!(config_file, ca_config)
+
     # Use system openssl to generate certificates (more reliable)
     System.cmd("openssl", [
       "req",
@@ -79,9 +97,14 @@ defmodule App10eProxy.SSL.CertificateManager do
       "-days",
       to_string(@ca_validity_days),
       "-nodes",
+      "-config",
+      config_file,
       "-subj",
       "/C=US/ST=CA/L=San Francisco/O=App10eProxy/CN=App10eProxy Root CA"
     ])
+
+    # Clean up config file
+    File.rm(config_file)
 
     Logger.info("Generated new CA certificate at #{@ca_cert_file}")
     Logger.info("Install #{@ca_cert_file} as a trusted root certificate on client devices")
@@ -100,7 +123,7 @@ defmodule App10eProxy.SSL.CertificateManager do
     # Create config file for certificate extensions
     File.write!(config_file, """
     [v3_req]
-    keyUsage = keyEncipherment, dataEncipherment
+    keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment
     extendedKeyUsage = serverAuth
     subjectAltName = DNS:#{hostname}
     """)
