@@ -8,5 +8,6 @@ defmodule App10eProxy.Accounts do
   resources do
     resource App10eProxy.Accounts.Token
     resource App10eProxy.Accounts.User
+    resource App10eProxy.Accounts.ApiKey
   end
 end
