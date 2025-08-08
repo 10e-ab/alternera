@@ -18,7 +18,9 @@ defmodule App10eProxy.Application do
       App10eProxyWeb.Endpoint,
       {Absinthe.Subscription, App10eProxyWeb.Endpoint},
       AshGraphql.Subscription.Batcher,
-      {AshAuthentication.Supervisor, [otp_app: :app_10e_proxy]}
+      {AshAuthentication.Supervisor, [otp_app: :app_10e_proxy]},
+      # Start the HTTP proxy server
+      {App10eProxy.Proxy.SimpleServer, [port: 8899]}
     ]
 
     # See https://hexdocs.pm/elixir/Supervisor.html

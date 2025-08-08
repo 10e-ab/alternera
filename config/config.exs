@@ -72,7 +72,7 @@ config :spark,
 config :app_10e_proxy,
   ecto_repos: [App10eProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [App10eProxy.Accounts]
+  ash_domains: [App10eProxy.Accounts, App10eProxy.Proxy]
 
 # Configures the endpoint
 config :app_10e_proxy, App10eProxyWeb.Endpoint,
