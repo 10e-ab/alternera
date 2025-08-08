@@ -365,20 +365,30 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
   defp record_response_async(request_id, response, response_time_ms) do
     Task.start(fn ->
-      attrs = %{
-        request_id: request_id,
-        status_code: response.status,
-        headers:
-          Map.new(response.headers, fn
-            {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
-            {key, value} -> {key, to_string(value)}
-          end),
-        body: response.body || "",
-        response_time_ms: response_time_ms,
-        responded_at: DateTime.utc_now()
-      }
+      try do
+        attrs = %{
+          request_id: request_id,
+          status_code: response.status,
+          headers:
+            Map.new(response.headers, fn
+              {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
+              {key, value} -> {key, to_string(value)}
+            end),
+          body: response.body || "",
+          response_time_ms: response_time_ms,
+          responded_at: DateTime.utc_now()
+        }
 
-      App10eProxy.Proxy.ProxyResponse.create(attrs)
+        case App10eProxy.Proxy.ProxyResponse.create(attrs) do
+          {:ok, response} ->
+            Logger.debug("Response recorded successfully: #{response.id}")
+          {:error, reason} ->
+            Logger.error("Failed to record response: #{inspect(reason)}")
+        end
+      rescue
+        error ->
+          Logger.error("Error in record_response_async: #{inspect(error)}")
+      end
     end)
   end
 
