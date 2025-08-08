@@ -414,13 +414,17 @@ defmodule App10eProxy.Proxy.SimpleServer do
         # Record the decrypted request (now has real client IP)
         {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
 
+        # Start timing the upstream request
+        request_start_time = System.monotonic_time(:millisecond)
+
         # Make upstream HTTPS request
         case make_upstream_https_request(request_data, host, port) do
           {:ok, {response, retry_count}} ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
             Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
 
             # Record the response
-            record_response_async(proxy_request.id, response, 0, retry_count)
+            record_response_async(proxy_request.id, response, response_time, retry_count)
 
             # Send the response back to client through SSL
             send_ssl_response_to_client(ssl_socket, response)
