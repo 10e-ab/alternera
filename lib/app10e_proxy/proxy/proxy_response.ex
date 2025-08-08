@@ -25,7 +25,7 @@ defmodule App10eProxy.Proxy.ProxyResponse do
 
     create :create do
       primary? true
-      accept [:request_id, :status_code, :headers, :body, :response_time_ms, :responded_at]
+      accept [:request_id, :status_code, :headers, :body, :response_time_ms, :retry_count, :responded_at]
     end
 
     update :update do
@@ -63,6 +63,11 @@ defmodule App10eProxy.Proxy.ProxyResponse do
 
     attribute :response_time_ms, :integer do
       description "Time taken to receive response in milliseconds"
+    end
+
+    attribute :retry_count, :integer do
+      description "Number of retries attempted before getting the response"
+      default 0
     end
 
     attribute :responded_at, :utc_datetime_usec do

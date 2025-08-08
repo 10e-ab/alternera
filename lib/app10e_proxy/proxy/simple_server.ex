@@ -209,17 +209,22 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
     # Make upstream request
     case make_upstream_request(request_data, url) do
-      {:ok, response} ->
+      {:ok, {response, retry_count}} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
         # Record the response
-        record_response_async(request.id, response, response_time)
+        record_response_async(request.id, response, response_time, retry_count)
 
         # Send response back to client
         send_response_to_client(socket, response)
 
       {:error, reason} ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
         Logger.error("Failed to make upstream request: #{inspect(reason)}")
+        
+        # Record the failed response (502 with error details)
+        record_failed_response_async(request.id, reason, response_time)
+        
         send_error_response(socket, 502, "Bad Gateway")
     end
   end
@@ -259,7 +264,12 @@ defmodule App10eProxy.Proxy.SimpleServer do
     options = [
       body: request_data.body,
       headers: headers,
-      receive_timeout: 30_000
+      receive_timeout: 10_000,  # 10 second timeout
+      # Use simple retry with logging
+      retry: :safe_transient,
+      max_retries: 3,
+      retry_delay: 1000,  # 1 second delay
+      retry_log_level: :info  # Log retries so we can see them
     ]
 
     method = String.downcase(request_data.method)
@@ -267,7 +277,8 @@ defmodule App10eProxy.Proxy.SimpleServer do
     try do
       case apply(Req, String.to_atom(method), [url, options]) do
         {:ok, %Req.Response{} = response} ->
-          {:ok, response}
+          # For now, set retry_count to 0 - we'll see retries in logs
+          {:ok, {response, 0}}
 
         {:error, reason} ->
           {:error, reason}
@@ -363,7 +374,49 @@ defmodule App10eProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_response_async(request_id, response, response_time_ms) do
+  defp flush_retry_messages(count) do
+    receive do
+      {:retry_attempt, _} -> flush_retry_messages(count)
+    after
+      0 -> count
+    end
+  end
+
+  defp collect_retry_count(count) do
+    receive do
+      {:retry_attempt, retry_count} -> collect_retry_count(retry_count)
+    after
+      100 -> count  # Wait 100ms for any pending retry messages
+    end
+  end
+
+  defp record_failed_response_async(request_id, error_reason, response_time_ms) do
+    Task.start(fn ->
+      try do
+        attrs = %{
+          request_id: request_id,
+          status_code: 502,  # Bad Gateway for upstream failures
+          headers: %{"x-proxy-error" => "upstream_connection_failed"},
+          body: "Upstream request failed: #{inspect(error_reason)}",
+          response_time_ms: response_time_ms,
+          retry_count: 3,  # Assume max retries were attempted
+          responded_at: DateTime.utc_now()
+        }
+
+        case App10eProxy.Proxy.ProxyResponse.create(attrs) do
+          {:ok, response} ->
+            Logger.debug("Failed response recorded successfully: #{response.id}")
+          {:error, reason} ->
+            Logger.error("Failed to record failed response: #{inspect(reason)}")
+        end
+      rescue
+        error ->
+          Logger.error("Error in record_failed_response_async: #{inspect(error)}")
+      end
+    end)
+  end
+
+  defp record_response_async(request_id, response, response_time_ms, retry_count \\ 0) do
     Task.start(fn ->
       try do
         attrs = %{
@@ -374,8 +427,14 @@ defmodule App10eProxy.Proxy.SimpleServer do
               {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
               {key, value} -> {key, to_string(value)}
             end),
-          body: response.body || "",
+          body: case response.body do
+            body when is_binary(body) -> body
+            body when is_map(body) or is_list(body) -> Jason.encode!(body)
+            nil -> ""
+            body -> to_string(body)
+          end,
           response_time_ms: response_time_ms,
+          retry_count: retry_count,
           responded_at: DateTime.utc_now()
         }
 
