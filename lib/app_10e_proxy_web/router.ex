@@ -157,7 +157,7 @@ defmodule App10eProxyWeb.Router do
     scope "/admin" do
       pipe_through :browser
 
-      ash_admin "/"
+      ash_admin "/", domains: [App10eProxy.Accounts, App10eProxy.Proxy]
     end
   end
 end

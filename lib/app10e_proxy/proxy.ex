@@ -4,7 +4,12 @@ defmodule App10eProxy.Proxy do
   """
 
   use Ash.Domain,
-    validate_config_inclusion?: false
+    validate_config_inclusion?: false,
+    extensions: [AshAdmin.Domain]
+
+  admin do
+    show? true
+  end
 
   resources do
     resource App10eProxy.Proxy.ProxyRequest
