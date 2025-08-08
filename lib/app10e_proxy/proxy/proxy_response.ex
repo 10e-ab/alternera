@@ -25,7 +25,16 @@ defmodule App10eProxy.Proxy.ProxyResponse do
 
     create :create do
       primary? true
-      accept [:request_id, :status_code, :headers, :body, :response_time_ms, :retry_count, :responded_at]
+
+      accept [
+        :request_id,
+        :status_code,
+        :headers,
+        :body,
+        :response_time_ms,
+        :retry_count,
+        :responded_at
+      ]
     end
 
     update :update do

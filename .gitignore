@@ -35,3 +35,4 @@ app_10e_proxy-*.tar
 npm-debug.log
 /assets/node_modules/
 
+priv/ssl

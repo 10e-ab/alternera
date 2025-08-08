@@ -64,8 +64,18 @@ defmodule App10eProxy.Proxy.SimpleServer do
   defp accept_loop(listen_socket) do
     case :gen_tcp.accept(listen_socket) do
       {:ok, client_socket} ->
-        # Handle connection in separate process
-        spawn(fn -> handle_connection(client_socket) end)
+        # Handle connection in separate process with proper socket ownership transfer
+        handler_pid = spawn(fn -> handle_connection(client_socket) end)
+        
+        # CRITICAL: Transfer socket ownership to the handler process
+        case :gen_tcp.controlling_process(client_socket, handler_pid) do
+          :ok ->
+            Logger.debug("Socket ownership transferred to handler process")
+          {:error, reason} ->
+            Logger.error("Failed to transfer socket ownership: #{inspect(reason)}")
+            :gen_tcp.close(client_socket)
+        end
+        
         accept_loop(listen_socket)
 
       {:error, :closed} ->
@@ -118,7 +128,7 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
   defp read_request_line(socket) do
     case :gen_tcp.recv(socket, 0, 5_000) do
-      {:ok, {:http_request, method, uri, version}} = result ->
+      {:ok, {:http_request, _method, _uri, _version}} = result ->
         # Set socket to read headers
         :inet.setopts(socket, packet: :httph_bin)
         result
@@ -179,24 +189,321 @@ defmodule App10eProxy.Proxy.SimpleServer do
   end
 
   defp handle_connect_request(socket, request_data) do
-    host_port = to_string(request_data.uri)
-    [host, port_str] = String.split(host_port, ":")
-    port = String.to_integer(port_str)
+    request_start_time = System.monotonic_time(:millisecond)
+
+    {host, port} =
+      case request_data.uri do
+        # Handle tuple format like {:scheme, host, port}
+        {_scheme, host, port} when is_integer(port) ->
+          {host, port}
+
+        {_scheme, host, port} when is_binary(port) ->
+          {host, String.to_integer(port)}
+
+        # Handle string format like "host:port"
+        host_port when is_binary(host_port) ->
+          [host, port_str] = String.split(host_port, ":")
+          {host, String.to_integer(port_str)}
+
+        # Handle other formats
+        other ->
+          host_port_str = to_string(other)
+          [host, port_str] = String.split(host_port_str, ":")
+          {host, String.to_integer(port_str)}
+      end
 
     # Record the CONNECT request
-    record_request_async(request_data, build_url(request_data))
+    {:ok, proxy_request} = record_request(request_data, build_url(request_data))
+
+    Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
+
+    # Generate certificate for this domain
+    case App10eProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
+      {:ok, {_private_key, _certificate}} ->
+        Logger.debug("Got certificate for #{host}, setting up SSL termination")
+
+        # Send 200 Connection established
+        response = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+        case :gen_tcp.send(socket, response) do
+          :ok ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
+            Logger.debug("Sent 200 Connection established, starting SSL termination")
+
+            # Record successful CONNECT response
+            record_connect_response_async(
+              proxy_request.id,
+              200,
+              "Connection established",
+              response_time
+            )
+
+            # Set socket to raw mode for SSL and ensure we control it
+            :inet.setopts(socket, packet: :raw, active: false)
+            :gen_tcp.controlling_process(socket, self())
+
+            # Start SSL termination (decrypt client traffic) - pass file paths
+            cert_file = "priv/ssl/certs/#{host}.pem"
+            key_file = "priv/ssl/certs/#{host}-key.pem"
+            handle_ssl_termination(socket, host, port, key_file, cert_file)
+
+          {:error, reason} ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
+            Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
+            # Record failed CONNECT response
+            record_connect_response_async(
+              proxy_request.id,
+              502,
+              "Failed to send response: #{inspect(reason)}",
+              response_time
+            )
+        end
+
+      {:error, reason} ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+        Logger.error("Failed to generate certificate for #{host}: #{inspect(reason)}")
+        # Record failed CONNECT response
+        record_connect_response_async(
+          proxy_request.id,
+          502,
+          "Certificate error: #{inspect(reason)}",
+          response_time
+        )
+
+        send_error_response(socket, 502, "Bad Gateway - Certificate Error")
+    end
+  end
+
+  defp handle_ssl_termination(client_socket, host, port, key_file, cert_file) do
+    Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
+
+    # Load the certificate files and create SSL context
+    ssl_opts = [
+      certfile: cert_file,
+      keyfile: key_file,
+      verify: :verify_none,
+      fail_if_no_peer_cert: false,
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.2", :"tlsv1.3"]
+    ]
+
+    Logger.debug("SSL options configured for #{host}, attempting direct SSL handshake")
+
+    # DO NOT spawn a separate process - handle SSL in the current process that owns the socket
+    try do
+      # Step 1: Ensure socket is in the right state for SSL (we already own it)
+      :inet.setopts(client_socket, [active: false, mode: :binary, packet: :raw])
+      
+      # Step 2: Try SSL handshake directly (no ownership transfer needed)
+      case :ssl.handshake(client_socket, ssl_opts, 10_000) do
+        {:ok, ssl_socket} ->
+          Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
+          
+          # Set up for HTTP packet parsing
+          :ssl.setopts(ssl_socket, [packet: :http_bin, active: false])
+          
+          # Handle SSL requests directly in this process
+          handle_ssl_requests(ssl_socket, host, port)
+          
+        {:error, reason} ->
+          Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
+          Logger.info("Falling back to tunnel mode for #{host}")
+          fallback_to_tunnel(client_socket, host, port)
+      end
+    rescue
+      error ->
+        Logger.error("Exception in SSL termination for #{host}: #{inspect(error)}")
+        fallback_to_tunnel(client_socket, host, port)
+    end
+  end
+
+  # Perform the actual SSL server handshake with multiple approaches
+  defp perform_ssl_server_handshake(socket, ssl_opts, host) do
+    Logger.debug("Trying SSL server handshake with controlling_process for #{host}")
+
+    # CRITICAL: Transfer socket ownership to current process first
+    current_pid = self()
+    
+    try do
+      # Step 1: Transfer socket ownership to this process
+      case :gen_tcp.controlling_process(socket, current_pid) do
+        :ok ->
+          Logger.debug("Socket ownership transferred successfully for #{host}")
+          
+          # Step 2: Ensure socket is in the right state for SSL
+          :inet.setopts(socket, [active: false, mode: :binary, packet: :raw])
+          
+          # Step 3: Now try SSL handshake as the socket owner
+          case :ssl.handshake(socket, ssl_opts, 10_000) do
+            {:ok, ssl_socket} ->
+              Logger.info("🔓 SSL handshake SUCCESS with controlling_process for #{host}!")
+              {:ok, ssl_socket}
+              
+            {:error, reason} ->
+              Logger.error("SSL handshake failed after ownership transfer for #{host}: #{inspect(reason)}")
+              {:error, reason}
+          end
+          
+        {:error, ownership_reason} ->
+          Logger.error("Failed to transfer socket ownership for #{host}: #{inspect(ownership_reason)}")
+          {:error, {:ownership_transfer_failed, ownership_reason}}
+      end
+    rescue
+      error ->
+        Logger.error("Exception during socket ownership transfer for #{host}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp try_ssl_socket_creation(socket, ssl_opts, host) do
+    Logger.debug("Trying SSL socket creation approach for #{host}")
+
+    # Get socket info
+    case :inet.peername(socket) do
+      {:ok, {ip, port}} ->
+        Logger.debug("Client socket info: #{:inet.ntoa(ip)}:#{port}")
+
+        # Try using ssl connect in server mode
+        ssl_opts3 = [
+          certfile: Keyword.get(ssl_opts, :certfile),
+          keyfile: Keyword.get(ssl_opts, :keyfile),
+          mode: :binary,
+          active: false,
+          packet: 0,
+          verify: :verify_none,
+          # Explicitly set server mode
+          server: true,
+          reuseaddr: true
+        ]
+
+        case :ssl.connect(socket, ssl_opts3, 10_000) do
+          {:ok, ssl_socket} ->
+            Logger.debug("SSL socket creation successful for #{host}")
+            {:ok, ssl_socket}
+
+          {:error, reason} ->
+            Logger.error("All SSL approaches failed for #{host}. Last error: #{inspect(reason)}")
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        Logger.error("Could not get socket info for #{host}: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  # Main SSL loop to handle decrypted traffic
+  defp ssl_loop(ssl_socket, host, port, _parent) do
+    Logger.debug("Starting SSL loop for #{host} - ready to intercept HTTPS requests")
+
+    # Set socket for HTTP packet parsing
+    :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
+    # Handle decrypted HTTP requests in a loop
+    handle_ssl_requests(ssl_socket, host, port)
+  end
+
+  defp handle_ssl_requests(ssl_socket, host, port) do
+    case parse_ssl_request(ssl_socket) do
+      {:ok, request_data} ->
+        Logger.info(
+          "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host}"
+        )
+
+        # Record the decrypted request
+        {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
+
+        # Make upstream HTTPS request
+        case make_upstream_https_request(request_data, host, port) do
+          {:ok, {response, retry_count}} ->
+            Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+
+            # Record the response
+            record_response_async(proxy_request.id, response, 0, retry_count)
+
+            # Send the response back to client through SSL
+            send_ssl_response_to_client(ssl_socket, response)
+
+            # Continue handling more requests on this SSL connection
+            handle_ssl_requests(ssl_socket, host, port)
+
+          {:error, reason} ->
+            Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+            send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
+            :ssl.close(ssl_socket)
+        end
+
+      {:error, :closed} ->
+        Logger.debug("SSL connection closed by client for #{host}")
+        :ssl.close(ssl_socket)
+
+      {:error, reason} ->
+        Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
+        :ssl.close(ssl_socket)
+    end
+  end
+
+  defp fallback_to_tunnel(client_socket, host, port) do
+    # Fall back to simple tunneling if SSL termination fails
+    Logger.debug("Falling back to simple tunnel for #{host}:#{port}")
 
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false]) do
       {:ok, upstream_socket} ->
-        response = "HTTP/1.1 200 Connection established\r\n\r\n"
-        :gen_tcp.send(socket, response)
+        Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
+        tunnel_data(client_socket, upstream_socket)
 
-        # Start tunneling
-        tunnel_data(socket, upstream_socket)
+      {:error, tunnel_reason} ->
+        Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
+        :gen_tcp.close(client_socket)
+    end
+  end
+
+  defp handle_decrypted_requests(ssl_socket, host, port) do
+    Logger.debug("Ready to receive decrypted HTTP requests for #{host}")
+
+    # Main loop to handle HTTP requests over SSL
+    ssl_request_loop(ssl_socket, host, port)
+  end
+
+  defp ssl_request_loop(ssl_socket, host, port) do
+    case parse_ssl_request(ssl_socket) do
+      {:ok, request_data} ->
+        Logger.info(
+          "🔓 DECRYPTED REQUEST to #{host}: #{request_data.method} #{inspect(request_data.uri)}"
+        )
+
+        Logger.debug("Decrypted headers: #{inspect(request_data.headers)}")
+
+        # Make actual HTTPS request to upstream server
+        case make_upstream_https_request(request_data, host, port) do
+          {:ok, {response, retry_count}} ->
+            Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+
+            # Record both request and response
+            {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
+            record_response_async(proxy_request.id, response, 0, retry_count)
+
+            # Send encrypted response back to client
+            send_ssl_response_to_client(ssl_socket, response)
+
+            # Continue handling more requests on this SSL connection
+            ssl_request_loop(ssl_socket, host, port)
+
+          {:error, reason} ->
+            Logger.error("Failed upstream HTTPS request to #{host}: #{inspect(reason)}")
+            send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
+            :ssl.close(ssl_socket)
+        end
+
+      {:error, :closed} ->
+        Logger.debug("SSL connection closed by client for #{host}")
+        :ssl.close(ssl_socket)
 
       {:error, reason} ->
-        Logger.error("Failed to connect to upstream: #{inspect(reason)}")
-        send_error_response(socket, 502, "Bad Gateway")
+        Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
+        :ssl.close(ssl_socket)
     end
   end
 
@@ -221,10 +528,10 @@ defmodule App10eProxy.Proxy.SimpleServer do
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
         Logger.error("Failed to make upstream request: #{inspect(reason)}")
-        
+
         # Record the failed response (502 with error details)
         record_failed_response_async(request.id, reason, response_time)
-        
+
         send_error_response(socket, 502, "Bad Gateway")
     end
   end
@@ -238,6 +545,14 @@ defmodule App10eProxy.Proxy.SimpleServer do
       {:abs_path, path} ->
         host = Map.get(request_data.headers, "Host", "localhost")
         "http://#{host}#{path}"
+
+      # Handle CONNECT request tuple format
+      {:scheme, host, port} ->
+        "https://#{host}:#{port}"
+
+      # Handle 3-tuple with different first element
+      {_first, host, port} when is_binary(host) ->
+        "https://#{host}:#{port}"
 
       other ->
         # For proxy requests, the URI is typically the full URL as a string
@@ -264,12 +579,15 @@ defmodule App10eProxy.Proxy.SimpleServer do
     options = [
       body: request_data.body,
       headers: headers,
-      receive_timeout: 10_000,  # 10 second timeout
+      # 10 second timeout
+      receive_timeout: 10_000,
       # Use simple retry with logging
       retry: :safe_transient,
       max_retries: 3,
-      retry_delay: 1000,  # 1 second delay
-      retry_log_level: :info  # Log retries so we can see them
+      # 1 second delay
+      retry_delay: 1000,
+      # Log retries so we can see them
+      retry_log_level: :info
     ]
 
     method = String.downcase(request_data.method)
@@ -327,30 +645,50 @@ defmodule App10eProxy.Proxy.SimpleServer do
   end
 
   defp tunnel_data(client_socket, upstream_socket) do
-    spawn_link(fn -> tunnel_loop(client_socket, upstream_socket) end)
-    spawn_link(fn -> tunnel_loop(upstream_socket, client_socket) end)
+    parent = self()
 
-    # Wait for tunneling to complete
+    pid1 =
+      spawn_link(fn ->
+        tunnel_loop(client_socket, upstream_socket, parent, :client_to_upstream)
+      end)
+
+    pid2 =
+      spawn_link(fn ->
+        tunnel_loop(upstream_socket, client_socket, parent, :upstream_to_client)
+      end)
+
+    # Wait for one of the tunnels to close
     receive do
-      {:tunnel_closed, _reason} -> :ok
+      {:tunnel_closed, _direction, _reason} ->
+        # Close both sockets
+        :gen_tcp.close(client_socket)
+        :gen_tcp.close(upstream_socket)
+        :ok
+    after
+      # 5 minute timeout
+      300_000 ->
+        Process.exit(pid1, :kill)
+        Process.exit(pid2, :kill)
+        :gen_tcp.close(client_socket)
+        :gen_tcp.close(upstream_socket)
     end
   end
 
-  defp tunnel_loop(from_socket, to_socket) do
+  defp tunnel_loop(from_socket, to_socket, parent, direction) do
     case :gen_tcp.recv(from_socket, 0, 30_000) do
       {:ok, data} ->
         case :gen_tcp.send(to_socket, data) do
           :ok ->
-            tunnel_loop(from_socket, to_socket)
+            tunnel_loop(from_socket, to_socket, parent, direction)
 
-          {:error, _reason} ->
-            :gen_tcp.close(from_socket)
-            :gen_tcp.close(to_socket)
+          {:error, reason} ->
+            Logger.debug("Tunnel send failed (#{direction}): #{inspect(reason)}")
+            send(parent, {:tunnel_closed, direction, reason})
         end
 
-      {:error, _reason} ->
-        :gen_tcp.close(from_socket)
-        :gen_tcp.close(to_socket)
+      {:error, reason} ->
+        Logger.debug("Tunnel recv failed (#{direction}): #{inspect(reason)}")
+        send(parent, {:tunnel_closed, direction, reason})
     end
   end
 
@@ -386,7 +724,8 @@ defmodule App10eProxy.Proxy.SimpleServer do
     receive do
       {:retry_attempt, retry_count} -> collect_retry_count(retry_count)
     after
-      100 -> count  # Wait 100ms for any pending retry messages
+      # Wait 100ms for any pending retry messages
+      100 -> count
     end
   end
 
@@ -395,17 +734,20 @@ defmodule App10eProxy.Proxy.SimpleServer do
       try do
         attrs = %{
           request_id: request_id,
-          status_code: 502,  # Bad Gateway for upstream failures
+          # Bad Gateway for upstream failures
+          status_code: 502,
           headers: %{"x-proxy-error" => "upstream_connection_failed"},
           body: "Upstream request failed: #{inspect(error_reason)}",
           response_time_ms: response_time_ms,
-          retry_count: 3,  # Assume max retries were attempted
+          # Assume max retries were attempted
+          retry_count: 3,
           responded_at: DateTime.utc_now()
         }
 
         case App10eProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Failed response recorded successfully: #{response.id}")
+
           {:error, reason} ->
             Logger.error("Failed to record failed response: #{inspect(reason)}")
         end
@@ -427,12 +769,13 @@ defmodule App10eProxy.Proxy.SimpleServer do
               {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
               {key, value} -> {key, to_string(value)}
             end),
-          body: case response.body do
-            body when is_binary(body) -> body
-            body when is_map(body) or is_list(body) -> Jason.encode!(body)
-            nil -> ""
-            body -> to_string(body)
-          end,
+          body:
+            case response.body do
+              body when is_binary(body) -> body
+              body when is_map(body) or is_list(body) -> Jason.encode!(body)
+              nil -> ""
+              body -> to_string(body)
+            end,
           response_time_ms: response_time_ms,
           retry_count: retry_count,
           responded_at: DateTime.utc_now()
@@ -441,12 +784,42 @@ defmodule App10eProxy.Proxy.SimpleServer do
         case App10eProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Response recorded successfully: #{response.id}")
+
           {:error, reason} ->
             Logger.error("Failed to record response: #{inspect(reason)}")
         end
       rescue
         error ->
           Logger.error("Error in record_response_async: #{inspect(error)}")
+      end
+    end)
+  end
+
+  defp record_connect_response_async(request_id, status_code, message, response_time_ms) do
+    Task.start(fn ->
+      try do
+        attrs = %{
+          request_id: request_id,
+          status_code: status_code,
+          headers: %{"x-proxy-method" => "CONNECT"},
+          body: message,
+          response_time_ms: response_time_ms,
+          retry_count: 0,
+          responded_at: DateTime.utc_now()
+        }
+
+        case App10eProxy.Proxy.ProxyResponse.create(attrs) do
+          {:ok, response} ->
+            Logger.debug(
+              "CONNECT response recorded successfully: #{response.id} (#{status_code})"
+            )
+
+          {:error, reason} ->
+            Logger.error("Failed to record CONNECT response: #{inspect(reason)}")
+        end
+      rescue
+        error ->
+          Logger.error("Error in record_connect_response_async: #{inspect(error)}")
       end
     end)
   end
@@ -466,6 +839,155 @@ defmodule App10eProxy.Proxy.SimpleServer do
       nil -> 0
       value -> String.to_integer(value)
     end
+  end
+
+  # SSL-specific helper functions
+
+  defp parse_ssl_request(ssl_socket) do
+    case :ssl.recv(ssl_socket, 0, 5_000) do
+      {:ok, {:http_request, method, uri, version}} ->
+        # Set socket to read headers
+        :ssl.setopts(ssl_socket, packet: :httph_bin)
+
+        case read_ssl_headers(ssl_socket) do
+          {:ok, headers} ->
+            case read_ssl_body(ssl_socket, headers) do
+              {:ok, body} ->
+                request_data = %{
+                  method: to_string(method),
+                  uri: uri,
+                  version: version,
+                  headers: headers,
+                  body: body,
+                  client_ip: "ssl_client"
+                }
+
+                {:ok, request_data}
+
+              error ->
+                error
+            end
+
+          error ->
+            error
+        end
+
+      error ->
+        error
+    end
+  end
+
+  defp read_ssl_headers(ssl_socket) do
+    read_ssl_headers_acc(ssl_socket, %{})
+  end
+
+  defp read_ssl_headers_acc(ssl_socket, headers) do
+    case :ssl.recv(ssl_socket, 0, 5_000) do
+      {:ok, {:http_header, _, field, _, value}} ->
+        field_str =
+          case field do
+            atom when is_atom(atom) -> Atom.to_string(atom)
+            binary when is_binary(binary) -> binary
+            other -> to_string(other)
+          end
+
+        value_str = to_string(value)
+        read_ssl_headers_acc(ssl_socket, Map.put(headers, field_str, value_str))
+
+      {:ok, :http_eoh} ->
+        {:ok, headers}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp read_ssl_body(ssl_socket, headers) do
+    content_length = get_content_length(headers)
+
+    if content_length > 0 do
+      :ssl.setopts(ssl_socket, packet: :raw)
+      :ssl.recv(ssl_socket, content_length, 10_000)
+    else
+      {:ok, ""}
+    end
+  end
+
+  defp make_upstream_https_request(request_data, host, port) do
+    # Build the full URL for the upstream request - handle URI tuple properly
+    path = case request_data.uri do
+      {:abs_path, path} -> path
+      {:absoluteURI, _scheme, _host, _port, path} -> path
+      uri when is_binary(uri) -> uri
+      other -> to_string(other)
+    end
+    
+    url = "https://#{host}:#{port}#{path}"
+    Logger.debug("Making upstream HTTPS request to: #{url}")
+
+    # Use our existing make_upstream_request function
+    make_upstream_request(request_data, url)
+  end
+
+  defp record_decrypted_request(request_data, host, port) do
+    # Handle URI tuple properly for URL building
+    path = case request_data.uri do
+      {:abs_path, path} -> path
+      {:absoluteURI, _scheme, _host, _port, path} -> path
+      uri when is_binary(uri) -> uri
+      other -> to_string(other)
+    end
+    
+    url = "https://#{host}:#{port}#{path}"
+
+    attrs = %{
+      method: request_data.method,
+      url: url,
+      headers: request_data.headers,
+      body: request_data.body,
+      client_ip: "ssl_decrypted",
+      user_agent: Map.get(request_data.headers, "User-Agent"),
+      requested_at: DateTime.utc_now()
+    }
+
+    App10eProxy.Proxy.ProxyRequest.create(attrs)
+  end
+
+  defp send_ssl_response_to_client(ssl_socket, %Req.Response{} = response) do
+    # Send status line
+    status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
+    :ssl.send(ssl_socket, status_line)
+
+    # Send headers
+    Enum.each(response.headers, fn {key, values} when is_list(values) ->
+      Enum.each(values, fn value ->
+        header_line = "#{key}: #{value}\r\n"
+        :ssl.send(ssl_socket, header_line)
+      end)
+    end)
+
+    # End headers
+    :ssl.send(ssl_socket, "\r\n")
+
+    # Send body
+    if response.body do
+      body_binary =
+        case response.body do
+          binary when is_binary(binary) -> binary
+          other -> Jason.encode!(other)
+        end
+
+      :ssl.send(ssl_socket, body_binary)
+    end
+  end
+
+  defp send_ssl_error_response(ssl_socket, status_code, status_text) do
+    response =
+      "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
+        "Content-Length: 0\r\n" <>
+        "\r\n"
+
+    :ssl.send(ssl_socket, response)
   end
 
   defp get_status_text(200), do: "OK"

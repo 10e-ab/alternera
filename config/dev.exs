@@ -60,7 +60,15 @@ config :app_10e_proxy, App10eProxyWeb.Endpoint,
     patterns: [
       ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"priv/gettext/.*(po)$",
-      ~r"lib/app_10e_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
+      ~r"lib/app_10e_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
+      # Add patterns to watch all lib files including proxy code
+      ~r"lib/app_10e_proxy/.*(ex)$",
+      # Watch config files
+      ~r"config/.*(exs)$",
+      # Watch mix files
+      ~r"mix\.exs$",
+      # Watch priv directory changes (like SSL certs)
+      ~r"priv/.*(exs|ex|pem)$"
     ]
   ]
 

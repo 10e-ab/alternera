@@ -7,6 +7,9 @@ defmodule App10eProxy.Application do
 
   @impl true
   def start(_type, _args) do
+    # Initialize SSL certificate manager
+    App10eProxy.SSL.CertificateManager.init()
+
     children = [
       App10eProxyWeb.Telemetry,
       App10eProxy.Repo,
