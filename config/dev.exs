@@ -1,4 +1,5 @@
 import Config
+config :ash, policies: [show_policy_breakdowns?: true]
 
 # Configure your database
 config :app_10e_proxy, App10eProxy.Repo,
@@ -64,7 +65,7 @@ config :app_10e_proxy, App10eProxyWeb.Endpoint,
   ]
 
 # Enable dev routes for dashboard and mailbox
-config :app_10e_proxy, dev_routes: true
+config :app_10e_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"

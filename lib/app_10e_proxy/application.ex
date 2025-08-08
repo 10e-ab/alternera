@@ -15,7 +15,10 @@ defmodule App10eProxy.Application do
       # Start a worker by calling: App10eProxy.Worker.start_link(arg)
       # {App10eProxy.Worker, arg},
       # Start to serve requests, typically the last entry
-      App10eProxyWeb.Endpoint
+      App10eProxyWeb.Endpoint,
+      {Absinthe.Subscription, App10eProxyWeb.Endpoint},
+      AshGraphql.Subscription.Batcher,
+      {AshAuthentication.Supervisor, [otp_app: :app_10e_proxy]}
     ]
 
     # See https://hexdocs.pm/elixir/Supervisor.html

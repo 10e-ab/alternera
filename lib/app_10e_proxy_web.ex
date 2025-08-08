@@ -85,7 +85,7 @@ defmodule App10eProxyWeb do
       # HTML escaping functionality
       import Phoenix.HTML
       # Core UI components
-      import App10eProxyWeb.CoreComponents
+      use App10eProxyWeb.Components.MishkaComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

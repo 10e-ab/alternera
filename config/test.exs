@@ -1,4 +1,7 @@
 import Config
+config :app_10e_proxy, token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR"
+config :bcrypt_elixir, log_rounds: 1
+config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 
 # Configure your database
 #

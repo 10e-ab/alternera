@@ -1,6 +1,16 @@
 defmodule App10eProxyWeb.Router do
   use App10eProxyWeb, :router
 
+  use AshAuthentication.Phoenix.Router
+
+  import AshAuthentication.Plug.Helpers
+
+  pipeline :graphql do
+    plug :load_from_bearer
+    plug :set_actor, :user
+    plug AshGraphql.Plug
+  end
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -8,16 +18,87 @@ defmodule App10eProxyWeb.Router do
     plug :put_root_layout, html: {App10eProxyWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug :load_from_session
   end
 
   pipeline :api do
     plug :accepts, ["json"]
+    plug :load_from_bearer
+    plug :set_actor, :user
+  end
+
+  scope "/", App10eProxyWeb do
+    pipe_through :browser
+
+    ash_authentication_live_session :authenticated_routes do
+      # in each liveview, add one of the following at the top of the module:
+      #
+      # If an authenticated user must be present:
+      # on_mount {App10eProxyWeb.LiveUserAuth, :live_user_required}
+      #
+      # If an authenticated user *may* be present:
+      # on_mount {App10eProxyWeb.LiveUserAuth, :live_user_optional}
+      #
+      # If an authenticated user must *not* be present:
+      # on_mount {App10eProxyWeb.LiveUserAuth, :live_no_user}
+    end
+  end
+
+  scope "/api/json" do
+    pipe_through [:api]
+
+    forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
+      path: "/api/json/open_api",
+      default_model_expand_depth: 4
+
+    forward "/", App10eProxyWeb.AshJsonApiRouter
+  end
+
+  scope "/gql" do
+    pipe_through [:graphql]
+
+    forward "/playground", Absinthe.Plug.GraphiQL,
+      schema: Module.concat(["App10eProxyWeb.GraphqlSchema"]),
+      socket: Module.concat(["App10eProxyWeb.GraphqlSocket"]),
+      interface: :simple
+
+    forward "/", Absinthe.Plug, schema: Module.concat(["App10eProxyWeb.GraphqlSchema"])
   end
 
   scope "/", App10eProxyWeb do
     pipe_through :browser
 
     get "/", PageController, :home
+    auth_routes AuthController, App10eProxy.Accounts.User, path: "/auth"
+    sign_out_route AuthController
+
+    # Remove these if you'd like to use your own authentication views
+    sign_in_route register_path: "/register",
+                  reset_path: "/reset",
+                  auth_routes_prefix: "/auth",
+                  on_mount: [{App10eProxyWeb.LiveUserAuth, :live_no_user}],
+                  overrides: [
+                    App10eProxyWeb.AuthOverrides,
+                    AshAuthentication.Phoenix.Overrides.Default
+                  ]
+
+    # Remove this if you do not want to use the reset password feature
+    reset_route auth_routes_prefix: "/auth",
+                overrides: [
+                  App10eProxyWeb.AuthOverrides,
+                  AshAuthentication.Phoenix.Overrides.Default
+                ]
+
+    # Remove this if you do not use the confirmation strategy
+    confirm_route App10eProxy.Accounts.User, :confirm_new_user,
+      auth_routes_prefix: "/auth",
+      overrides: [App10eProxyWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
+
+    # Remove this if you do not use the magic link strategy.
+    magic_sign_in_route(App10eProxy.Accounts.User, :magic_link,
+      auth_routes_prefix: "/auth",
+      overrides: [App10eProxyWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
+    )
   end
 
   # Other scopes may use custom stacks.
@@ -39,6 +120,16 @@ defmodule App10eProxyWeb.Router do
 
       live_dashboard "/dashboard", metrics: App10eProxyWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
+    end
+  end
+
+  if Application.compile_env(:app_10e_proxy, :dev_routes) do
+    import AshAdmin.Router
+
+    scope "/admin" do
+      pipe_through :browser
+
+      ash_admin "/"
     end
   end
 end
