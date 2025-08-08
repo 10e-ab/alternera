@@ -277,6 +277,9 @@ defmodule App10eProxy.Proxy.SimpleServer do
   defp handle_ssl_termination(client_socket, host, port, key_file, cert_file) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
+    # Get the real client IP before SSL conversion
+    client_ip = get_client_ip(client_socket)
+
     # Load the certificate files and create SSL context
     ssl_opts = [
       certfile: cert_file,
@@ -304,8 +307,8 @@ defmodule App10eProxy.Proxy.SimpleServer do
           # Set up for HTTP packet parsing
           :ssl.setopts(ssl_socket, [packet: :http_bin, active: false])
           
-          # Handle SSL requests directly in this process
-          handle_ssl_requests(ssl_socket, host, port)
+          # Handle SSL requests directly in this process, passing real client IP
+          handle_ssl_requests(ssl_socket, host, port, client_ip)
           
         {:error, reason} ->
           Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
@@ -394,25 +397,15 @@ defmodule App10eProxy.Proxy.SimpleServer do
     end
   end
 
-  # Main SSL loop to handle decrypted traffic
-  defp ssl_loop(ssl_socket, host, port, _parent) do
-    Logger.debug("Starting SSL loop for #{host} - ready to intercept HTTPS requests")
 
-    # Set socket for HTTP packet parsing
-    :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
-
-    # Handle decrypted HTTP requests in a loop
-    handle_ssl_requests(ssl_socket, host, port)
-  end
-
-  defp handle_ssl_requests(ssl_socket, host, port) do
-    case parse_ssl_request(ssl_socket) do
+  defp handle_ssl_requests(ssl_socket, host, port, client_ip) do
+    case parse_ssl_request(ssl_socket, client_ip) do
       {:ok, request_data} ->
         Logger.info(
-          "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host}"
+          "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
         )
 
-        # Record the decrypted request
+        # Record the decrypted request (now has real client IP)
         {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
 
         # Make upstream HTTPS request
@@ -427,7 +420,7 @@ defmodule App10eProxy.Proxy.SimpleServer do
             send_ssl_response_to_client(ssl_socket, response)
 
             # Continue handling more requests on this SSL connection
-            handle_ssl_requests(ssl_socket, host, port)
+            handle_ssl_requests(ssl_socket, host, port, client_ip)
 
           {:error, reason} ->
             Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
@@ -460,52 +453,6 @@ defmodule App10eProxy.Proxy.SimpleServer do
     end
   end
 
-  defp handle_decrypted_requests(ssl_socket, host, port) do
-    Logger.debug("Ready to receive decrypted HTTP requests for #{host}")
-
-    # Main loop to handle HTTP requests over SSL
-    ssl_request_loop(ssl_socket, host, port)
-  end
-
-  defp ssl_request_loop(ssl_socket, host, port) do
-    case parse_ssl_request(ssl_socket) do
-      {:ok, request_data} ->
-        Logger.info(
-          "🔓 DECRYPTED REQUEST to #{host}: #{request_data.method} #{inspect(request_data.uri)}"
-        )
-
-        Logger.debug("Decrypted headers: #{inspect(request_data.headers)}")
-
-        # Make actual HTTPS request to upstream server
-        case make_upstream_https_request(request_data, host, port) do
-          {:ok, {response, retry_count}} ->
-            Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
-
-            # Record both request and response
-            {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
-            record_response_async(proxy_request.id, response, 0, retry_count)
-
-            # Send encrypted response back to client
-            send_ssl_response_to_client(ssl_socket, response)
-
-            # Continue handling more requests on this SSL connection
-            ssl_request_loop(ssl_socket, host, port)
-
-          {:error, reason} ->
-            Logger.error("Failed upstream HTTPS request to #{host}: #{inspect(reason)}")
-            send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
-            :ssl.close(ssl_socket)
-        end
-
-      {:error, :closed} ->
-        Logger.debug("SSL connection closed by client for #{host}")
-        :ssl.close(ssl_socket)
-
-      {:error, reason} ->
-        Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
-        :ssl.close(ssl_socket)
-    end
-  end
 
   defp handle_http_request(socket, request_data) do
     url = build_url(request_data)
@@ -843,7 +790,7 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
   # SSL-specific helper functions
 
-  defp parse_ssl_request(ssl_socket) do
+  defp parse_ssl_request(ssl_socket, client_ip) do
     case :ssl.recv(ssl_socket, 0, 5_000) do
       {:ok, {:http_request, method, uri, version}} ->
         # Set socket to read headers
@@ -859,7 +806,7 @@ defmodule App10eProxy.Proxy.SimpleServer do
                   version: version,
                   headers: headers,
                   body: body,
-                  client_ip: "ssl_client"
+                  client_ip: client_ip  # Use real client IP
                 }
 
                 {:ok, request_data}
@@ -945,7 +892,7 @@ defmodule App10eProxy.Proxy.SimpleServer do
       url: url,
       headers: request_data.headers,
       body: request_data.body,
-      client_ip: "ssl_decrypted",
+      client_ip: request_data.client_ip,  # Use real client IP from request_data
       user_agent: Map.get(request_data.headers, "User-Agent"),
       requested_at: DateTime.utc_now()
     }
