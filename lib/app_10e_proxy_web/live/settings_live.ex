@@ -7,7 +7,7 @@ defmodule App10eProxyWeb.SettingsLive do
   @impl true
   def mount(_params, _session, socket) do
     settings = get_or_create_settings()
-    
+
     # Pre-populate form fields with current values from database
     form_data = %{
       "mask_headers" => Enum.join(settings.mask_headers || [], "\n"),
@@ -30,34 +30,37 @@ defmodule App10eProxyWeb.SettingsLive do
   @impl true
   def handle_event("save", params, socket) do
     %{
-      "mask_headers" => headers_text, 
-      "mask_query_params" => params_text, 
+      "mask_headers" => headers_text,
+      "mask_query_params" => params_text,
       "mask_body_patterns" => body_patterns_text
     } = params
-    
+
     # Handle checkbox - it's either "true" or missing entirely when unchecked
     allow_filter_str = Map.get(params, "allow_filter_on_masked_data")
     # Parse newline-separated lists and clean them up
-    mask_headers = 
+    mask_headers =
       headers_text
       |> String.split("\n")
       |> Enum.map(&String.trim/1)
       |> Enum.reject(&(&1 == ""))
-      |> Enum.map(&String.downcase/1)  # Normalize to lowercase for case-insensitive matching
+      # Normalize to lowercase for case-insensitive matching
+      |> Enum.map(&String.downcase/1)
 
-    mask_query_params = 
+    mask_query_params =
       params_text
       |> String.split("\n")
       |> Enum.map(&String.trim/1)
       |> Enum.reject(&(&1 == ""))
-      |> Enum.map(&String.downcase/1)  # Normalize to lowercase for case-insensitive matching
+      # Normalize to lowercase for case-insensitive matching
+      |> Enum.map(&String.downcase/1)
 
-    mask_body_patterns = 
+    mask_body_patterns =
       body_patterns_text
       |> String.split("\n")
       |> Enum.map(&String.trim/1)
       |> Enum.reject(&(&1 == ""))
-      # Don't normalize patterns as they need to be exact for regex matching
+
+    # Don't normalize patterns as they need to be exact for regex matching
 
     # Parse boolean from checkbox (comes as "true" or missing)
     allow_filter_on_masked_data = allow_filter_str == "true"
@@ -170,8 +173,8 @@ defmodule App10eProxyWeb.SettingsLive do
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
                 ><%= @form[:mask_headers].value || "" %></textarea>
               </div>
-
-              <!-- Sensitive Query Parameters Section -->
+              
+    <!-- Sensitive Query Parameters Section -->
               <div>
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                   Mask Query Parameters
@@ -187,16 +190,23 @@ defmodule App10eProxyWeb.SettingsLive do
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
                 ><%= @form[:mask_query_params].value || "" %></textarea>
               </div>
-
-              <!-- Sensitive Body Patterns Section -->
+              
+    <!-- Sensitive Body Patterns Section -->
               <div>
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                   Mask Body Patterns (Regex)
                 </label>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
                   Enter regex patterns (one per line) to mask data in request/response bodies.
-                  Examples: <code class="bg-gray-100 dark:bg-gray-800 px-1 rounded text-xs">client_secret=[^&\s]+</code> for OAuth, 
-                  <code class="bg-gray-100 dark:bg-gray-800 px-1 rounded text-xs">"password":\s*"[^"]*"</code> for JSON
+                  Examples:
+                  <code class="bg-gray-100 dark:bg-gray-800 px-1 rounded text-xs">
+                    client_secret=[^&\s]+
+                  </code>
+                  for OAuth,
+                  <code class="bg-gray-100 dark:bg-gray-800 px-1 rounded text-xs">
+                    "password":\s*"[^"]*"
+                  </code>
+                  for JSON
                 </p>
                 <textarea
                   name="mask_body_patterns"
@@ -205,8 +215,8 @@ defmodule App10eProxyWeb.SettingsLive do
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
                 ><%= @form[:mask_body_patterns].value || "" %></textarea>
               </div>
-
-              <!-- Filter on Masked Data Setting -->
+              
+    <!-- Filter on Masked Data Setting -->
               <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
                 <div class="flex items-start">
                   <div class="flex items-center h-5">
@@ -223,29 +233,32 @@ defmodule App10eProxyWeb.SettingsLive do
                       Allow filtering on masked data
                     </label>
                     <p class="text-gray-500 dark:text-gray-400">
-                      When enabled, allows searching/filtering using the original values of masked headers and query parameters. 
+                      When enabled, allows searching/filtering using the original values of masked headers and query parameters.
                       When disabled (recommended), searching on masked fields will use the masked values (***********) instead, preventing exposure of sensitive data through search.
                     </p>
                   </div>
                 </div>
               </div>
-
-              <!-- Action Buttons -->
+              
+    <!-- Action Buttons -->
               <div class="flex space-x-4">
-                <.button 
-                  type="submit" 
-                  class={if @saved, do: "bg-green-600 hover:bg-green-700", else: "bg-blue-600 hover:bg-blue-700"}
+                <.button
+                  type="submit"
+                  class={
+                    if @saved,
+                      do: "bg-green-600 hover:bg-green-700",
+                      else: "bg-blue-600 hover:bg-blue-700"
+                  }
                 >
                   <%= if @saved do %>
-                    <.icon name="hero-check" class="w-4 h-4 mr-2" />
-                    Saved
+                    <.icon name="hero-check" class="w-4 h-4 mr-2" /> Saved
                   <% else %>
                     Save Settings
                   <% end %>
                 </.button>
-                
-                <.button 
-                  type="button" 
+
+                <.button
+                  type="button"
                   phx-click="reset"
                   class="bg-gray-600 hover:bg-gray-700"
                   data-confirm="Are you sure you want to reset all settings to empty?"
@@ -263,16 +276,31 @@ defmodule App10eProxyWeb.SettingsLive do
 
   defp get_or_create_settings do
     case App10eProxy.Proxy.Settings.read() do
-      {:ok, [settings]} -> 
+      {:ok, [settings]} ->
         settings
-      {:ok, [settings | _rest]} -> 
+
+      {:ok, [settings | _rest]} ->
         # If multiple settings exist, use the first one (oldest)
         settings
-      {:ok, []} -> 
+
+      {:ok, []} ->
         # Return a struct-like map that will work with form population
-        %{mask_headers: [], mask_query_params: [], mask_body_patterns: [], allow_filter_on_masked_data: false, id: nil}
-      {:error, _} -> 
-        %{mask_headers: [], mask_query_params: [], mask_body_patterns: [], allow_filter_on_masked_data: false, id: nil}
+        %{
+          mask_headers: [],
+          mask_query_params: [],
+          mask_body_patterns: [],
+          allow_filter_on_masked_data: false,
+          id: nil
+        }
+
+      {:error, _} ->
+        %{
+          mask_headers: [],
+          mask_query_params: [],
+          mask_body_patterns: [],
+          allow_filter_on_masked_data: false,
+          id: nil
+        }
     end
   end
 
@@ -281,16 +309,18 @@ defmodule App10eProxyWeb.SettingsLive do
       {:ok, []} ->
         # No settings exist, create new ones
         App10eProxy.Proxy.Settings.create(attrs)
+
       {:ok, [settings]} ->
         # Settings exist, update them
         App10eProxy.Proxy.Settings.update(settings, attrs)
+
       {:ok, [settings | _rest]} ->
         # Multiple settings exist, update the first one (oldest)
         App10eProxy.Proxy.Settings.update(settings, attrs)
+
       {:error, _} ->
         # Error reading, try to create
         App10eProxy.Proxy.Settings.create(attrs)
     end
   end
-
 end

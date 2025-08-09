@@ -11,14 +11,15 @@ defmodule App10eProxy.DataMasker do
   """
   def get_settings do
     case App10eProxy.Proxy.Settings.read() do
-      {:ok, [settings]} -> 
+      {:ok, [settings]} ->
         %{
           mask_headers: settings.mask_headers || [],
           mask_query_params: settings.mask_query_params || [],
           mask_body_patterns: settings.mask_body_patterns || [],
           allow_filter_on_masked_data: settings.allow_filter_on_masked_data || false
         }
-      {:ok, [settings | _rest]} -> 
+
+      {:ok, [settings | _rest]} ->
         # If multiple settings exist, use the first one (oldest)
         %{
           mask_headers: settings.mask_headers || [],
@@ -26,16 +27,28 @@ defmodule App10eProxy.DataMasker do
           mask_body_patterns: settings.mask_body_patterns || [],
           allow_filter_on_masked_data: settings.allow_filter_on_masked_data || false
         }
-      {:ok, []} -> 
-        %{mask_headers: [], mask_query_params: [], mask_body_patterns: [], allow_filter_on_masked_data: false}
-      {:error, _} -> 
-        %{mask_headers: [], mask_query_params: [], mask_body_patterns: [], allow_filter_on_masked_data: false}
+
+      {:ok, []} ->
+        %{
+          mask_headers: [],
+          mask_query_params: [],
+          mask_body_patterns: [],
+          allow_filter_on_masked_data: false
+        }
+
+      {:error, _} ->
+        %{
+          mask_headers: [],
+          mask_query_params: [],
+          mask_body_patterns: [],
+          allow_filter_on_masked_data: false
+        }
     end
   end
 
   @doc """
   Mask headers based on current settings.
-  
+
   ## Examples
       
       iex> headers = %{"authorization" => "Bearer token123", "user-agent" => "Chrome"}
@@ -46,11 +59,12 @@ defmodule App10eProxy.DataMasker do
     settings = get_settings()
     mask_map_values(headers, settings.mask_headers)
   end
+
   def mask_headers(headers), do: headers
 
   @doc """
   Mask query parameters based on current settings.
-  
+
   ## Examples
       
       iex> query_params = %{"token" => "abc123", "search" => "elixir"}
@@ -61,6 +75,7 @@ defmodule App10eProxy.DataMasker do
     settings = get_settings()
     mask_map_values(query_params, settings.mask_query_params)
   end
+
   def mask_query_params(query_params), do: query_params
 
   @doc """
@@ -70,6 +85,7 @@ defmodule App10eProxy.DataMasker do
   def mask_headers_with_list(headers, mask_headers) when is_map(headers) do
     mask_map_values(headers, mask_headers)
   end
+
   def mask_headers_with_list(headers, _mask_headers), do: headers
 
   @doc """
@@ -79,6 +95,7 @@ defmodule App10eProxy.DataMasker do
   def mask_query_params_with_list(query_params, mask_params) when is_map(query_params) do
     mask_map_values(query_params, mask_params)
   end
+
   def mask_query_params_with_list(query_params, _mask_params), do: query_params
 
   # Private helper functions
@@ -86,40 +103,46 @@ defmodule App10eProxy.DataMasker do
   defp mask_map_values(data_map, mask_keys) when is_map(data_map) and is_list(mask_keys) do
     # Normalize mask keys to lowercase for case-insensitive comparison
     normalized_mask_keys = Enum.map(mask_keys, &String.downcase/1)
-    
+
     Enum.reduce(data_map, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
       normalized_key = String.downcase(key_str)
-      
-      masked_value = if normalized_key in normalized_mask_keys do
-        @mask_value
-      else
-        value
-      end
-      
+
+      masked_value =
+        if normalized_key in normalized_mask_keys do
+          @mask_value
+        else
+          value
+        end
+
       Map.put(acc, key, masked_value)
     end)
   end
+
   defp mask_map_values(data_map, _mask_keys), do: data_map
 
   # Helper function for masking map values with empty strings for search filtering
-  defp mask_map_values_with_empty_strings(data_map, mask_keys) when is_map(data_map) and is_list(mask_keys) do
+  defp mask_map_values_with_empty_strings(data_map, mask_keys)
+       when is_map(data_map) and is_list(mask_keys) do
     # Normalize mask keys to lowercase for case-insensitive comparison
     normalized_mask_keys = Enum.map(mask_keys, &String.downcase/1)
-    
+
     Enum.reduce(data_map, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
       normalized_key = String.downcase(key_str)
-      
-      masked_value = if normalized_key in normalized_mask_keys do
-        ""  # Use empty string instead of @mask_value for search filtering
-      else
-        value
-      end
-      
+
+      masked_value =
+        if normalized_key in normalized_mask_keys do
+          # Use empty string instead of @mask_value for search filtering
+          ""
+        else
+          value
+        end
+
       Map.put(acc, key, masked_value)
     end)
   end
+
   defp mask_map_values_with_empty_strings(data_map, _mask_keys), do: data_map
 
   @doc """
@@ -129,7 +152,7 @@ defmodule App10eProxy.DataMasker do
   def is_masked_header?(header_name, settings \\ nil) do
     actual_settings = settings || get_settings()
     normalized_header = String.downcase(to_string(header_name))
-    
+
     Enum.any?(actual_settings.mask_headers, fn mask_header ->
       String.downcase(mask_header) == normalized_header
     end)
@@ -142,7 +165,7 @@ defmodule App10eProxy.DataMasker do
   def is_masked_query_param?(param_name, settings \\ nil) do
     actual_settings = settings || get_settings()
     normalized_param = String.downcase(to_string(param_name))
-    
+
     Enum.any?(actual_settings.mask_query_params, fn mask_param ->
       String.downcase(mask_param) == normalized_param
     end)
@@ -150,7 +173,7 @@ defmodule App10eProxy.DataMasker do
 
   @doc """
   Mask data in request/response bodies based on regex patterns.
-  
+
   ## Examples
       
       iex> body = "grant_type=client_credentials&client_secret=abc123&scope=read"
@@ -161,6 +184,7 @@ defmodule App10eProxy.DataMasker do
     settings = get_settings()
     mask_body_with_patterns(body, settings.mask_body_patterns)
   end
+
   def mask_body(body), do: body
 
   @doc """
@@ -172,12 +196,13 @@ defmodule App10eProxy.DataMasker do
       apply_regex_pattern_with_empty_replacement(acc_body, pattern)
     end)
   end
+
   def mask_body_with_empty_strings(body, _patterns), do: body
 
   @doc """
   Mask data in body content using specific regex patterns.
   This is useful when you want to use custom patterns instead of the global ones.
-  
+
   ## Examples
       
       iex> body = "{\\"password\\": \\"secret123\\", \\"username\\": \\"john\\"}"
@@ -190,6 +215,7 @@ defmodule App10eProxy.DataMasker do
       apply_regex_pattern(acc_body, pattern)
     end)
   end
+
   def mask_body_with_patterns(body, _patterns), do: body
 
   @doc """
@@ -199,12 +225,14 @@ defmodule App10eProxy.DataMasker do
     settings = get_settings()
     body_contains_masked_data_with_patterns?(body, settings.mask_body_patterns)
   end
+
   def body_contains_masked_data?(_body), do: false
 
   @doc """
   Check if a given body content contains data that should be masked based on specific patterns.
   """
-  def body_contains_masked_data_with_patterns?(body, patterns) when is_binary(body) and is_list(patterns) do
+  def body_contains_masked_data_with_patterns?(body, patterns)
+      when is_binary(body) and is_list(patterns) do
     Enum.any?(patterns, fn pattern ->
       case compile_regex_pattern(pattern) do
         {:ok, regex} -> Regex.match?(regex, body)
@@ -212,6 +240,7 @@ defmodule App10eProxy.DataMasker do
       end
     end)
   end
+
   def body_contains_masked_data_with_patterns?(_body, _patterns), do: false
 
   # Private helper functions for regex operations
@@ -227,28 +256,31 @@ defmodule App10eProxy.DataMasker do
             String.contains?(match, "=") ->
               [key, _value] = String.split(match, "=", parts: 2)
               "#{key}=#{@mask_value}"
-            
+
             # Handle JSON format "key": "value"
             String.contains?(match, ":") ->
               case String.split(match, ":", parts: 2) do
                 [key, _value] -> "#{String.trim(key)}: \"#{@mask_value}\""
                 _ -> @mask_value
               end
-            
+
             # Default case - replace entire match
-            true -> @mask_value
+            true ->
+              @mask_value
           end
         end)
-      
+
       {:error, _reason} ->
         # If regex compilation fails, return body unchanged
         body
     end
   end
+
   defp apply_regex_pattern(body, _pattern), do: body
 
   # Replace sensitive data with empty strings for search filtering
-  defp apply_regex_pattern_with_empty_replacement(body, pattern) when is_binary(body) and is_binary(pattern) do
+  defp apply_regex_pattern_with_empty_replacement(body, pattern)
+       when is_binary(body) and is_binary(pattern) do
     case compile_regex_pattern(pattern) do
       {:ok, regex} ->
         Regex.replace(regex, body, fn match ->
@@ -258,24 +290,26 @@ defmodule App10eProxy.DataMasker do
             String.contains?(match, "=") ->
               [key, _value] = String.split(match, "=", parts: 2)
               "#{key}="
-            
+
             # Handle JSON format "key": "value" - keep key but empty value
             String.contains?(match, ":") ->
               case String.split(match, ":", parts: 2) do
                 [key, _value] -> "#{String.trim(key)}: \"\""
                 _ -> ""
               end
-            
+
             # Default case - replace entire match with empty string
-            true -> ""
+            true ->
+              ""
           end
         end)
-      
+
       {:error, _reason} ->
         # If regex compilation fails, return body unchanged
         body
     end
   end
+
   defp apply_regex_pattern_with_empty_replacement(body, _pattern), do: body
 
   defp compile_regex_pattern(pattern) when is_binary(pattern) do
@@ -293,12 +327,16 @@ defmodule App10eProxy.DataMasker do
   """
   def mask_headers_for_search(headers) when is_map(headers) do
     settings = get_settings()
+
     if settings.allow_filter_on_masked_data do
-      headers  # Return original data for searching
+      # Return original data for searching
+      headers
     else
-      mask_map_values_with_empty_strings(headers, settings.mask_headers)  # Replace with empty strings for search
+      # Replace with empty strings for search
+      mask_map_values_with_empty_strings(headers, settings.mask_headers)
     end
   end
+
   def mask_headers_for_search(headers), do: headers
 
   @doc """
@@ -308,12 +346,16 @@ defmodule App10eProxy.DataMasker do
   """
   def mask_query_params_for_search(query_params) when is_map(query_params) do
     settings = get_settings()
+
     if settings.allow_filter_on_masked_data do
-      query_params  # Return original data for searching
+      # Return original data for searching
+      query_params
     else
-      mask_map_values_with_empty_strings(query_params, settings.mask_query_params)  # Replace with empty strings for search
+      # Replace with empty strings for search
+      mask_map_values_with_empty_strings(query_params, settings.mask_query_params)
     end
   end
+
   def mask_query_params_for_search(query_params), do: query_params
 
   @doc """
@@ -323,12 +365,16 @@ defmodule App10eProxy.DataMasker do
   """
   def mask_body_for_search(body) when is_binary(body) do
     settings = get_settings()
+
     if settings.allow_filter_on_masked_data do
-      body  # Return original data for searching
+      # Return original data for searching
+      body
     else
-      mask_body_with_empty_strings(body, settings.mask_body_patterns)  # Replace with empty strings for search
+      # Replace with empty strings for search
+      mask_body_with_empty_strings(body, settings.mask_body_patterns)
     end
   end
+
   def mask_body_for_search(body), do: body
 
   @doc """

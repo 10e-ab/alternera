@@ -25,14 +25,14 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       "response_time_max" => "",
       "row_limit" => "100"
     }
-    
+
     # Load filters from URL params
     filters = load_filters_from_params(params, initial_filters)
 
     # Load initial data with filter-based limit
     limit = get_row_limit(filters)
     all_request_pairs = load_request_response_pairs(limit)
-    
+
     # Apply filters to initial data
     filtered_pairs = apply_filters(all_request_pairs, filters)
     active_count = count_active_filters(filters)
@@ -64,23 +64,25 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   def handle_params(params, _uri, socket) do
     # Handle URL parameter changes from push_patch
     # This is called when filters change and URL is updated
-    filters = load_filters_from_params(params, %{
-      "methods" => [],
-      "status" => "",
-      "url" => "",
-      "query_params" => "",
-      "headers" => "",
-      "body" => "",
-      "response_time_min" => "",
-      "response_time_max" => "",
-      "row_limit" => "100"
-    })
+    filters =
+      load_filters_from_params(params, %{
+        "methods" => [],
+        "status" => "",
+        "url" => "",
+        "query_params" => "",
+        "headers" => "",
+        "body" => "",
+        "response_time_min" => "",
+        "response_time_max" => "",
+        "row_limit" => "100"
+      })
 
     # Check if filters actually changed to avoid infinite loops
     if filters != socket.assigns.filters do
       # Apply the new filters
       limit = get_row_limit(filters)
-      all_request_pairs = 
+
+      all_request_pairs =
         if get_row_limit(socket.assigns.filters) != limit do
           load_request_response_pairs(limit)
         else
@@ -166,7 +168,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   @impl true
   def handle_event("toggle_pause", _params, socket) do
     new_paused_state = !socket.assigns.paused
-    
+
     socket =
       if new_paused_state do
         # Pausing - just toggle the state
@@ -178,7 +180,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
         limit = get_row_limit(socket.assigns.filters)
         all_request_pairs = load_request_response_pairs(limit)
         filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
-        
+
         socket
         |> assign(:paused, false)
         |> assign(:pending_updates, 0)
@@ -234,7 +236,6 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-
   @impl true
   def handle_event("update_filters", params, socket) do
     filters = Map.get(params, "filters", %{})
@@ -258,7 +259,6 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       apply_filters_immediately(socket, filters)
     end
   end
-
 
   defp apply_filters_immediately(socket, filters) do
     apply_filters_immediately(socket, filters, true)
@@ -288,7 +288,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
 
-    socket = 
+    socket =
       if should_update_url do
         # Update URL with current filters
         query_params = filters_to_url_params(filters)
@@ -352,13 +352,20 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="min-h-screen bg-gray-50 dark:bg-gray-900" phx-hook="FilterPersistence" id="monitor-container">
+      <div
+        class="min-h-screen bg-gray-50 dark:bg-gray-900"
+        phx-hook="FilterPersistence"
+        id="monitor-container"
+      >
         <div class="w-full px-4 py-6">
           <div class="mb-6 flex justify-between items-center">
             <div>
               <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
                 Proxy Monitor
-                <span :if={@paused} class="ml-2 text-sm font-normal text-amber-600 dark:text-amber-400">
+                <span
+                  :if={@paused}
+                  class="ml-2 text-sm font-normal text-amber-600 dark:text-amber-400"
+                >
                   (Paused)
                 </span>
               </h1>
@@ -383,17 +390,19 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               >
                 {@pending_updates} pending
               </span>
-              <.button 
-                type="button" 
-                phx-click="toggle_pause" 
-                class={if @paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700"}
+              <.button
+                type="button"
+                phx-click="toggle_pause"
+                class={
+                  if @paused,
+                    do: "bg-amber-600 hover:bg-amber-700",
+                    else: "bg-gray-600 hover:bg-gray-700"
+                }
               >
                 <%= if @paused do %>
-                  <.icon name="hero-play" class="w-4 h-4 mr-1" />
-                  Resume
+                  <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
                 <% else %>
-                  <.icon name="hero-pause" class="w-4 h-4 mr-1" />
-                  Pause
+                  <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
                 <% end %>
               </.button>
               <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700">
@@ -1047,7 +1056,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   </dt>
                   <dd class={[
                     "text-gray-600 dark:text-gray-400 break-all",
-                    if(value == App10eProxy.DataMasker.mask_value(), do: "font-mono text-red-600 dark:text-red-400")
+                    if(value == App10eProxy.DataMasker.mask_value(),
+                      do: "font-mono text-red-600 dark:text-red-400"
+                    )
                   ]}>
                     {value}
                   </dd>
@@ -1057,7 +1068,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
           </div>
 
           <div :if={@pair.request.query_params && map_size(@pair.request.query_params) > 0}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Query Parameters:</span>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Query Parameters:
+            </span>
             <div class="mt-1 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
                 <div :for={{key, value} <- mask_query_params(@pair.request.query_params)} class="flex">
@@ -1066,7 +1079,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   </dt>
                   <dd class={[
                     "text-gray-600 dark:text-gray-400 break-all",
-                    if(value == App10eProxy.DataMasker.mask_value(), do: "font-mono text-red-600 dark:text-red-400")
+                    if(value == App10eProxy.DataMasker.mask_value(),
+                      do: "font-mono text-red-600 dark:text-red-400"
+                    )
                   ]}>
                     {value}
                   </dd>
@@ -1121,7 +1136,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   </dt>
                   <dd class={[
                     "text-gray-600 dark:text-gray-400 break-all",
-                    if(value == App10eProxy.DataMasker.mask_value(), do: "font-mono text-red-600 dark:text-red-400")
+                    if(value == App10eProxy.DataMasker.mask_value(),
+                      do: "font-mono text-red-600 dark:text-red-400"
+                    )
                   ]}>
                     {value}
                   </dd>
@@ -1313,7 +1330,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   defp search_structured_query_params(query_params, search_terms) when is_map(query_params) do
     # Conditionally mask query parameters for search based on settings
     search_query_params = DataMasker.mask_query_params_for_search(query_params)
-    
+
     # Convert query params map to a searchable string format
     query_text =
       search_query_params
@@ -1350,7 +1367,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   defp search_headers_map_with_terms(headers, search_terms) when is_map(headers) do
     # Conditionally mask headers for search based on settings
     search_headers = DataMasker.mask_headers_for_search(headers)
-    
+
     Enum.any?(search_terms, fn search_term ->
       Enum.any?(search_headers, fn {key, value} ->
         key_match = String.contains?(String.downcase(to_string(key)), search_term)
@@ -1525,7 +1542,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     |> Enum.filter(fn
       # Skip empty values except for methods array
       {"methods", methods} when is_list(methods) -> length(methods) > 0
-      {"row_limit", "100"} -> false  # Skip default row limit
+      # Skip default row limit
+      {"row_limit", "100"} -> false
       {_key, ""} -> false
       {_key, nil} -> false
       {_key, _value} -> true

@@ -27,12 +27,24 @@ defmodule App10eProxy.Proxy.Settings do
 
     create :create do
       primary? true
-      accept [:mask_headers, :mask_query_params, :mask_body_patterns, :allow_filter_on_masked_data]
+
+      accept [
+        :mask_headers,
+        :mask_query_params,
+        :mask_body_patterns,
+        :allow_filter_on_masked_data
+      ]
     end
 
     update :update do
       primary? true
-      accept [:mask_headers, :mask_query_params, :mask_body_patterns, :allow_filter_on_masked_data]
+
+      accept [
+        :mask_headers,
+        :mask_query_params,
+        :mask_body_patterns,
+        :allow_filter_on_masked_data
+      ]
     end
 
     read :get_current do
