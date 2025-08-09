@@ -221,22 +221,6 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
-  def handle_event("reset", _params, socket) do
-    # Delete all requests and responses from the database
-    delete_all_proxy_data()
-
-    # Reset the UI
-    socket =
-      socket
-      |> assign(:all_request_pairs, [])
-      |> assign(:request_pairs, [])
-      |> assign(:last_request_id, nil)
-      |> assign(:expanded_rows, MapSet.new())
-
-    {:noreply, socket}
-  end
-
-  @impl true
   def handle_event("update_filters", params, socket) do
     filters = Map.get(params, "filters", %{})
 
@@ -410,9 +394,6 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               </.button>
               <.button type="button" phx-click="clear" class="bg-yellow-600 hover:bg-yellow-700">
                 Clear
-              </.button>
-              <.button type="button" phx-click="reset" class="bg-red-600 hover:bg-red-700">
-                Reset
               </.button>
             </div>
           </div>
@@ -1225,28 +1206,6 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
         timestamp: request.requested_at
       }
     end)
-  end
-
-  defp delete_all_proxy_data do
-    require Logger
-
-    # Delete all responses first (due to foreign key constraints)
-    try do
-      App10eProxy.Repo.delete_all("proxy_responses")
-      Logger.info("All proxy responses deleted")
-    rescue
-      error ->
-        Logger.error("Failed to delete proxy responses: #{inspect(error)}")
-    end
-
-    # Then delete all requests
-    try do
-      App10eProxy.Repo.delete_all("proxy_requests")
-      Logger.info("All proxy requests deleted")
-    rescue
-      error ->
-        Logger.error("Failed to delete proxy requests: #{inspect(error)}")
-    end
   end
 
   defp apply_filters(pairs, filters) do

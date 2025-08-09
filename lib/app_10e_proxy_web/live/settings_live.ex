@@ -23,6 +23,7 @@ defmodule App10eProxyWeb.SettingsLive do
       |> assign(:settings, settings)
       |> assign(:form, to_form(form_data))
       |> assign(:saved, false)
+      |> assign(:database_reset, false)
 
     {:ok, socket}
   end
@@ -138,8 +139,31 @@ defmodule App10eProxyWeb.SettingsLive do
   end
 
   @impl true
+  def handle_event("reset_database", _params, socket) do
+    require Logger
+    Logger.info("Database reset requested - deleting all proxy data")
+    
+    # Delete all requests and responses from the database
+    delete_all_proxy_data()
+
+    socket =
+      socket
+      |> assign(:database_reset, true)
+    
+    # Clear the success message after 5 seconds
+    Process.send_after(self(), :clear_database_reset_flag, 5000)
+    
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_info(:clear_saved_flag, socket) do
     {:noreply, assign(socket, :saved, false)}
+  end
+
+  @impl true
+  def handle_info(:clear_database_reset_flag, socket) do
+    {:noreply, assign(socket, :database_reset, false)}
   end
 
   @impl true
@@ -263,10 +287,60 @@ defmodule App10eProxyWeb.SettingsLive do
                   class="bg-gray-600 hover:bg-gray-700"
                   data-confirm="Are you sure you want to reset all settings to empty?"
                 >
-                  Reset All
+                  Reset All Settings
                 </.button>
               </div>
             </.form>
+            
+    <!-- Database Reset Section -->
+            <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
+              <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6">
+                <h3 class="text-lg font-semibold text-red-800 dark:text-red-200 mb-3">
+                  Danger Zone
+                </h3>
+                <div class="space-y-4">
+                  <div>
+                    <h4 class="font-medium text-gray-900 dark:text-white mb-2">
+                      Reset Database
+                    </h4>
+                    <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                      This will permanently delete all proxy requests and responses from the database.
+                      This action cannot be undone.
+                    </p>
+                    
+                    <%= if @database_reset do %>
+                      <div class="mb-4 p-4 bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg">
+                        <div class="flex items-center">
+                          <.icon name="hero-check-circle" class="w-5 h-5 text-green-600 dark:text-green-400 mr-2" />
+                          <p class="text-sm font-medium text-green-800 dark:text-green-200">
+                            Database successfully reset! All proxy data has been deleted.
+                          </p>
+                        </div>
+                      </div>
+                    <% end %>
+                    
+                    <.button
+                      type="button"
+                      phx-click="reset_database"
+                      class={
+                        if @database_reset,
+                          do: "bg-green-600 hover:bg-green-700",
+                          else: "bg-red-600 hover:bg-red-700"
+                      }
+                      data-confirm="WARNING: This will permanently delete ALL proxy data from the database. This action cannot be undone. Are you sure you want to proceed?"
+                    >
+                      <%= if @database_reset do %>
+                        <.icon name="hero-check" class="w-4 h-4 mr-2" />
+                        Database Reset Complete!
+                      <% else %>
+                        <.icon name="hero-exclamation-triangle" class="w-4 h-4 mr-2" />
+                        Reset Database
+                      <% end %>
+                    </.button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -321,6 +395,28 @@ defmodule App10eProxyWeb.SettingsLive do
       {:error, _} ->
         # Error reading, try to create
         App10eProxy.Proxy.Settings.create(attrs)
+    end
+  end
+
+  defp delete_all_proxy_data do
+    require Logger
+
+    # Delete all responses first (due to foreign key constraints)
+    try do
+      App10eProxy.Repo.delete_all("proxy_responses")
+      Logger.info("All proxy responses deleted")
+    rescue
+      error ->
+        Logger.error("Failed to delete proxy responses: #{inspect(error)}")
+    end
+
+    # Then delete all requests
+    try do
+      App10eProxy.Repo.delete_all("proxy_requests")
+      Logger.info("All proxy requests deleted")
+    rescue
+      error ->
+        Logger.error("Failed to delete proxy requests: #{inspect(error)}")
     end
   end
 end
