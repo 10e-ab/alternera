@@ -13,7 +13,8 @@ defmodule App10eProxyWeb.SettingsLive do
       "mask_headers" => Enum.join(settings.mask_headers || [], "\n"),
       "mask_query_params" => Enum.join(settings.mask_query_params || [], "\n"),
       "mask_body_patterns" => Enum.join(settings.mask_body_patterns || [], "\n"),
-      "allow_filter_on_masked_data" => settings.allow_filter_on_masked_data || false
+      "allow_filter_on_masked_data" => settings.allow_filter_on_masked_data || false,
+      "auto_pause_on_expand" => settings.auto_pause_on_expand
     }
 
     socket =
@@ -36,8 +37,9 @@ defmodule App10eProxyWeb.SettingsLive do
       "mask_body_patterns" => body_patterns_text
     } = params
 
-    # Handle checkbox - it's either "true" or missing entirely when unchecked
+    # Handle checkboxes - they're either "true" or missing entirely when unchecked
     allow_filter_str = Map.get(params, "allow_filter_on_masked_data")
+    auto_pause_str = Map.get(params, "auto_pause_on_expand")
     # Parse newline-separated lists and clean them up
     mask_headers =
       headers_text
@@ -63,14 +65,16 @@ defmodule App10eProxyWeb.SettingsLive do
 
     # Don't normalize patterns as they need to be exact for regex matching
 
-    # Parse boolean from checkbox (comes as "true" or missing)
+    # Parse booleans from checkboxes (come as "true" or missing)
     allow_filter_on_masked_data = allow_filter_str == "true"
+    auto_pause_on_expand = auto_pause_str == "true"
 
     attrs = %{
       mask_headers: mask_headers,
       mask_query_params: mask_query_params,
       mask_body_patterns: mask_body_patterns,
-      allow_filter_on_masked_data: allow_filter_on_masked_data
+      allow_filter_on_masked_data: allow_filter_on_masked_data,
+      auto_pause_on_expand: auto_pause_on_expand
     }
 
     case save_settings(attrs) do
@@ -79,7 +83,8 @@ defmodule App10eProxyWeb.SettingsLive do
           "mask_headers" => Enum.join(updated_settings.mask_headers || [], "\n"),
           "mask_query_params" => Enum.join(updated_settings.mask_query_params || [], "\n"),
           "mask_body_patterns" => Enum.join(updated_settings.mask_body_patterns || [], "\n"),
-          "allow_filter_on_masked_data" => updated_settings.allow_filter_on_masked_data || false
+          "allow_filter_on_masked_data" => updated_settings.allow_filter_on_masked_data || false,
+          "auto_pause_on_expand" => updated_settings.auto_pause_on_expand
         }
 
         socket =
@@ -110,14 +115,16 @@ defmodule App10eProxyWeb.SettingsLive do
       "mask_headers" => "",
       "mask_query_params" => "",
       "mask_body_patterns" => "",
-      "allow_filter_on_masked_data" => false
+      "allow_filter_on_masked_data" => false,
+      "auto_pause_on_expand" => false
     }
 
     attrs = %{
       mask_headers: [],
       mask_query_params: [],
       mask_body_patterns: [],
-      allow_filter_on_masked_data: false
+      allow_filter_on_masked_data: false,
+      auto_pause_on_expand: false
     }
 
     case save_settings(attrs) do
@@ -142,17 +149,17 @@ defmodule App10eProxyWeb.SettingsLive do
   def handle_event("reset_database", _params, socket) do
     require Logger
     Logger.info("Database reset requested - deleting all proxy data")
-    
+
     # Delete all requests and responses from the database
     delete_all_proxy_data()
 
     socket =
       socket
       |> assign(:database_reset, true)
-    
+
     # Clear the success message after 5 seconds
     Process.send_after(self(), :clear_database_reset_flag, 5000)
-    
+
     {:noreply, socket}
   end
 
@@ -264,6 +271,29 @@ defmodule App10eProxyWeb.SettingsLive do
                 </div>
               </div>
               
+    <!-- Auto-pause Setting -->
+              <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
+                <div class="flex items-start">
+                  <div class="flex items-center h-5">
+                    <input
+                      type="checkbox"
+                      name="auto_pause_on_expand"
+                      value="true"
+                      checked={@form[:auto_pause_on_expand].value}
+                      class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                    />
+                  </div>
+                  <div class="ml-3 text-sm">
+                    <label class="font-medium text-gray-700 dark:text-gray-300">
+                      Auto-pause updates when viewing row details
+                    </label>
+                    <p class="text-gray-500 dark:text-gray-400">
+                      When enabled, the monitor will automatically pause updates when you expand rows to view details, and resume when all rows are collapsed. This prevents data from shifting while you're reading.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              
     <!-- Action Buttons -->
               <div class="flex space-x-4">
                 <.button
@@ -307,18 +337,21 @@ defmodule App10eProxyWeb.SettingsLive do
                       This will permanently delete all proxy requests and responses from the database.
                       This action cannot be undone.
                     </p>
-                    
+
                     <%= if @database_reset do %>
                       <div class="mb-4 p-4 bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg">
                         <div class="flex items-center">
-                          <.icon name="hero-check-circle" class="w-5 h-5 text-green-600 dark:text-green-400 mr-2" />
+                          <.icon
+                            name="hero-check-circle"
+                            class="w-5 h-5 text-green-600 dark:text-green-400 mr-2"
+                          />
                           <p class="text-sm font-medium text-green-800 dark:text-green-200">
                             Database successfully reset! All proxy data has been deleted.
                           </p>
                         </div>
                       </div>
                     <% end %>
-                    
+
                     <.button
                       type="button"
                       phx-click="reset_database"
@@ -330,11 +363,9 @@ defmodule App10eProxyWeb.SettingsLive do
                       data-confirm="WARNING: This will permanently delete ALL proxy data from the database. This action cannot be undone. Are you sure you want to proceed?"
                     >
                       <%= if @database_reset do %>
-                        <.icon name="hero-check" class="w-4 h-4 mr-2" />
-                        Database Reset Complete!
+                        <.icon name="hero-check" class="w-4 h-4 mr-2" /> Database Reset Complete!
                       <% else %>
-                        <.icon name="hero-exclamation-triangle" class="w-4 h-4 mr-2" />
-                        Reset Database
+                        <.icon name="hero-exclamation-triangle" class="w-4 h-4 mr-2" /> Reset Database
                       <% end %>
                     </.button>
                   </div>
@@ -364,6 +395,7 @@ defmodule App10eProxyWeb.SettingsLive do
           mask_query_params: [],
           mask_body_patterns: [],
           allow_filter_on_masked_data: false,
+          auto_pause_on_expand: false,
           id: nil
         }
 
@@ -373,6 +405,7 @@ defmodule App10eProxyWeb.SettingsLive do
           mask_query_params: [],
           mask_body_patterns: [],
           allow_filter_on_masked_data: false,
+          auto_pause_on_expand: false,
           id: nil
         }
     end
@@ -392,7 +425,7 @@ defmodule App10eProxyWeb.SettingsLive do
         # Multiple settings exist, update the first one (oldest)
         App10eProxy.Proxy.Settings.update(settings, attrs)
 
-      {:error, _} ->
+      {:error, _reason} ->
         # Error reading, try to create
         App10eProxy.Proxy.Settings.create(attrs)
     end

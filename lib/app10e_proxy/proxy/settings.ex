@@ -32,7 +32,8 @@ defmodule App10eProxy.Proxy.Settings do
         :mask_headers,
         :mask_query_params,
         :mask_body_patterns,
-        :allow_filter_on_masked_data
+        :allow_filter_on_masked_data,
+        :auto_pause_on_expand
       ]
     end
 
@@ -43,7 +44,8 @@ defmodule App10eProxy.Proxy.Settings do
         :mask_headers,
         :mask_query_params,
         :mask_body_patterns,
-        :allow_filter_on_masked_data
+        :allow_filter_on_masked_data,
+        :auto_pause_on_expand
       ]
     end
 
@@ -82,6 +84,11 @@ defmodule App10eProxy.Proxy.Settings do
 
     attribute :allow_filter_on_masked_data, :boolean do
       description "Allow filtering/searching on masked headers and query parameters"
+      default false
+    end
+
+    attribute :auto_pause_on_expand, :boolean do
+      description "Automatically pause updates when rows are expanded in the monitor"
       default false
     end
 

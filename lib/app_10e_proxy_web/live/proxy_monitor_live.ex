@@ -13,6 +13,10 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   @impl true
   def mount(params, _session, socket) do
+    # Load settings for auto-pause configuration
+    settings = get_settings()
+    auto_pause_enabled = Map.get(settings, :auto_pause_on_expand, false)
+
     # Initialize filters from URL parameters if present
     initial_filters = %{
       "methods" => [],
@@ -50,7 +54,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
       |> assign(:paused, false)
+      |> assign(:manually_paused, false)
       |> assign(:pending_updates, 0)
+      |> assign(:auto_pause_enabled, auto_pause_enabled)
 
     if connected?(socket) do
       # Subscribe to real-time proxy events
@@ -165,24 +171,71 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     apply_filters_immediately(socket, filters)
   end
 
+  # Helper function to handle auto-pause/resume based on expanded rows
+  defp handle_auto_pause_resume(socket, updated_expanded_rows) do
+    # Check if auto-pause is enabled in settings
+    auto_pause_enabled = socket.assigns.auto_pause_enabled
+
+    # If auto-pause is disabled, do nothing
+    if not auto_pause_enabled do
+      socket
+    else
+      has_expanded_rows = MapSet.size(updated_expanded_rows) > 0
+      currently_paused = socket.assigns.paused
+      manually_paused = socket.assigns.manually_paused
+
+      cond do
+        # Don't auto-resume if manually paused
+        manually_paused ->
+          socket
+
+        # Auto-pause if we have expanded rows and not currently paused
+        has_expanded_rows && !currently_paused ->
+          socket
+          |> assign(:paused, true)
+          |> assign(:pending_updates, 0)
+
+        # Auto-resume if no expanded rows and currently paused (but not manually paused)
+        !has_expanded_rows && currently_paused ->
+          # Refresh data when resuming
+          limit = get_row_limit(socket.assigns.filters)
+          all_request_pairs = load_request_response_pairs(limit)
+          filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+
+          socket
+          |> assign(:paused, false)
+          |> assign(:pending_updates, 0)
+          |> assign(:all_request_pairs, all_request_pairs)
+          |> assign(:request_pairs, filtered_pairs)
+          |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+
+        # No change needed
+        true ->
+          socket
+      end
+    end
+  end
+
   @impl true
   def handle_event("toggle_pause", _params, socket) do
     new_paused_state = !socket.assigns.paused
 
     socket =
       if new_paused_state do
-        # Pausing - just toggle the state
+        # Manual pausing - set both paused and manually_paused flags
         socket
         |> assign(:paused, true)
+        |> assign(:manually_paused, true)
         |> assign(:pending_updates, 0)
       else
-        # Resuming - refresh data to get any missed updates
+        # Manual resuming - clear manually_paused flag and refresh data
         limit = get_row_limit(socket.assigns.filters)
         all_request_pairs = load_request_response_pairs(limit)
         filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
 
         socket
         |> assign(:paused, false)
+        |> assign(:manually_paused, false)
         |> assign(:pending_updates, 0)
         |> assign(:all_request_pairs, all_request_pairs)
         |> assign(:request_pairs, filtered_pairs)
@@ -319,9 +372,24 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  def handle_event("collapse_row", %{"id" => row_id}, socket) do
+    # Only collapse the row, don't affect selection
+    expanded_rows = socket.assigns.expanded_rows
+    updated_rows = MapSet.delete(expanded_rows, row_id)
+
+    socket =
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> handle_auto_pause_resume(updated_rows)
+
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_event("toggle_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
 
+    # Simple toggle - expand or collapse the row
     updated_rows =
       if MapSet.member?(expanded_rows, row_id) do
         MapSet.delete(expanded_rows, row_id)
@@ -329,7 +397,12 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
         MapSet.put(expanded_rows, row_id)
       end
 
-    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+    socket =
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> handle_auto_pause_resume(updated_rows)
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -355,7 +428,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               </h1>
               <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
                 <%= if @paused do %>
-                  Updates paused - Click Resume to continue monitoring
+                  <%= if MapSet.size(@expanded_rows) > 0 do %>
+                    Updates auto-paused while viewing details - Collapse rows to resume
+                  <% else %>
+                    Updates paused - Click Resume to continue monitoring
+                  <% end %>
                 <% else %>
                   Real-time monitoring of proxy requests and responses
                 <% end %>
@@ -692,7 +769,14 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   <%= for pair <- @request_pairs do %>
                     <tr
                       id={"row-#{pair.id}"}
-                      class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+                      class={[
+                        "cursor-pointer transition-colors duration-150",
+                        if(MapSet.member?(@expanded_rows, pair.id),
+                          do:
+                            "bg-blue-100 dark:bg-blue-900/50 hover:bg-blue-200 dark:hover:bg-blue-900/70",
+                          else: "hover:bg-gray-50 dark:hover:bg-gray-700"
+                        )
+                      ]}
                       phx-click="toggle_row"
                       phx-value-id={pair.id}
                     >
@@ -736,9 +820,27 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                     <%= if MapSet.member?(@expanded_rows, pair.id) do %>
                       <tr
                         id={"details-#{pair.id}"}
-                        class="bg-gray-50 dark:bg-gray-750"
+                        class="bg-blue-50 dark:bg-blue-950/50"
                       >
                         <td colspan="5" class="px-6 py-4">
+                          <!-- Collapse header -->
+                          <div class="flex items-center mb-4">
+                            <button
+                              type="button"
+                              phx-click="collapse_row"
+                              phx-value-id={pair.id}
+                              class="flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                              title="Collapse details"
+                              aria-label="Collapse row details"
+                            >
+                              <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                              <span class="hidden sm:inline">Collapse</span>
+                            </button>
+                            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Request & Response Details
+                            </h3>
+                          </div>
+                          <!-- Existing details -->
                           <.row_details pair={pair} />
                         </td>
                       </tr>
@@ -1508,5 +1610,18 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       {_key, _value} -> true
     end)
     |> Enum.into(%{})
+  end
+
+  # Helper to get settings
+  defp get_settings do
+    case App10eProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
+      {:ok, [settings]} -> settings
+      # Use first if multiple exist
+      {:ok, [settings | _rest]} -> settings
+      # Default if no settings exist
+      {:ok, []} -> %{auto_pause_on_expand: false}
+      # Default on error
+      {:error, _} -> %{auto_pause_on_expand: false}
+    end
   end
 end
