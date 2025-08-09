@@ -25,7 +25,17 @@ defmodule App10eProxy.Proxy.ProxyRequest do
 
     create :create do
       primary? true
-      accept [:method, :url, :headers, :body, :client_ip, :user_agent, :requested_at]
+
+      accept [
+        :method,
+        :url,
+        :headers,
+        :query_params,
+        :body,
+        :client_ip,
+        :user_agent,
+        :requested_at
+      ]
     end
 
     update :update do
@@ -59,6 +69,11 @@ defmodule App10eProxy.Proxy.ProxyRequest do
 
     attribute :headers, :map do
       description "HTTP headers as key-value pairs"
+      default %{}
+    end
+
+    attribute :query_params, :map do
+      description "URL query parameters as key-value pairs"
       default %{}
     end
 

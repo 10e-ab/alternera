@@ -17,6 +17,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       "methods" => [],
       "status" => "",
       "url" => "",
+      "query_params" => "",
       "headers" => "",
       "body" => "",
       "response_time_min" => "",
@@ -26,7 +27,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
     # Load initial data with default limit
     all_request_pairs = load_request_response_pairs(100)
-    
+
     socket =
       socket
       |> assign(:page_title, "Proxy Monitor")
@@ -85,7 +86,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     # Apply filters to updated data
     filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
 
-    socket = 
+    socket =
       socket
       |> assign(:all_request_pairs, updated_all_pairs)
       |> assign(:request_pairs, filtered_pairs)
@@ -125,7 +126,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   def handle_event("reset", _params, socket) do
     # Delete all requests and responses from the database
     delete_all_proxy_data()
-    
+
     # Reset the UI
     socket =
       socket
@@ -145,16 +146,16 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   @impl true
   def handle_event("update_filters", params, socket) do
     filters = Map.get(params, "filters", %{})
-    
+
     # Cancel previous timer if it exists
     if socket.assigns.filter_timer do
       Process.cancel_timer(socket.assigns.filter_timer)
     end
-    
+
     # For immediate response on checkboxes and dropdowns, apply filters right away
     # For text inputs, use a small debounce
     should_debounce = has_text_input_changes?(socket.assigns.filters, filters)
-    
+
     if should_debounce do
       # Debounce text inputs by 300ms
       timer = Process.send_after(self(), {:apply_filters, filters}, 300)
@@ -165,23 +166,24 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       apply_filters_immediately(socket, filters)
     end
   end
-  
+
   @impl true
   def handle_info({:apply_filters, filters}, socket) do
     apply_filters_immediately(socket, filters)
   end
-  
+
   defp apply_filters_immediately(socket, filters) do
     # Check if row limit changed - if so, reload data
     old_limit = get_row_limit(socket.assigns.filters)
     new_limit = get_row_limit(filters)
-    
-    all_request_pairs = if old_limit != new_limit do
-      load_request_response_pairs(new_limit)
-    else
-      socket.assigns.all_request_pairs
-    end
-    
+
+    all_request_pairs =
+      if old_limit != new_limit do
+        load_request_response_pairs(new_limit)
+      else
+        socket.assigns.all_request_pairs
+      end
+
     filtered_pairs = apply_filters(all_request_pairs, filters)
     active_count = count_active_filters(filters)
 
@@ -196,13 +198,14 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
     {:noreply, socket}
   end
-  
+
   defp has_text_input_changes?(old_filters, new_filters) do
     old_filters["url"] != new_filters["url"] or
-    old_filters["headers"] != new_filters["headers"] or
-    old_filters["body"] != new_filters["body"] or
-    old_filters["response_time_min"] != new_filters["response_time_min"] or
-    old_filters["response_time_max"] != new_filters["response_time_max"]
+      old_filters["query_params"] != new_filters["query_params"] or
+      old_filters["headers"] != new_filters["headers"] or
+      old_filters["body"] != new_filters["body"] or
+      old_filters["response_time_min"] != new_filters["response_time_min"] or
+      old_filters["response_time_max"] != new_filters["response_time_max"]
   end
 
   @impl true
@@ -211,6 +214,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       "methods" => [],
       "status" => "",
       "url" => "",
+      "query_params" => "",
       "headers" => "",
       "body" => "",
       "response_time_min" => "",
@@ -264,9 +268,15 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                 class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
               >
                 <div class="flex items-center space-x-2">
-                  <.icon name={if @show_filters, do: "hero-funnel-solid", else: "hero-funnel"} class="w-4 h-4" />
+                  <.icon
+                    name={if @show_filters, do: "hero-funnel-solid", else: "hero-funnel"}
+                    class="w-4 h-4"
+                  />
                   <span>Filters</span>
-                  <span :if={@active_filter_count > 0} class="ml-1 px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full">
+                  <span
+                    :if={@active_filter_count > 0}
+                    class="ml-1 px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+                  >
                     {@active_filter_count}
                   </span>
                 </div>
@@ -286,7 +296,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
           <%!-- Filter Panel --%>
           <div :if={@show_filters} class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
             <.form for={@filter_form} phx-change="update_filters" id="filter-form">
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-8 gap-4" id="filter-inputs">
+              <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4" id="filter-inputs">
                 <%!-- Method Filter --%>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -294,35 +304,83 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   </label>
                   <div class="space-y-2 max-h-32 overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600">
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="CONNECT" checked={"CONNECT" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="CONNECT"
+                        checked={"CONNECT" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">CONNECT</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="GET" checked={"GET" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="GET"
+                        checked={"GET" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">GET</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="POST" checked={"POST" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="POST"
+                        checked={"POST" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">POST</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="PUT" checked={"PUT" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="PUT"
+                        checked={"PUT" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">PUT</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="PATCH" checked={"PATCH" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="PATCH"
+                        checked={"PATCH" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">PATCH</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="DELETE" checked={"DELETE" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="DELETE"
+                        checked={"DELETE" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">DELETE</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="HEAD" checked={"HEAD" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="HEAD"
+                        checked={"HEAD" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">HEAD</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
-                      <input type="checkbox" name="filters[methods][]" value="OPTIONS" checked={"OPTIONS" in (@filters["methods"] || [])} class="rounded text-blue-600 focus:ring-blue-500" />
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
+                        value="OPTIONS"
+                        checked={"OPTIONS" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
                       <span class="text-gray-700 dark:text-gray-300">OPTIONS</span>
                     </label>
                   </div>
@@ -339,6 +397,21 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                     id="url-filter"
                     value={@filters["url"] || ""}
                     placeholder="Search URL... (use | for OR: google|microsoft)"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+
+                <%!-- Query Params Filter --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Query Params
+                  </label>
+                  <input
+                    type="text"
+                    name="filters[query_params]"
+                    id="query-params-filter"
+                    value={@filters["query_params"] || ""}
+                    placeholder="Search params... (use | for OR: user_id|api_key)"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -387,13 +460,21 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                     <optgroup label="Status Ranges">
                       <option value="2xx" selected={@filters["status"] == "2xx"}>2xx Success</option>
                       <option value="3xx" selected={@filters["status"] == "3xx"}>3xx Redirect</option>
-                      <option value="4xx" selected={@filters["status"] == "4xx"}>4xx Client Error</option>
-                      <option value="5xx" selected={@filters["status"] == "5xx"}>5xx Server Error</option>
+                      <option value="4xx" selected={@filters["status"] == "4xx"}>
+                        4xx Client Error
+                      </option>
+                      <option value="5xx" selected={@filters["status"] == "5xx"}>
+                        5xx Server Error
+                      </option>
                     </optgroup>
                     <optgroup label="Common Codes">
                       <option value="200" selected={@filters["status"] == "200"}>200 OK</option>
-                      <option value="404" selected={@filters["status"] == "404"}>404 Not Found</option>
-                      <option value="500" selected={@filters["status"] == "500"}>500 Server Error</option>
+                      <option value="404" selected={@filters["status"] == "404"}>
+                        404 Not Found
+                      </option>
+                      <option value="500" selected={@filters["status"] == "500"}>
+                        500 Server Error
+                      </option>
                     </optgroup>
                   </select>
                 </div>
@@ -453,7 +534,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   Showing {@request_pairs |> length()} of {@all_request_pairs |> length()} requests
                 </div>
                 <div class="flex space-x-2">
-                  <.button type="button" phx-click="clear_filters" class="bg-gray-600 hover:bg-gray-700">
+                  <.button
+                    type="button"
+                    phx-click="clear_filters"
+                    class="bg-gray-600 hover:bg-gray-700"
+                  >
                     Clear All Filters
                   </.button>
                 </div>
@@ -853,6 +938,22 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             </div>
           </div>
 
+          <div :if={@pair.request.query_params && map_size(@pair.request.query_params) > 0}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Query Parameters:</span>
+            <div class="mt-1 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+              <dl class="text-xs space-y-1">
+                <div :for={{key, value} <- @pair.request.query_params} class="flex">
+                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                    {key}:
+                  </dt>
+                  <dd class="text-gray-600 dark:text-gray-400 break-all">
+                    {value}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
           <div :if={@pair.request.body && String.trim(@pair.request.body) != ""}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
             <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{@pair.request.body}</pre>
@@ -987,7 +1088,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp delete_all_proxy_data do
     require Logger
-    
+
     # Delete all responses first (due to foreign key constraints)
     try do
       App10eProxy.Repo.delete_all("proxy_responses")
@@ -1012,6 +1113,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
     |> filter_by_url(filters["url"])
+    |> filter_by_query_params(filters["query_params"])
     |> filter_by_headers(filters["headers"])
     |> filter_by_body(filters["body"])
     |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
@@ -1019,6 +1121,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp filter_by_methods(pairs, nil), do: pairs
   defp filter_by_methods(pairs, []), do: pairs
+
   defp filter_by_methods(pairs, methods) when is_list(methods) do
     Enum.filter(pairs, fn pair ->
       pair.request.method in methods
@@ -1027,14 +1130,25 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp filter_by_status(pairs, nil), do: pairs
   defp filter_by_status(pairs, ""), do: pairs
+
   defp filter_by_status(pairs, status_filter) do
     Enum.filter(pairs, fn pair ->
       case {status_filter, pair.response} do
-        {_, nil} -> false
-        {"2xx", %{status_code: code}} -> code >= 200 and code < 300
-        {"3xx", %{status_code: code}} -> code >= 300 and code < 400
-        {"4xx", %{status_code: code}} -> code >= 400 and code < 500
-        {"5xx", %{status_code: code}} -> code >= 500 and code < 600
+        {_, nil} ->
+          false
+
+        {"2xx", %{status_code: code}} ->
+          code >= 200 and code < 300
+
+        {"3xx", %{status_code: code}} ->
+          code >= 300 and code < 400
+
+        {"4xx", %{status_code: code}} ->
+          code >= 400 and code < 500
+
+        {"5xx", %{status_code: code}} ->
+          code >= 500 and code < 600
+
         {filter, %{status_code: code}} ->
           case Integer.parse(filter) do
             {parsed_code, ""} -> code == parsed_code
@@ -1046,28 +1160,62 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp filter_by_url(pairs, nil), do: pairs
   defp filter_by_url(pairs, ""), do: pairs
+
   defp filter_by_url(pairs, url_filter) do
     search_terms = parse_or_terms(url_filter)
+
     Enum.filter(pairs, fn pair ->
       lowercase_url = String.downcase(pair.request.url)
+
       Enum.any?(search_terms, fn term ->
         String.contains?(lowercase_url, term)
       end)
     end)
   end
 
+  defp filter_by_query_params(pairs, nil), do: pairs
+  defp filter_by_query_params(pairs, ""), do: pairs
+
+  defp filter_by_query_params(pairs, query_filter) do
+    search_terms = parse_or_terms(query_filter)
+
+    Enum.filter(pairs, fn pair ->
+      search_structured_query_params(pair.request.query_params, search_terms)
+    end)
+  end
+
+  defp search_structured_query_params(nil, _search_terms), do: false
+
+  defp search_structured_query_params(query_params, search_terms) when is_map(query_params) do
+    # Convert query params map to a searchable string format
+    query_text =
+      query_params
+      |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
+      |> Enum.join("&")
+      |> String.downcase()
+
+    Enum.any?(search_terms, fn search_term ->
+      String.contains?(query_text, search_term)
+    end)
+  end
+
+  defp search_structured_query_params(_query_params, _search_terms), do: false
+
   defp filter_by_headers(pairs, nil), do: pairs
   defp filter_by_headers(pairs, ""), do: pairs
+
   defp filter_by_headers(pairs, header_search) do
     search_terms = parse_or_terms(header_search)
-    
+
     Enum.filter(pairs, fn pair ->
       request_match = search_headers_map_with_terms(pair.request.headers, search_terms)
-      response_match = case pair.response do
-        nil -> false
-        response -> search_headers_map_with_terms(response.headers, search_terms)
-      end
-      
+
+      response_match =
+        case pair.response do
+          nil -> false
+          response -> search_headers_map_with_terms(response.headers, search_terms)
+        end
+
       request_match or response_match
     end)
   end
@@ -1087,22 +1235,26 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp filter_by_body(pairs, nil), do: pairs
   defp filter_by_body(pairs, ""), do: pairs
+
   defp filter_by_body(pairs, body_search) do
     search_terms = parse_or_terms(body_search)
-    
+
     Enum.filter(pairs, fn pair ->
       request_match = search_body_content(pair.request.body, search_terms)
-      response_match = case pair.response do
-        nil -> false
-        response -> search_body_content(response.body, search_terms)
-      end
-      
+
+      response_match =
+        case pair.response do
+          nil -> false
+          response -> search_body_content(response.body, search_terms)
+        end
+
       request_match or response_match
     end)
   end
 
   defp search_body_content(body, search_terms) when is_binary(body) do
     lowercase_body = String.downcase(body)
+
     Enum.any?(search_terms, fn search_term ->
       String.contains?(lowercase_body, search_term)
     end)
@@ -1127,6 +1279,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   defp filter_by_response_time_min(pairs, nil), do: pairs
   defp filter_by_response_time_min(pairs, ""), do: pairs
+
   defp filter_by_response_time_min(pairs, min_str) do
     case Integer.parse(min_str) do
       {min, ""} ->
@@ -1137,12 +1290,15 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             %{response_time_ms: time} -> time >= min
           end
         end)
-      _ -> pairs
+
+      _ ->
+        pairs
     end
   end
 
   defp filter_by_response_time_max(pairs, nil), do: pairs
   defp filter_by_response_time_max(pairs, ""), do: pairs
+
   defp filter_by_response_time_max(pairs, max_str) do
     case Integer.parse(max_str) do
       {max, ""} ->
@@ -1153,7 +1309,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             %{response_time_ms: time} -> time <= max
           end
         end)
-      _ -> pairs
+
+      _ ->
+        pairs
     end
   end
 
@@ -1161,22 +1319,31 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     filters
     |> Enum.count(fn
       {"methods", methods} when is_list(methods) -> length(methods) > 0
-      {"row_limit", _} -> false  # Don't count row_limit as an active filter
+      # Don't count row_limit as an active filter
+      {"row_limit", _} -> false
       {_key, value} -> value != nil and value != ""
     end)
   end
 
   defp get_row_limit(filters) do
     case filters["row_limit"] do
-      nil -> 100
-      "" -> 100
+      nil ->
+        100
+
+      "" ->
+        100
+
       limit_str when is_binary(limit_str) ->
         case Integer.parse(limit_str) do
           {limit, ""} when limit > 0 and limit <= 1000 -> limit
           _ -> 100
         end
-      limit when is_integer(limit) and limit > 0 and limit <= 1000 -> limit
-      _ -> 100
+
+      limit when is_integer(limit) and limit > 0 and limit <= 1000 ->
+        limit
+
+      _ ->
+        100
     end
   end
 end

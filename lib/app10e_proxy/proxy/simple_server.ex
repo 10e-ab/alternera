@@ -674,30 +674,41 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
   defp record_request(request_data, url) do
     # Handle binary body data safely for database storage
-    safe_body = case request_data.body do
-      nil -> nil
-      "" -> ""
-      body when is_binary(body) ->
-        # Check if the body is valid UTF-8
-        if String.valid?(body) do
-          # Truncate very long text bodies for database storage
-          if String.length(body) > 10_000 do
-            String.slice(body, 0, 10_000) <> "\n... [truncated]"
+    safe_body =
+      case request_data.body do
+        nil ->
+          nil
+
+        "" ->
+          ""
+
+        body when is_binary(body) ->
+          # Check if the body is valid UTF-8
+          if String.valid?(body) do
+            # Truncate very long text bodies for database storage
+            if String.length(body) > 10_000 do
+              String.slice(body, 0, 10_000) <> "\n... [truncated]"
+            else
+              body
+            end
           else
-            body
+            # For binary data, store a description instead of the actual data
+            content_type = Map.get(request_data.headers, "content-type", "unknown")
+            "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
           end
-        else
-          # For binary data, store a description instead of the actual data
-          content_type = Map.get(request_data.headers, "content-type", "unknown")
-          "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
-        end
-      other -> inspect(other)
-    end
+
+        other ->
+          inspect(other)
+      end
+
+    # Extract query parameters from URL and get clean URL
+    {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
     attrs = %{
       method: request_data.method,
-      url: url,
+      url: clean_url,
       headers: request_data.headers,
+      query_params: query_params,
       body: safe_body,
       client_ip: request_data.client_ip,
       user_agent: Map.get(request_data.headers, "User-Agent"),
@@ -833,6 +844,7 @@ defmodule App10eProxy.Proxy.SimpleServer do
             Logger.debug(
               "CONNECT response recorded successfully: #{response.id} (#{status_code})"
             )
+
             # Broadcast the new CONNECT response
             Phoenix.PubSub.broadcast(
               App10eProxy.PubSub,
@@ -866,6 +878,30 @@ defmodule App10eProxy.Proxy.SimpleServer do
       value -> String.to_integer(value)
     end
   end
+
+  defp extract_query_params_and_clean_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{query: nil} = uri ->
+        clean_url = URI.to_string(%{uri | query: nil, fragment: nil})
+        {%{}, clean_url}
+
+      %URI{query: query} = uri when is_binary(query) ->
+        query_params =
+          try do
+            URI.decode_query(query)
+          rescue
+            _error -> %{}
+          end
+
+        clean_url = URI.to_string(%{uri | query: nil, fragment: nil})
+        {query_params, clean_url}
+
+      _other ->
+        {%{}, url}
+    end
+  end
+
+  defp extract_query_params_and_clean_url(_url), do: {%{}, ""}
 
   # SSL-specific helper functions
 
@@ -970,30 +1006,41 @@ defmodule App10eProxy.Proxy.SimpleServer do
     url = "https://#{host}:#{port}#{path}"
 
     # Handle binary body data safely for database storage
-    safe_body = case request_data.body do
-      nil -> nil
-      "" -> ""
-      body when is_binary(body) ->
-        # Check if the body is valid UTF-8
-        if String.valid?(body) do
-          # Truncate very long text bodies for database storage
-          if String.length(body) > 10_000 do
-            String.slice(body, 0, 10_000) <> "\n... [truncated]"
+    safe_body =
+      case request_data.body do
+        nil ->
+          nil
+
+        "" ->
+          ""
+
+        body when is_binary(body) ->
+          # Check if the body is valid UTF-8
+          if String.valid?(body) do
+            # Truncate very long text bodies for database storage
+            if String.length(body) > 10_000 do
+              String.slice(body, 0, 10_000) <> "\n... [truncated]"
+            else
+              body
+            end
           else
-            body
+            # For binary data, store a description instead of the actual data
+            content_type = Map.get(request_data.headers, "content-type", "unknown")
+            "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
           end
-        else
-          # For binary data, store a description instead of the actual data
-          content_type = Map.get(request_data.headers, "content-type", "unknown")
-          "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
-        end
-      other -> inspect(other)
-    end
+
+        other ->
+          inspect(other)
+      end
+
+    # Extract query parameters from URL and get clean URL
+    {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
     attrs = %{
       method: request_data.method,
-      url: url,
+      url: clean_url,
       headers: request_data.headers,
+      query_params: query_params,
       body: safe_body,
       # Use real client IP from request_data
       client_ip: request_data.client_ip,

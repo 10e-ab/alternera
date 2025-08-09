@@ -71,16 +71,16 @@ defmodule App10eProxy.SSL.CertificateManager do
     [req]
     distinguished_name = req_distinguished_name
     x509_extensions = v3_ca
-    
+
     [req_distinguished_name]
-    
+
     [v3_ca]
     subjectKeyIdentifier = hash
     authorityKeyIdentifier = keyid:always,issuer
     basicConstraints = critical,CA:true
     keyUsage = critical, digitalSignature, keyCertSign, cRLSign
     """
-    
+
     config_file = "priv/ssl/ca.conf"
     File.write!(config_file, ca_config)
 
