@@ -20,7 +20,7 @@ import "phoenix_html";
 // Establish Phoenix Socket and LiveView configuration.
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
-import { hooks as colocatedHooks } from "phoenix-colocated/app_10e_proxy";
+import { hooks as colocatedHooks } from "phoenix-colocated/alive_proxy";
 
 // Simple hook to load saved filters when LiveView mounts fresh
 const FilterPersistenceHook = {

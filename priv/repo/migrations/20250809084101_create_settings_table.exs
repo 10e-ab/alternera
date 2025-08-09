@@ -1,4 +1,4 @@
-defmodule App10eProxy.Repo.Migrations.CreateSettingsTable do
+defmodule AliveProxy.Repo.Migrations.CreateSettingsTable do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

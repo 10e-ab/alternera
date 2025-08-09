@@ -1,5 +1,5 @@
-defmodule App10eProxyWeb.PageControllerTest do
-  use App10eProxyWeb.ConnCase
+defmodule AliveProxyWeb.PageControllerTest do
+  use AliveProxyWeb.ConnCase
 
   test "GET /", %{conn: conn} do
     conn = get(conn, ~p"/")

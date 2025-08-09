@@ -1,5 +1,5 @@
 import Config
-config :app_10e_proxy, token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR"
+config :alive_proxy, token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR"
 config :bcrypt_elixir, log_rounds: 1
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 
@@ -8,23 +8,23 @@ config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 # The MIX_TEST_PARTITION environment variable can be used
 # to provide built-in test partitioning in CI environment.
 # Run `mix help test` for more information.
-config :app_10e_proxy, App10eProxy.Repo,
+config :alive_proxy, AliveProxy.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "app_10e_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
-config :app_10e_proxy, App10eProxyWeb.Endpoint,
+config :alive_proxy, AliveProxyWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "naCExgXH3fUD99JpZ8qPfcViexEtEPwViSRTnH6UFNuIYG3ghQG1M9AZ3RNxWCDW",
   server: false
 
 # In test we don't send emails
-config :app_10e_proxy, App10eProxy.Mailer, adapter: Swoosh.Adapters.Test
+config :alive_proxy, AliveProxy.Mailer, adapter: Swoosh.Adapters.Test
 
 # Disable swoosh api client as it is only required for production adapters
 config :swoosh, :api_client, false

@@ -2,11 +2,11 @@ import Config
 config :ash, policies: [show_policy_breakdowns?: true]
 
 # Configure your database
-config :app_10e_proxy, App10eProxy.Repo,
+config :alive_proxy, AliveProxy.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "app_10e_proxy_dev",
+  database: "alive_proxy_dev",
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
@@ -17,7 +17,7 @@ config :app_10e_proxy, App10eProxy.Repo,
 # The watchers configuration can be used to run external
 # watchers to your application. For example, we can use it
 # to bundle .js and .css sources.
-config :app_10e_proxy, App10eProxyWeb.Endpoint,
+config :alive_proxy, AliveProxyWeb.Endpoint,
   # Binding to loopback ipv4 address prevents access from other machines.
   # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
   http: [ip: {127, 0, 0, 1}, port: String.to_integer(System.get_env("PORT") || "4000")],
@@ -26,8 +26,8 @@ config :app_10e_proxy, App10eProxyWeb.Endpoint,
   debug_errors: true,
   secret_key_base: "iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM",
   watchers: [
-    esbuild: {Esbuild, :install_and_run, [:app_10e_proxy, ~w(--sourcemap=inline --watch)]},
-    tailwind: {Tailwind, :install_and_run, [:app_10e_proxy, ~w(--watch)]}
+    esbuild: {Esbuild, :install_and_run, [:alive_proxy, ~w(--sourcemap=inline --watch)]},
+    tailwind: {Tailwind, :install_and_run, [:alive_proxy, ~w(--watch)]}
   ]
 
 # ## SSL Support
@@ -54,15 +54,15 @@ config :app_10e_proxy, App10eProxyWeb.Endpoint,
 # different ports.
 
 # Watch static and templates for browser reloading.
-config :app_10e_proxy, App10eProxyWeb.Endpoint,
+config :alive_proxy, AliveProxyWeb.Endpoint,
   live_reload: [
     web_console_logger: true,
     patterns: [
       ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"priv/gettext/.*(po)$",
-      ~r"lib/app_10e_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
+      ~r"lib/alive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
       # Add patterns to watch all lib files including proxy code
-      ~r"lib/app_10e_proxy/.*(ex)$",
+      ~r"lib/alive_proxy/.*(ex)$",
       # Watch config files
       ~r"config/.*(exs)$",
       # Watch mix files
@@ -73,7 +73,7 @@ config :app_10e_proxy, App10eProxyWeb.Endpoint,
   ]
 
 # Enable dev routes for dashboard and mailbox
-config :app_10e_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
+config :alive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"

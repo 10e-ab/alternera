@@ -1,4 +1,4 @@
-# App10eProxy
+# AliveProxy
 
 To start your Phoenix server:
 

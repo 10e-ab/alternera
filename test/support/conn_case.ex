@@ -1,4 +1,4 @@
-defmodule App10eProxyWeb.ConnCase do
+defmodule AliveProxyWeb.ConnCase do
   @moduledoc """
   This module defines the test case to be used by
   tests that require setting up a connection.
@@ -11,7 +11,7 @@ defmodule App10eProxyWeb.ConnCase do
   we enable the SQL sandbox, so changes done to the database
   are reverted at the end of every test. If you are using
   PostgreSQL, you can even run database tests asynchronously
-  by setting `use App10eProxyWeb.ConnCase, async: true`, although
+  by setting `use AliveProxyWeb.ConnCase, async: true`, although
   this option is not recommended for other databases.
   """
 
@@ -20,19 +20,19 @@ defmodule App10eProxyWeb.ConnCase do
   using do
     quote do
       # The default endpoint for testing
-      @endpoint App10eProxyWeb.Endpoint
+      @endpoint AliveProxyWeb.Endpoint
 
-      use App10eProxyWeb, :verified_routes
+      use AliveProxyWeb, :verified_routes
 
       # Import conveniences for testing with connections
       import Plug.Conn
       import Phoenix.ConnTest
-      import App10eProxyWeb.ConnCase
+      import AliveProxyWeb.ConnCase
     end
   end
 
   setup tags do
-    App10eProxy.DataCase.setup_sandbox(tags)
+    AliveProxy.DataCase.setup_sandbox(tags)
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
 end

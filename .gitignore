@@ -23,7 +23,7 @@ erl_crash.dump
 /tmp/
 
 # Ignore package tarball (built via "mix hex.build").
-app_10e_proxy-*.tar
+alive_proxy-*.tar
 
 # Ignore assets that are produced by build tools.
 /priv/static/assets/

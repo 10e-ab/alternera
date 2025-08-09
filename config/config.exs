@@ -69,20 +69,20 @@ config :spark,
     ]
   ]
 
-config :app_10e_proxy,
-  ecto_repos: [App10eProxy.Repo],
+config :alive_proxy,
+  ecto_repos: [AliveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [App10eProxy.Accounts, App10eProxy.Proxy]
+  ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy]
 
 # Configures the endpoint
-config :app_10e_proxy, App10eProxyWeb.Endpoint,
+config :alive_proxy, AliveProxyWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
   render_errors: [
-    formats: [html: App10eProxyWeb.ErrorHTML, json: App10eProxyWeb.ErrorJSON],
+    formats: [html: AliveProxyWeb.ErrorHTML, json: AliveProxyWeb.ErrorJSON],
     layout: false
   ],
-  pubsub_server: App10eProxy.PubSub,
+  pubsub_server: AliveProxy.PubSub,
   live_view: [signing_salt: "CRkBk+h4"]
 
 # Configures the mailer
@@ -92,12 +92,12 @@ config :app_10e_proxy, App10eProxyWeb.Endpoint,
 #
 # For production it's recommended to configure a different adapter
 # at the `config/runtime.exs`.
-config :app_10e_proxy, App10eProxy.Mailer, adapter: Swoosh.Adapters.Local
+config :alive_proxy, AliveProxy.Mailer, adapter: Swoosh.Adapters.Local
 
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",
-  app_10e_proxy: [
+  alive_proxy: [
     args:
       ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
@@ -107,7 +107,7 @@ config :esbuild,
 # Configure tailwind (the version is required)
 config :tailwind,
   version: "4.1.7",
-  app_10e_proxy: [
+  alive_proxy: [
     args: ~w(
       --input=assets/css/app.css
       --output=priv/static/assets/css/app.css

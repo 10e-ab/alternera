@@ -1,4 +1,4 @@
-defmodule App10eProxy.Repo.Migrations.AddAllowFilterOnMaskedDataToSettings do
+defmodule AliveProxy.Repo.Migrations.AddAllowFilterOnMaskedDataToSettings do
   use Ecto.Migration
 
   def change do

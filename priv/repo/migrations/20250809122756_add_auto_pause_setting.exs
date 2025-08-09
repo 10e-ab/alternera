@@ -1,4 +1,4 @@
-defmodule App10eProxy.Repo.Migrations.AddAutoPauseSetting do
+defmodule AliveProxy.Repo.Migrations.AddAutoPauseSetting do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

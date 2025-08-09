@@ -1,9 +1,9 @@
-defmodule App10eProxy.MixProject do
+defmodule AliveProxy.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :app_10e_proxy,
+      app: :alive_proxy,
       version: "0.1.0",
       elixir: "~> 1.15",
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -21,7 +21,7 @@ defmodule App10eProxy.MixProject do
   # Type `mix help compile.app` for more information.
   def application do
     [
-      mod: {App10eProxy.Application, []},
+      mod: {AliveProxy.Application, []},
       extra_applications: [:logger, :runtime_tools]
     ]
   end
@@ -105,10 +105,10 @@ defmodule App10eProxy.MixProject do
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ash.setup --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["tailwind app_10e_proxy", "esbuild app_10e_proxy"],
+      "assets.build": ["tailwind alive_proxy", "esbuild alive_proxy"],
       "assets.deploy": [
-        "tailwind app_10e_proxy --minify",
-        "esbuild app_10e_proxy --minify",
+        "tailwind alive_proxy --minify",
+        "esbuild alive_proxy --minify",
         "phx.digest"
       ],
       precommit: ["compile --warning-as-errors", "deps.unlock --unused", "format", "test"]
