@@ -27,6 +27,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       "body" => "",
       "response_time_min" => "",
       "response_time_max" => "",
+      "request_body_size" => "",
+      "response_body_size" => "",
       "row_limit" => "100"
     }
 
@@ -57,6 +59,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:manually_paused, false)
       |> assign(:pending_updates, 0)
       |> assign(:auto_pause_enabled, auto_pause_enabled)
+      |> assign(:filter_errors, %{})
 
     if connected?(socket) do
       # Subscribe to real-time proxy events
@@ -80,11 +83,16 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
         "body" => "",
         "response_time_min" => "",
         "response_time_max" => "",
+        "request_body_size" => "",
+        "response_body_size" => "",
         "row_limit" => "100"
       })
 
     # Check if filters actually changed to avoid infinite loops
     if filters != socket.assigns.filters do
+      # Validate size filters
+      filter_errors = validate_size_filters(filters)
+      
       # Apply the new filters
       limit = get_row_limit(filters)
 
@@ -105,6 +113,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
         |> assign(:all_request_pairs, all_request_pairs)
         |> assign(:request_pairs, filtered_pairs)
         |> assign(:active_filter_count, active_count)
+        |> assign(:filter_errors, filter_errors)
 
       {:noreply, socket}
     else
@@ -302,6 +311,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
   end
 
   defp apply_filters_immediately(socket, filters, should_update_url) do
+    # Validate size filters
+    filter_errors = validate_size_filters(filters)
+    
     # Check if row limit changed - if so, reload data
     old_limit = get_row_limit(socket.assigns.filters)
     new_limit = get_row_limit(filters)
@@ -324,6 +336,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:request_pairs, filtered_pairs)
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
+      |> assign(:filter_errors, filter_errors)
 
     socket =
       if should_update_url do
@@ -343,7 +356,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       old_filters["headers"] != new_filters["headers"] or
       old_filters["body"] != new_filters["body"] or
       old_filters["response_time_min"] != new_filters["response_time_min"] or
-      old_filters["response_time_max"] != new_filters["response_time_max"]
+      old_filters["response_time_max"] != new_filters["response_time_max"] or
+      old_filters["request_body_size"] != new_filters["request_body_size"] or
+      old_filters["response_body_size"] != new_filters["response_body_size"]
   end
 
   @impl true
@@ -357,6 +372,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       "body" => "",
       "response_time_min" => "",
       "response_time_max" => "",
+      "request_body_size" => "",
+      "response_body_size" => "",
       "row_limit" => "100"
     }
 
@@ -366,6 +383,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:request_pairs, socket.assigns.all_request_pairs)
       |> assign(:active_filter_count, 0)
+      |> assign(:filter_errors, %{})
       |> push_patch(to: ~p"/monitor")
 
     {:noreply, socket}
@@ -504,12 +522,6 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             </div>
             <div class="flex items-center space-x-2">
               <span
-                :if={@active_filter_count > 0}
-                class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full"
-              >
-                {@active_filter_count} active filters
-              </span>
-              <span
                 :if={@paused && @pending_updates > 0}
                 class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse"
               >
@@ -518,11 +530,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               <.button
                 type="button"
                 phx-click="toggle_pause"
-                class={
-                  if @paused,
-                    do: "bg-amber-600 hover:bg-amber-700",
-                    else: "bg-gray-600 hover:bg-gray-700"
-                }
+                class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
               >
                 <%= if @paused do %>
                   <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
@@ -530,10 +538,10 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
                 <% end %>
               </.button>
-              <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700">
+              <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700 whitespace-nowrap">
                 Refresh
               </.button>
-              <.button type="button" phx-click="clear" class="bg-yellow-600 hover:bg-yellow-700">
+              <.button type="button" phx-click="clear" class="bg-yellow-600 hover:bg-yellow-700 whitespace-nowrap">
                 Clear
               </.button>
             </div>
@@ -544,21 +552,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             <.form for={@filter_form} phx-change="update_filters" id="filter-form">
               <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4" id="filter-inputs">
                 <%!-- Method Filter --%>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <div class="row-span-2">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
                     Methods
                   </label>
-                  <div class="space-y-2 max-h-32 overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600">
-                    <label class="flex items-center space-x-2 text-sm">
-                      <input
-                        type="checkbox"
-                        name="filters[methods][]"
-                        value="CONNECT"
-                        checked={"CONNECT" in (@filters["methods"] || [])}
-                        class="rounded text-blue-600 focus:ring-blue-500"
-                      />
-                      <span class="text-gray-700 dark:text-gray-300">CONNECT</span>
-                    </label>
+                  <div class="space-y-2 max-h-[7.5rem] overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600">
                     <label class="flex items-center space-x-2 text-sm">
                       <input
                         type="checkbox"
@@ -593,6 +591,16 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                       <input
                         type="checkbox"
                         name="filters[methods][]"
+                        value="DELETE"
+                        checked={"DELETE" in (@filters["methods"] || [])}
+                        class="rounded text-blue-600 focus:ring-blue-500"
+                      />
+                      <span class="text-gray-700 dark:text-gray-300">DELETE</span>
+                    </label>
+                    <label class="flex items-center space-x-2 text-sm">
+                      <input
+                        type="checkbox"
+                        name="filters[methods][]"
                         value="PATCH"
                         checked={"PATCH" in (@filters["methods"] || [])}
                         class="rounded text-blue-600 focus:ring-blue-500"
@@ -603,11 +611,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                       <input
                         type="checkbox"
                         name="filters[methods][]"
-                        value="DELETE"
-                        checked={"DELETE" in (@filters["methods"] || [])}
+                        value="OPTIONS"
+                        checked={"OPTIONS" in (@filters["methods"] || [])}
                         class="rounded text-blue-600 focus:ring-blue-500"
                       />
-                      <span class="text-gray-700 dark:text-gray-300">DELETE</span>
+                      <span class="text-gray-700 dark:text-gray-300">OPTIONS</span>
                     </label>
                     <label class="flex items-center space-x-2 text-sm">
                       <input
@@ -623,18 +631,18 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                       <input
                         type="checkbox"
                         name="filters[methods][]"
-                        value="OPTIONS"
-                        checked={"OPTIONS" in (@filters["methods"] || [])}
+                        value="CONNECT"
+                        checked={"CONNECT" in (@filters["methods"] || [])}
                         class="rounded text-blue-600 focus:ring-blue-500"
                       />
-                      <span class="text-gray-700 dark:text-gray-300">OPTIONS</span>
+                      <span class="text-gray-700 dark:text-gray-300">CONNECT</span>
                     </label>
                   </div>
                 </div>
 
                 <%!-- URL Filter --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     URL Contains
                   </label>
                   <input
@@ -649,7 +657,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
                 <%!-- Query Params Filter --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Query Params
                   </label>
                   <input
@@ -664,7 +672,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
                 <%!-- Headers Filter --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Headers
                   </label>
                   <input
@@ -679,7 +687,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
                 <%!-- Body Filter --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Body
                   </label>
                   <input
@@ -694,7 +702,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
                 <%!-- Status Filter --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Status
                   </label>
                   <select
@@ -727,7 +735,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
                 <%!-- Response Time Min --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Min Time (ms)
                   </label>
                   <input
@@ -743,7 +751,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
                 <%!-- Response Time Max --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Max Time (ms)
                   </label>
                   <input
@@ -757,9 +765,61 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                   />
                 </div>
 
+                <%!-- Request Body Size Filter --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
+                    ⬆️ Request Size
+                  </label>
+                  <input
+                    type="text"
+                    name="filters[request_body_size]"
+                    id="request-body-size-filter"
+                    value={@filters["request_body_size"] || ""}
+                    placeholder=">100KB, <1MB, 500KB"
+                    class={[
+                      "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2",
+                      if Map.get(@filter_errors, :request_body_size) do
+                        "border-red-500 dark:border-red-500 focus:ring-red-500"
+                      else
+                        "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                      end,
+                      "dark:bg-gray-700 dark:text-white"
+                    ]}
+                  />
+                  <p :if={Map.get(@filter_errors, :request_body_size)} class="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {Map.get(@filter_errors, :request_body_size)}
+                  </p>
+                </div>
+
+                <%!-- Response Body Size Filter --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
+                    ⬇️ Response Size
+                  </label>
+                  <input
+                    type="text"
+                    name="filters[response_body_size]"
+                    id="response-body-size-filter"
+                    value={@filters["response_body_size"] || ""}
+                    placeholder=">100KB, <1MB, 500KB"
+                    class={[
+                      "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2",
+                      if Map.get(@filter_errors, :response_body_size) do
+                        "border-red-500 dark:border-red-500 focus:ring-red-500"
+                      else
+                        "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                      end,
+                      "dark:bg-gray-700 dark:text-white"
+                    ]}
+                  />
+                  <p :if={Map.get(@filter_errors, :response_body_size)} class="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {Map.get(@filter_errors, :response_body_size)}
+                  </p>
+                </div>
+
                 <%!-- Row Limit --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                     Row Limit
                   </label>
                   <input
@@ -779,11 +839,17 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                 <div class="text-sm text-gray-600 dark:text-gray-400">
                   Showing {@request_pairs |> length()} of {@all_request_pairs |> length()} requests
                 </div>
-                <div class="flex space-x-2">
+                <div class="flex items-center space-x-2">
+                  <span
+                    :if={@active_filter_count > 0}
+                    class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
+                  >
+                    {@active_filter_count} active filters
+                  </span>
                   <.button
                     type="button"
                     phx-click="clear_filters"
-                    class="bg-gray-600 hover:bg-gray-700"
+                    class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap"
                   >
                     Clear All Filters
                   </.button>
@@ -1385,6 +1451,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     |> filter_by_headers(filters["headers"])
     |> filter_by_body(filters["body"])
     |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
+    |> filter_by_request_body_size(filters["request_body_size"])
+    |> filter_by_response_body_size(filters["response_body_size"])
   end
 
   defp filter_by_methods(pairs, nil), do: pairs
@@ -1609,6 +1677,202 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     end
   end
 
+  # Body size filtering functions
+  
+  defp filter_by_request_body_size(pairs, nil), do: pairs
+  defp filter_by_request_body_size(pairs, ""), do: pairs
+  
+  defp filter_by_request_body_size(pairs, size_filter) do
+    
+    case parse_size_filter(size_filter) do
+      {:ok, operator, size_bytes, unit} ->
+        
+        Enum.filter(pairs, fn pair ->
+          request_size = get_body_size(pair.request)
+          apply_size_filter(request_size, operator, size_bytes, unit)
+        end)
+      
+      :error ->
+        pairs
+    end
+  end
+
+  defp filter_by_response_body_size(pairs, nil), do: pairs
+  defp filter_by_response_body_size(pairs, ""), do: pairs
+  
+  defp filter_by_response_body_size(pairs, size_filter) do
+    case parse_size_filter(size_filter) do
+      {:ok, operator, size_bytes, unit} ->
+        Enum.filter(pairs, fn pair ->
+          case pair.response do
+            nil -> false
+            response ->
+              response_size = get_body_size(response)
+              apply_size_filter(response_size, operator, size_bytes, unit)
+          end
+        end)
+      
+      :error ->
+        pairs
+    end
+  end
+
+  # Parse size filter input like ">100KB", "<1MB", "500KB"
+  defp parse_size_filter(input) when is_binary(input) do
+    input = String.trim(input)
+    
+    cond do
+      String.starts_with?(input, ">=") ->
+        case parse_size_with_unit(String.slice(input, 2..-1//1)) do
+          {:ok, bytes, _unit} -> {:ok, :>=, bytes, nil}
+          :error -> :error
+        end
+        
+      String.starts_with?(input, "<=") ->
+        case parse_size_with_unit(String.slice(input, 2..-1//1)) do
+          {:ok, bytes, _unit} -> {:ok, :<=, bytes, nil}
+          :error -> :error
+        end
+        
+      String.starts_with?(input, ">") ->
+        case parse_size_with_unit(String.slice(input, 1..-1//1)) do
+          {:ok, bytes, _unit} -> {:ok, :>, bytes, nil}
+          :error -> :error
+        end
+        
+      String.starts_with?(input, "<") ->
+        case parse_size_with_unit(String.slice(input, 1..-1//1)) do
+          {:ok, bytes, _unit} -> {:ok, :<, bytes, nil}
+          :error -> :error
+        end
+        
+      String.starts_with?(input, "=") ->
+        case parse_size_with_unit(String.slice(input, 1..-1//1)) do
+          {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
+          :error -> :error
+        end
+        
+      true ->
+        # Default to == (equal to) if no operator specified
+        case parse_size_with_unit(input) do
+          {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
+          :error -> :error
+        end
+    end
+  end
+
+  # Validate size filter inputs
+  defp validate_size_filters(filters) do
+    errors = %{}
+    
+    # Validate request body size filter
+    errors = 
+      case filters["request_body_size"] do
+        nil -> errors
+        "" -> errors
+        size_filter ->
+          case parse_size_filter(size_filter) do
+            {:ok, _, _, _} -> errors
+            :error -> Map.put(errors, :request_body_size, "Invalid format. Use: >100KB, <1MB, 500KB (exact), etc.")
+          end
+      end
+    
+    # Validate response body size filter
+    case filters["response_body_size"] do
+      nil -> errors
+      "" -> errors
+      size_filter ->
+        case parse_size_filter(size_filter) do
+          {:ok, _, _, _} -> errors
+          :error -> Map.put(errors, :response_body_size, "Invalid format. Use: >100KB, <1MB, 500KB (exact), etc.")
+        end
+    end
+  end
+  
+  # Parse size with unit like "100KB", "1MB", "500" (bytes)
+  # Returns {:ok, bytes, unit} where unit is :gb, :mb, :kb, :b or nil
+  defp parse_size_with_unit(input) when is_binary(input) do
+    input = String.trim(input)
+    upper_input = String.upcase(input)
+    
+    cond do
+      String.ends_with?(upper_input, "GB") ->
+        num_part = String.slice(input, 0..-3//1)
+        case parse_number(num_part) do
+          {:ok, num} -> {:ok, trunc(num * 1024 * 1024 * 1024), :gb}
+          :error -> :error
+        end
+        
+      String.ends_with?(upper_input, "MB") ->
+        num_part = String.slice(input, 0..-3//1)
+        case parse_number(num_part) do
+          {:ok, num} -> {:ok, trunc(num * 1024 * 1024), :mb}
+          :error -> :error
+        end
+        
+      String.ends_with?(upper_input, "KB") ->
+        num_part = String.slice(input, 0..-3//1)
+        case parse_number(num_part) do
+          {:ok, num} -> {:ok, trunc(num * 1024), :kb}
+          :error -> :error
+        end
+        
+      String.ends_with?(upper_input, "B") ->
+        num_part = String.slice(input, 0..-2//1)
+        case parse_number(num_part) do
+          {:ok, num} -> {:ok, trunc(num), :b}
+          :error -> :error
+        end
+        
+      true ->
+        # No unit specified, treat as bytes
+        case parse_number(input) do
+          {:ok, num} -> {:ok, trunc(num), :b}
+          :error -> :error
+        end
+    end
+  end
+
+  # Parse number that could be integer or float
+  defp parse_number(input) when is_binary(input) do
+    input = String.trim(input)
+    
+    case Float.parse(input) do
+      {num, ""} -> {:ok, num}
+      _ ->
+        case Integer.parse(input) do
+          {num, ""} -> {:ok, num}
+          _ -> :error
+        end
+    end
+  end
+
+  # Apply size comparison with tolerance for unit-based equality
+  defp apply_size_filter(actual_size, operator, target_size, unit \\ nil) do
+    case operator do
+      :> -> actual_size > target_size
+      :>= -> actual_size >= target_size
+      :< -> actual_size < target_size
+      :<= -> actual_size <= target_size
+      :== -> 
+        # For equality with units, apply tolerance based on the unit's precision
+        case unit do
+          :kb -> 
+            # For KB, tolerance is ±512 bytes (half a KB)
+            abs(actual_size - target_size) <= 512
+          :mb -> 
+            # For MB, tolerance is ±512KB
+            abs(actual_size - target_size) <= 512 * 1024
+          :gb -> 
+            # For GB, tolerance is ±512MB  
+            abs(actual_size - target_size) <= 512 * 1024 * 1024
+          _ -> 
+            # For bytes or no unit, exact match
+            actual_size == target_size
+        end
+    end
+  end
+
   defp count_active_filters(filters) do
     filters
     |> Enum.count(fn
@@ -1677,6 +1941,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       "body" => params["body"] || "",
       "response_time_min" => params["response_time_min"] || "",
       "response_time_max" => params["response_time_max"] || "",
+      "request_body_size" => params["request_body_size"] || "",
+      "response_body_size" => params["response_body_size"] || "",
       "row_limit" => params["row_limit"] || "100"
     })
     |> clean_filter_params()
