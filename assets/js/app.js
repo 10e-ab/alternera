@@ -58,6 +58,40 @@ const FilterPersistenceHook = {
     }
   }
 };
+
+// Download hook to handle file downloads from LiveView
+const DownloadHook = {
+  mounted() {
+    this.handleEvent("download", ({ content, filename, content_type }) => {
+      // Decode the base64 content
+      const binaryString = atob(content);
+      const bytes = new Uint8Array(binaryString.length);
+      
+      for (let i = 0; i < binaryString.length; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
+      
+      // Create blob and download
+      const blob = new Blob([bytes], { type: content_type });
+      const url = window.URL.createObjectURL(blob);
+      
+      // Create temporary download link
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      
+      // Trigger download
+      document.body.appendChild(a);
+      a.click();
+      
+      // Cleanup
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+    });
+  }
+};
+
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 const csrfToken = document
@@ -72,6 +106,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ...colocatedHooks,
     ...MishkaComponents,
     FilterPersistence: FilterPersistenceHook,
+    Download: DownloadHook,
   },
 });
 // Show progress bar on live navigation and form submits

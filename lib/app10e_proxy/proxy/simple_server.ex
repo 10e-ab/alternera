@@ -673,47 +673,70 @@ defmodule App10eProxy.Proxy.SimpleServer do
   end
 
   defp record_request(request_data, url) do
-    # Handle binary body data safely for database storage
-    safe_body =
-      case request_data.body do
-        nil ->
-          nil
-
-        "" ->
-          ""
-
-        body when is_binary(body) ->
-          # Check if the body is valid UTF-8
-          if String.valid?(body) do
-            # Truncate very long text bodies for database storage
-            if String.length(body) > 10_000 do
-              String.slice(body, 0, 10_000) <> "\n... [truncated]"
-            else
-              body
-            end
-          else
-            # For binary data, store a description instead of the actual data
-            content_type = Map.get(request_data.headers, "content-type", "unknown")
-            "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
-          end
-
-        other ->
-          inspect(other)
-      end
-
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
-    attrs = %{
-      method: request_data.method,
-      url: clean_url,
-      headers: request_data.headers,
-      query_params: query_params,
-      body: safe_body,
-      client_ip: request_data.client_ip,
-      user_agent: Map.get(request_data.headers, "User-Agent"),
-      requested_at: DateTime.utc_now()
-    }
+    # Create a unique record ID for body storage
+    record_id = Ecto.UUID.generate()
+
+    # Handle body storage using the new system
+    body_storage_result =
+      case request_data.body do
+        nil ->
+          create_empty_body_storage_result()
+
+        "" ->
+          create_empty_body_storage_result()
+
+        body when is_binary(body) ->
+          content_type =
+            App10eProxy.ContentTypeDetector.detect_content_type(request_data.headers, body)
+
+          App10eProxy.BodyStorage.store_body(body, content_type, record_id)
+
+        other ->
+          # Convert other types to string
+          body_string = inspect(other)
+          App10eProxy.BodyStorage.store_body(body_string, "text/plain", record_id)
+      end
+
+    attrs =
+      case body_storage_result do
+        {:ok, storage_result} ->
+          storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+
+          %{
+            method: request_data.method,
+            url: clean_url,
+            headers: request_data.headers,
+            query_params: query_params,
+            client_ip: request_data.client_ip,
+            user_agent: Map.get(request_data.headers, "User-Agent"),
+            requested_at: DateTime.utc_now()
+          }
+          |> Map.merge(storage_attrs)
+
+        {:error, reason} ->
+          # Fallback to empty body if storage fails
+          Logger.error("Body storage failed for request: #{inspect(reason)}")
+
+          %{
+            method: request_data.method,
+            url: clean_url,
+            headers: request_data.headers,
+            query_params: query_params,
+            text_body: "[Body storage error: #{inspect(reason)}]",
+            binary_body: nil,
+            body_file_path: nil,
+            content_type: "text/plain",
+            body_size: 0,
+            storage_type: :inline_text,
+            is_truncated: false,
+            client_ip: request_data.client_ip,
+            user_agent: Map.get(request_data.headers, "User-Agent"),
+            requested_at: DateTime.utc_now()
+          }
+      end
 
     case App10eProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} = result ->
@@ -757,17 +780,28 @@ defmodule App10eProxy.Proxy.SimpleServer do
   defp record_failed_response_async(request_id, error_reason, response_time_ms) do
     Task.start(fn ->
       try do
-        attrs = %{
-          request_id: request_id,
-          # Bad Gateway for upstream failures
-          status_code: 502,
-          headers: %{"x-proxy-error" => "upstream_connection_failed"},
-          body: "Upstream request failed: #{inspect(error_reason)}",
-          response_time_ms: response_time_ms,
-          # Assume max retries were attempted
-          retry_count: 3,
-          responded_at: DateTime.utc_now()
-        }
+        # Create a unique record ID for body storage
+        record_id = Ecto.UUID.generate()
+        error_message = "Upstream request failed: #{inspect(error_reason)}"
+
+        # Store error message using new body storage system
+        {:ok, storage_result} =
+          App10eProxy.BodyStorage.store_body(error_message, "text/plain", record_id)
+
+        storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+
+        attrs =
+          %{
+            request_id: request_id,
+            # Bad Gateway for upstream failures
+            status_code: 502,
+            headers: %{"x-proxy-error" => "upstream_connection_failed"},
+            response_time_ms: response_time_ms,
+            # Assume max retries were attempted
+            retry_count: 3,
+            responded_at: DateTime.utc_now()
+          }
+          |> Map.merge(storage_attrs)
 
         case App10eProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
@@ -786,25 +820,75 @@ defmodule App10eProxy.Proxy.SimpleServer do
   defp record_response_async(request_id, response, response_time_ms, retry_count \\ 0) do
     Task.start(fn ->
       try do
-        attrs = %{
-          request_id: request_id,
-          status_code: response.status,
-          headers:
-            Map.new(response.headers, fn
-              {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
-              {key, value} -> {key, to_string(value)}
-            end),
-          body:
-            case response.body do
-              body when is_binary(body) -> body
-              body when is_map(body) or is_list(body) -> Jason.encode!(body)
-              nil -> ""
-              body -> to_string(body)
-            end,
-          response_time_ms: response_time_ms,
-          retry_count: retry_count,
-          responded_at: DateTime.utc_now()
-        }
+        # Create a unique record ID for body storage
+        record_id = Ecto.UUID.generate()
+
+        # Normalize headers
+        normalized_headers =
+          Map.new(response.headers, fn
+            {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
+            {key, value} -> {key, to_string(value)}
+          end)
+
+        # Handle body storage using the new system
+        body_storage_result =
+          case response.body do
+            nil ->
+              create_empty_body_storage_result()
+
+            "" ->
+              create_empty_body_storage_result()
+
+            body when is_binary(body) ->
+              content_type =
+                App10eProxy.ContentTypeDetector.detect_content_type(normalized_headers, body)
+
+              App10eProxy.BodyStorage.store_body(body, content_type, record_id)
+
+            body when is_map(body) or is_list(body) ->
+              json_body = Jason.encode!(body)
+              App10eProxy.BodyStorage.store_body(json_body, "application/json", record_id)
+
+            body ->
+              body_string = to_string(body)
+              App10eProxy.BodyStorage.store_body(body_string, "text/plain", record_id)
+          end
+
+        attrs =
+          case body_storage_result do
+            {:ok, storage_result} ->
+              storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+
+              %{
+                request_id: request_id,
+                status_code: response.status,
+                headers: normalized_headers,
+                response_time_ms: response_time_ms,
+                retry_count: retry_count,
+                responded_at: DateTime.utc_now()
+              }
+              |> Map.merge(storage_attrs)
+
+            {:error, reason} ->
+              # Fallback to empty body if storage fails
+              Logger.error("Body storage failed for response: #{inspect(reason)}")
+
+              %{
+                request_id: request_id,
+                status_code: response.status,
+                headers: normalized_headers,
+                text_body: "[Body storage error: #{inspect(reason)}]",
+                binary_body: nil,
+                body_file_path: nil,
+                content_type: "text/plain",
+                body_size: 0,
+                storage_type: :inline_text,
+                is_truncated: false,
+                response_time_ms: response_time_ms,
+                retry_count: retry_count,
+                responded_at: DateTime.utc_now()
+              }
+          end
 
         case App10eProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
@@ -829,15 +913,25 @@ defmodule App10eProxy.Proxy.SimpleServer do
   defp record_connect_response_async(request_id, status_code, message, response_time_ms) do
     Task.start(fn ->
       try do
-        attrs = %{
-          request_id: request_id,
-          status_code: status_code,
-          headers: %{"x-proxy-method" => "CONNECT"},
-          body: message,
-          response_time_ms: response_time_ms,
-          retry_count: 0,
-          responded_at: DateTime.utc_now()
-        }
+        # Create a unique record ID for body storage
+        record_id = Ecto.UUID.generate()
+
+        # Store message using new body storage system
+        {:ok, storage_result} =
+          App10eProxy.BodyStorage.store_body(message, "text/plain", record_id)
+
+        storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+
+        attrs =
+          %{
+            request_id: request_id,
+            status_code: status_code,
+            headers: %{"x-proxy-method" => "CONNECT"},
+            response_time_ms: response_time_ms,
+            retry_count: 0,
+            responded_at: DateTime.utc_now()
+          }
+          |> Map.merge(storage_attrs)
 
         case App10eProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
@@ -1005,48 +1099,72 @@ defmodule App10eProxy.Proxy.SimpleServer do
 
     url = "https://#{host}:#{port}#{path}"
 
-    # Handle binary body data safely for database storage
-    safe_body =
-      case request_data.body do
-        nil ->
-          nil
-
-        "" ->
-          ""
-
-        body when is_binary(body) ->
-          # Check if the body is valid UTF-8
-          if String.valid?(body) do
-            # Truncate very long text bodies for database storage
-            if String.length(body) > 10_000 do
-              String.slice(body, 0, 10_000) <> "\n... [truncated]"
-            else
-              body
-            end
-          else
-            # For binary data, store a description instead of the actual data
-            content_type = Map.get(request_data.headers, "content-type", "unknown")
-            "[Binary data: #{byte_size(body)} bytes, Content-Type: #{content_type}]"
-          end
-
-        other ->
-          inspect(other)
-      end
-
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
-    attrs = %{
-      method: request_data.method,
-      url: clean_url,
-      headers: request_data.headers,
-      query_params: query_params,
-      body: safe_body,
-      # Use real client IP from request_data
-      client_ip: request_data.client_ip,
-      user_agent: Map.get(request_data.headers, "User-Agent"),
-      requested_at: DateTime.utc_now()
-    }
+    # Create a unique record ID for body storage
+    record_id = Ecto.UUID.generate()
+
+    # Handle body storage using the new system
+    body_storage_result =
+      case request_data.body do
+        nil ->
+          create_empty_body_storage_result()
+
+        "" ->
+          create_empty_body_storage_result()
+
+        body when is_binary(body) ->
+          content_type =
+            App10eProxy.ContentTypeDetector.detect_content_type(request_data.headers, body)
+
+          App10eProxy.BodyStorage.store_body(body, content_type, record_id)
+
+        other ->
+          # Convert other types to string
+          body_string = inspect(other)
+          App10eProxy.BodyStorage.store_body(body_string, "text/plain", record_id)
+      end
+
+    attrs =
+      case body_storage_result do
+        {:ok, storage_result} ->
+          storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+
+          %{
+            method: request_data.method,
+            url: clean_url,
+            headers: request_data.headers,
+            query_params: query_params,
+            # Use real client IP from request_data
+            client_ip: request_data.client_ip,
+            user_agent: Map.get(request_data.headers, "User-Agent"),
+            requested_at: DateTime.utc_now()
+          }
+          |> Map.merge(storage_attrs)
+
+        {:error, reason} ->
+          # Fallback to empty body if storage fails
+          Logger.error("Body storage failed for decrypted request: #{inspect(reason)}")
+
+          %{
+            method: request_data.method,
+            url: clean_url,
+            headers: request_data.headers,
+            query_params: query_params,
+            text_body: "[Body storage error: #{inspect(reason)}]",
+            binary_body: nil,
+            body_file_path: nil,
+            content_type: "text/plain",
+            body_size: 0,
+            storage_type: :inline_text,
+            is_truncated: false,
+            # Use real client IP from request_data
+            client_ip: request_data.client_ip,
+            user_agent: Map.get(request_data.headers, "User-Agent"),
+            requested_at: DateTime.utc_now()
+          }
+      end
 
     case App10eProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} = result ->
@@ -1129,4 +1247,55 @@ defmodule App10eProxy.Proxy.SimpleServer do
   defp get_status_text(502), do: "Bad Gateway"
   defp get_status_text(503), do: "Service Unavailable"
   defp get_status_text(_), do: "Unknown"
+
+  # Helper functions for body storage conversion
+
+  defp create_empty_body_storage_result do
+    {:ok,
+     %{
+       storage_type: :inline_text,
+       content: "",
+       file_path: nil,
+       content_type: "text/plain",
+       size: 0,
+       is_truncated: false
+     }}
+  end
+
+  defp convert_storage_result_to_db_attrs(storage_result) do
+    case storage_result.storage_type do
+      :inline_text ->
+        %{
+          text_body: storage_result.content,
+          binary_body: nil,
+          body_file_path: storage_result.file_path,
+          content_type: storage_result.content_type,
+          body_size: storage_result.size,
+          storage_type: storage_result.storage_type,
+          is_truncated: storage_result.is_truncated
+        }
+
+      :inline_binary ->
+        %{
+          text_body: nil,
+          binary_body: storage_result.content,
+          body_file_path: storage_result.file_path,
+          content_type: storage_result.content_type,
+          body_size: storage_result.size,
+          storage_type: storage_result.storage_type,
+          is_truncated: storage_result.is_truncated
+        }
+
+      :file ->
+        %{
+          text_body: nil,
+          binary_body: nil,
+          body_file_path: storage_result.file_path,
+          content_type: storage_result.content_type,
+          body_size: storage_result.size,
+          storage_type: storage_result.storage_type,
+          is_truncated: storage_result.is_truncated
+        }
+    end
+  end
 end

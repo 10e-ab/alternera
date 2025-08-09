@@ -30,7 +30,13 @@ defmodule App10eProxy.Proxy.ProxyResponse do
         :request_id,
         :status_code,
         :headers,
-        :body,
+        :text_body,
+        :binary_body,
+        :body_file_path,
+        :content_type,
+        :body_size,
+        :storage_type,
+        :is_truncated,
         :response_time_ms,
         :retry_count,
         :responded_at
@@ -39,7 +45,18 @@ defmodule App10eProxy.Proxy.ProxyResponse do
 
     update :update do
       primary? true
-      accept [:headers, :body, :response_time_ms]
+
+      accept [
+        :headers,
+        :text_body,
+        :binary_body,
+        :body_file_path,
+        :content_type,
+        :body_size,
+        :storage_type,
+        :is_truncated,
+        :response_time_ms
+      ]
     end
   end
 
@@ -66,8 +83,35 @@ defmodule App10eProxy.Proxy.ProxyResponse do
       default %{}
     end
 
-    attribute :body, :string do
-      description "Response body content"
+    attribute :text_body, :string do
+      description "Text-based response body content (for small text bodies)"
+    end
+
+    attribute :binary_body, :binary do
+      description "Binary response body content (for small binary bodies)"
+    end
+
+    attribute :body_file_path, :string do
+      description "Path to disk file containing large body content"
+    end
+
+    attribute :content_type, :string do
+      description "Content-Type of the response body"
+    end
+
+    attribute :body_size, :integer do
+      description "Original size of the response body in bytes"
+      default 0
+    end
+
+    attribute :storage_type, :atom do
+      description "How the body is stored: inline_text, inline_binary, or file"
+      constraints one_of: [:inline_text, :inline_binary, :file]
+    end
+
+    attribute :is_truncated, :boolean do
+      description "Whether the body was truncated due to size limits"
+      default false
     end
 
     attribute :response_time_ms, :integer do

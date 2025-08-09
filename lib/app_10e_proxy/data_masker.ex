@@ -389,4 +389,220 @@ defmodule App10eProxy.DataMasker do
   Get the mask value used for masked data.
   """
   def mask_value, do: @mask_value
+
+  @doc """
+  Mask body content for records with new body storage structure.
+  Only masks text_body - ignores binary_body and file-stored bodies.
+  """
+  def mask_record_body(record) when is_map(record) do
+    case record.storage_type do
+      :inline_text when is_binary(record.text_body) ->
+        masked_body = mask_body_with_patterns(record.text_body, get_settings().mask_body_patterns)
+        %{record | text_body: masked_body}
+
+      _ ->
+        # Don't mask binary bodies or file-stored bodies
+        record
+    end
+  end
+
+  def mask_record_body(record), do: record
+
+  @doc """
+  Get displayable body content for UI, handling all storage types.
+  Applies masking for inline text bodies only.
+  """
+  def get_displayable_body_content(record) when is_map(record) do
+    try do
+      case Map.get(record, :storage_type) do
+        :inline_text ->
+          text_body = Map.get(record, :text_body)
+
+          if is_binary(text_body) do
+            settings = get_settings()
+            masked_body = mask_body_with_patterns(text_body, settings.mask_body_patterns)
+            {:ok, :text, masked_body}
+          else
+            {:ok, :empty, ""}
+          end
+
+        :inline_binary ->
+          binary_body = Map.get(record, :binary_body)
+
+          if is_binary(binary_body) do
+            content_type = Map.get(record, :content_type, "application/octet-stream")
+            preview = App10eProxy.BodyStorage.create_preview(binary_body, content_type)
+            {:ok, :binary, preview}
+          else
+            {:ok, :empty, ""}
+          end
+
+        :file ->
+          body_file_path = Map.get(record, :body_file_path)
+
+          if is_binary(body_file_path) do
+            case App10eProxy.BodyStorage.retrieve_body(%{
+                   storage_type: :file,
+                   file_path: body_file_path
+                 }) do
+              {:ok, content} ->
+                content_type = Map.get(record, :content_type, "application/octet-stream")
+
+                if App10eProxy.BodyStorage.is_binary_content?(content, content_type) do
+                  preview = App10eProxy.BodyStorage.create_preview(content, content_type)
+                  {:ok, :binary, preview}
+                else
+                  # For large text files, show preview only (don't mask due to performance)
+                  preview = App10eProxy.BodyStorage.create_preview(content, content_type)
+                  {:ok, :text, preview}
+                end
+
+              {:error, reason} ->
+                {:error, reason}
+            end
+          else
+            {:ok, :empty, ""}
+          end
+
+        _ ->
+          {:ok, :empty, ""}
+      end
+    rescue
+      error ->
+        require Logger
+
+        Logger.error(
+          "Error displaying body content: #{inspect(error)}, record: #{inspect(record, limit: :infinity)}"
+        )
+
+        {:error, :display_error}
+    end
+  end
+
+  def get_displayable_body_content(_), do: {:ok, :empty, ""}
+
+  @doc """
+  Check if body content contains masked data for the new storage structure.
+  Only checks text_body content - binary and file storage are not checked for performance.
+  """
+  def record_body_contains_masked_data?(record) when is_map(record) do
+    case record.storage_type do
+      :inline_text when is_binary(record.text_body) ->
+        body_contains_masked_data?(record.text_body)
+
+      _ ->
+        # Don't check binary bodies or file-stored bodies for masked data
+        false
+    end
+  end
+
+  def record_body_contains_masked_data?(_), do: false
+
+  @doc """
+  Get body content for search filtering with the new storage structure.
+  For performance, file-stored bodies are limited to first 64KB for search.
+  """
+  def get_body_for_search(record) when is_map(record) do
+    settings = get_settings()
+
+    case record.storage_type do
+      :inline_text when is_binary(record.text_body) ->
+        if settings.allow_filter_on_masked_data do
+          record.text_body
+        else
+          mask_body_with_empty_strings(record.text_body, settings.mask_body_patterns)
+        end
+
+      :file when is_binary(record.body_file_path) ->
+        # For file-stored bodies, read first 64KB for search to balance performance vs searchability
+        case get_file_content_for_search(record.body_file_path, record.content_type) do
+          {:ok, content} ->
+            if settings.allow_filter_on_masked_data do
+              content
+            else
+              mask_body_with_empty_strings(content, settings.mask_body_patterns)
+            end
+          
+          {:error, _} ->
+            # If file can't be read, exclude from search
+            ""
+        end
+
+      _ ->
+        # Don't include binary bodies in search for performance
+        ""
+    end
+  end
+
+  def get_body_for_search(_), do: ""
+
+  # Read a portion of file content for search purposes.
+  # Only reads first 64KB and only if content appears to be text.
+  @spec get_file_content_for_search(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  defp get_file_content_for_search(file_path, content_type) do
+    # Only search text-based content types
+    if is_text_content_type?(content_type) do
+      # Read first 64KB for search performance
+      search_limit = 64 * 1024
+      
+      case File.open(file_path, [:read, :binary]) do
+        {:ok, file} ->
+          try do
+            case IO.binread(file, search_limit) do
+              :eof -> {:ok, ""}
+              {:error, reason} -> {:error, reason}
+              content when is_binary(content) -> {:ok, content}
+            end
+          after
+            File.close(file)
+          end
+          
+        {:error, reason} -> 
+          {:error, reason}
+      end
+    else
+      # Don't search binary content
+      {:error, :binary_content}
+    end
+  end
+
+  # Check if content type represents text content
+  defp is_text_content_type?(content_type) when is_binary(content_type) do
+    content_type = String.downcase(content_type)
+
+    Enum.any?(
+      [
+        "text/",
+        "application/json",
+        "application/xml",
+        "application/javascript",
+        "application/x-www-form-urlencoded"
+      ],
+      &String.contains?(content_type, &1)
+    )
+  end
+
+  defp is_text_content_type?(_), do: false
+
+  @doc """
+  Helper to check if a record has any body content.
+  """
+  def record_has_body?(record) when is_map(record) do
+    case Map.get(record, :storage_type) do
+      :inline_text ->
+        is_binary(Map.get(record, :text_body)) and byte_size(Map.get(record, :text_body, "")) > 0
+
+      :inline_binary ->
+        is_binary(Map.get(record, :binary_body)) and
+          byte_size(Map.get(record, :binary_body, "")) > 0
+
+      :file ->
+        is_binary(Map.get(record, :body_file_path)) and (Map.get(record, :body_size, 0) || 0) > 0
+
+      _ ->
+        false
+    end
+  end
+
+  def record_has_body?(_), do: false
 end

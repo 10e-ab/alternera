@@ -405,10 +405,74 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
+    # Find the record in the current request pairs
+    record = find_record_by_id_and_type(socket.assigns.request_pairs, record_id, type)
+
+    case record do
+      nil ->
+        # Record not found, just return noreply
+        {:noreply, socket}
+
+      %{storage_type: :file, body_file_path: file_path, content_type: content_type}
+      when is_binary(file_path) ->
+        # File-stored body - read from disk
+        case File.read(file_path) do
+          {:ok, content} ->
+            filename = generate_download_filename(record, type)
+
+            socket =
+              socket
+              |> push_event("download", %{
+                "content" => Base.encode64(content),
+                "filename" => filename,
+                "content_type" => content_type || "application/octet-stream"
+              })
+
+            {:noreply, socket}
+
+          {:error, _reason} ->
+            socket = put_flash(socket, :error, "Failed to read body file from disk")
+            {:noreply, socket}
+        end
+
+      %{storage_type: storage_type, content_type: content_type}
+      when storage_type in [:inline_text, :inline_binary] ->
+        # Inline-stored body
+        content =
+          case storage_type do
+            :inline_text -> record.text_body || ""
+            :inline_binary -> record.binary_body || ""
+          end
+
+        if is_binary(content) and byte_size(content) > 0 do
+          filename = generate_download_filename(record, type)
+
+          socket =
+            socket
+            |> push_event("download", %{
+              "content" => Base.encode64(content),
+              "filename" => filename,
+              "content_type" => content_type || "application/octet-stream"
+            })
+
+          {:noreply, socket}
+        else
+          socket = put_flash(socket, :error, "No body content to download")
+          {:noreply, socket}
+        end
+
+      _ ->
+        socket = put_flash(socket, :error, "Cannot download body content")
+        {:noreply, socket}
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
+      <div phx-hook="Download" id="download-handler" style="display: none;"></div>
       <div
         class="min-h-screen bg-gray-50 dark:bg-gray-900"
         phx-hook="FilterPersistence"
@@ -747,7 +811,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                     </th>
                     <th
                       scope="col"
-                      class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="max-w-md px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       URL
                     </th>
@@ -756,6 +820,12 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                       class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       Status
+                    </th>
+                    <th
+                      scope="col"
+                      class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                    >
+                      Size
                     </th>
                     <th
                       scope="col"
@@ -792,7 +862,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                           {pair.request.method}
                         </.badge>
                       </td>
-                      <td class="px-6 py-4 text-sm text-gray-900 dark:text-white font-mono">
+                      <td class="max-w-md px-6 py-4 text-sm text-gray-900 dark:text-white font-mono truncate">
                         {pair.request.url}
                       </td>
                       <td class="px-6 py-4 whitespace-nowrap">
@@ -809,6 +879,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                         <% end %>
                       </td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
+                        {body_sizes_display(pair)}
+                      </td>
+                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                         <%= if pair.response && pair.response.response_time_ms do %>
                           {pair.response.response_time_ms}ms
                         <% else %>
@@ -822,7 +895,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                         id={"details-#{pair.id}"}
                         class="bg-blue-50 dark:bg-blue-900/30"
                       >
-                        <td colspan="5" class="px-6 py-4">
+                        <td colspan="6" class="px-6 py-4">
                           <!-- Collapse header -->
                           <div class="flex items-center mb-4">
                             <button
@@ -907,11 +980,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               />
             </div>
 
-            <div :if={@pair.request.body && String.trim(@pair.request.body) != ""}>
-              <.collapsible_body
+            <div :if={DataMasker.record_has_body?(@pair.request)}>
+              <.collapsible_body_new
                 id={"req-body-#{@pair.id}"}
                 label="Request Body"
-                body={DataMasker.mask_body(@pair.request.body)}
+                record={@pair.request}
                 expanded={@req_body_expanded}
               />
             </div>
@@ -945,11 +1018,11 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                 />
               </div>
 
-              <div :if={@pair.response.body && String.trim(@pair.response.body) != ""}>
-                <.collapsible_body
+              <div :if={DataMasker.record_has_body?(@pair.response)}>
+                <.collapsible_body_new
                   id={"resp-body-#{@pair.id}"}
                   label="Response Body"
-                  body={DataMasker.mask_body(@pair.response.body)}
+                  record={@pair.response}
                   expanded={@resp_body_expanded}
                 />
               </div>
@@ -1166,9 +1239,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             </div>
           </div>
 
-          <div :if={@pair.request.body && String.trim(@pair.request.body) != ""}>
+          <div :if={DataMasker.record_has_body?(@pair.request)}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-            <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{DataMasker.mask_body(@pair.request.body)}</pre>
+            <.body_display_new record={@pair.request} />
           </div>
         </div>
       </div>
@@ -1223,9 +1296,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             </div>
           </div>
 
-          <div :if={@pair.response.body && String.trim(@pair.response.body) != ""}>
+          <div :if={DataMasker.record_has_body?(@pair.response)}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-            <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{DataMasker.mask_body(@pair.response.body)}</pre>
+            <.body_display_new record={@pair.response} />
           </div>
         </div>
 
@@ -1441,18 +1514,36 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(body_search)
 
     Enum.filter(pairs, fn pair ->
-      request_match = search_body_content(pair.request.body, search_terms)
+      request_match = search_body_content_new(pair.request, search_terms)
 
       response_match =
         case pair.response do
           nil -> false
-          response -> search_body_content(response.body, search_terms)
+          response -> search_body_content_new(response, search_terms)
         end
 
       request_match or response_match
     end)
   end
 
+  defp search_body_content_new(record, search_terms) when is_map(record) do
+    # Use new DataMasker function for body search
+    search_body = DataMasker.get_body_for_search(record)
+
+    if search_body != "" do
+      lowercase_body = String.downcase(search_body)
+
+      Enum.any?(search_terms, fn search_term ->
+        String.contains?(lowercase_body, search_term)
+      end)
+    else
+      false
+    end
+  end
+
+  defp search_body_content_new(_, _search_terms), do: false
+
+  # Legacy function for backward compatibility (can be removed later)
   defp search_body_content(body, search_terms) when is_binary(body) do
     # Conditionally mask body for search based on settings
     search_body = DataMasker.mask_body_for_search(body)
@@ -1616,5 +1707,245 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       # Default on error
       {:error, _} -> %{auto_pause_on_expand: false}
     end
+  end
+
+  # New components for handling different body storage types
+
+  defp collapsible_body_new(assigns) do
+    ~H"""
+    <div class="border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-800">
+      <button
+        type="button"
+        phx-click="toggle_body"
+        phx-value-target={@id}
+        class="w-full px-4 py-3 text-left text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-t-lg flex justify-between items-center"
+      >
+        <span>{@label} {body_size_info(@record)}</span>
+        <.icon name={if @expanded, do: "hero-chevron-up", else: "hero-chevron-down"} class="w-5 h-5" />
+      </button>
+
+      <div :if={@expanded} class="px-4 pb-4">
+        <.body_display_new record={@record} />
+      </div>
+    </div>
+    """
+  end
+
+  defp body_display_new(assigns) do
+    # Determine if this is a request or response record based on the struct module
+    record_type = case assigns.record.__struct__ do
+      App10eProxy.Proxy.ProxyRequest -> "request"
+      App10eProxy.Proxy.ProxyResponse -> "response"
+      _ -> "unknown"
+    end
+    assigns = assign(assigns, :record_type, record_type)
+    
+    case App10eProxy.DataMasker.get_displayable_body_content(assigns.record) do
+      {:ok, :text, content} ->
+        assigns = assign(assigns, :content, content)
+        assigns = assign(assigns, :content_type, :text)
+
+        ~H"""
+        <div class="text-body-display">
+          <div
+            :if={@record.is_truncated}
+            class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200"
+          >
+            ⚠️ Content truncated - showing first portion of {format_file_size(@record.body_size)}
+            <span :if={@record.storage_type == :file} class="ml-2">
+              <button
+                class="underline hover:no-underline"
+                phx-click="download_body"
+                phx-value-record-id={@record.id}
+                phx-value-type={@record_type}
+              >
+                Download full content
+              </button>
+            </span>
+          </div>
+
+          <pre class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"><%= @content %></pre>
+
+          <div :if={@record.storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+            Stored as file: {format_file_size(@record.body_size)} | Type: {@record.content_type ||
+              "unknown"}
+          </div>
+        </div>
+        """
+
+      {:ok, :binary, hex_preview} ->
+        assigns = assign(assigns, :hex_preview, hex_preview)
+
+        ~H"""
+        <div class="binary-body-display">
+          <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
+            📁 Binary content ({format_file_size(@record.body_size)}) - {@record.content_type ||
+              "unknown type"}
+            <span :if={@record.storage_type == :file} class="ml-2">
+              <button
+                class="underline hover:no-underline"
+                phx-click="download_body"
+                phx-value-record-id={@record.id}
+                phx-value-type={@record_type}
+              >
+                Download
+              </button>
+            </span>
+          </div>
+
+          <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">Hex preview (first 256 bytes):</div>
+          <pre class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"><%= @hex_preview %></pre>
+        </div>
+        """
+
+      {:ok, :empty, _} ->
+        ~H"""
+        <div class="text-xs text-gray-500 dark:text-gray-400 italic">
+          No body content
+        </div>
+        """
+
+      {:error, reason} ->
+        assigns = assign(assigns, :error_reason, reason)
+
+        ~H"""
+        <div class="text-xs text-red-600 dark:text-red-400">
+          <div class="font-semibold">Error loading body content</div>
+          <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            <%= cond do %>
+              <% @error_reason == :display_error -> %>
+                Internal display error. Check logs for details.
+              <% @error_reason == :file_not_found -> %>
+                Body file not found on disk.
+              <% is_atom(@error_reason) -> %>
+                Error: {Atom.to_string(@error_reason)}
+              <% true -> %>
+                Error: {inspect(@error_reason)}
+            <% end %>
+          </div>
+          <div class="text-xs text-gray-400 mt-1">
+            Record type: {Map.get(assigns.record, :storage_type, "unknown")}
+          </div>
+        </div>
+        """
+    end
+  end
+
+  defp body_size_info(record) when is_map(record) do
+    case Map.get(record, :storage_type) do
+      storage_type when storage_type in [:inline_text, :inline_binary, :file] ->
+        size_text = format_file_size(Map.get(record, :body_size, 0) || 0)
+
+        type_text =
+          case storage_type do
+            :inline_text -> "text"
+            :inline_binary -> "binary"
+            :file -> "file"
+          end
+
+        is_truncated = Map.get(record, :is_truncated, false)
+        truncated_text = if is_truncated, do: ", truncated", else: ""
+        "(#{size_text}, #{type_text}#{truncated_text})"
+
+      _ ->
+        ""
+    end
+  end
+
+  defp body_size_info(_), do: ""
+
+  defp format_file_size(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} bytes"
+    end
+  end
+
+  defp format_file_size(_), do: "0 bytes"
+
+  # Display body sizes for both request and response with emojis
+  defp body_sizes_display(pair) do
+    request_display = 
+      if App10eProxy.DataMasker.record_has_body?(pair.request) do
+        size = get_body_size(pair.request)
+        truncated = if Map.get(pair.request, :is_truncated, false), do: "✂️", else: ""
+        "⬆️ #{format_file_size(size)}#{truncated}"
+      else
+        nil
+      end
+
+    response_display = 
+      if pair.response && App10eProxy.DataMasker.record_has_body?(pair.response) do
+        size = get_body_size(pair.response)
+        truncated = if Map.get(pair.response, :is_truncated, false), do: "✂️", else: ""
+        "⬇️ #{format_file_size(size)}#{truncated}"
+      else
+        nil
+      end
+
+    case {request_display, response_display} do
+      {nil, nil} -> "-"
+      {req, nil} -> req
+      {nil, resp} -> resp
+      {req, resp} -> "#{req} #{resp}"
+    end
+  end
+
+  # Get body size from record based on storage type
+  defp get_body_size(record) do
+    case Map.get(record, :storage_type) do
+      :inline_text -> 
+        text_body = Map.get(record, :text_body, "")
+        if is_binary(text_body), do: byte_size(text_body), else: 0
+      :inline_binary -> 
+        binary_body = Map.get(record, :binary_body, <<>>)
+        if is_binary(binary_body), do: byte_size(binary_body), else: 0
+      :file -> 
+        Map.get(record, :body_size, 0) || 0
+      _ -> 
+        0
+    end
+  end
+
+  # Helper functions for download functionality
+
+  defp find_record_by_id_and_type(request_pairs, record_id, "request") do
+    Enum.find_value(request_pairs, fn pair ->
+      if to_string(pair.request.id) == record_id, do: pair.request, else: nil
+    end)
+  end
+
+  defp find_record_by_id_and_type(request_pairs, record_id, "response") do
+    Enum.find_value(request_pairs, fn pair ->
+      if pair.response && to_string(pair.response.id) == record_id, do: pair.response, else: nil
+    end)
+  end
+
+  defp find_record_by_id_and_type(_request_pairs, _record_id, _type), do: nil
+
+  defp generate_download_filename(record, type) do
+    # Create a timestamp for uniqueness
+    timestamp = DateTime.utc_now() |> DateTime.to_unix()
+
+    # Get file extension based on content type
+    extension =
+      case Map.get(record, :content_type) do
+        "application/json" -> ".json"
+        "text/plain" -> ".txt"
+        "text/html" -> ".html"
+        "application/xml" -> ".xml"
+        "text/xml" -> ".xml"
+        "application/javascript" -> ".js"
+        "text/css" -> ".css"
+        "image/png" -> ".png"
+        "image/jpeg" -> ".jpg"
+        "image/gif" -> ".gif"
+        "application/pdf" -> ".pdf"
+        _ -> ".bin"
+      end
+
+    "#{type}_body_#{timestamp}#{extension}"
   end
 end
