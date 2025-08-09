@@ -773,7 +773,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                         "cursor-pointer transition-colors duration-150",
                         if(MapSet.member?(@expanded_rows, pair.id),
                           do:
-                            "bg-blue-100 dark:bg-blue-900/50 hover:bg-blue-200 dark:hover:bg-blue-900/70",
+                            "bg-blue-100 dark:bg-blue-800/60 hover:bg-blue-200 dark:hover:bg-blue-700/70",
                           else: "hover:bg-gray-50 dark:hover:bg-gray-700"
                         )
                       ]}
@@ -820,7 +820,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
                     <%= if MapSet.member?(@expanded_rows, pair.id) do %>
                       <tr
                         id={"details-#{pair.id}"}
-                        class="bg-blue-50 dark:bg-blue-950/50"
+                        class="bg-blue-50 dark:bg-blue-900/30"
                       >
                         <td colspan="5" class="px-6 py-4">
                           <!-- Collapse header -->
@@ -1122,16 +1122,9 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             </p>
           </div>
 
-          <div :if={@pair.request.user_agent}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">User Agent:</span>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 break-all">
-              {@pair.request.user_agent}
-            </p>
-          </div>
-
           <div :if={@pair.request.headers && map_size(@pair.request.headers) > 0}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-            <div class="mt-1 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
                 <div :for={{key, value} <- mask_headers(@pair.request.headers)} class="flex">
                   <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
@@ -1154,7 +1147,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
               Query Parameters:
             </span>
-            <div class="mt-1 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
                 <div :for={{key, value} <- mask_query_params(@pair.request.query_params)} class="flex">
                   <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
@@ -1175,7 +1168,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
           <div :if={@pair.request.body && String.trim(@pair.request.body) != ""}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-            <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{DataMasker.mask_body(@pair.request.body)}</pre>
+            <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{DataMasker.mask_body(@pair.request.body)}</pre>
           </div>
         </div>
       </div>
@@ -1185,7 +1178,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
         <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
 
         <div :if={@pair.response} class="space-y-3">
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 gap-4">
             <div>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
               <p class="mt-1">
@@ -1211,7 +1204,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
           <div :if={@pair.response.headers && map_size(@pair.response.headers) > 0}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-            <div class="mt-1 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
                 <div :for={{key, value} <- mask_headers(@pair.response.headers)} class="flex">
                   <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
@@ -1232,7 +1225,7 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
           <div :if={@pair.response.body && String.trim(@pair.response.body) != ""}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-            <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{DataMasker.mask_body(@pair.response.body)}</pre>
+            <pre class="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap break-all">{DataMasker.mask_body(@pair.response.body)}</pre>
           </div>
         </div>
 
