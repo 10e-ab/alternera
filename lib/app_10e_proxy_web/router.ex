@@ -57,6 +57,7 @@ defmodule App10eProxyWeb.Router do
       # on_mount {App10eProxyWeb.LiveUserAuth, :live_no_user}
 
       live "/monitor", ProxyMonitorLive, :index
+      live "/settings", SettingsLive, :index
     end
   end
 

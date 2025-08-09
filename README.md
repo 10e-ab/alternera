@@ -9,6 +9,22 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 Ready to run in production? Please [check our deployment guides](https://hexdocs.pm/phoenix/deployment.html).
 
+## Todo List
+
+- [ ] Add default values for mask parameters in settings page
+  - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token
+  - Should include common mask query params like: token, api_key, password, secret, access_token
+  - Consider adding a "Load Defaults" button or checkbox to pre-populate these values
+
+- [x] Add regex-based body filtering for data masking
+  - ✅ Added mask_body_patterns field to Settings schema
+  - ✅ Implemented regex pattern matching in DataMasker module  
+  - ✅ Added UI for configuring regex patterns in settings page
+  - ✅ Applied masking to all body displays (request/response, collapsible and modal views)
+  - ✅ Protected search functionality from searching on masked body content
+  - ✅ Supports patterns like `client_secret=[^&\s]+` for OAuth and `"password":\s*"[^"]*"` for JSON
+
+
 ## Learn more
 
 * Official website: https://www.phoenixframework.org/

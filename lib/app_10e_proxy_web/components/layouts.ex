@@ -35,28 +35,39 @@ defmodule App10eProxyWeb.Layouts do
 
   def app(assigns) do
     ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8">
+    <header class="navbar px-4 sm:px-6 lg:px-8 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
       <div class="flex-1">
-        <a href="/" class="flex-1 flex w-fit items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="36" />
-          <span class="text-sm font-semibold">v{Application.spec(:phoenix, :vsn)}</span>
-        </a>
+        <.link navigate="/" class="flex-1 flex w-fit items-center gap-2">
+          <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
+          <span class="text-lg font-bold text-gray-900 dark:text-white">Live Proxy</span>
+        </.link>
       </div>
+      
+      <!-- Navigation -->
       <div class="flex-none">
         <ul class="flex flex-column px-1 space-x-4 items-center">
           <li>
-            <a href="https://phoenixframework.org/" class="btn btn-ghost">Website</a>
+            <.link 
+              navigate="/monitor" 
+              class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+            >
+              <.icon name="hero-chart-bar" class="w-4 h-4 inline-block mr-1" />
+              Monitor
+              <.keyboard class="ml-2 text-xs opacity-70">M</.keyboard>
+            </.link>
           </li>
           <li>
-            <a href="https://github.com/phoenixframework/phoenix" class="btn btn-ghost">GitHub</a>
+            <.link 
+              navigate="/settings" 
+              class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+            >
+              <.icon name="hero-cog-6-tooth" class="w-4 h-4 inline-block mr-1" />
+              Settings
+              <.keyboard class="ml-2 text-xs opacity-70">S</.keyboard>
+            </.link>
           </li>
           <li>
             <.theme_toggle />
-          </li>
-          <li>
-            <a href="https://hexdocs.pm/phoenix/overview.html" class="btn btn-primary">
-              Get Started <span aria-hidden="true">&rarr;</span>
-            </a>
           </li>
         </ul>
       </div>

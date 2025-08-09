@@ -14,6 +14,7 @@ defmodule App10eProxy.Proxy do
   resources do
     resource App10eProxy.Proxy.ProxyRequest
     resource App10eProxy.Proxy.ProxyResponse
+    resource App10eProxy.Proxy.Settings
   end
 
   authorization do

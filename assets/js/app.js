@@ -21,6 +21,43 @@ import "phoenix_html";
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/app_10e_proxy";
+
+// Simple hook to load saved filters when LiveView mounts fresh
+const FilterPersistenceHook = {
+  mounted() {
+    // Only load from sessionStorage if URL has no query params
+    const hasUrlParams = window.location.search.length > 1;
+    if (hasUrlParams) return; // URL params take precedence
+    
+    const savedState = sessionStorage.getItem('proxyMonitorFilters');
+    if (!savedState) return;
+    
+    try {
+      const filterState = JSON.parse(savedState);
+      const params = new URLSearchParams();
+      
+      // Convert saved state to URL params and navigate
+      Object.entries(filterState).forEach(([key, value]) => {
+        if (key === 'methods' && Array.isArray(value) && value.length > 0) {
+          value.forEach(method => params.append('methods[]', method));
+        } else if (value && value !== '' && value !== '100' && key !== 'methods') {
+          params.set(key, value);
+        }
+      });
+      
+      if (params.toString()) {
+        const newUrl = '/monitor?' + params.toString();
+        console.log('Loading saved filters from sessionStorage:', newUrl);
+        window.history.replaceState(null, '', newUrl);
+        // Trigger a page reload to pick up the new URL params
+        window.location.reload();
+      }
+    } catch (error) {
+      console.error('Error loading saved filters:', error);
+      sessionStorage.removeItem('proxyMonitorFilters');
+    }
+  }
+};
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 const csrfToken = document
@@ -34,6 +71,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {
     ...colocatedHooks,
     ...MishkaComponents,
+    FilterPersistence: FilterPersistenceHook,
   },
 });
 // Show progress bar on live navigation and form submits
@@ -52,6 +90,157 @@ liveSocket.connect();
 // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
 // >> liveSocket.disableLatencySim()
 window.liveSocket = liveSocket;
+
+// Keyboard shortcuts for navigation
+window.addEventListener("keydown", function(event) {
+  // Don't trigger shortcuts when user is typing in form fields
+  const activeElement = document.activeElement;
+  const isInputField = activeElement && (
+    activeElement.tagName === 'INPUT' || 
+    activeElement.tagName === 'TEXTAREA' || 
+    activeElement.isContentEditable ||
+    activeElement.tagName === 'SELECT'
+  );
+  
+  if (isInputField) {
+    return;
+  }
+
+  // Handle navigation shortcuts
+  const key = event.key.toLowerCase();
+  if ((key === 'm' || key === 's') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    console.log('Keyboard shortcut triggered:', key); // Debug log
+    event.preventDefault();
+    
+    // Filter state is now persisted in URL parameters automatically
+    
+    // Find and click the navigation links to trigger Phoenix LiveView navigation
+    if (key === 'm' && !window.location.pathname.includes('/monitor')) {
+      // If we're navigating back to monitor from another page, preserve filter state
+      const savedFilters = sessionStorage.getItem('proxyMonitorFilters');
+      let targetUrl = '/monitor';
+      
+      if (savedFilters) {
+        try {
+          const filters = JSON.parse(savedFilters);
+          const params = new URLSearchParams();
+          
+          // Add non-empty filter values to URL params
+          Object.entries(filters).forEach(([key, value]) => {
+            if (key === 'methods' && Array.isArray(value) && value.length > 0) {
+              value.forEach(method => params.append('methods[]', method));
+            } else if (value && value !== '' && value !== '100' && key !== 'methods') {
+              params.set(key, value);
+            }
+          });
+          
+          if (params.toString()) {
+            targetUrl += '?' + params.toString();
+          }
+        } catch (e) {
+          console.warn('Error parsing saved filters:', e);
+        }
+      }
+      
+      // Use window.location instead of clicking link to preserve query params
+      window.location.href = targetUrl;
+      console.log('Navigating to monitor with filters:', targetUrl);
+      
+    } else if (key === 's' && !window.location.pathname.includes('/settings')) {
+      // Save current filter state if on monitor page
+      if (window.location.pathname.includes('/monitor')) {
+        const currentParams = new URLSearchParams(window.location.search);
+        const filterState = {};
+        
+        // Save current URL parameters to sessionStorage
+        currentParams.forEach((value, key) => {
+          if (key === 'methods[]') {
+            if (!filterState.methods) filterState.methods = [];
+            filterState.methods.push(value);
+          } else {
+            filterState[key] = value;
+          }
+        });
+        
+        if (Object.keys(filterState).length > 0) {
+          sessionStorage.setItem('proxyMonitorFilters', JSON.stringify(filterState));
+          console.log('Saved filter state for later:', filterState);
+        }
+      }
+      
+      const settingsLink = document.querySelector('a[href="/settings"]');
+      console.log('Settings link found:', settingsLink); // Debug log
+      if (settingsLink) {
+        settingsLink.click();
+      }
+    }
+  }
+});
+
+// Filter persistence is now handled entirely by LiveView using URL parameters
+// But we need to handle navigation link clicks to preserve state
+
+// Handle navigation link clicks
+document.addEventListener('DOMContentLoaded', function() {
+  // Handle monitor link clicks
+  document.addEventListener('click', function(e) {
+    const target = e.target.closest('a[href="/monitor"]');
+    if (target && !window.location.pathname.includes('/monitor')) {
+      e.preventDefault();
+      
+      // If we're navigating back to monitor from another page, preserve filter state
+      const savedFilters = sessionStorage.getItem('proxyMonitorFilters');
+      let targetUrl = '/monitor';
+      
+      if (savedFilters) {
+        try {
+          const filters = JSON.parse(savedFilters);
+          const params = new URLSearchParams();
+          
+          // Add non-empty filter values to URL params
+          Object.entries(filters).forEach(([key, value]) => {
+            if (key === 'methods' && Array.isArray(value) && value.length > 0) {
+              value.forEach(method => params.append('methods[]', method));
+            } else if (value && value !== '' && value !== '100' && key !== 'methods') {
+              params.set(key, value);
+            }
+          });
+          
+          if (params.toString()) {
+            targetUrl += '?' + params.toString();
+          }
+        } catch (e) {
+          console.warn('Error parsing saved filters:', e);
+        }
+      }
+      
+      console.log('Monitor link clicked, navigating to:', targetUrl);
+      window.location.href = targetUrl;
+    }
+    
+    // Handle settings link clicks - save current state if on monitor page
+    const settingsTarget = e.target.closest('a[href="/settings"]');
+    if (settingsTarget && window.location.pathname.includes('/monitor')) {
+      const currentParams = new URLSearchParams(window.location.search);
+      const filterState = {};
+      
+      // Save current URL parameters to sessionStorage
+      currentParams.forEach((value, key) => {
+        if (key === 'methods[]') {
+          if (!filterState.methods) filterState.methods = [];
+          filterState.methods.push(value);
+        } else {
+          filterState[key] = value;
+        }
+      });
+      
+      if (Object.keys(filterState).length > 0) {
+        sessionStorage.setItem('proxyMonitorFilters', JSON.stringify(filterState));
+        console.log('Settings link clicked, saved filter state:', filterState);
+      }
+    }
+  });
+});
 // The lines below enable quality of life phoenix_live_reload
 // development features:
 //
