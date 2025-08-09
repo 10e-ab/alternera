@@ -49,6 +49,8 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
+      |> assign(:paused, false)
+      |> assign(:pending_updates, 0)
 
     if connected?(socket) do
       # Subscribe to real-time proxy events
@@ -104,51 +106,88 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
 
   @impl true
   def handle_info({:new_request, request}, socket) do
-    # Add the new request to the beginning of the list
-    new_pair = %{
-      id: request.id,
-      request: request,
-      response: nil
-    }
+    # If paused, just increment the pending counter
+    if socket.assigns.paused do
+      {:noreply, update(socket, :pending_updates, &(&1 + 1))}
+    else
+      # Add the new request to the beginning of the list
+      new_pair = %{
+        id: request.id,
+        request: request,
+        response: nil
+      }
 
-    updated_all_pairs = [new_pair | socket.assigns.all_request_pairs]
-    filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
+      updated_all_pairs = [new_pair | socket.assigns.all_request_pairs]
+      filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
 
-    socket =
-      socket
-      |> assign(:all_request_pairs, updated_all_pairs)
-      |> assign(:request_pairs, filtered_pairs)
-      |> assign(:last_request_id, request.id)
+      socket =
+        socket
+        |> assign(:all_request_pairs, updated_all_pairs)
+        |> assign(:request_pairs, filtered_pairs)
+        |> assign(:last_request_id, request.id)
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end
   end
 
   @impl true
   def handle_info({:new_response, request_id, response}, socket) do
-    # Update in all pairs
-    updated_all_pairs =
-      Enum.map(socket.assigns.all_request_pairs, fn pair ->
-        if pair.request.id == request_id do
-          %{pair | response: response}
-        else
-          pair
-        end
-      end)
+    # If paused, just increment the pending counter
+    if socket.assigns.paused do
+      {:noreply, update(socket, :pending_updates, &(&1 + 1))}
+    else
+      # Update in all pairs
+      updated_all_pairs =
+        Enum.map(socket.assigns.all_request_pairs, fn pair ->
+          if pair.request.id == request_id do
+            %{pair | response: response}
+          else
+            pair
+          end
+        end)
 
-    # Apply filters to updated data
-    filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
+      # Apply filters to updated data
+      filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
 
-    socket =
-      socket
-      |> assign(:all_request_pairs, updated_all_pairs)
-      |> assign(:request_pairs, filtered_pairs)
+      socket =
+        socket
+        |> assign(:all_request_pairs, updated_all_pairs)
+        |> assign(:request_pairs, filtered_pairs)
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end
   end
 
   @impl true
   def handle_info({:apply_filters, filters}, socket) do
     apply_filters_immediately(socket, filters)
+  end
+
+  @impl true
+  def handle_event("toggle_pause", _params, socket) do
+    new_paused_state = !socket.assigns.paused
+    
+    socket =
+      if new_paused_state do
+        # Pausing - just toggle the state
+        socket
+        |> assign(:paused, true)
+        |> assign(:pending_updates, 0)
+      else
+        # Resuming - refresh data to get any missed updates
+        limit = get_row_limit(socket.assigns.filters)
+        all_request_pairs = load_request_response_pairs(limit)
+        filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+        
+        socket
+        |> assign(:paused, false)
+        |> assign(:pending_updates, 0)
+        |> assign(:all_request_pairs, all_request_pairs)
+        |> assign(:request_pairs, filtered_pairs)
+        |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+      end
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -319,9 +358,16 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
             <div>
               <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
                 Proxy Monitor
+                <span :if={@paused} class="ml-2 text-sm font-normal text-amber-600 dark:text-amber-400">
+                  (Paused)
+                </span>
               </h1>
               <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                Real-time monitoring of proxy requests and responses
+                <%= if @paused do %>
+                  Updates paused - Click Resume to continue monitoring
+                <% else %>
+                  Real-time monitoring of proxy requests and responses
+                <% end %>
               </p>
             </div>
             <div class="flex items-center space-x-2">
@@ -331,6 +377,25 @@ defmodule App10eProxyWeb.ProxyMonitorLive do
               >
                 {@active_filter_count} active filters
               </span>
+              <span
+                :if={@paused && @pending_updates > 0}
+                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse"
+              >
+                {@pending_updates} pending
+              </span>
+              <.button 
+                type="button" 
+                phx-click="toggle_pause" 
+                class={if @paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700"}
+              >
+                <%= if @paused do %>
+                  <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                  Resume
+                <% else %>
+                  <.icon name="hero-pause" class="w-4 h-4 mr-1" />
+                  Pause
+                <% end %>
+              </.button>
               <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700">
                 Refresh
               </.button>

@@ -39,30 +39,28 @@ defmodule App10eProxyWeb.Layouts do
       <div class="flex-1">
         <.link navigate="/" class="flex-1 flex w-fit items-center gap-2">
           <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
-          <span class="text-lg font-bold text-gray-900 dark:text-white">Live Proxy</span>
+          <span class="text-lg font-bold text-gray-900 dark:text-white">Alive Proxy</span>
         </.link>
       </div>
       
-      <!-- Navigation -->
+    <!-- Navigation -->
       <div class="flex-none">
         <ul class="flex flex-column px-1 space-x-4 items-center">
           <li>
-            <.link 
-              navigate="/monitor" 
+            <.link
+              navigate="/monitor"
               class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
             >
-              <.icon name="hero-chart-bar" class="w-4 h-4 inline-block mr-1" />
-              Monitor
+              <.icon name="hero-chart-bar" class="w-4 h-4 inline-block mr-1" /> Monitor
               <.keyboard class="ml-2 text-xs opacity-70">M</.keyboard>
             </.link>
           </li>
           <li>
-            <.link 
-              navigate="/settings" 
+            <.link
+              navigate="/settings"
               class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
             >
-              <.icon name="hero-cog-6-tooth" class="w-4 h-4 inline-block mr-1" />
-              Settings
+              <.icon name="hero-cog-6-tooth" class="w-4 h-4 inline-block mr-1" /> Settings
               <.keyboard class="ml-2 text-xs opacity-70">S</.keyboard>
             </.link>
           </li>
