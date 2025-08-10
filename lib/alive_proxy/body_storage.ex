@@ -96,11 +96,12 @@ defmodule AliveProxy.BodyStorage do
   @spec is_binary_content?(binary(), String.t()) :: boolean()
   def is_binary_content?(content, content_type) when is_binary(content) do
     cond do
-      binary_content_type?(content_type) ->
-        true
-
+      # Check text types first to handle application/x-www-form-urlencoded correctly
       text_content_type?(content_type) ->
         false
+
+      binary_content_type?(content_type) ->
+        true
 
       true ->
         # Fall back to byte inspection

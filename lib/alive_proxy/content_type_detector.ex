@@ -45,22 +45,27 @@ defmodule AliveProxy.ContentTypeDetector do
   def is_binary_type?(content_type) when is_binary(content_type) do
     content_type = String.downcase(content_type)
 
-    Enum.any?(
-      [
-        "application/octet-stream",
-        "image/",
-        "video/",
-        "audio/",
-        "application/pdf",
-        "application/zip",
-        "application/gzip",
-        "application/x-",
-        "multipart/form-data",
-        "application/vnd.",
-        "font/"
-      ],
-      &String.contains?(content_type, &1)
-    )
+    # Check for known text types first (to handle application/x-www-form-urlencoded)
+    if is_text_type?(content_type) do
+      false
+    else
+      Enum.any?(
+        [
+          "application/octet-stream",
+          "image/",
+          "video/",
+          "audio/",
+          "application/pdf",
+          "application/zip",
+          "application/gzip",
+          "application/x-",
+          "multipart/form-data",
+          "application/vnd.",
+          "font/"
+        ],
+        &String.contains?(content_type, &1)
+      )
+    end
   end
 
   def is_binary_type?(_), do: false
