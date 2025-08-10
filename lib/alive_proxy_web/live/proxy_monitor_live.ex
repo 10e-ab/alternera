@@ -161,10 +161,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         response: response,
         timestamp: request.requested_at
       }
-      
+
       # Check if this pair still passes current filters
       passes_filter = passes_all_filters(updated_pair, socket.assigns.filters)
-      
+
       socket =
         if passes_filter do
           # Delete old and insert updated version with response
@@ -177,7 +177,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           |> stream_delete(:request_pairs, %{id: request.id})
           |> update(:displayed_count, &max(0, &1 - 1))
         end
-      
+
       {:noreply, socket}
     end
   end
@@ -992,11 +992,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                           </div>
                         </div>
                         
-                        <!-- Expanded details (always rendered but hidden/shown via JS) -->
-                        <div 
+    <!-- Expanded details (always rendered but hidden/shown via JS) -->
+                        <div
                           id={"details-#{pair.id}"}
                           class="px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700"
-                          style={if MapSet.member?(@expanded_rows, pair.id), do: "", else: "display: none;"}
+                          style={
+                            if MapSet.member?(@expanded_rows, pair.id), do: "", else: "display: none;"
+                          }
                           data-expanded={to_string(MapSet.member?(@expanded_rows, pair.id))}
                         >
                           <!-- Collapse header -->
@@ -1431,12 +1433,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp load_request_response_pairs(limit \\ 100) do
     # Load recent requests with their responses, ordered by newest first
     # IMPORTANT: Apply sorting and limiting at the database level to avoid memory issues
-    query = 
+    query =
       ProxyRequest
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(limit)
       |> Ash.Query.load(:response)
-    
+
     case Ash.read(query, actor: :system, authorize?: false) do
       {:ok, requests} ->
         build_pairs(requests)
@@ -1454,7 +1456,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp build_pairs(requests) do
     Enum.map(requests, fn request ->
       # Response is already loaded from the initial query
-      response = 
+      response =
         case request.response do
           %ProxyResponse{} = resp -> resp
           _ -> nil
@@ -2276,7 +2278,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp find_pair_by_id(pair_id) do
     # Convert string ID to proper type if needed
     id = if is_binary(pair_id), do: pair_id, else: to_string(pair_id)
-    
+
     # Fetch the request with its response
     case Ash.get(ProxyRequest, id, actor: :system, authorize?: false, load: [:response]) do
       {:ok, request} ->
@@ -2286,7 +2288,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           response: request.response,
           timestamp: request.requested_at
         }
-      _ -> 
+
+      _ ->
         nil
     end
   end

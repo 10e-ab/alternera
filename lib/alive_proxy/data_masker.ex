@@ -522,7 +522,7 @@ defmodule AliveProxy.DataMasker do
             else
               mask_body_with_empty_strings(content, settings.mask_body_patterns)
             end
-          
+
           {:error, _} ->
             # If file can't be read, exclude from search
             ""
@@ -538,13 +538,14 @@ defmodule AliveProxy.DataMasker do
 
   # Read a portion of file content for search purposes.
   # Only reads first 64KB and only if content appears to be text.
-  @spec get_file_content_for_search(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  @spec get_file_content_for_search(String.t(), String.t()) ::
+          {:ok, String.t()} | {:error, term()}
   defp get_file_content_for_search(file_path, content_type) do
     # Only search text-based content types
     if is_text_content_type?(content_type) do
       # Read first 64KB for search performance
       search_limit = 64 * 1024
-      
+
       case File.open(file_path, [:read, :binary]) do
         {:ok, file} ->
           try do
@@ -556,8 +557,8 @@ defmodule AliveProxy.DataMasker do
           after
             File.close(file)
           end
-          
-        {:error, reason} -> 
+
+        {:error, reason} ->
           {:error, reason}
       end
     else

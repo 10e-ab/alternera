@@ -696,12 +696,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
           content_type =
             AliveProxy.ContentTypeDetector.detect_content_type(request_data.headers, body)
 
-          AliveProxy.BodyStorage.store_body(body, content_type, record_id)
+          AliveProxy.BodyStorage.store_body(body, content_type, record_id, request_data.headers)
 
         other ->
           # Convert other types to string
           body_string = inspect(other)
-          AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id)
+          AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
       end
 
     attrs =
@@ -790,7 +790,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
         # Store error message using new body storage system
         {:ok, storage_result} =
-          AliveProxy.BodyStorage.store_body(error_message, "text/plain", record_id)
+          AliveProxy.BodyStorage.store_body(error_message, "text/plain", record_id, %{})
 
         storage_attrs = convert_storage_result_to_db_attrs(storage_result)
 
@@ -847,15 +847,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
               content_type =
                 AliveProxy.ContentTypeDetector.detect_content_type(normalized_headers, body)
 
-              AliveProxy.BodyStorage.store_body(body, content_type, record_id)
+              AliveProxy.BodyStorage.store_body(body, content_type, record_id, normalized_headers)
 
             body when is_map(body) or is_list(body) ->
               json_body = Jason.encode!(body)
-              AliveProxy.BodyStorage.store_body(json_body, "application/json", record_id)
+              AliveProxy.BodyStorage.store_body(json_body, "application/json", record_id, %{})
 
             body ->
               body_string = to_string(body)
-              AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id)
+              AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
           end
 
         attrs =
@@ -898,11 +898,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
           {:ok, response} ->
             Logger.debug("Response recorded successfully: #{response.id}")
             # Fetch the request to include in broadcast
-            request = case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id, actor: :system, authorize?: false) do
-              {:ok, req} -> req
-              _ -> nil
-            end
-            
+            request =
+              case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id,
+                     actor: :system,
+                     authorize?: false
+                   ) do
+                {:ok, req} -> req
+                _ -> nil
+              end
+
             # Broadcast the new response with request data
             if request do
               Phoenix.PubSub.broadcast(
@@ -930,7 +934,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
         # Store message using new body storage system
         {:ok, storage_result} =
-          AliveProxy.BodyStorage.store_body(message, "text/plain", record_id)
+          AliveProxy.BodyStorage.store_body(message, "text/plain", record_id, %{})
 
         storage_attrs = convert_storage_result_to_db_attrs(storage_result)
 
@@ -952,11 +956,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
             )
 
             # Fetch the request to include in broadcast
-            request = case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id, actor: :system, authorize?: false) do
-              {:ok, req} -> req
-              _ -> nil
-            end
-            
+            request =
+              case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id,
+                     actor: :system,
+                     authorize?: false
+                   ) do
+                {:ok, req} -> req
+                _ -> nil
+              end
+
             # Broadcast the new CONNECT response with request data
             if request do
               Phoenix.PubSub.broadcast(
@@ -1138,12 +1146,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
           content_type =
             AliveProxy.ContentTypeDetector.detect_content_type(request_data.headers, body)
 
-          AliveProxy.BodyStorage.store_body(body, content_type, record_id)
+          AliveProxy.BodyStorage.store_body(body, content_type, record_id, request_data.headers)
 
         other ->
           # Convert other types to string
           body_string = inspect(other)
-          AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id)
+          AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
       end
 
     attrs =

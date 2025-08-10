@@ -29,6 +29,15 @@ defmodule AliveProxy.BodyStorage do
   """
   @spec store_body(binary(), String.t(), String.t()) :: {:ok, storage_result()} | {:error, term()}
   def store_body(body, content_type, record_id) when is_binary(body) do
+    store_body(body, content_type, record_id, %{})
+  end
+
+  @doc """
+  Stores body content with optional headers to check for compression.
+  """
+  @spec store_body(binary(), String.t(), String.t(), map()) ::
+          {:ok, storage_result()} | {:error, term()}
+  def store_body(body, content_type, record_id, headers) when is_binary(body) do
     size = byte_size(body)
 
     cond do
@@ -36,7 +45,7 @@ defmodule AliveProxy.BodyStorage do
         {:error, :body_too_large}
 
       size < @inline_threshold ->
-        store_inline(body, content_type, size)
+        store_inline(body, content_type, size, headers)
 
       true ->
         store_to_file(body, content_type, record_id, size)
@@ -155,9 +164,27 @@ defmodule AliveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, size) do
+  defp store_inline(body, content_type, size, headers \\ %{}) do
+    # Check if content is compressed (gzip, deflate, br, etc.)
+    is_compressed = is_compressed_content?(headers)
+
     storage_type =
-      if is_binary_content?(body, content_type), do: :inline_binary, else: :inline_text
+      cond do
+        # Always treat compressed content as binary
+        is_compressed ->
+          :inline_binary
+
+        # Check if it's binary content by type or content inspection
+        is_binary_content?(body, content_type) ->
+          :inline_binary
+
+        # Also check if the content isn't valid UTF-8 (would cause database errors)
+        not String.valid?(body) ->
+          :inline_binary
+
+        true ->
+          :inline_text
+      end
 
     # Check if content would be truncated for UI display
     # For text content, we consider it truncated if > 8KB (reasonable display limit)
@@ -285,4 +312,27 @@ defmodule AliveProxy.BodyStorage do
     end)
     |> Enum.join("\n")
   end
+
+  defp is_compressed_content?(headers) when is_map(headers) do
+    # Check for Content-Encoding header indicating compression
+    encoding =
+      Enum.find_value(
+        ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
+        fn key ->
+          case Map.get(headers, key) do
+            value when is_binary(value) and value != "" -> String.downcase(value)
+            _ -> nil
+          end
+        end
+      )
+
+    case encoding do
+      nil -> false
+      "identity" -> false
+      # gzip, deflate, br, compress, etc.
+      _ -> true
+    end
+  end
+
+  defp is_compressed_content?(_), do: false
 end
