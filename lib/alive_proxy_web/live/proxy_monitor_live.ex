@@ -168,10 +168,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       socket =
         if passes_filter do
-          # Delete old and insert updated version with response
+          # Delete old and insert updated version with response at the top
           socket
           |> stream_delete(:request_pairs, %{id: request.id})
-          |> stream_insert(:request_pairs, updated_pair)
+          |> stream_insert(:request_pairs, updated_pair, at: 0)
         else
           # Remove from stream if it no longer passes filters
           socket
