@@ -905,7 +905,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                     </th>
                     <th
                       scope="col"
-                      class="max-w-md px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       URL
                     </th>
@@ -917,7 +917,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                     </th>
                     <th
                       scope="col"
-                      class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-36 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       Size
                     </th>
@@ -949,78 +949,72 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       phx-click="toggle_row"
                       phx-value-id={pair.id}
                     >
-                      <td colspan="6" class="p-0">
-                        <!-- Main row content -->
-                        <div class="flex">
-                          <div class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 w-40">
-                            {format_timestamp(pair.request.requested_at)}
-                          </div>
-                          <div class="px-6 py-4 whitespace-nowrap w-20">
-                            <.badge
-                              color={method_color(pair.request.method)}
-                              variant="solid"
-                              class="text-xs"
-                            >
-                              {pair.request.method}
-                            </.badge>
-                          </div>
-                          <div class="px-6 py-4 text-sm text-gray-900 dark:text-white font-mono truncate flex-1">
-                            {pair.request.url}
-                          </div>
-                          <div class="px-6 py-4 whitespace-nowrap w-24">
-                            <%= if pair.response do %>
-                              <.badge
-                                color={status_color(pair.response.status_code)}
-                                variant="solid"
-                                class="text-xs"
-                              >
-                                {pair.response.status_code}
-                              </.badge>
-                            <% else %>
-                              <span class="text-gray-400 text-sm">Pending...</span>
-                            <% end %>
-                          </div>
-                          <div class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-28">
-                            {body_sizes_display(pair)}
-                          </div>
-                          <div class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-32">
-                            <%= if pair.response && pair.response.response_time_ms do %>
-                              {pair.response.response_time_ms}ms
-                            <% else %>
-                              <span class="text-gray-400">-</span>
-                            <% end %>
-                          </div>
-                        </div>
-                        
-    <!-- Expanded details (always rendered but hidden/shown via JS) -->
-                        <div
-                          id={"details-#{pair.id}"}
-                          class="px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700"
-                          style={
-                            if MapSet.member?(@expanded_rows, pair.id), do: "", else: "display: none;"
-                          }
-                          data-expanded={to_string(MapSet.member?(@expanded_rows, pair.id))}
+                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 w-40">
+                        {format_timestamp(pair.request.requested_at)}
+                      </td>
+                      <td class="px-6 py-4 whitespace-nowrap w-20">
+                        <.badge
+                          color={method_color(pair.request.method)}
+                          variant="solid"
+                          class="text-xs"
                         >
-                          <!-- Collapse header -->
-                          <div class="flex items-center mb-4">
-                            <button
-                              type="button"
-                              phx-click="collapse_row"
-                              phx-value-id={pair.id}
-                              class="flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                              title="Collapse details"
-                              aria-label="Collapse row details"
-                            >
-                              <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                              <span class="hidden sm:inline">Collapse</span>
-                            </button>
-                            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                              Request & Response Details
-                            </h3>
-                          </div>
-                          <!-- Existing details -->
-                          <.row_details pair={pair} />
+                          {pair.request.method}
+                        </.badge>
+                      </td>
+                      <td class="px-6 py-4 text-sm text-gray-900 dark:text-white font-mono truncate max-w-xs">
+                        <div class="truncate" title={pair.request.url}>
+                          {pair.request.url}
                         </div>
+                      </td>
+                      <td class="px-6 py-4 whitespace-nowrap w-24">
+                        <%= if pair.response do %>
+                          <.badge
+                            color={status_color(pair.response.status_code)}
+                            variant="solid"
+                            class="text-xs"
+                          >
+                            {pair.response.status_code}
+                          </.badge>
+                        <% else %>
+                          <span class="text-gray-400 text-sm">Pending...</span>
+                        <% end %>
+                      </td>
+                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-36">
+                        {body_sizes_display(pair)}
+                      </td>
+                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-32">
+                        <%= if pair.response && pair.response.response_time_ms do %>
+                          {pair.response.response_time_ms}ms
+                        <% else %>
+                          <span class="text-gray-400">-</span>
+                        <% end %>
+                      </td>
+                    </tr>
+                    <!-- Expanded details row (conditionally rendered) -->
+                    <tr 
+                      :if={MapSet.member?(@expanded_rows, pair.id)} 
+                      id={"details-row-#{pair.id}"}
+                    >
+                      <td colspan="6" class="px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700">
+                        <!-- Collapse header -->
+                        <div class="flex items-center mb-4">
+                          <button
+                            type="button"
+                            phx-click="collapse_row"
+                            phx-value-id={pair.id}
+                            class="flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                            title="Collapse details"
+                            aria-label="Collapse row details"
+                          >
+                            <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                            <span class="hidden sm:inline">Collapse</span>
+                          </button>
+                          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Request & Response Details
+                          </h3>
+                        </div>
+                        <!-- Existing details -->
+                        <.row_details pair={pair} />
                       </td>
                     </tr>
                   <% end %>
