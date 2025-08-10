@@ -892,44 +892,44 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
           <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
             <div class="overflow-x-auto">
-              <table class="w-full table-auto divide-y divide-gray-200 dark:divide-gray-700">
+              <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="bg-gray-50 dark:bg-gray-700">
                   <tr>
                     <th
                       scope="col"
-                      class="w-40 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       Timestamp
                     </th>
                     <th
                       scope="col"
-                      class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       Method
                     </th>
                     <th
                       scope="col"
-                      class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="min-w-0 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       URL
                     </th>
                     <th
                       scope="col"
-                      class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
                       Status
                     </th>
                     <th
                       scope="col"
-                      class="w-36 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
-                      Size
+                      Time
                     </th>
                     <th
                       scope="col"
-                      class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-52 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
-                      Response Time
+                      Size
                     </th>
                   </tr>
                 </thead>
@@ -946,15 +946,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       class="group cursor-pointer transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
                     >
                       <td colspan="6" class="p-0">
-                        <!-- Main row content using CSS Grid for perfect alignment -->
-                        <div
-                          class="main-row-content grid py-4"
-                          style="grid-template-columns: 10rem 5rem 1fr 6rem 9rem 8rem;"
-                        >
-                          <div class="px-6 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                        <!-- Main row content using table layout for perfect alignment -->
+                        <div class="main-row-content table table-fixed w-full">
+                          <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                             {format_timestamp(pair.request.requested_at)}
                           </div>
-                          <div class="px-6 whitespace-nowrap">
+                          <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
                             <.badge
                               color={method_color(pair.request.method)}
                               variant="solid"
@@ -963,12 +960,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                               {pair.request.method}
                             </.badge>
                           </div>
-                          <div class="px-6 text-sm text-gray-900 dark:text-white font-mono overflow-hidden">
+                          <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
                             <div class="truncate" title={pair.request.url}>
                               {pair.request.url}
                             </div>
                           </div>
-                          <div class="px-6 whitespace-nowrap">
+                          <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
                             <%= if pair.response do %>
                               <.badge
                                 color={status_color(pair.response.status_code)}
@@ -981,15 +978,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                               <span class="text-gray-400 text-sm">Pending...</span>
                             <% end %>
                           </div>
-                          <div class="px-6 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                            {body_sizes_display(pair)}
-                          </div>
-                          <div class="px-6 whitespace-nowrap text-sm text-gray-900 dark:text-white">
+                          <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                             <%= if pair.response && pair.response.response_time_ms do %>
                               {pair.response.response_time_ms}ms
                             <% else %>
                               <span class="text-gray-400">-</span>
                             <% end %>
+                          </div>
+                          <div class="table-cell w-52 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                            {body_sizes_display(pair)}
                           </div>
                         </div>
                         

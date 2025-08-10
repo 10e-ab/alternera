@@ -98,12 +98,56 @@ import MishkaComponents from "../vendor/mishka_components.js";
 // Hook to handle row expansion in the monitoring view
 const RowExpander = {
   mounted() {
-    // Listen for toggle_row events and handle expansion client-side
-    this.handleEvent("toggle_row_display", ({row_id, expanded}) => {
-      const details = document.getElementById(`details-${row_id}`);
-      if (details) {
-        details.style.display = expanded ? "" : "none";
-        details.dataset.expanded = expanded.toString();
+    // Handle click events on rows
+    this.el.addEventListener("click", (e) => {
+      // Check if we clicked on the collapse button
+      const collapseBtn = e.target.closest(".collapse-btn");
+      
+      if (collapseBtn) {
+        // Handle collapse button click
+        const tr = collapseBtn.closest("tr");
+        const detailsDiv = tr.querySelector(".row-details");
+        const rowId = tr.getAttribute("data-row-id");
+        
+        detailsDiv.style.display = "none";
+        tr.classList.remove("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
+        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
+        
+        // Notify server
+        this.pushEvent("client_collapsed_row", {id: rowId});
+        return;
+      }
+      
+      // Check if we clicked on the main row content
+      const mainRowContent = e.target.closest(".main-row-content");
+      if (!mainRowContent) return;
+      
+      // Find the parent tr
+      const tr = mainRowContent.closest("tr");
+      if (!tr) return;
+      
+      const rowId = tr.getAttribute("data-row-id");
+      if (!rowId) return;
+      
+      // Find the details div within this row
+      const detailsDiv = tr.querySelector(".row-details");
+      if (!detailsDiv) return;
+      
+      // Toggle visibility
+      if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
+        detailsDiv.style.display = "block";
+        tr.classList.add("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
+        tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700");
+        
+        // Notify server that we expanded a row (for auto-pause)
+        this.pushEvent("client_expanded_row", {id: rowId});
+      } else {
+        detailsDiv.style.display = "none";
+        tr.classList.remove("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
+        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
+        
+        // Notify server that we collapsed a row (for auto-pause)
+        this.pushEvent("client_collapsed_row", {id: rowId});
       }
     });
   }
