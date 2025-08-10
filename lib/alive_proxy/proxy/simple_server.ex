@@ -544,6 +544,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
       retry_delay: 1000,
       # Log retries so we can see them
       retry_log_level: :info,
+      # Disable automatic decompression - pass compressed responses through as-is
+      # The client already told us what encodings it accepts via Accept-Encoding header
+      decode_body: false,
       # Disable SSL verification for upstream requests (MITM proxy behavior)
       connect_options: [
         transport_opts: [
@@ -590,8 +593,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
-        # Remove transfer encoding headers since we're sending decoded body
-        String.downcase(key) in ["transfer-encoding", "content-encoding"]
+        # Remove transfer encoding headers (chunked encoding)
+        # Keep content-encoding since we're passing compressed body through
+        String.downcase(key) in ["transfer-encoding"]
       end)
 
     # Send filtered headers
@@ -1218,8 +1222,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
-        # Remove transfer encoding headers since we're sending decoded body
-        String.downcase(key) in ["transfer-encoding", "content-encoding"]
+        # Remove transfer encoding headers (chunked encoding)
+        # Keep content-encoding since we're passing compressed body through
+        String.downcase(key) in ["transfer-encoding"]
       end)
 
     # Send filtered headers
