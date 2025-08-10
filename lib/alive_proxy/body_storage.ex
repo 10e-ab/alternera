@@ -164,7 +164,7 @@ defmodule AliveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, size, headers \\ %{}) do
+  defp store_inline(body, content_type, size, headers) do
     # Check if content is compressed (gzip, deflate, br, etc.)
     is_compressed = is_compressed_content?(headers)
 

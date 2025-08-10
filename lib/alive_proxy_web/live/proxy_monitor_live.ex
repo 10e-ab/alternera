@@ -104,6 +104,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         socket
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
+        |> assign(:expanded_rows, MapSet.new())
         |> stream(:request_pairs, filtered_pairs, reset: true)
         |> assign(:displayed_count, length(filtered_pairs))
         |> assign(:total_count, length(all_request_pairs))
@@ -263,7 +264,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  @impl true
   def handle_event("refresh", _params, socket) do
     # Reload all data with current row limit
     limit = get_row_limit(socket.assigns.filters)
@@ -280,7 +280,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  @impl true
   def handle_event("clear", _params, socket) do
     # Clear the display without deleting from database
     socket =
@@ -293,7 +292,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  @impl true
   def handle_event("update_filters", params, socket) do
     filters = Map.get(params, "filters", %{})
 
@@ -317,55 +315,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp apply_filters_immediately(socket, filters) do
-    apply_filters_immediately(socket, filters, true)
-  end
-
-  defp apply_filters_immediately(socket, filters, should_update_url) do
-    # Validate size filters
-    filter_errors = validate_size_filters(filters)
-
-    # Reload data and apply filters
-    limit = get_row_limit(filters)
-    all_request_pairs = load_request_response_pairs(limit)
-    filtered_pairs = apply_filters(all_request_pairs, filters)
-    active_count = count_active_filters(filters)
-
-    socket =
-      socket
-      |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
-      |> stream(:request_pairs, filtered_pairs, reset: true)
-      |> assign(:displayed_count, length(filtered_pairs))
-      |> assign(:total_count, length(all_request_pairs))
-      |> assign(:active_filter_count, active_count)
-      |> assign(:filter_timer, nil)
-      |> assign(:filter_errors, filter_errors)
-
-    socket =
-      if should_update_url do
-        # Update URL with current filters
-        query_params = filters_to_url_params(filters)
-        push_patch(socket, to: ~p"/monitor?#{query_params}")
-      else
-        socket
-      end
-
-    {:noreply, socket}
-  end
-
-  defp has_text_input_changes?(old_filters, new_filters) do
-    old_filters["url"] != new_filters["url"] or
-      old_filters["query_params"] != new_filters["query_params"] or
-      old_filters["headers"] != new_filters["headers"] or
-      old_filters["body"] != new_filters["body"] or
-      old_filters["response_time_min"] != new_filters["response_time_min"] or
-      old_filters["response_time_max"] != new_filters["response_time_max"] or
-      old_filters["request_body_size"] != new_filters["request_body_size"] or
-      old_filters["response_body_size"] != new_filters["response_body_size"]
-  end
-
-  @impl true
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
       "methods" => [],
@@ -399,7 +348,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  @impl true
   def handle_event("collapse_row", %{"id" => row_id}, socket) do
     # Only collapse the row, don't affect selection
     expanded_rows = socket.assigns.expanded_rows
@@ -408,32 +356,38 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(:expanded_rows, updated_rows)
-      |> push_event("toggle_row_display", %{row_id: row_id, expanded: false})
       |> handle_auto_pause_resume(updated_rows)
 
     {:noreply, socket}
   end
 
-  @impl true
-  def handle_event("toggle_row", %{"id" => row_id}, socket) do
+  def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
-
-    # Simple toggle - expand or collapse the row
-    updated_rows =
-      if MapSet.member?(expanded_rows, row_id) do
-        MapSet.delete(expanded_rows, row_id)
-      else
-        MapSet.put(expanded_rows, row_id)
-      end
-
-    is_expanded = MapSet.member?(updated_rows, row_id)
+    updated_rows = MapSet.put(expanded_rows, row_id)
 
     socket =
       socket
       |> assign(:expanded_rows, updated_rows)
-      |> push_event("toggle_row_display", %{row_id: row_id, expanded: is_expanded})
       |> handle_auto_pause_resume(updated_rows)
 
+    {:noreply, socket}
+  end
+
+  def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    updated_rows = MapSet.delete(expanded_rows, row_id)
+
+    socket =
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> handle_auto_pause_resume(updated_rows)
+
+    {:noreply, socket}
+  end
+
+  # Keep old toggle_row for backward compatibility but it's not used anymore
+  def handle_event("toggle_row", %{"id" => _row_id}, socket) do
+    # This is no longer used, expansion is handled client-side
     {:noreply, socket}
   end
 
@@ -498,6 +452,56 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         socket = put_flash(socket, :error, "Cannot download body content")
         {:noreply, socket}
     end
+  end
+
+  defp apply_filters_immediately(socket, filters) do
+    apply_filters_immediately(socket, filters, true)
+  end
+
+  defp apply_filters_immediately(socket, filters, should_update_url) do
+    # Validate size filters
+    filter_errors = validate_size_filters(filters)
+
+    # Reload data and apply filters
+    limit = get_row_limit(filters)
+    all_request_pairs = load_request_response_pairs(limit)
+    filtered_pairs = apply_filters(all_request_pairs, filters)
+    active_count = count_active_filters(filters)
+
+    # Clear expanded rows when filters change to avoid confusion
+    socket =
+      socket
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:expanded_rows, MapSet.new())
+      |> stream(:request_pairs, filtered_pairs, reset: true)
+      |> assign(:displayed_count, length(filtered_pairs))
+      |> assign(:total_count, length(all_request_pairs))
+      |> assign(:active_filter_count, active_count)
+      |> assign(:filter_timer, nil)
+      |> assign(:filter_errors, filter_errors)
+
+    socket =
+      if should_update_url do
+        # Update URL with current filters
+        query_params = filters_to_url_params(filters)
+        push_patch(socket, to: ~p"/monitor?#{query_params}")
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  defp has_text_input_changes?(old_filters, new_filters) do
+    old_filters["url"] != new_filters["url"] or
+      old_filters["query_params"] != new_filters["query_params"] or
+      old_filters["headers"] != new_filters["headers"] or
+      old_filters["body"] != new_filters["body"] or
+      old_filters["response_time_min"] != new_filters["response_time_min"] or
+      old_filters["response_time_max"] != new_filters["response_time_max"] or
+      old_filters["request_body_size"] != new_filters["request_body_size"] or
+      old_filters["response_body_size"] != new_filters["response_body_size"]
   end
 
   @impl true
@@ -938,83 +942,80 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   <%= for {dom_id, pair} <- @streams.request_pairs do %>
                     <tr
                       id={dom_id}
-                      class={[
-                        "cursor-pointer transition-colors duration-150",
-                        if(MapSet.member?(@expanded_rows, pair.id),
-                          do:
-                            "bg-blue-100 dark:bg-blue-800/60 hover:bg-blue-200 dark:hover:bg-blue-700/70",
-                          else: "hover:bg-gray-50 dark:hover:bg-gray-700"
-                        )
-                      ]}
-                      phx-click="toggle_row"
-                      phx-value-id={pair.id}
+                      data-row-id={pair.id}
+                      class="group cursor-pointer transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
                     >
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 w-40">
-                        {format_timestamp(pair.request.requested_at)}
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap w-20">
-                        <.badge
-                          color={method_color(pair.request.method)}
-                          variant="solid"
-                          class="text-xs"
+                      <td colspan="6" class="p-0">
+                        <!-- Main row content using CSS Grid for perfect alignment -->
+                        <div
+                          class="main-row-content grid py-4"
+                          style="grid-template-columns: 10rem 5rem 1fr 6rem 9rem 8rem;"
                         >
-                          {pair.request.method}
-                        </.badge>
-                      </td>
-                      <td class="px-6 py-4 text-sm text-gray-900 dark:text-white font-mono truncate max-w-xs">
-                        <div class="truncate" title={pair.request.url}>
-                          {pair.request.url}
+                          <div class="px-6 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                            {format_timestamp(pair.request.requested_at)}
+                          </div>
+                          <div class="px-6 whitespace-nowrap">
+                            <.badge
+                              color={method_color(pair.request.method)}
+                              variant="solid"
+                              class="text-xs"
+                            >
+                              {pair.request.method}
+                            </.badge>
+                          </div>
+                          <div class="px-6 text-sm text-gray-900 dark:text-white font-mono overflow-hidden">
+                            <div class="truncate" title={pair.request.url}>
+                              {pair.request.url}
+                            </div>
+                          </div>
+                          <div class="px-6 whitespace-nowrap">
+                            <%= if pair.response do %>
+                              <.badge
+                                color={status_color(pair.response.status_code)}
+                                variant="solid"
+                                class="text-xs"
+                              >
+                                {pair.response.status_code}
+                              </.badge>
+                            <% else %>
+                              <span class="text-gray-400 text-sm">Pending...</span>
+                            <% end %>
+                          </div>
+                          <div class="px-6 whitespace-nowrap text-sm text-gray-900 dark:text-white">
+                            {body_sizes_display(pair)}
+                          </div>
+                          <div class="px-6 whitespace-nowrap text-sm text-gray-900 dark:text-white">
+                            <%= if pair.response && pair.response.response_time_ms do %>
+                              {pair.response.response_time_ms}ms
+                            <% else %>
+                              <span class="text-gray-400">-</span>
+                            <% end %>
+                          </div>
                         </div>
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap w-24">
-                        <%= if pair.response do %>
-                          <.badge
-                            color={status_color(pair.response.status_code)}
-                            variant="solid"
-                            class="text-xs"
-                          >
-                            {pair.response.status_code}
-                          </.badge>
-                        <% else %>
-                          <span class="text-gray-400 text-sm">Pending...</span>
-                        <% end %>
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-36">
-                        {body_sizes_display(pair)}
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-32">
-                        <%= if pair.response && pair.response.response_time_ms do %>
-                          {pair.response.response_time_ms}ms
-                        <% else %>
-                          <span class="text-gray-400">-</span>
-                        <% end %>
-                      </td>
-                    </tr>
-                    <!-- Expanded details row (conditionally rendered) -->
-                    <tr 
-                      :if={MapSet.member?(@expanded_rows, pair.id)} 
-                      id={"details-row-#{pair.id}"}
-                    >
-                      <td colspan="6" class="px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700">
-                        <!-- Collapse header -->
-                        <div class="flex items-center mb-4">
-                          <button
-                            type="button"
-                            phx-click="collapse_row"
-                            phx-value-id={pair.id}
-                            class="flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                            title="Collapse details"
-                            aria-label="Collapse row details"
-                          >
-                            <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                            <span class="hidden sm:inline">Collapse</span>
-                          </button>
-                          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                            Request & Response Details
-                          </h3>
+                        
+    <!-- Expanded details (always in DOM, hidden by default) -->
+                        <div
+                          class="row-details px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700"
+                          style="display: none;"
+                        >
+                          <!-- Collapse header -->
+                          <div class="flex items-center mb-4">
+                            <button
+                              type="button"
+                              class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                              title="Collapse details"
+                              aria-label="Collapse row details"
+                            >
+                              <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                              <span class="hidden sm:inline">Collapse</span>
+                            </button>
+                            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Request & Response Details
+                            </h3>
+                          </div>
+                          <!-- Existing details -->
+                          <.row_details pair={pair} />
                         </div>
-                        <!-- Existing details -->
-                        <.row_details pair={pair} />
                       </td>
                     </tr>
                   <% end %>
@@ -1032,227 +1033,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         </div>
       </div>
     </Layouts.app>
-    """
-  end
-
-  defp request_response_card(assigns) do
-    ~H"""
-    <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-      <div class="flex">
-        <!-- Request Section -->
-        <div class="flex-1 p-6 border-r border-gray-200 dark:border-gray-700">
-          <div class="flex items-center justify-between mb-4">
-            <div class="flex items-center space-x-3">
-              <.badge color="blue" variant="outline">
-                REQUEST
-              </.badge>
-              <.badge color={method_color(@pair.request.method)} variant="solid">
-                {@pair.request.method}
-              </.badge>
-            </div>
-            <time class="text-sm text-gray-500 dark:text-gray-400">
-              {format_timestamp(@pair.timestamp)}
-            </time>
-          </div>
-
-          <div class="space-y-3">
-            <div>
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">URL</label>
-              <p class="mt-1 text-sm font-mono text-gray-900 dark:text-white break-all">
-                {@pair.request.url}
-              </p>
-            </div>
-
-            <div :if={@pair.request.client_ip}>
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP</label>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                {@pair.request.client_ip}
-              </p>
-            </div>
-
-            <div :if={@pair.request.headers && map_size(@pair.request.headers) > 0}>
-              <.collapsible_headers
-                id={"req-headers-#{@pair.id}"}
-                label="Request Headers"
-                headers={@pair.request.headers}
-                expanded={@req_headers_expanded}
-              />
-            </div>
-
-            <div :if={DataMasker.record_has_body?(@pair.request)}>
-              <.collapsible_body_new
-                id={"req-body-#{@pair.id}"}
-                label="Request Body"
-                record={@pair.request}
-                expanded={@req_body_expanded}
-              />
-            </div>
-          </div>
-        </div>
-        
-    <!-- Response Section -->
-        <div class="flex-1 p-6">
-          <div :if={@pair.response} class="h-full">
-            <div class="flex items-center justify-between mb-4">
-              <div class="flex items-center space-x-3">
-                <.badge color="green" variant="outline">
-                  RESPONSE
-                </.badge>
-                <.badge color={status_color(@pair.response.status_code)} variant="solid">
-                  {@pair.response.status_code}
-                </.badge>
-              </div>
-              <div class="text-sm text-gray-500 dark:text-gray-400">
-                {format_response_time(@pair.response.response_time_ms)}
-              </div>
-            </div>
-
-            <div class="space-y-3">
-              <div :if={@pair.response.headers && map_size(@pair.response.headers) > 0}>
-                <.collapsible_headers
-                  id={"resp-headers-#{@pair.id}"}
-                  label="Response Headers"
-                  headers={@pair.response.headers}
-                  expanded={@resp_headers_expanded}
-                />
-              </div>
-
-              <div :if={DataMasker.record_has_body?(@pair.response)}>
-                <.collapsible_body_new
-                  id={"resp-body-#{@pair.id}"}
-                  label="Response Body"
-                  record={@pair.response}
-                  expanded={@resp_body_expanded}
-                />
-              </div>
-
-              <div :if={@pair.response.retry_count > 0}>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries</label>
-                <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                  {@pair.response.retry_count}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div :if={!@pair.response} class="h-full flex items-center justify-center">
-            <div class="text-center">
-              <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2">
-              </div>
-              <p class="text-sm text-gray-500 dark:text-gray-400">
-                Waiting for response...
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-      
-    <!-- Visual Link -->
-      <div class="bg-gray-50 dark:bg-gray-900 px-6 py-2 border-t border-gray-200 dark:border-gray-700">
-        <div class="flex items-center justify-center">
-          <div class="flex-1 h-px bg-gradient-to-r from-blue-500 to-green-500"></div>
-          <.icon name="hero-arrow-right" class="mx-2 h-4 w-4 text-gray-400" />
-          <div class="flex-1 h-px bg-gradient-to-r from-blue-500 to-green-500"></div>
-        </div>
-      </div>
-    </div>
-    """
-  end
-
-  defp collapsible_headers(assigns) do
-    ~H"""
-    <div>
-      <button
-        type="button"
-        phx-click="toggle_headers"
-        phx-value-id={@id}
-        class="flex items-center space-x-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-      >
-        <.icon
-          name={if @expanded, do: "hero-chevron-down", else: "hero-chevron-right"}
-          class="w-4 h-4"
-        />
-        <span>{@label} ({map_size(@headers)})</span>
-      </button>
-
-      <div :if={@expanded} class="mt-2 max-h-32 overflow-y-auto">
-        <dl class="text-sm bg-gray-50 dark:bg-gray-800 rounded p-2">
-          <div :for={{key, value} <- @headers} class="flex py-1">
-            <dt class="w-1/3 font-medium text-gray-700 dark:text-gray-300 truncate pr-2">
-              {key}:
-            </dt>
-            <dd class="w-2/3 text-gray-600 dark:text-gray-400 break-all">
-              {value}
-            </dd>
-          </div>
-        </dl>
-      </div>
-    </div>
-    """
-  end
-
-  defp collapsible_body(assigns) do
-    body_preview =
-      if String.length(assigns.body) > 100 do
-        String.slice(assigns.body, 0, 100) <> "..."
-      else
-        assigns.body
-      end
-
-    assigns = assign(assigns, :body_preview, body_preview)
-
-    ~H"""
-    <div>
-      <button
-        type="button"
-        phx-click="toggle_headers"
-        phx-value-id={@id}
-        class="flex items-center space-x-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-      >
-        <.icon
-          name={if @expanded, do: "hero-chevron-down", else: "hero-chevron-right"}
-          class="w-4 h-4"
-        />
-        <span>{@label} ({String.length(@body)} chars)</span>
-      </button>
-
-      <div :if={!@expanded} class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
-        {@body_preview}
-      </div>
-
-      <div :if={@expanded} class="mt-2">
-        <pre class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-2 max-h-64 overflow-auto whitespace-pre-wrap break-all">
-          {@body}
-        </pre>
-      </div>
-    </div>
-    """
-  end
-
-  defp headers_display(assigns) do
-    ~H"""
-    <div class="mt-1 max-h-32 overflow-y-auto">
-      <dl class="text-sm">
-        <div :for={{key, value} <- @headers} class="flex py-1">
-          <dt class="w-1/3 font-medium text-gray-700 dark:text-gray-300 truncate pr-2">
-            {key}:
-          </dt>
-          <dd class="w-2/3 text-gray-600 dark:text-gray-400 break-all">
-            {value}
-          </dd>
-        </div>
-      </dl>
-    </div>
-    """
-  end
-
-  defp body_display(assigns) do
-    ~H"""
-    <div class="mt-1">
-      <pre class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-900 rounded p-2 max-h-32 overflow-auto whitespace-pre-wrap break-all">
-    {@body}
-      </pre>
-    </div>
     """
   end
 
@@ -1424,7 +1204,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp format_response_time(nil), do: ""
   defp format_response_time(ms), do: "#{ms}ms"
 
-  defp load_request_response_pairs(limit \\ 100) do
+  defp load_request_response_pairs(limit) do
     # Load recent requests with their responses, ordered by newest first
     # IMPORTANT: Apply sorting and limiting at the database level to avoid memory issues
     query =
@@ -1635,18 +1415,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp search_body_content_new(_, _search_terms), do: false
 
   # Legacy function for backward compatibility (can be removed later)
-  defp search_body_content(body, search_terms) when is_binary(body) do
-    # Conditionally mask body for search based on settings
-    search_body = DataMasker.mask_body_for_search(body)
-    lowercase_body = String.downcase(search_body)
-
-    Enum.any?(search_terms, fn search_term ->
-      String.contains?(lowercase_body, search_term)
-    end)
-  end
-
-  defp search_body_content(nil, _search_terms), do: false
-  defp search_body_content(_, _search_terms), do: false
 
   defp parse_or_terms(search_string) do
     search_string
@@ -1899,7 +1667,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   # Apply size comparison with tolerance for unit-based equality
-  defp apply_size_filter(actual_size, operator, target_size, unit \\ nil) do
+  defp apply_size_filter(actual_size, operator, target_size, unit) do
     case operator do
       :> ->
         actual_size > target_size
@@ -2039,26 +1807,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   # New components for handling different body storage types
 
-  defp collapsible_body_new(assigns) do
-    ~H"""
-    <div class="border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-800">
-      <button
-        type="button"
-        phx-click="toggle_body"
-        phx-value-target={@id}
-        class="w-full px-4 py-3 text-left text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-t-lg flex justify-between items-center"
-      >
-        <span>{@label} {body_size_info(@record)}</span>
-        <.icon name={if @expanded, do: "hero-chevron-up", else: "hero-chevron-down"} class="w-5 h-5" />
-      </button>
-
-      <div :if={@expanded} class="px-4 pb-4">
-        <.body_display_new record={@record} />
-      </div>
-    </div>
-    """
-  end
-
   defp body_display_new(assigns) do
     # Determine if this is a request or response record based on the struct module
     record_type =
@@ -2161,29 +1909,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp body_size_info(record) when is_map(record) do
-    case Map.get(record, :storage_type) do
-      storage_type when storage_type in [:inline_text, :inline_binary, :file] ->
-        size_text = format_file_size(Map.get(record, :body_size, 0) || 0)
-
-        type_text =
-          case storage_type do
-            :inline_text -> "text"
-            :inline_binary -> "binary"
-            :file -> "file"
-          end
-
-        is_truncated = Map.get(record, :is_truncated, false)
-        truncated_text = if is_truncated, do: ", truncated", else: ""
-        "(#{size_text}, #{type_text}#{truncated_text})"
-
-      _ ->
-        ""
-    end
-  end
-
-  defp body_size_info(_), do: ""
-
   defp format_file_size(bytes) when is_integer(bytes) do
     cond do
       bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
@@ -2261,32 +1986,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp find_record_by_id_and_type_from_db(_record_id, _type), do: nil
 
   # Helper to find a request by ID for response updates
-  defp find_request_by_id(request_id) do
-    case Ash.get(ProxyRequest, request_id, actor: :system, authorize?: false) do
-      {:ok, request} -> request
-      _ -> nil
-    end
-  end
-
-  # Helper to find a full pair by ID for re-streaming
-  defp find_pair_by_id(pair_id) do
-    # Convert string ID to proper type if needed
-    id = if is_binary(pair_id), do: pair_id, else: to_string(pair_id)
-
-    # Fetch the request with its response
-    case Ash.get(ProxyRequest, id, actor: :system, authorize?: false, load: [:response]) do
-      {:ok, request} ->
-        %{
-          id: request.id,
-          request: request,
-          response: request.response,
-          timestamp: request.requested_at
-        }
-
-      _ ->
-        nil
-    end
-  end
 
   # Check if a pair passes all current filters
   defp passes_all_filters(pair, filters) do

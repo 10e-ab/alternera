@@ -219,59 +219,46 @@ defmodule AliveProxy.Proxy.SimpleServer do
     Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
 
     # Generate certificate for this domain
-    case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
-      {:ok, {_private_key, _certificate}} ->
-        Logger.debug("Got certificate for #{host}, setting up SSL termination")
+    {:ok, {_private_key, _certificate}} =
+      AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host)
 
-        # Send 200 Connection established
-        response = "HTTP/1.1 200 Connection established\r\n\r\n"
+    Logger.debug("Got certificate for #{host}, setting up SSL termination")
 
-        case :gen_tcp.send(socket, response) do
-          :ok ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
-            Logger.debug("Sent 200 Connection established, starting SSL termination")
+    # Send 200 Connection established
+    response = "HTTP/1.1 200 Connection established\r\n\r\n"
 
-            # Record successful CONNECT response
-            record_connect_response_async(
-              proxy_request.id,
-              200,
-              "Connection established",
-              response_time
-            )
+    case :gen_tcp.send(socket, response) do
+      :ok ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+        Logger.debug("Sent 200 Connection established, starting SSL termination")
 
-            # Set socket to raw mode for SSL and ensure we control it
-            :inet.setopts(socket, packet: :raw, active: false)
-            :gen_tcp.controlling_process(socket, self())
+        # Record successful CONNECT response
+        record_connect_response_async(
+          proxy_request.id,
+          200,
+          "Connection established",
+          response_time
+        )
 
-            # Start SSL termination (decrypt client traffic) - pass file paths
-            cert_file = "priv/ssl/certs/#{host}.pem"
-            key_file = "priv/ssl/certs/#{host}-key.pem"
-            handle_ssl_termination(socket, host, port, key_file, cert_file)
+        # Set socket to raw mode for SSL and ensure we control it
+        :inet.setopts(socket, packet: :raw, active: false)
+        :gen_tcp.controlling_process(socket, self())
 
-          {:error, reason} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
-            Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
-            # Record failed CONNECT response
-            record_connect_response_async(
-              proxy_request.id,
-              502,
-              "Failed to send response: #{inspect(reason)}",
-              response_time
-            )
-        end
+        # Start SSL termination (decrypt client traffic) - pass file paths
+        cert_file = "priv/ssl/certs/#{host}.pem"
+        key_file = "priv/ssl/certs/#{host}-key.pem"
+        handle_ssl_termination(socket, host, port, key_file, cert_file)
 
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
-        Logger.error("Failed to generate certificate for #{host}: #{inspect(reason)}")
+        Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
         # Record failed CONNECT response
         record_connect_response_async(
           proxy_request.id,
           502,
-          "Certificate error: #{inspect(reason)}",
+          "Failed to send response: #{inspect(reason)}",
           response_time
         )
-
-        send_error_response(socket, 502, "Bad Gateway - Certificate Error")
     end
   end
 
@@ -324,85 +311,6 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   # Perform the actual SSL server handshake with multiple approaches
-  defp perform_ssl_server_handshake(socket, ssl_opts, host) do
-    Logger.debug("Trying SSL server handshake with controlling_process for #{host}")
-
-    # CRITICAL: Transfer socket ownership to current process first
-    current_pid = self()
-
-    try do
-      # Step 1: Transfer socket ownership to this process
-      case :gen_tcp.controlling_process(socket, current_pid) do
-        :ok ->
-          Logger.debug("Socket ownership transferred successfully for #{host}")
-
-          # Step 2: Ensure socket is in the right state for SSL
-          :inet.setopts(socket, active: false, mode: :binary, packet: :raw)
-
-          # Step 3: Now try SSL handshake as the socket owner
-          case :ssl.handshake(socket, ssl_opts, 10_000) do
-            {:ok, ssl_socket} ->
-              Logger.info("🔓 SSL handshake SUCCESS with controlling_process for #{host}!")
-              {:ok, ssl_socket}
-
-            {:error, reason} ->
-              Logger.error(
-                "SSL handshake failed after ownership transfer for #{host}: #{inspect(reason)}"
-              )
-
-              {:error, reason}
-          end
-
-        {:error, ownership_reason} ->
-          Logger.error(
-            "Failed to transfer socket ownership for #{host}: #{inspect(ownership_reason)}"
-          )
-
-          {:error, {:ownership_transfer_failed, ownership_reason}}
-      end
-    rescue
-      error ->
-        Logger.error("Exception during socket ownership transfer for #{host}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
-  defp try_ssl_socket_creation(socket, ssl_opts, host) do
-    Logger.debug("Trying SSL socket creation approach for #{host}")
-
-    # Get socket info
-    case :inet.peername(socket) do
-      {:ok, {ip, port}} ->
-        Logger.debug("Client socket info: #{:inet.ntoa(ip)}:#{port}")
-
-        # Try using ssl connect in server mode
-        ssl_opts3 = [
-          certfile: Keyword.get(ssl_opts, :certfile),
-          keyfile: Keyword.get(ssl_opts, :keyfile),
-          mode: :binary,
-          active: false,
-          packet: 0,
-          verify: :verify_none,
-          # Explicitly set server mode
-          server: true,
-          reuseaddr: true
-        ]
-
-        case :ssl.connect(socket, ssl_opts3, 10_000) do
-          {:ok, ssl_socket} ->
-            Logger.debug("SSL socket creation successful for #{host}")
-            {:ok, ssl_socket}
-
-          {:error, reason} ->
-            Logger.error("All SSL approaches failed for #{host}. Last error: #{inspect(reason)}")
-            {:error, reason}
-        end
-
-      {:error, reason} ->
-        Logger.error("Could not get socket info for #{host}: #{inspect(reason)}")
-        {:error, reason}
-    end
-  end
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip) do
     case parse_ssl_request(ssl_socket, client_ip) do
@@ -758,29 +666,6 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp record_request_async(request_data, url) do
-    Task.start(fn ->
-      record_request(request_data, url)
-    end)
-  end
-
-  defp flush_retry_messages(count) do
-    receive do
-      {:retry_attempt, _} -> flush_retry_messages(count)
-    after
-      0 -> count
-    end
-  end
-
-  defp collect_retry_count(count) do
-    receive do
-      {:retry_attempt, retry_count} -> collect_retry_count(retry_count)
-    after
-      # Wait 100ms for any pending retry messages
-      100 -> count
-    end
-  end
-
   defp record_failed_response_async(request_id, error_reason, response_time_ms) do
     Task.start(fn ->
       try do
@@ -821,7 +706,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_response_async(request_id, response, response_time_ms, retry_count \\ 0) do
+  defp record_response_async(request_id, response, response_time_ms, retry_count) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
