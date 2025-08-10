@@ -94,6 +94,21 @@ const DownloadHook = {
 
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
+
+// Hook to handle row expansion in the monitoring view
+const RowExpander = {
+  mounted() {
+    // Listen for toggle_row events and handle expansion client-side
+    this.handleEvent("toggle_row_display", ({row_id, expanded}) => {
+      const details = document.getElementById(`details-${row_id}`);
+      if (details) {
+        details.style.display = expanded ? "" : "none";
+        details.dataset.expanded = expanded.toString();
+      }
+    });
+  }
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -107,6 +122,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ...MishkaComponents,
     FilterPersistence: FilterPersistenceHook,
     Download: DownloadHook,
+    RowExpander: RowExpander,
   },
 });
 // Show progress bar on live navigation and form submits

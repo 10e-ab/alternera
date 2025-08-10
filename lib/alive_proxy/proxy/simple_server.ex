@@ -893,12 +893,20 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Response recorded successfully: #{response.id}")
-            # Broadcast the new response
-            Phoenix.PubSub.broadcast(
-              AliveProxy.PubSub,
-              "proxy_monitor",
-              {:new_response, request_id, response}
-            )
+            # Fetch the request to include in broadcast
+            request = case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id, actor: :system, authorize?: false) do
+              {:ok, req} -> req
+              _ -> nil
+            end
+            
+            # Broadcast the new response with request data
+            if request do
+              Phoenix.PubSub.broadcast(
+                AliveProxy.PubSub,
+                "proxy_monitor",
+                {:new_response, request, response}
+              )
+            end
 
           {:error, reason} ->
             Logger.error("Failed to record response: #{inspect(reason)}")
@@ -939,12 +947,20 @@ defmodule AliveProxy.Proxy.SimpleServer do
               "CONNECT response recorded successfully: #{response.id} (#{status_code})"
             )
 
-            # Broadcast the new CONNECT response
-            Phoenix.PubSub.broadcast(
-              AliveProxy.PubSub,
-              "proxy_monitor",
-              {:new_response, request_id, response}
-            )
+            # Fetch the request to include in broadcast
+            request = case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id, actor: :system, authorize?: false) do
+              {:ok, req} -> req
+              _ -> nil
+            end
+            
+            # Broadcast the new CONNECT response with request data
+            if request do
+              Phoenix.PubSub.broadcast(
+                AliveProxy.PubSub,
+                "proxy_monitor",
+                {:new_response, request, response}
+              )
+            end
 
           {:error, reason} ->
             Logger.error("Failed to record CONNECT response: #{inspect(reason)}")

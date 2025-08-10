@@ -49,8 +49,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:last_request_id, get_last_request_id(all_request_pairs))
       |> assign(:expanded_rows, MapSet.new())
-      |> assign(:all_request_pairs, all_request_pairs)
-      |> assign(:request_pairs, filtered_pairs)
+      |> stream(:request_pairs, filtered_pairs, reset: true)
+      |> assign(:displayed_count, length(filtered_pairs))
+      |> assign(:total_count, length(all_request_pairs))
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
@@ -92,17 +93,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     if filters != socket.assigns.filters do
       # Validate size filters
       filter_errors = validate_size_filters(filters)
-      
-      # Apply the new filters
+
+      # Apply the new filters - reload and restream
       limit = get_row_limit(filters)
-
-      all_request_pairs =
-        if get_row_limit(socket.assigns.filters) != limit do
-          load_request_response_pairs(limit)
-        else
-          socket.assigns.all_request_pairs
-        end
-
+      all_request_pairs = load_request_response_pairs(limit)
       filtered_pairs = apply_filters(all_request_pairs, filters)
       active_count = count_active_filters(filters)
 
@@ -110,8 +104,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         socket
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
-        |> assign(:all_request_pairs, all_request_pairs)
-        |> assign(:request_pairs, filtered_pairs)
+        |> stream(:request_pairs, filtered_pairs, reset: true)
+        |> assign(:displayed_count, length(filtered_pairs))
+        |> assign(:total_count, length(all_request_pairs))
         |> assign(:active_filter_count, active_count)
         |> assign(:filter_errors, filter_errors)
 
@@ -127,20 +122,26 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     if socket.assigns.paused do
       {:noreply, update(socket, :pending_updates, &(&1 + 1))}
     else
-      # Add the new request to the beginning of the list
+      # Create new pair
       new_pair = %{
         id: request.id,
         request: request,
         response: nil
       }
 
-      updated_all_pairs = [new_pair | socket.assigns.all_request_pairs]
-      filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
+      # Check if this request passes current filters
+      passes_filter = passes_all_filters(new_pair, socket.assigns.filters)
 
       socket =
-        socket
-        |> assign(:all_request_pairs, updated_all_pairs)
-        |> assign(:request_pairs, filtered_pairs)
+        if passes_filter && socket.assigns.displayed_count < 1000 do
+          # Stream the new request at the beginning (limit to prevent memory issues)
+          socket
+          |> stream_insert(:request_pairs, new_pair, at: 0)
+          |> update(:displayed_count, &(&1 + 1))
+        else
+          socket
+        end
+        |> update(:total_count, &(&1 + 1))
         |> assign(:last_request_id, request.id)
 
       {:noreply, socket}
@@ -148,29 +149,35 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
-  def handle_info({:new_response, request_id, response}, socket) do
+  def handle_info({:new_response, request, response}, socket) do
     # If paused, just increment the pending counter
     if socket.assigns.paused do
       {:noreply, update(socket, :pending_updates, &(&1 + 1))}
     else
-      # Update in all pairs
-      updated_all_pairs =
-        Enum.map(socket.assigns.all_request_pairs, fn pair ->
-          if pair.request.id == request_id do
-            %{pair | response: response}
-          else
-            pair
-          end
-        end)
-
-      # Apply filters to updated data
-      filtered_pairs = apply_filters(updated_all_pairs, socket.assigns.filters)
-
+      # Create updated pair with the response
+      updated_pair = %{
+        id: request.id,
+        request: request,
+        response: response,
+        timestamp: request.requested_at
+      }
+      
+      # Check if this pair still passes current filters
+      passes_filter = passes_all_filters(updated_pair, socket.assigns.filters)
+      
       socket =
-        socket
-        |> assign(:all_request_pairs, updated_all_pairs)
-        |> assign(:request_pairs, filtered_pairs)
-
+        if passes_filter do
+          # Delete old and insert updated version with response
+          socket
+          |> stream_delete(:request_pairs, %{id: request.id})
+          |> stream_insert(:request_pairs, updated_pair)
+        else
+          # Remove from stream if it no longer passes filters
+          socket
+          |> stream_delete(:request_pairs, %{id: request.id})
+          |> update(:displayed_count, &max(0, &1 - 1))
+        end
+      
       {:noreply, socket}
     end
   end
@@ -214,8 +221,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           socket
           |> assign(:paused, false)
           |> assign(:pending_updates, 0)
-          |> assign(:all_request_pairs, all_request_pairs)
-          |> assign(:request_pairs, filtered_pairs)
+          |> stream(:request_pairs, filtered_pairs, reset: true)
+          |> assign(:displayed_count, length(filtered_pairs))
+          |> assign(:total_count, length(all_request_pairs))
           |> assign(:last_request_id, get_last_request_id(all_request_pairs))
 
         # No change needed
@@ -246,8 +254,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         |> assign(:paused, false)
         |> assign(:manually_paused, false)
         |> assign(:pending_updates, 0)
-        |> assign(:all_request_pairs, all_request_pairs)
-        |> assign(:request_pairs, filtered_pairs)
+        |> stream(:request_pairs, filtered_pairs, reset: true)
+        |> assign(:displayed_count, length(filtered_pairs))
+        |> assign(:total_count, length(all_request_pairs))
         |> assign(:last_request_id, get_last_request_id(all_request_pairs))
       end
 
@@ -264,8 +273,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(:last_request_id, get_last_request_id(all_request_pairs))
-      |> assign(:all_request_pairs, all_request_pairs)
-      |> assign(:request_pairs, filtered_pairs)
+      |> stream(:request_pairs, filtered_pairs, reset: true)
+      |> assign(:displayed_count, length(filtered_pairs))
+      |> assign(:total_count, length(all_request_pairs))
 
     {:noreply, socket}
   end
@@ -275,8 +285,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # Clear the display without deleting from database
     socket =
       socket
-      |> assign(:all_request_pairs, [])
-      |> assign(:request_pairs, [])
+      |> stream(:request_pairs, [], reset: true)
+      |> assign(:displayed_count, 0)
+      |> assign(:total_count, 0)
       |> assign(:expanded_rows, MapSet.new())
 
     {:noreply, socket}
@@ -313,18 +324,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp apply_filters_immediately(socket, filters, should_update_url) do
     # Validate size filters
     filter_errors = validate_size_filters(filters)
-    
-    # Check if row limit changed - if so, reload data
-    old_limit = get_row_limit(socket.assigns.filters)
-    new_limit = get_row_limit(filters)
 
-    all_request_pairs =
-      if old_limit != new_limit do
-        load_request_response_pairs(new_limit)
-      else
-        socket.assigns.all_request_pairs
-      end
-
+    # Reload data and apply filters
+    limit = get_row_limit(filters)
+    all_request_pairs = load_request_response_pairs(limit)
     filtered_pairs = apply_filters(all_request_pairs, filters)
     active_count = count_active_filters(filters)
 
@@ -332,8 +335,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
-      |> assign(:all_request_pairs, all_request_pairs)
-      |> assign(:request_pairs, filtered_pairs)
+      |> stream(:request_pairs, filtered_pairs, reset: true)
+      |> assign(:displayed_count, length(filtered_pairs))
+      |> assign(:total_count, length(all_request_pairs))
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
       |> assign(:filter_errors, filter_errors)
@@ -377,11 +381,17 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       "row_limit" => "100"
     }
 
+    # Reload all data without filters
+    limit = get_row_limit(initial_filters)
+    all_request_pairs = load_request_response_pairs(limit)
+
     socket =
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:request_pairs, socket.assigns.all_request_pairs)
+      |> stream(:request_pairs, all_request_pairs, reset: true)
+      |> assign(:displayed_count, length(all_request_pairs))
+      |> assign(:total_count, length(all_request_pairs))
       |> assign(:active_filter_count, 0)
       |> assign(:filter_errors, %{})
       |> push_patch(to: ~p"/monitor")
@@ -398,6 +408,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(:expanded_rows, updated_rows)
+      |> push_event("toggle_row_display", %{row_id: row_id, expanded: false})
       |> handle_auto_pause_resume(updated_rows)
 
     {:noreply, socket}
@@ -415,17 +426,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         MapSet.put(expanded_rows, row_id)
       end
 
+    is_expanded = MapSet.member?(updated_rows, row_id)
+
     socket =
       socket
       |> assign(:expanded_rows, updated_rows)
+      |> push_event("toggle_row_display", %{row_id: row_id, expanded: is_expanded})
       |> handle_auto_pause_resume(updated_rows)
 
     {:noreply, socket}
   end
 
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
-    # Find the record in the current request pairs
-    record = find_record_by_id_and_type(socket.assigns.request_pairs, record_id, type)
+    # Find the record directly from database since streams don't maintain full data
+    record = find_record_by_id_and_type_from_db(record_id, type)
 
     case record do
       nil ->
@@ -538,10 +552,18 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
                 <% end %>
               </.button>
-              <.button type="button" phx-click="refresh" class="bg-blue-600 hover:bg-blue-700 whitespace-nowrap">
+              <.button
+                type="button"
+                phx-click="refresh"
+                class="bg-blue-600 hover:bg-blue-700 whitespace-nowrap"
+              >
                 Refresh
               </.button>
-              <.button type="button" phx-click="clear" class="bg-yellow-600 hover:bg-yellow-700 whitespace-nowrap">
+              <.button
+                type="button"
+                phx-click="clear"
+                class="bg-yellow-600 hover:bg-yellow-700 whitespace-nowrap"
+              >
                 Clear
               </.button>
             </div>
@@ -786,7 +808,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       "dark:bg-gray-700 dark:text-white"
                     ]}
                   />
-                  <p :if={Map.get(@filter_errors, :request_body_size)} class="mt-1 text-xs text-red-600 dark:text-red-400">
+                  <p
+                    :if={Map.get(@filter_errors, :request_body_size)}
+                    class="mt-1 text-xs text-red-600 dark:text-red-400"
+                  >
                     {Map.get(@filter_errors, :request_body_size)}
                   </p>
                 </div>
@@ -812,7 +837,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       "dark:bg-gray-700 dark:text-white"
                     ]}
                   />
-                  <p :if={Map.get(@filter_errors, :response_body_size)} class="mt-1 text-xs text-red-600 dark:text-red-400">
+                  <p
+                    :if={Map.get(@filter_errors, :response_body_size)}
+                    class="mt-1 text-xs text-red-600 dark:text-red-400"
+                  >
                     {Map.get(@filter_errors, :response_body_size)}
                   </p>
                 </div>
@@ -837,7 +865,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
               <div class="mt-4 flex justify-between items-center">
                 <div class="text-sm text-gray-600 dark:text-gray-400">
-                  Showing {@request_pairs |> length()} of {@all_request_pairs |> length()} requests
+                  Showing {@displayed_count} of {@total_count} requests
                 </div>
                 <div class="flex items-center space-x-2">
                   <span
@@ -901,10 +929,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                     </th>
                   </tr>
                 </thead>
-                <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                  <%= for pair <- @request_pairs do %>
+                <tbody
+                  id="request-pairs-stream"
+                  phx-update="stream"
+                  phx-hook="RowExpander"
+                  class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                >
+                  <%= for {dom_id, pair} <- @streams.request_pairs do %>
                     <tr
-                      id={"row-#{pair.id}"}
+                      id={dom_id}
                       class={[
                         "cursor-pointer transition-colors duration-150",
                         if(MapSet.member?(@expanded_rows, pair.id),
@@ -916,52 +949,56 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       phx-click="toggle_row"
                       phx-value-id={pair.id}
                     >
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                        {format_timestamp(pair.request.requested_at)}
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap">
-                        <.badge
-                          color={method_color(pair.request.method)}
-                          variant="solid"
-                          class="text-xs"
+                      <td colspan="6" class="p-0">
+                        <!-- Main row content -->
+                        <div class="flex">
+                          <div class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 w-40">
+                            {format_timestamp(pair.request.requested_at)}
+                          </div>
+                          <div class="px-6 py-4 whitespace-nowrap w-20">
+                            <.badge
+                              color={method_color(pair.request.method)}
+                              variant="solid"
+                              class="text-xs"
+                            >
+                              {pair.request.method}
+                            </.badge>
+                          </div>
+                          <div class="px-6 py-4 text-sm text-gray-900 dark:text-white font-mono truncate flex-1">
+                            {pair.request.url}
+                          </div>
+                          <div class="px-6 py-4 whitespace-nowrap w-24">
+                            <%= if pair.response do %>
+                              <.badge
+                                color={status_color(pair.response.status_code)}
+                                variant="solid"
+                                class="text-xs"
+                              >
+                                {pair.response.status_code}
+                              </.badge>
+                            <% else %>
+                              <span class="text-gray-400 text-sm">Pending...</span>
+                            <% end %>
+                          </div>
+                          <div class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-28">
+                            {body_sizes_display(pair)}
+                          </div>
+                          <div class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white w-32">
+                            <%= if pair.response && pair.response.response_time_ms do %>
+                              {pair.response.response_time_ms}ms
+                            <% else %>
+                              <span class="text-gray-400">-</span>
+                            <% end %>
+                          </div>
+                        </div>
+                        
+                        <!-- Expanded details (always rendered but hidden/shown via JS) -->
+                        <div 
+                          id={"details-#{pair.id}"}
+                          class="px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700"
+                          style={if MapSet.member?(@expanded_rows, pair.id), do: "", else: "display: none;"}
+                          data-expanded={to_string(MapSet.member?(@expanded_rows, pair.id))}
                         >
-                          {pair.request.method}
-                        </.badge>
-                      </td>
-                      <td class="max-w-md px-6 py-4 text-sm text-gray-900 dark:text-white font-mono truncate">
-                        {pair.request.url}
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap">
-                        <%= if pair.response do %>
-                          <.badge
-                            color={status_color(pair.response.status_code)}
-                            variant="solid"
-                            class="text-xs"
-                          >
-                            {pair.response.status_code}
-                          </.badge>
-                        <% else %>
-                          <span class="text-gray-400 text-sm">Pending...</span>
-                        <% end %>
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                        {body_sizes_display(pair)}
-                      </td>
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                        <%= if pair.response && pair.response.response_time_ms do %>
-                          {pair.response.response_time_ms}ms
-                        <% else %>
-                          <span class="text-gray-400">-</span>
-                        <% end %>
-                      </td>
-                    </tr>
-                    <!-- Expanded row details -->
-                    <%= if MapSet.member?(@expanded_rows, pair.id) do %>
-                      <tr
-                        id={"details-#{pair.id}"}
-                        class="bg-blue-50 dark:bg-blue-900/30"
-                      >
-                        <td colspan="6" class="px-6 py-4">
                           <!-- Collapse header -->
                           <div class="flex items-center mb-4">
                             <button
@@ -981,15 +1018,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                           </div>
                           <!-- Existing details -->
                           <.row_details pair={pair} />
-                        </td>
-                      </tr>
-                    <% end %>
+                        </div>
+                      </td>
+                    </tr>
                   <% end %>
                 </tbody>
               </table>
             </div>
 
-            <div :if={@request_pairs == []} class="text-center py-12">
+            <div :if={@displayed_count == 0} class="text-center py-12">
               <div class="text-gray-500 dark:text-gray-400">
                 <h3 class="text-lg font-medium">No requests yet</h3>
                 <p class="mt-1">Proxy requests and responses will appear here in real-time.</p>
@@ -1393,18 +1430,16 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp load_request_response_pairs(limit \\ 100) do
     # Load recent requests with their responses, ordered by newest first
-    case Ash.read(ProxyRequest,
-           actor: :system,
-           authorize?: false
-         ) do
+    # IMPORTANT: Apply sorting and limiting at the database level to avoid memory issues
+    query = 
+      ProxyRequest
+      |> Ash.Query.sort(requested_at: :desc)
+      |> Ash.Query.limit(limit)
+      |> Ash.Query.load(:response)
+    
+    case Ash.read(query, actor: :system, authorize?: false) do
       {:ok, requests} ->
-        # Sort and limit in memory
-        sorted_requests =
-          requests
-          |> Enum.sort_by(& &1.requested_at, {:desc, DateTime})
-          |> Enum.take(limit)
-
-        build_pairs(sorted_requests)
+        build_pairs(requests)
 
       {:error, reason} ->
         require Logger
@@ -1418,19 +1453,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp build_pairs(requests) do
     Enum.map(requests, fn request ->
-      # Load the response relationship using Ash.load
-      response =
-        case Ash.load(request, :response, actor: :system, authorize?: false) do
-          {:ok, loaded_request} ->
-            case loaded_request.response do
-              %ProxyResponse{} = resp -> resp
-              nil -> nil
-            end
-
-          {:error, reason} ->
-            require Logger
-            Logger.error("Failed to load response for request #{request.id}: #{inspect(reason)}")
-            nil
+      # Response is already loaded from the initial query
+      response = 
+        case request.response do
+          %ProxyResponse{} = resp -> resp
+          _ -> nil
         end
 
       %{
@@ -1678,20 +1705,18 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   # Body size filtering functions
-  
+
   defp filter_by_request_body_size(pairs, nil), do: pairs
   defp filter_by_request_body_size(pairs, ""), do: pairs
-  
+
   defp filter_by_request_body_size(pairs, size_filter) do
-    
     case parse_size_filter(size_filter) do
       {:ok, operator, size_bytes, unit} ->
-        
         Enum.filter(pairs, fn pair ->
           request_size = get_body_size(pair.request)
           apply_size_filter(request_size, operator, size_bytes, unit)
         end)
-      
+
       :error ->
         pairs
     end
@@ -1699,19 +1724,21 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp filter_by_response_body_size(pairs, nil), do: pairs
   defp filter_by_response_body_size(pairs, ""), do: pairs
-  
+
   defp filter_by_response_body_size(pairs, size_filter) do
     case parse_size_filter(size_filter) do
       {:ok, operator, size_bytes, unit} ->
         Enum.filter(pairs, fn pair ->
           case pair.response do
-            nil -> false
+            nil ->
+              false
+
             response ->
               response_size = get_body_size(response)
               apply_size_filter(response_size, operator, size_bytes, unit)
           end
         end)
-      
+
       :error ->
         pairs
     end
@@ -1720,38 +1747,38 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Parse size filter input like ">100KB", "<1MB", "500KB"
   defp parse_size_filter(input) when is_binary(input) do
     input = String.trim(input)
-    
+
     cond do
       String.starts_with?(input, ">=") ->
         case parse_size_with_unit(String.slice(input, 2..-1//1)) do
           {:ok, bytes, _unit} -> {:ok, :>=, bytes, nil}
           :error -> :error
         end
-        
+
       String.starts_with?(input, "<=") ->
         case parse_size_with_unit(String.slice(input, 2..-1//1)) do
           {:ok, bytes, _unit} -> {:ok, :<=, bytes, nil}
           :error -> :error
         end
-        
+
       String.starts_with?(input, ">") ->
         case parse_size_with_unit(String.slice(input, 1..-1//1)) do
           {:ok, bytes, _unit} -> {:ok, :>, bytes, nil}
           :error -> :error
         end
-        
+
       String.starts_with?(input, "<") ->
         case parse_size_with_unit(String.slice(input, 1..-1//1)) do
           {:ok, bytes, _unit} -> {:ok, :<, bytes, nil}
           :error -> :error
         end
-        
+
       String.starts_with?(input, "=") ->
         case parse_size_with_unit(String.slice(input, 1..-1//1)) do
           {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
           :error -> :error
         end
-        
+
       true ->
         # Default to == (equal to) if no operator specified
         case parse_size_with_unit(input) do
@@ -1764,66 +1791,92 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Validate size filter inputs
   defp validate_size_filters(filters) do
     errors = %{}
-    
+
     # Validate request body size filter
-    errors = 
+    errors =
       case filters["request_body_size"] do
-        nil -> errors
-        "" -> errors
+        nil ->
+          errors
+
+        "" ->
+          errors
+
         size_filter ->
           case parse_size_filter(size_filter) do
-            {:ok, _, _, _} -> errors
-            :error -> Map.put(errors, :request_body_size, "Invalid format. Use: >100KB, <1MB, 500KB (exact), etc.")
+            {:ok, _, _, _} ->
+              errors
+
+            :error ->
+              Map.put(
+                errors,
+                :request_body_size,
+                "Invalid format. Use: >100KB, <1MB, 500KB (exact), etc."
+              )
           end
       end
-    
+
     # Validate response body size filter
     case filters["response_body_size"] do
-      nil -> errors
-      "" -> errors
+      nil ->
+        errors
+
+      "" ->
+        errors
+
       size_filter ->
         case parse_size_filter(size_filter) do
-          {:ok, _, _, _} -> errors
-          :error -> Map.put(errors, :response_body_size, "Invalid format. Use: >100KB, <1MB, 500KB (exact), etc.")
+          {:ok, _, _, _} ->
+            errors
+
+          :error ->
+            Map.put(
+              errors,
+              :response_body_size,
+              "Invalid format. Use: >100KB, <1MB, 500KB (exact), etc."
+            )
         end
     end
   end
-  
+
   # Parse size with unit like "100KB", "1MB", "500" (bytes)
   # Returns {:ok, bytes, unit} where unit is :gb, :mb, :kb, :b or nil
   defp parse_size_with_unit(input) when is_binary(input) do
     input = String.trim(input)
     upper_input = String.upcase(input)
-    
+
     cond do
       String.ends_with?(upper_input, "GB") ->
         num_part = String.slice(input, 0..-3//1)
+
         case parse_number(num_part) do
           {:ok, num} -> {:ok, trunc(num * 1024 * 1024 * 1024), :gb}
           :error -> :error
         end
-        
+
       String.ends_with?(upper_input, "MB") ->
         num_part = String.slice(input, 0..-3//1)
+
         case parse_number(num_part) do
           {:ok, num} -> {:ok, trunc(num * 1024 * 1024), :mb}
           :error -> :error
         end
-        
+
       String.ends_with?(upper_input, "KB") ->
         num_part = String.slice(input, 0..-3//1)
+
         case parse_number(num_part) do
           {:ok, num} -> {:ok, trunc(num * 1024), :kb}
           :error -> :error
         end
-        
+
       String.ends_with?(upper_input, "B") ->
         num_part = String.slice(input, 0..-2//1)
+
         case parse_number(num_part) do
           {:ok, num} -> {:ok, trunc(num), :b}
           :error -> :error
         end
-        
+
       true ->
         # No unit specified, treat as bytes
         case parse_number(input) do
@@ -1836,9 +1889,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Parse number that could be integer or float
   defp parse_number(input) when is_binary(input) do
     input = String.trim(input)
-    
+
     case Float.parse(input) do
-      {num, ""} -> {:ok, num}
+      {num, ""} ->
+        {:ok, num}
+
       _ ->
         case Integer.parse(input) do
           {num, ""} -> {:ok, num}
@@ -1850,23 +1905,34 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Apply size comparison with tolerance for unit-based equality
   defp apply_size_filter(actual_size, operator, target_size, unit \\ nil) do
     case operator do
-      :> -> actual_size > target_size
-      :>= -> actual_size >= target_size
-      :< -> actual_size < target_size
-      :<= -> actual_size <= target_size
-      :== -> 
+      :> ->
+        actual_size > target_size
+
+      :>= ->
+        actual_size >= target_size
+
+      :< ->
+        actual_size < target_size
+
+      :<= ->
+        actual_size <= target_size
+
+      :== ->
         # For equality with units, apply tolerance based on the unit's precision
         case unit do
-          :kb -> 
+          :kb ->
             # For KB, tolerance is ±512 bytes (half a KB)
             abs(actual_size - target_size) <= 512
-          :mb -> 
+
+          :mb ->
             # For MB, tolerance is ±512KB
             abs(actual_size - target_size) <= 512 * 1024
-          :gb -> 
+
+          :gb ->
             # For GB, tolerance is ±512MB  
             abs(actual_size - target_size) <= 512 * 1024 * 1024
-          _ -> 
+
+          _ ->
             # For bytes or no unit, exact match
             actual_size == target_size
         end
@@ -1999,13 +2065,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp body_display_new(assigns) do
     # Determine if this is a request or response record based on the struct module
-    record_type = case assigns.record.__struct__ do
-      AliveProxy.Proxy.ProxyRequest -> "request"
-      AliveProxy.Proxy.ProxyResponse -> "response"
-      _ -> "unknown"
-    end
+    record_type =
+      case assigns.record.__struct__ do
+        AliveProxy.Proxy.ProxyRequest -> "request"
+        AliveProxy.Proxy.ProxyResponse -> "response"
+        _ -> "unknown"
+      end
+
     assigns = assign(assigns, :record_type, record_type)
-    
+
     case AliveProxy.DataMasker.get_displayable_body_content(assigns.record) do
       {:ok, :text, content} ->
         assigns = assign(assigns, :content, content)
@@ -2133,7 +2201,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   # Display body sizes for both request and response with emojis
   defp body_sizes_display(pair) do
-    request_display = 
+    request_display =
       if AliveProxy.DataMasker.record_has_body?(pair.request) do
         size = get_body_size(pair.request)
         truncated = if Map.get(pair.request, :is_truncated, false), do: "✂️", else: ""
@@ -2142,7 +2210,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         nil
       end
 
-    response_display = 
+    response_display =
       if pair.response && AliveProxy.DataMasker.record_has_body?(pair.response) do
         size = get_body_size(pair.response)
         truncated = if Map.get(pair.response, :is_truncated, false), do: "✂️", else: ""
@@ -2162,34 +2230,81 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Get body size from record based on storage type
   defp get_body_size(record) do
     case Map.get(record, :storage_type) do
-      :inline_text -> 
+      :inline_text ->
         text_body = Map.get(record, :text_body, "")
         if is_binary(text_body), do: byte_size(text_body), else: 0
-      :inline_binary -> 
+
+      :inline_binary ->
         binary_body = Map.get(record, :binary_body, <<>>)
         if is_binary(binary_body), do: byte_size(binary_body), else: 0
-      :file -> 
+
+      :file ->
         Map.get(record, :body_size, 0) || 0
-      _ -> 
+
+      _ ->
         0
     end
   end
 
   # Helper functions for download functionality
 
-  defp find_record_by_id_and_type(request_pairs, record_id, "request") do
-    Enum.find_value(request_pairs, fn pair ->
-      if to_string(pair.request.id) == record_id, do: pair.request, else: nil
-    end)
+  defp find_record_by_id_and_type_from_db(record_id, "request") do
+    case Ash.get(ProxyRequest, record_id, actor: :system, authorize?: false) do
+      {:ok, request} -> request
+      _ -> nil
+    end
   end
 
-  defp find_record_by_id_and_type(request_pairs, record_id, "response") do
-    Enum.find_value(request_pairs, fn pair ->
-      if pair.response && to_string(pair.response.id) == record_id, do: pair.response, else: nil
-    end)
+  defp find_record_by_id_and_type_from_db(record_id, "response") do
+    case Ash.get(ProxyResponse, record_id, actor: :system, authorize?: false) do
+      {:ok, response} -> response
+      _ -> nil
+    end
   end
 
-  defp find_record_by_id_and_type(_request_pairs, _record_id, _type), do: nil
+  defp find_record_by_id_and_type_from_db(_record_id, _type), do: nil
+
+  # Helper to find a request by ID for response updates
+  defp find_request_by_id(request_id) do
+    case Ash.get(ProxyRequest, request_id, actor: :system, authorize?: false) do
+      {:ok, request} -> request
+      _ -> nil
+    end
+  end
+
+  # Helper to find a full pair by ID for re-streaming
+  defp find_pair_by_id(pair_id) do
+    # Convert string ID to proper type if needed
+    id = if is_binary(pair_id), do: pair_id, else: to_string(pair_id)
+    
+    # Fetch the request with its response
+    case Ash.get(ProxyRequest, id, actor: :system, authorize?: false, load: [:response]) do
+      {:ok, request} ->
+        %{
+          id: request.id,
+          request: request,
+          response: request.response,
+          timestamp: request.requested_at
+        }
+      _ -> 
+        nil
+    end
+  end
+
+  # Check if a pair passes all current filters
+  defp passes_all_filters(pair, filters) do
+    [pair]
+    |> filter_by_methods(filters["methods"])
+    |> filter_by_status(filters["status"])
+    |> filter_by_url(filters["url"])
+    |> filter_by_query_params(filters["query_params"])
+    |> filter_by_headers(filters["headers"])
+    |> filter_by_body(filters["body"])
+    |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
+    |> filter_by_request_body_size(filters["request_body_size"])
+    |> filter_by_response_body_size(filters["response_body_size"])
+    |> length() > 0
+  end
 
   defp generate_download_filename(record, type) do
     # Create a timestamp for uniqueness
