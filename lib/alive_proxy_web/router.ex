@@ -66,10 +66,8 @@ defmodule AliveProxyWeb.Router do
 
     forward "/", AshAi.Mcp.Router,
       tools: [
-        # list your tools here
-        # :tool1,
-        # :tool2,
-        # For many tools, you will need to set the `protocol_version_statement` to the older version.
+        # Proxy monitoring tool
+        :get_proxy_requests
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :alive_proxy

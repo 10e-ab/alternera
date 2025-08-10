@@ -72,7 +72,7 @@ config :spark,
 config :alive_proxy,
   ecto_repos: [AliveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy]
+  ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy, AliveProxy.Mcp]
 
 # Configures the endpoint
 config :alive_proxy, AliveProxyWeb.Endpoint,
