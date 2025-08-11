@@ -280,7 +280,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Start SSL termination (decrypt client traffic) - pass file paths
         cert_file = "priv/ssl/certs/#{host}.pem"
         key_file = "priv/ssl/certs/#{host}-key.pem"
-        handle_ssl_termination(socket, host, port, key_file, cert_file, proxy_request.id, request_start_time)
+        handle_ssl_termination(socket, host, port, key_file, cert_file, proxy_request, request_start_time)
 
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -295,7 +295,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp handle_ssl_termination(client_socket, host, port, key_file, cert_file, request_id, request_start_time) do
+  defp handle_ssl_termination(client_socket, host, port, key_file, cert_file, proxy_request, request_start_time) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
     # Get the real client IP before SSL conversion
@@ -328,7 +328,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
           # Record successful CONNECT response now that SSL handshake succeeded
           response_time = System.monotonic_time(:millisecond) - request_start_time
           record_connect_response_async(
-            request_id,
+            proxy_request.id,
             200,
             "Connection established",
             response_time
@@ -347,7 +347,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
           
           # Record the SSL handshake failure with status 0
           record_connection_failure_async(
-            request_id,
+            proxy_request,
             "SSL Handshake Failed",
             "#{inspect(reason)}",
             response_time
@@ -362,7 +362,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
         
         # Record the SSL termination exception as a connection failure
         record_connection_failure_async(
-          request_id,
+          proxy_request,
           "SSL Termination Exception",
           "#{inspect(error)}",
           response_time
@@ -983,7 +983,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_connection_failure_async(request_id, error_type, error_details, response_time_ms) do
+  defp record_connection_failure_async(proxy_request, error_type, error_details, response_time_ms) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
@@ -1022,7 +1022,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Create response record with status 0
         attrs =
           %{
-            request_id: request_id,
+            request_id: proxy_request.id,
             # Status 0 indicates connection failure - no HTTP response sent
             status_code: 0,
             # Empty headers - nothing was sent to client
@@ -1034,8 +1034,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
           |> Map.merge(body_attrs)
 
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
-          {:ok, _response} ->
-            Logger.info("Recorded connection failure for request #{request_id}")
+          {:ok, response} ->
+            Logger.info("Recorded connection failure for request #{proxy_request.id}")
+            
+            # Broadcast the failure response so LiveView updates in real-time
+            Phoenix.PubSub.broadcast(
+              AliveProxy.PubSub,
+              "proxy_monitor",
+              {:new_response, proxy_request, response}
+            )
 
           {:error, reason} ->
             Logger.error("Failed to record connection failure: #{inspect(reason)}")
