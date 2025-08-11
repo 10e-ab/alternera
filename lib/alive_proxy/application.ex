@@ -10,21 +10,20 @@ defmodule AliveProxy.Application do
     # Initialize SSL certificate manager
     AliveProxy.SSL.CertificateManager.init()
 
-    children = [
-      AliveProxyWeb.Telemetry,
-      AliveProxy.Repo,
-      {DNSCluster, query: Application.get_env(:alive_proxy, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: AliveProxy.PubSub},
-      # Start a worker by calling: AliveProxy.Worker.start_link(arg)
-      # {AliveProxy.Worker, arg},
-      # Start to serve requests, typically the last entry
-      AliveProxyWeb.Endpoint,
-      {Absinthe.Subscription, AliveProxyWeb.Endpoint},
-      AshGraphql.Subscription.Batcher,
-      {AshAuthentication.Supervisor, [otp_app: :alive_proxy]},
-      # Start the HTTP proxy server
-      {AliveProxy.Proxy.SimpleServer, [port: 8080]}
-    ]
+    children =
+      [
+        AliveProxyWeb.Telemetry,
+        AliveProxy.Repo,
+        {DNSCluster, query: Application.get_env(:alive_proxy, :dns_cluster_query) || :ignore},
+        {Phoenix.PubSub, name: AliveProxy.PubSub},
+        # Start a worker by calling: AliveProxy.Worker.start_link(arg)
+        # {AliveProxy.Worker, arg},
+        # Start to serve requests, typically the last entry
+        AliveProxyWeb.Endpoint,
+        {Absinthe.Subscription, AliveProxyWeb.Endpoint},
+        AshGraphql.Subscription.Batcher,
+        {AshAuthentication.Supervisor, [otp_app: :alive_proxy]}
+      ] ++ proxy_server_child()
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options
@@ -38,5 +37,14 @@ defmodule AliveProxy.Application do
   def config_change(changed, _new, removed) do
     AliveProxyWeb.Endpoint.config_change(changed, removed)
     :ok
+  end
+
+  defp proxy_server_child do
+    # Only start the proxy server if not in test environment
+    if Mix.env() != :test do
+      [{AliveProxy.Proxy.SimpleServer, [port: 8080]}]
+    else
+      []
+    end
   end
 end
