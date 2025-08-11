@@ -1082,7 +1082,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                                 variant="solid"
                                 class="text-xs"
                               >
-                                {pair.response.status_code}
+                                {format_status_code(pair.response.status_code)}
                               </.badge>
                             <% else %>
                               <span class="text-gray-400 text-sm">Pending...</span>
@@ -1153,11 +1153,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp method_color("OPTIONS"), do: "cyan"
   defp method_color(_), do: "gray"
 
+  defp status_color(0), do: "red"
   defp status_color(code) when code in 200..299, do: "green"
   defp status_color(code) when code in 300..399, do: "yellow"
   defp status_color(code) when code in 400..499, do: "orange"
   defp status_color(code) when code >= 500, do: "red"
   defp status_color(_), do: "gray"
+
+  defp format_status_code(0), do: "Failed"
+  defp format_status_code(code), do: to_string(code)
 
   defp row_details(assigns) do
     ~H"""
@@ -1262,7 +1266,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
               <p class="mt-1">
                 <.badge color={status_color(@pair.response.status_code)} variant="solid">
-                  {@pair.response.status_code}
+                  {format_status_code(@pair.response.status_code)}
                 </.badge>
               </p>
             </div>

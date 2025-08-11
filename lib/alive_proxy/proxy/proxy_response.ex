@@ -75,7 +75,7 @@ defmodule AliveProxy.Proxy.ProxyResponse do
 
     attribute :status_code, :integer do
       allow_nil? false
-      description "HTTP status code (200, 404, etc.)"
+      description "HTTP status code (200, 404, etc.) or 0 for connection failures where no HTTP response was sent"
     end
 
     attribute :headers, :map do
