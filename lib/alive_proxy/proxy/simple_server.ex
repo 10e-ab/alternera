@@ -270,17 +270,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     case :gen_tcp.send(socket, response) do
       :ok ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
         Logger.debug("Sent 200 Connection established, starting SSL termination")
 
-        # Record successful CONNECT response
-        record_connect_response_async(
-          proxy_request.id,
-          200,
-          "Connection established",
-          response_time
-        )
-
+        # Don't record response yet - wait to see if SSL handshake succeeds
         # Set socket to raw mode for SSL and ensure we control it
         :inet.setopts(socket, packet: :raw, active: false)
         :gen_tcp.controlling_process(socket, self())
@@ -332,6 +324,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
       case :ssl.handshake(client_socket, ssl_opts, 10_000) do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
+          
+          # Record successful CONNECT response now that SSL handshake succeeded
+          response_time = System.monotonic_time(:millisecond) - request_start_time
+          record_connect_response_async(
+            request_id,
+            200,
+            "Connection established",
+            response_time
+          )
 
           # Set up for HTTP packet parsing
           :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
@@ -344,7 +345,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
           Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
           Logger.info("Falling back to tunnel mode for #{host}")
           
-          # Record the SSL handshake failure as a connection failure
+          # Record the SSL handshake failure with status 0
           record_connection_failure_async(
             request_id,
             "SSL Handshake Failed",
@@ -1001,6 +1002,23 @@ defmodule AliveProxy.Proxy.SimpleServer do
         {:ok, storage_result} =
           AliveProxy.BodyStorage.store_body(error_body, "text/plain", record_id, %{})
 
+        # Map storage result fields to ProxyResponse field names
+        body_attrs = %{
+          storage_type: storage_result.storage_type,
+          content_type: storage_result.content_type,
+          body_size: storage_result.size,
+          body_file_path: storage_result.file_path,
+          is_truncated: storage_result.is_truncated
+        }
+        
+        # Add the appropriate body field based on storage type
+        body_attrs = 
+          case storage_result.storage_type do
+            :inline_text -> Map.put(body_attrs, :text_body, storage_result.content)
+            :inline_binary -> Map.put(body_attrs, :binary_body, storage_result.content)
+            :file -> body_attrs
+          end
+
         # Create response record with status 0
         attrs =
           %{
@@ -1013,7 +1031,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
             retry_count: 0,
             responded_at: DateTime.utc_now()
           }
-          |> Map.merge(storage_result)
+          |> Map.merge(body_attrs)
 
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, _response} ->
