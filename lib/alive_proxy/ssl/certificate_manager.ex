@@ -144,25 +144,40 @@ defmodule AliveProxy.SSL.CertificateManager do
     ])
 
     # Sign certificate with CA
-    System.cmd("openssl", [
-      "x509",
-      "-req",
-      "-in",
-      csr_file,
-      "-CA",
-      @ca_cert_file,
-      "-CAkey",
-      @ca_key_file,
-      "-CAcreateserial",
-      "-out",
-      cert_file,
-      "-days",
-      to_string(@cert_validity_days),
-      "-extensions",
-      "v3_req",
-      "-extfile",
-      config_file
-    ])
+    # Use existing serial file if it exists, create it only if missing
+    serial_file = "priv/ssl/ca-cert.srl"
+
+    serial_args =
+      if File.exists?(serial_file) do
+        ["-CAserial", serial_file]
+      else
+        ["-CAcreateserial"]
+      end
+
+    System.cmd(
+      "openssl",
+      [
+        "x509",
+        "-req",
+        "-in",
+        csr_file,
+        "-CA",
+        @ca_cert_file,
+        "-CAkey",
+        @ca_key_file
+      ] ++
+        serial_args ++
+        [
+          "-out",
+          cert_file,
+          "-days",
+          to_string(@cert_validity_days),
+          "-extensions",
+          "v3_req",
+          "-extfile",
+          config_file
+        ]
+    )
 
     # Clean up temporary files
     File.rm(csr_file)
