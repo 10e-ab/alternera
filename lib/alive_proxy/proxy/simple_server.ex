@@ -213,6 +213,47 @@ defmodule AliveProxy.Proxy.SimpleServer do
           {host, String.to_integer(port_str)}
       end
 
+    # Check if this host should be ignored (passthrough)
+    if should_ignore_host?(host) do
+      handle_passthrough_connect(socket, host, port)
+    else
+      handle_intercepted_connect(socket, request_data, host, port, request_start_time)
+    end
+  end
+
+  defp handle_passthrough_connect(socket, host, port) do
+    Logger.info("🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
+
+    # Connect to upstream server first
+    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
+      {:ok, upstream_socket} ->
+        # Send 200 Connection established to client
+        response = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+        case :gen_tcp.send(socket, response) do
+          :ok ->
+            Logger.debug("Connected to upstream #{host}:#{port} for passthrough")
+            # Set client socket to raw mode for tunneling
+            :inet.setopts(socket, packet: :raw, active: false)
+            # Simple tunnel without recording or decryption
+            tunnel_data(socket, upstream_socket)
+
+          {:error, reason} ->
+            Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
+            :gen_tcp.close(upstream_socket)
+            :gen_tcp.close(socket)
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}")
+        # Send error response to client
+        error_response = "HTTP/1.1 502 Bad Gateway\r\n\r\n"
+        :gen_tcp.send(socket, error_response)
+        :gen_tcp.close(socket)
+    end
+  end
+
+  defp handle_intercepted_connect(socket, request_data, host, port, request_start_time) do
     # Record the CONNECT request
     {:ok, proxy_request} = record_request(request_data, build_url(request_data))
 
@@ -373,29 +414,54 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   defp handle_http_request(socket, request_data) do
     url = build_url(request_data)
-    request_start_time = System.monotonic_time(:millisecond)
 
-    # Record the request
-    {:ok, request} = record_request(request_data, url)
+    # Extract host from URL to check if it should be ignored
+    host = extract_host_from_url(url)
 
-    # Make upstream request
+    if should_ignore_host?(host) do
+      # For ignored hosts, just forward the request without recording
+      handle_passthrough_http(socket, request_data, url)
+    else
+      # Normal processing with recording
+      request_start_time = System.monotonic_time(:millisecond)
+
+      # Record the request
+      {:ok, request} = record_request(request_data, url)
+
+      # Make upstream request
+      case make_upstream_request(request_data, url) do
+        {:ok, {response, retry_count}} ->
+          response_time = System.monotonic_time(:millisecond) - request_start_time
+
+          # Record the response
+          record_response_async(request.id, response, response_time, retry_count)
+
+          # Send response back to client
+          send_response_to_client(socket, response)
+
+        {:error, reason} ->
+          response_time = System.monotonic_time(:millisecond) - request_start_time
+          Logger.error("Failed to make upstream request: #{inspect(reason)}")
+
+          # Record the failed response (502 with error details)
+          record_failed_response_async(request.id, reason, response_time)
+
+          send_error_response(socket, 502, "Bad Gateway")
+      end
+    end
+  end
+
+  defp handle_passthrough_http(socket, request_data, url) do
+    Logger.info("🔓 PASSTHROUGH HTTP request to ignored host: #{url}")
+
+    # Make upstream request without recording
     case make_upstream_request(request_data, url) do
-      {:ok, {response, retry_count}} ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-
-        # Record the response
-        record_response_async(request.id, response, response_time, retry_count)
-
-        # Send response back to client
+      {:ok, {response, _retry_count}} ->
+        # Send response back to client without recording
         send_response_to_client(socket, response)
 
       {:error, reason} ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-        Logger.error("Failed to make upstream request: #{inspect(reason)}")
-
-        # Record the failed response (502 with error details)
-        record_failed_response_async(request.id, reason, response_time)
-
+        Logger.error("Failed to make passthrough request: #{inspect(reason)}")
         send_error_response(socket, 502, "Bad Gateway")
     end
   end
@@ -504,15 +570,24 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Remove hop-by-hop headers and headers we'll set ourselves
         # Keep content-encoding since we're passing compressed body through
         String.downcase(key) in [
-          "transfer-encoding",     # We're not using chunked encoding
-          "content-length",         # We'll add our own calculated length
-          "connection",             # Connection-specific, shouldn't be forwarded
-          "keep-alive",             # Connection-specific settings
-          "proxy-authenticate",     # Proxy-specific authentication
-          "proxy-authorization",    # Contains proxy credentials
-          "trailer",                # Related to chunked encoding
-          "upgrade",                # Connection upgrade negotiation
-          "proxy-connection"        # Old HTTP/1.0 proxy header
+          # We're not using chunked encoding
+          "transfer-encoding",
+          # We'll add our own calculated length
+          "content-length",
+          # Connection-specific, shouldn't be forwarded
+          "connection",
+          # Connection-specific settings
+          "keep-alive",
+          # Proxy-specific authentication
+          "proxy-authenticate",
+          # Contains proxy credentials
+          "proxy-authorization",
+          # Related to chunked encoding
+          "trailer",
+          # Connection upgrade negotiation
+          "upgrade",
+          # Old HTTP/1.0 proxy header
+          "proxy-connection"
         ]
       end)
 
@@ -1128,15 +1203,24 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Remove hop-by-hop headers and headers we'll set ourselves
         # Keep content-encoding since we're passing compressed body through
         String.downcase(key) in [
-          "transfer-encoding",     # We're not using chunked encoding
-          "content-length",         # We'll add our own calculated length
-          "connection",             # Connection-specific, shouldn't be forwarded
-          "keep-alive",             # Connection-specific settings
-          "proxy-authenticate",     # Proxy-specific authentication
-          "proxy-authorization",    # Contains proxy credentials
-          "trailer",                # Related to chunked encoding
-          "upgrade",                # Connection upgrade negotiation
-          "proxy-connection"        # Old HTTP/1.0 proxy header
+          # We're not using chunked encoding
+          "transfer-encoding",
+          # We'll add our own calculated length
+          "content-length",
+          # Connection-specific, shouldn't be forwarded
+          "connection",
+          # Connection-specific settings
+          "keep-alive",
+          # Proxy-specific authentication
+          "proxy-authenticate",
+          # Contains proxy credentials
+          "proxy-authorization",
+          # Related to chunked encoding
+          "trailer",
+          # Connection upgrade negotiation
+          "upgrade",
+          # Old HTTP/1.0 proxy header
+          "proxy-connection"
         ]
       end)
 
@@ -1232,4 +1316,52 @@ defmodule AliveProxy.Proxy.SimpleServer do
         }
     end
   end
+
+  # Helper functions for ignored hosts
+
+  defp should_ignore_host?(host) when is_binary(host) do
+    # Get ignored hosts from cache (no database query!)
+    ignored_hosts = AliveProxy.SettingsCache.get_ignored_hosts()
+
+    Logger.debug(
+      "Checking if #{host} should be ignored. Ignored hosts: #{inspect(ignored_hosts)}"
+    )
+
+    # Check if the host matches any of the ignored patterns
+    result =
+      Enum.any?(ignored_hosts, fn pattern ->
+        match_host_pattern?(host, pattern)
+      end)
+
+    Logger.debug("Host #{host} ignored: #{result}")
+    result
+  end
+
+  defp should_ignore_host?(_), do: false
+
+  defp match_host_pattern?(host, pattern) do
+    cond do
+      # Exact match
+      host == pattern ->
+        true
+
+      # Wildcard subdomain match (e.g., *.example.com)
+      String.starts_with?(pattern, "*.") ->
+        domain = String.slice(pattern, 2..-1//1)
+        String.ends_with?(host, domain)
+
+      # No match
+      true ->
+        false
+    end
+  end
+
+  defp extract_host_from_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host} when not is_nil(host) -> host
+      _ -> nil
+    end
+  end
+
+  defp extract_host_from_url(_), do: nil
 end

@@ -15,9 +15,10 @@ defmodule AliveProxyWeb.SettingsLive do
       "mask_body_patterns" => Enum.join(settings.mask_body_patterns || [], "\n"),
       "allow_filter_on_masked_data" => settings.allow_filter_on_masked_data || false,
       "auto_pause_on_expand" => settings.auto_pause_on_expand,
-      "timezone" => settings.timezone || "UTC"
+      "timezone" => settings.timezone || "UTC",
+      "ignored_hosts" => Enum.join(settings.ignored_hosts || [], "\n")
     }
-    
+
     # Get list of common timezones
     timezone_options = get_timezone_options()
 
@@ -50,6 +51,8 @@ defmodule AliveProxyWeb.SettingsLive do
       "mask_body_patterns" => body_patterns_text
     } = params
 
+    ignored_hosts_text = Map.get(params, "ignored_hosts", "")
+
     # Handle checkboxes - they're either "true" or missing entirely when unchecked
     allow_filter_str = Map.get(params, "allow_filter_on_masked_data")
     auto_pause_str = Map.get(params, "auto_pause_on_expand")
@@ -79,6 +82,14 @@ defmodule AliveProxyWeb.SettingsLive do
 
     # Don't normalize patterns as they need to be exact for regex matching
 
+    ignored_hosts =
+      ignored_hosts_text
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    # Keep hosts as-is (no case normalization)
+
     # Parse booleans from checkboxes (come as "true" or missing)
     allow_filter_on_masked_data = allow_filter_str == "true"
     auto_pause_on_expand = auto_pause_str == "true"
@@ -89,18 +100,23 @@ defmodule AliveProxyWeb.SettingsLive do
       mask_body_patterns: mask_body_patterns,
       allow_filter_on_masked_data: allow_filter_on_masked_data,
       auto_pause_on_expand: auto_pause_on_expand,
-      timezone: timezone
+      timezone: timezone,
+      ignored_hosts: ignored_hosts
     }
 
     case save_settings(attrs) do
       {:ok, updated_settings} ->
+        # Refresh the settings cache after saving
+        AliveProxy.SettingsCache.refresh()
+
         form_data = %{
           "mask_headers" => Enum.join(updated_settings.mask_headers || [], "\n"),
           "mask_query_params" => Enum.join(updated_settings.mask_query_params || [], "\n"),
           "mask_body_patterns" => Enum.join(updated_settings.mask_body_patterns || [], "\n"),
           "allow_filter_on_masked_data" => updated_settings.allow_filter_on_masked_data || false,
           "auto_pause_on_expand" => updated_settings.auto_pause_on_expand,
-          "timezone" => updated_settings.timezone || "UTC"
+          "timezone" => updated_settings.timezone || "UTC",
+          "ignored_hosts" => Enum.join(updated_settings.ignored_hosts || [], "\n")
         }
 
         socket =
@@ -133,7 +149,8 @@ defmodule AliveProxyWeb.SettingsLive do
       "mask_body_patterns" => "",
       "allow_filter_on_masked_data" => false,
       "auto_pause_on_expand" => false,
-      "timezone" => "UTC"
+      "timezone" => "UTC",
+      "ignored_hosts" => ""
     }
 
     attrs = %{
@@ -142,11 +159,15 @@ defmodule AliveProxyWeb.SettingsLive do
       mask_body_patterns: [],
       allow_filter_on_masked_data: false,
       auto_pause_on_expand: false,
-      timezone: "UTC"
+      timezone: "UTC",
+      ignored_hosts: []
     }
 
     case save_settings(attrs) do
       {:ok, updated_settings} ->
+        # Refresh the settings cache after reset
+        AliveProxy.SettingsCache.refresh()
+
         socket =
           socket
           |> assign(:settings, updated_settings)
@@ -186,25 +207,28 @@ defmodule AliveProxyWeb.SettingsLive do
     current_user = socket.assigns.current_user
     # Get the name from either the params or the socket assigns
     name = Map.get(params, "api_key_name", socket.assigns.api_key_name)
-    
+
     if current_user do
       case generate_user_api_key(current_user.id, name) do
         {:ok, _api_key, plaintext_key} ->
           # Reload API keys list
           api_keys = load_user_api_keys(current_user.id)
-          
+
           socket =
             socket
             |> assign(:api_keys, api_keys)
             |> assign(:new_api_key, plaintext_key)
             |> assign(:api_key_name, "")
-            |> put_flash(:info, "API key generated successfully! Save this key - it won't be shown again.")
-          
+            |> put_flash(
+              :info,
+              "API key generated successfully! Save this key - it won't be shown again."
+            )
+
           # Clear the new API key after 30 seconds
           Process.send_after(self(), :clear_new_api_key, 30000)
-          
+
           {:noreply, socket}
-          
+
         {:error, reason} ->
           socket = put_flash(socket, :error, "Failed to generate API key: #{inspect(reason)}")
           {:noreply, socket}
@@ -223,18 +247,19 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_event("delete_api_key", %{"id" => key_id}, socket) do
     current_user = socket.assigns.current_user
-    
+
     if current_user do
       case delete_user_api_key(key_id, current_user.id) do
         {:ok, _} ->
           api_keys = load_user_api_keys(current_user.id)
+
           socket =
             socket
             |> assign(:api_keys, api_keys)
             |> put_flash(:info, "API key deleted successfully")
-          
+
           {:noreply, socket}
-          
+
         {:error, reason} ->
           socket = put_flash(socket, :error, "Failed to delete API key: #{inspect(reason)}")
           {:noreply, socket}
@@ -332,6 +357,24 @@ defmodule AliveProxyWeb.SettingsLive do
                   placeholder="Enter one regex pattern per line&#10;client_secret=[^&\s]+&#10;password=[^&\s]+&#10;&quot;password&quot;:\s*&quot;[^&quot;]*&quot;&#10;&quot;token&quot;:\s*&quot;[^&quot;]*&quot;"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
                 ><%= @form[:mask_body_patterns].value || "" %></textarea>
+              </div>
+              
+    <!-- Ignored Hosts Section -->
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Ignored Hosts (Passthrough)
+                </label>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+                  Enter hostnames (one per line) that should be passed through without SSL interception or recording.
+                  Traffic to these hosts will not be decrypted, modified, or saved to the database.
+                  Examples: api.internal.com, *.trusted-domain.com
+                </p>
+                <textarea
+                  name="ignored_hosts"
+                  rows="8"
+                  placeholder="Enter one hostname per line&#10;api.internal.com&#10;secure.example.com&#10;*.trusted-domain.com"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                ><%= @form[:ignored_hosts].value || "" %></textarea>
               </div>
               
     <!-- Filter on Masked Data Setting -->
@@ -439,7 +482,7 @@ defmodule AliveProxyWeb.SettingsLive do
                   Manage your personal API keys for accessing the MCP (Model Context Protocol) endpoint. Each key is tied to your account and allows programmatic access to proxy data.
                 </p>
                 
-                <!-- New API Key Display -->
+    <!-- New API Key Display -->
                 <%= if @new_api_key do %>
                   <div class="mb-4 p-4 bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg">
                     <div class="flex items-start">
@@ -453,17 +496,20 @@ defmodule AliveProxyWeb.SettingsLive do
                         </p>
                         <div class="bg-white dark:bg-gray-800 p-3 rounded border border-green-300 dark:border-green-700">
                           <code class="text-xs font-mono text-gray-900 dark:text-gray-100 break-all select-all">
-                            <%= @new_api_key %>
+                            {@new_api_key}
                           </code>
                         </div>
                         <p class="text-xs text-gray-600 dark:text-gray-400 mt-2">
-                          Use this key with: <code class="bg-gray-100 dark:bg-gray-700 px-1 rounded">Authorization: Bearer YOUR_KEY</code>
+                          Use this key with:
+                          <code class="bg-gray-100 dark:bg-gray-700 px-1 rounded">
+                            Authorization: Bearer YOUR_KEY
+                          </code>
                         </p>
                       </div>
                     </div>
                   </div>
                 <% end %>
-                
+
                 <div class="space-y-4">
                   <form phx-submit="generate_api_key" class="flex items-end space-x-4">
                     <div class="flex-1 max-w-sm">
@@ -485,7 +531,7 @@ defmodule AliveProxyWeb.SettingsLive do
                       <.icon name="hero-plus" class="w-4 h-4 mr-2" /> Generate New API Key
                     </.button>
                   </form>
-                  
+
                   <%= if length(@api_keys) > 0 do %>
                     <div>
                       <.button
@@ -496,13 +542,14 @@ defmodule AliveProxyWeb.SettingsLive do
                         <%= if @show_api_keys do %>
                           <.icon name="hero-eye-slash" class="w-4 h-4 mr-2" /> Hide Keys
                         <% else %>
-                          <.icon name="hero-eye" class="w-4 h-4 mr-2" /> Show Keys (<%= length(@api_keys) %>)
+                          <.icon name="hero-eye" class="w-4 h-4 mr-2" />
+                          Show Keys ({length(@api_keys)})
                         <% end %>
                       </.button>
                     </div>
                   <% end %>
                   
-                  <!-- Existing API Keys List -->
+    <!-- Existing API Keys List -->
                   <%= if @show_api_keys and length(@api_keys) > 0 do %>
                     <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
                       <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
@@ -533,19 +580,19 @@ defmodule AliveProxyWeb.SettingsLive do
                             <tr>
                               <td class="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">
                                 <%= if key.name && String.trim(key.name) != "" do %>
-                                  <span class="font-medium"><%= key.name %></span>
+                                  <span class="font-medium">{key.name}</span>
                                 <% else %>
                                   <span class="text-gray-400 italic">Unnamed</span>
                                 <% end %>
                               </td>
                               <td class="px-4 py-2 text-sm font-mono text-gray-900 dark:text-gray-100">
-                                <%= String.slice(to_string(key.id), 0..7) %>...
+                                {String.slice(to_string(key.id), 0..7)}...
                               </td>
                               <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-400">
-                                <%= format_datetime(key.inserted_at) %>
+                                {format_datetime(key.inserted_at)}
                               </td>
                               <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-400">
-                                <%= format_datetime(key.expires_at) %>
+                                {format_datetime(key.expires_at)}
                               </td>
                               <td class="px-4 py-2 text-sm">
                                 <%= if key.valid do %>
@@ -575,9 +622,12 @@ defmodule AliveProxyWeb.SettingsLive do
                       </table>
                     </div>
                   <% end %>
-                  
+
                   <div class="text-xs text-gray-500 dark:text-gray-400 space-y-1">
-                    <p>• API keys are used for the MCP endpoint at <code class="bg-gray-100 dark:bg-gray-700 px-1 rounded">/mcp</code></p>
+                    <p>
+                      • API keys are used for the MCP endpoint at
+                      <code class="bg-gray-100 dark:bg-gray-700 px-1 rounded">/mcp</code>
+                    </p>
                     <p>• Keys expire after 1 year by default</p>
                     <p>• Use the generated key with Bearer authentication</p>
                   </div>
@@ -660,6 +710,7 @@ defmodule AliveProxyWeb.SettingsLive do
           allow_filter_on_masked_data: false,
           auto_pause_on_expand: false,
           timezone: "UTC",
+          ignored_hosts: [],
           id: nil
         }
 
@@ -671,6 +722,7 @@ defmodule AliveProxyWeb.SettingsLive do
           allow_filter_on_masked_data: false,
           auto_pause_on_expand: false,
           timezone: "UTC",
+          ignored_hosts: [],
           id: nil
         }
     end
@@ -721,7 +773,7 @@ defmodule AliveProxyWeb.SettingsLive do
   defp load_user_api_keys(user_id) do
     alias AliveProxy.Accounts.ApiKey
     require Ash.Query
-    
+
     case ApiKey
          |> Ash.Query.new()
          |> Ash.Query.filter(user_id: user_id)
@@ -735,30 +787,31 @@ defmodule AliveProxyWeb.SettingsLive do
 
   defp generate_user_api_key(user_id, name) do
     alias AliveProxy.Accounts.ApiKey
-    
+
     # Generate the API key
     expires_at = DateTime.utc_now() |> DateTime.add(365 * 24 * 60 * 60, :second)
-    
+
     # Prepare attributes
     attrs = %{
       user_id: user_id,
       expires_at: expires_at
     }
-    
+
     # Add name if provided
-    attrs = if name && String.trim(name) != "" do
-      Map.put(attrs, :name, String.trim(name))
-    else
-      attrs
-    end
-    
+    attrs =
+      if name && String.trim(name) != "" do
+        Map.put(attrs, :name, String.trim(name))
+      else
+        attrs
+      end
+
     case ApiKey
          |> Ash.Changeset.for_create(:create, attrs)
          |> Ash.create(authorize?: false) do
       {:ok, api_key} ->
         plaintext_key = api_key.__metadata__.plaintext_api_key
         {:ok, api_key, plaintext_key}
-        
+
       error ->
         {:error, error}
     end
@@ -767,7 +820,7 @@ defmodule AliveProxyWeb.SettingsLive do
   defp delete_user_api_key(key_id, user_id) do
     alias AliveProxy.Accounts.ApiKey
     require Ash.Query
-    
+
     # Ensure the key belongs to the user before deleting
     case ApiKey
          |> Ash.Query.new()
@@ -776,13 +829,14 @@ defmodule AliveProxyWeb.SettingsLive do
          |> Ash.read(authorize?: false) do
       {:ok, [key]} ->
         Ash.destroy(key, authorize?: false)
-        
+
       _ ->
         {:error, "API key not found or doesn't belong to you"}
     end
   end
 
   defp format_datetime(nil), do: "N/A"
+
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
   end

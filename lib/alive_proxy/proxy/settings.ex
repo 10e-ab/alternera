@@ -34,7 +34,8 @@ defmodule AliveProxy.Proxy.Settings do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :auto_pause_on_expand,
-        :timezone
+        :timezone,
+        :ignored_hosts
       ]
     end
 
@@ -47,7 +48,8 @@ defmodule AliveProxy.Proxy.Settings do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :auto_pause_on_expand,
-        :timezone
+        :timezone,
+        :ignored_hosts
       ]
     end
 
@@ -98,6 +100,11 @@ defmodule AliveProxy.Proxy.Settings do
       description "Timezone for displaying timestamps in the monitor"
       default "UTC"
       constraints max_length: 100
+    end
+
+    attribute :ignored_hosts, {:array, :string} do
+      description "List of hostnames that should be passed through without SSL interception or recording"
+      default []
     end
 
     create_timestamp :created_at
