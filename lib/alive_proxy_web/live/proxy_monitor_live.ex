@@ -393,6 +393,108 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
+    # Extract host from URL
+    host = 
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> host
+      end
+
+    if host do
+      # Get current settings
+      case AliveProxy.Proxy.Settings.read() do
+        {:ok, [settings | _]} ->
+          current_hosts = settings.ignored_hosts || []
+          
+          # Check if host is already in the list
+          if host in current_hosts do
+            socket = 
+              socket
+              |> put_flash(:info, "Host #{host} is already in the ignore list")
+              |> push_event("notification", %{
+                type: "info",
+                message: "Host #{host} is already in the ignore list"
+              })
+            {:noreply, socket}
+          else
+            # Add the new host to the ignore list
+            updated_hosts = [host | current_hosts]
+            
+            case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
+              {:ok, _updated_settings} ->
+                # Refresh the cache to force reload
+                AliveProxy.SettingsCache.refresh()
+                
+                socket = 
+                  socket
+                  |> put_flash(:success, "✅ Added #{host} to ignore list")
+                  |> push_event("notification", %{
+                    type: "success",
+                    message: "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+                  })
+                
+                {:noreply, socket}
+                
+              {:error, _error} ->
+                socket = 
+                  socket
+                  |> put_flash(:error, "Failed to update ignore list")
+                  |> push_event("notification", %{
+                    type: "error",
+                    message: "Failed to update ignore list. Please try again."
+                  })
+                {:noreply, socket}
+            end
+          end
+          
+        {:ok, []} ->
+          # No settings exist, create with this host
+          case AliveProxy.Proxy.Settings.create(%{ignored_hosts: [host]}) do
+            {:ok, _settings} ->
+              AliveProxy.SettingsCache.refresh()
+              socket = 
+                socket
+                |> put_flash(:success, "✅ Added #{host} to ignore list")
+                |> push_event("notification", %{
+                  type: "success", 
+                  message: "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+                })
+              {:noreply, socket}
+              
+            {:error, _error} ->
+              socket = 
+                socket
+                |> put_flash(:error, "Failed to create settings")
+                |> push_event("notification", %{
+                  type: "error",
+                  message: "Failed to create settings. Please try again."
+                })
+              {:noreply, socket}
+          end
+          
+        {:error, _} ->
+          socket = 
+            socket
+            |> put_flash(:error, "Failed to load settings")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Failed to load settings. Please try again."
+            })
+          {:noreply, socket}
+      end
+    else
+      socket = 
+        socket
+        |> put_flash(:error, "Could not extract host from URL")
+        |> push_event("notification", %{
+          type: "error",
+          message: "Could not extract host from URL"
+        })
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
     # Find the record directly from database since streams don't maintain full data
     record = find_record_by_id_and_type_from_db(record_id, type)
@@ -511,6 +613,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div phx-hook="Download" id="download-handler" style="display: none;"></div>
+      <div phx-hook="Notification" id="notification-handler"></div>
       <div
         class="min-h-screen bg-gray-50 dark:bg-gray-900"
         phx-hook="FilterPersistence"
@@ -1063,7 +1166,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
         <div class="space-y-3">
           <div>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
+              <button
+                type="button"
+                phx-click="add_host_to_ignore"
+                phx-value-url={@pair.request.url}
+                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+                title="Add host to ignore list - future requests will pass through without interception"
+                data-confirm="Are you sure you want to add this host to the ignore list? Future requests will be passed through without interception."
+              >
+                <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1.5" />
+                <span>Ignore Host</span>
+              </button>
+            </div>
             <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
               {@pair.request.url}
             </p>
