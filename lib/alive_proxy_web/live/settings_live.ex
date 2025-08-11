@@ -17,6 +17,10 @@ defmodule AliveProxyWeb.SettingsLive do
       "auto_pause_on_expand" => settings.auto_pause_on_expand
     }
 
+    # Load existing API keys for the current user
+    current_user = socket.assigns[:current_user]
+    api_keys = if current_user, do: load_user_api_keys(current_user.id), else: []
+
     socket =
       socket
       |> assign(:page_title, "Settings")
@@ -25,6 +29,10 @@ defmodule AliveProxyWeb.SettingsLive do
       |> assign(:form, to_form(form_data))
       |> assign(:saved, false)
       |> assign(:database_reset, false)
+      |> assign(:api_keys, api_keys)
+      |> assign(:new_api_key, nil)
+      |> assign(:show_api_keys, false)
+      |> assign(:api_key_name, "")
 
     {:ok, socket}
   end
@@ -164,6 +172,70 @@ defmodule AliveProxyWeb.SettingsLive do
   end
 
   @impl true
+  def handle_event("generate_api_key", params, socket) do
+    current_user = socket.assigns.current_user
+    # Get the name from either the params or the socket assigns
+    name = Map.get(params, "api_key_name", socket.assigns.api_key_name)
+    
+    if current_user do
+      case generate_user_api_key(current_user.id, name) do
+        {:ok, _api_key, plaintext_key} ->
+          # Reload API keys list
+          api_keys = load_user_api_keys(current_user.id)
+          
+          socket =
+            socket
+            |> assign(:api_keys, api_keys)
+            |> assign(:new_api_key, plaintext_key)
+            |> assign(:api_key_name, "")
+            |> put_flash(:info, "API key generated successfully! Save this key - it won't be shown again.")
+          
+          # Clear the new API key after 30 seconds
+          Process.send_after(self(), :clear_new_api_key, 30000)
+          
+          {:noreply, socket}
+          
+        {:error, reason} ->
+          socket = put_flash(socket, :error, "Failed to generate API key: #{inspect(reason)}")
+          {:noreply, socket}
+      end
+    else
+      socket = put_flash(socket, :error, "You must be logged in to generate API keys")
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("toggle_api_keys", _params, socket) do
+    {:noreply, assign(socket, :show_api_keys, !socket.assigns.show_api_keys)}
+  end
+
+  @impl true
+  def handle_event("delete_api_key", %{"id" => key_id}, socket) do
+    current_user = socket.assigns.current_user
+    
+    if current_user do
+      case delete_user_api_key(key_id, current_user.id) do
+        {:ok, _} ->
+          api_keys = load_user_api_keys(current_user.id)
+          socket =
+            socket
+            |> assign(:api_keys, api_keys)
+            |> put_flash(:info, "API key deleted successfully")
+          
+          {:noreply, socket}
+          
+        {:error, reason} ->
+          socket = put_flash(socket, :error, "Failed to delete API key: #{inspect(reason)}")
+          {:noreply, socket}
+      end
+    else
+      socket = put_flash(socket, :error, "You must be logged in to delete API keys")
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
   def handle_info(:clear_saved_flag, socket) do
     {:noreply, assign(socket, :saved, false)}
   end
@@ -171,6 +243,11 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_info(:clear_database_reset_flag, socket) do
     {:noreply, assign(socket, :database_reset, false)}
+  end
+
+  @impl true
+  def handle_info(:clear_new_api_key, socket) do
+    {:noreply, assign(socket, :new_api_key, nil)}
   end
 
   @impl true
@@ -322,6 +399,162 @@ defmodule AliveProxyWeb.SettingsLive do
               </div>
             </.form>
             
+    <!-- MCP API Keys Section -->
+            <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
+              <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-6">
+                <h3 class="text-lg font-semibold text-blue-800 dark:text-blue-200 mb-3">
+                  Your MCP API Keys
+                </h3>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  Manage your personal API keys for accessing the MCP (Model Context Protocol) endpoint. Each key is tied to your account and allows programmatic access to proxy data.
+                </p>
+                
+                <!-- New API Key Display -->
+                <%= if @new_api_key do %>
+                  <div class="mb-4 p-4 bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg">
+                    <div class="flex items-start">
+                      <.icon
+                        name="hero-key"
+                        class="w-5 h-5 text-green-600 dark:text-green-400 mr-2 mt-1"
+                      />
+                      <div class="flex-1">
+                        <p class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+                          New API Key Generated! Save this key now - it won't be shown again.
+                        </p>
+                        <div class="bg-white dark:bg-gray-800 p-3 rounded border border-green-300 dark:border-green-700">
+                          <code class="text-xs font-mono text-gray-900 dark:text-gray-100 break-all select-all">
+                            <%= @new_api_key %>
+                          </code>
+                        </div>
+                        <p class="text-xs text-gray-600 dark:text-gray-400 mt-2">
+                          Use this key with: <code class="bg-gray-100 dark:bg-gray-700 px-1 rounded">Authorization: Bearer YOUR_KEY</code>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                <% end %>
+                
+                <div class="space-y-4">
+                  <form phx-submit="generate_api_key" class="flex items-end space-x-4">
+                    <div class="flex-1 max-w-sm">
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Key Name (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        name="api_key_name"
+                        value={@api_key_name}
+                        placeholder="e.g., Production Server, CI/CD Pipeline"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
+                      />
+                    </div>
+                    <.button
+                      type="submit"
+                      class="bg-blue-600 hover:bg-blue-700"
+                    >
+                      <.icon name="hero-plus" class="w-4 h-4 mr-2" /> Generate New API Key
+                    </.button>
+                  </form>
+                  
+                  <%= if length(@api_keys) > 0 do %>
+                    <div>
+                      <.button
+                        type="button"
+                        phx-click="toggle_api_keys"
+                        class="bg-gray-600 hover:bg-gray-700"
+                      >
+                        <%= if @show_api_keys do %>
+                          <.icon name="hero-eye-slash" class="w-4 h-4 mr-2" /> Hide Keys
+                        <% else %>
+                          <.icon name="hero-eye" class="w-4 h-4 mr-2" /> Show Keys (<%= length(@api_keys) %>)
+                        <% end %>
+                      </.button>
+                    </div>
+                  <% end %>
+                  
+                  <!-- Existing API Keys List -->
+                  <%= if @show_api_keys and length(@api_keys) > 0 do %>
+                    <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+                      <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                        <thead class="bg-gray-50 dark:bg-gray-800">
+                          <tr>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                              Name
+                            </th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                              Key ID
+                            </th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                              Created
+                            </th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                              Expires
+                            </th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                              Status
+                            </th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                              Actions
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody class="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+                          <%= for key <- @api_keys do %>
+                            <tr>
+                              <td class="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">
+                                <%= if key.name && String.trim(key.name) != "" do %>
+                                  <span class="font-medium"><%= key.name %></span>
+                                <% else %>
+                                  <span class="text-gray-400 italic">Unnamed</span>
+                                <% end %>
+                              </td>
+                              <td class="px-4 py-2 text-sm font-mono text-gray-900 dark:text-gray-100">
+                                <%= String.slice(to_string(key.id), 0..7) %>...
+                              </td>
+                              <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-400">
+                                <%= format_datetime(key.inserted_at) %>
+                              </td>
+                              <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-400">
+                                <%= format_datetime(key.expires_at) %>
+                              </td>
+                              <td class="px-4 py-2 text-sm">
+                                <%= if key.valid do %>
+                                  <span class="px-2 py-1 text-xs font-medium rounded-full bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                                    Valid
+                                  </span>
+                                <% else %>
+                                  <span class="px-2 py-1 text-xs font-medium rounded-full bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+                                    Expired
+                                  </span>
+                                <% end %>
+                              </td>
+                              <td class="px-4 py-2 text-sm">
+                                <.button
+                                  type="button"
+                                  phx-click="delete_api_key"
+                                  phx-value-id={key.id}
+                                  class="bg-red-600 hover:bg-red-700 text-xs py-1 px-2"
+                                  data-confirm="Are you sure you want to delete this API key?"
+                                >
+                                  <.icon name="hero-trash" class="w-3 h-3" />
+                                </.button>
+                              </td>
+                            </tr>
+                          <% end %>
+                        </tbody>
+                      </table>
+                    </div>
+                  <% end %>
+                  
+                  <div class="text-xs text-gray-500 dark:text-gray-400 space-y-1">
+                    <p>• API keys are used for the MCP endpoint at <code class="bg-gray-100 dark:bg-gray-700 px-1 rounded">/mcp</code></p>
+                    <p>• Keys expire after 1 year by default</p>
+                    <p>• Use the generated key with Bearer authentication</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
     <!-- Database Reset Section -->
             <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
               <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6">
@@ -451,5 +684,74 @@ defmodule AliveProxyWeb.SettingsLive do
       error ->
         Logger.error("Failed to delete proxy requests: #{inspect(error)}")
     end
+  end
+
+  defp load_user_api_keys(user_id) do
+    alias AliveProxy.Accounts.ApiKey
+    require Ash.Query
+    
+    case ApiKey
+         |> Ash.Query.new()
+         |> Ash.Query.filter(user_id: user_id)
+         |> Ash.Query.load(:valid)
+         |> Ash.Query.sort(inserted_at: :desc)
+         |> Ash.read(authorize?: false) do
+      {:ok, keys} -> keys
+      _ -> []
+    end
+  end
+
+  defp generate_user_api_key(user_id, name) do
+    alias AliveProxy.Accounts.ApiKey
+    
+    # Generate the API key
+    expires_at = DateTime.utc_now() |> DateTime.add(365 * 24 * 60 * 60, :second)
+    
+    # Prepare attributes
+    attrs = %{
+      user_id: user_id,
+      expires_at: expires_at
+    }
+    
+    # Add name if provided
+    attrs = if name && String.trim(name) != "" do
+      Map.put(attrs, :name, String.trim(name))
+    else
+      attrs
+    end
+    
+    case ApiKey
+         |> Ash.Changeset.for_create(:create, attrs)
+         |> Ash.create(authorize?: false) do
+      {:ok, api_key} ->
+        plaintext_key = api_key.__metadata__.plaintext_api_key
+        {:ok, api_key, plaintext_key}
+        
+      error ->
+        {:error, error}
+    end
+  end
+
+  defp delete_user_api_key(key_id, user_id) do
+    alias AliveProxy.Accounts.ApiKey
+    require Ash.Query
+    
+    # Ensure the key belongs to the user before deleting
+    case ApiKey
+         |> Ash.Query.new()
+         |> Ash.Query.filter(id: key_id)
+         |> Ash.Query.filter(user_id: user_id)
+         |> Ash.read(authorize?: false) do
+      {:ok, [key]} ->
+        Ash.destroy(key, authorize?: false)
+        
+      _ ->
+        {:error, "API key not found or doesn't belong to you"}
+    end
+  end
+
+  defp format_datetime(nil), do: "N/A"
+  defp format_datetime(datetime) do
+    Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
   end
 end

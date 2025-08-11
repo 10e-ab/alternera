@@ -15,10 +15,15 @@ defmodule AliveProxy.Accounts.ApiKey do
 
     create :create do
       primary? true
-      accept [:user_id, :expires_at]
+      accept [:user_id, :expires_at, :name]
 
       change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
-              prefix: :app10eproxy, hash: :api_key_hash}
+              prefix: :aliveproxy, hash: :api_key_hash}
+    end
+    
+    update :update do
+      primary? true
+      accept [:name]
     end
   end
 
@@ -39,6 +44,13 @@ defmodule AliveProxy.Accounts.ApiKey do
     attribute :expires_at, :utc_datetime_usec do
       allow_nil? false
     end
+    
+    attribute :name, :string do
+      allow_nil? true
+      constraints max_length: 100
+    end
+
+    timestamps()
   end
 
   relationships do
