@@ -843,6 +843,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   >
                     <option value="" selected={(@filters["status"] || "") == ""}>All</option>
                     <optgroup label="Status Ranges">
+                      <option value="0" selected={@filters["status"] == "0"}>
+                        Failed (No Response)
+                      </option>
                       <option value="2xx" selected={@filters["status"] == "2xx"}>2xx Success</option>
                       <option value="3xx" selected={@filters["status"] == "3xx"}>3xx Redirect</option>
                       <option value="4xx" selected={@filters["status"] == "4xx"}>
@@ -853,6 +856,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       </option>
                     </optgroup>
                     <optgroup label="Common Codes">
+                      <option value="0" selected={@filters["status"] == "0"}>
+                        0 Connection Failed
+                      </option>
                       <option value="200" selected={@filters["status"] == "200"}>200 OK</option>
                       <option value="404" selected={@filters["status"] == "404"}>
                         404 Not Found
@@ -1434,6 +1440,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       case {status_filter, pair.response} do
         {_, nil} ->
           false
+
+        {"0", %{status_code: 0}} ->
+          true
 
         {"2xx", %{status_code: code}} ->
           code >= 200 and code < 300
