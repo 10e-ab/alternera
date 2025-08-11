@@ -495,6 +495,108 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  def handle_event("ignore_domain", %{"url" => url}, socket) do
+    # Extract the top-level domain from the URL
+    domain = 
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> extract_top_domain(host)
+      end
+
+    if domain do
+      # Get current settings
+      case AliveProxy.Proxy.Settings.read() do
+        {:ok, [settings | _]} ->
+          current_hosts = settings.ignored_hosts || []
+          
+          # Check if domain is already in the list
+          if domain in current_hosts do
+            socket = 
+              socket
+              |> put_flash(:info, "Domain #{domain} is already in the ignore list")
+              |> push_event("notification", %{
+                type: "info",
+                message: "Domain #{domain} is already in the ignore list"
+              })
+            {:noreply, socket}
+          else
+            # Add the new domain to the ignore list
+            updated_hosts = [domain | current_hosts]
+            
+            case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
+              {:ok, _updated_settings} ->
+                # Refresh the cache to force reload
+                AliveProxy.SettingsCache.refresh()
+                
+                socket = 
+                  socket
+                  |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
+                  |> push_event("notification", %{
+                    type: "success",
+                    message: "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+                  })
+                
+                {:noreply, socket}
+                
+              {:error, _error} ->
+                socket = 
+                  socket
+                  |> put_flash(:error, "Failed to update ignore list")
+                  |> push_event("notification", %{
+                    type: "error",
+                    message: "Failed to update ignore list. Please try again."
+                  })
+                {:noreply, socket}
+            end
+          end
+          
+        {:ok, []} ->
+          # No settings exist, create with this domain
+          case AliveProxy.Proxy.Settings.create(%{ignored_hosts: [domain]}) do
+            {:ok, _settings} ->
+              AliveProxy.SettingsCache.refresh()
+              socket = 
+                socket
+                |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
+                |> push_event("notification", %{
+                  type: "success", 
+                  message: "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+                })
+              {:noreply, socket}
+              
+            {:error, _error} ->
+              socket = 
+                socket
+                |> put_flash(:error, "Failed to create settings")
+                |> push_event("notification", %{
+                  type: "error",
+                  message: "Failed to create settings. Please try again."
+                })
+              {:noreply, socket}
+          end
+          
+        {:error, _} ->
+          socket = 
+            socket
+            |> put_flash(:error, "Failed to load settings")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Failed to load settings. Please try again."
+            })
+          {:noreply, socket}
+      end
+    else
+      socket = 
+        socket
+        |> put_flash(:error, "Could not extract domain from URL")
+        |> push_event("notification", %{
+          type: "error",
+          message: "Could not extract domain from URL"
+        })
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
     # Find the record directly from database since streams don't maintain full data
     record = find_record_by_id_and_type_from_db(record_id, type)
@@ -1180,17 +1282,30 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           <div>
             <div class="flex items-center justify-between mb-1">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
-              <button
-                type="button"
-                phx-click="add_host_to_ignore"
-                phx-value-url={@pair.request.url}
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                title="Add host to ignore list - future requests will pass through without interception"
-                data-confirm="Are you sure you want to add this host to the ignore list? Future requests will be passed through without interception."
-              >
-                <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1.5" />
-                <span>Ignore Host</span>
-              </button>
+              <div class="flex gap-2">
+                <button
+                  type="button"
+                  phx-click="add_host_to_ignore"
+                  phx-value-url={@pair.request.url}
+                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+                  title="Add exact host to ignore list"
+                  data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
+                >
+                  <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1.5" />
+                  <span>Ignore Host</span>
+                </button>
+                <button
+                  type="button"
+                  phx-click="ignore_domain"
+                  phx-value-url={@pair.request.url}
+                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+                  title="Add entire domain to ignore list (includes all subdomains)"
+                  data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
+                >
+                  <.icon name="hero-globe-alt" class="w-3.5 h-3.5 mr-1.5" />
+                  <span>Ignore Domain</span>
+                </button>
+              </div>
             </div>
             <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
               {@pair.request.url}
@@ -1716,6 +1831,29 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         case parse_size_with_unit(input) do
           {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
           :error -> :error
+        end
+    end
+  end
+
+  # Extract top-level domain from a host
+  defp extract_top_domain(host) when is_binary(host) do
+    parts = String.split(host, ".")
+    
+    case length(parts) do
+      # Single part (e.g., "localhost")
+      1 -> host
+      # Two parts (e.g., "example.com")
+      2 -> host
+      # Three or more parts - take last two for most cases
+      _ -> 
+        # Handle special cases like co.uk, com.au, etc.
+        if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
+           Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
+          # Special second-level domain (e.g., "example.co.uk")
+          Enum.slice(parts, -3, 3) |> Enum.join(".")
+        else
+          # Standard domain (e.g., "subdomain.example.com" -> "example.com")
+          Enum.slice(parts, -2, 2) |> Enum.join(".")
         end
     end
   end
