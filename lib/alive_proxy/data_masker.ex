@@ -6,44 +6,12 @@ defmodule AliveProxy.DataMasker do
   @mask_value "**********"
 
   @doc """
-  Get the current settings for data masking.
+  Get the current settings for data masking from cache.
   Returns empty lists if no settings are configured.
   """
   def get_settings do
-    case AliveProxy.Proxy.Settings.read() do
-      {:ok, [settings]} ->
-        %{
-          mask_headers: settings.mask_headers || [],
-          mask_query_params: settings.mask_query_params || [],
-          mask_body_patterns: settings.mask_body_patterns || [],
-          allow_filter_on_masked_data: settings.allow_filter_on_masked_data || false
-        }
-
-      {:ok, [settings | _rest]} ->
-        # If multiple settings exist, use the first one (oldest)
-        %{
-          mask_headers: settings.mask_headers || [],
-          mask_query_params: settings.mask_query_params || [],
-          mask_body_patterns: settings.mask_body_patterns || [],
-          allow_filter_on_masked_data: settings.allow_filter_on_masked_data || false
-        }
-
-      {:ok, []} ->
-        %{
-          mask_headers: [],
-          mask_query_params: [],
-          mask_body_patterns: [],
-          allow_filter_on_masked_data: false
-        }
-
-      {:error, _} ->
-        %{
-          mask_headers: [],
-          mask_query_params: [],
-          mask_body_patterns: [],
-          allow_filter_on_masked_data: false
-        }
-    end
+    # Get settings from cache instead of database
+    AliveProxy.SettingsCache.get_settings()
   end
 
   @doc """

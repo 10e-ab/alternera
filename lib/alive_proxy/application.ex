@@ -16,6 +16,8 @@ defmodule AliveProxy.Application do
         AliveProxy.Repo,
         {DNSCluster, query: Application.get_env(:alive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: AliveProxy.PubSub},
+        # Start settings cache before proxy server
+        AliveProxy.SettingsCache,
         # Start a worker by calling: AliveProxy.Worker.start_link(arg)
         # {AliveProxy.Worker, arg},
         # Start to serve requests, typically the last entry
