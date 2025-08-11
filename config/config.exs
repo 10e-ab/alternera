@@ -72,7 +72,9 @@ config :spark,
 config :alive_proxy,
   ecto_repos: [AliveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy, AliveProxy.Mcp]
+  ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy, AliveProxy.Mcp],
+  # Hosts that should be passed through without SSL interception or recording
+  ignored_hosts: []
 
 # Configures the endpoint
 config :alive_proxy, AliveProxyWeb.Endpoint,

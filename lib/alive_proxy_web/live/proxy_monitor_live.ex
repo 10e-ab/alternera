@@ -901,7 +901,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       scope="col"
                       class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
-                      Timestamp <span class="text-gray-400 normal-case">({get_timezone_abbreviation(@timezone)})</span>
+                      Timestamp
+                      <span class="text-gray-400 normal-case">
+                        ({get_timezone_abbreviation(@timezone)})
+                      </span>
                     </th>
                     <th
                       scope="col"
@@ -1199,13 +1202,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     case DateTime.shift_zone(timestamp, timezone) do
       {:ok, shifted} ->
         # Format as YYYY-MM-DD HH:MM:SS.mmm
-        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S") <> 
+        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S") <>
           "." <> String.pad_leading(to_string(div(shifted.microsecond |> elem(0), 1000)), 3, "0")
-      
+
       {:error, _} ->
         # Fallback to UTC if timezone conversion fails
-        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S") <> 
-          "." <> String.pad_leading(to_string(div(timestamp.microsecond |> elem(0), 1000)), 3, "0")
+        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S") <>
+          "." <>
+          String.pad_leading(to_string(div(timestamp.microsecond |> elem(0), 1000)), 3, "0")
     end
   end
 
@@ -1218,6 +1222,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:ok, dt} ->
         # Try to get abbreviation from the zone_abbr field
         dt.zone_abbr || timezone
+
       {:error, _} ->
         timezone
     end

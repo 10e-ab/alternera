@@ -1,6 +1,14 @@
 import Config
 config :ash, policies: [show_policy_breakdowns?: true]
 
+# Configure ignored hosts for passthrough (no SSL interception or recording)
+config :alive_proxy,
+  ignored_hosts: [
+    # Example hosts that should be passed through without interception
+    # "example.com",
+    # "api.internal.com"
+  ]
+
 # Configure your database
 config :alive_proxy, AliveProxy.Repo,
   username: "postgres",
