@@ -371,7 +371,8 @@ defmodule AliveProxyWeb.SettingsLive do
                 <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
                   Enter hostnames (one per line) that should be passed through without SSL interception or recording.
                   Traffic to these hosts will not be decrypted, modified, or saved to the database.
-                  Examples: api.internal.com, *.trusted-domain.com
+                  Entering a domain (e.g., google.com) automatically includes all subdomains (www.google.com, mail.google.com, etc.).
+                  Wildcards: *.example.com matches only subdomains, NOT example.com itself.
                 </p>
                 <textarea
                   name="ignored_hosts"
