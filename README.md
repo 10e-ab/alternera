@@ -11,6 +11,13 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 
 ## Todo List
 
+- [ ] Add support for allow/block lists for url to save large payloads for
+- [ ] Add support running request again in the UI
+- [ ] When a ssl termination fails we should save a reponse with status 0 or at least someting to indicate that we changed to a "tunnel" mode
+- [ ] Add json and xml prettify to the UI in expanded view
+- [ ] Add or use both Request timestamp and Response timestamp in the UI
+
+
 - [ ] Add default values for mask parameters in settings page
   - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token
   - Should include common mask query params like: token, api_key, password, secret, access_token

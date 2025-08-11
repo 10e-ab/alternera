@@ -13,9 +13,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   @impl true
   def mount(params, _session, socket) do
-    # Load settings for auto-pause configuration
+    # Load settings for auto-pause configuration and timezone
     settings = get_settings()
     auto_pause_enabled = Map.get(settings, :auto_pause_on_expand, false)
+    timezone = Map.get(settings, :timezone, "UTC")
 
     # Initialize filters from URL parameters if present
     initial_filters = %{
@@ -61,6 +62,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:pending_updates, 0)
       |> assign(:auto_pause_enabled, auto_pause_enabled)
       |> assign(:filter_errors, %{})
+      |> assign(:timezone, timezone)
 
     if connected?(socket) do
       # Subscribe to real-time proxy events
@@ -897,9 +899,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   <tr>
                     <th
                       scope="col"
-                      class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
+                      class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider"
                     >
-                      Timestamp
+                      Timestamp <span class="text-gray-400 normal-case">({get_timezone_abbreviation(@timezone)})</span>
                     </th>
                     <th
                       scope="col"
@@ -948,8 +950,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                       <td colspan="6" class="p-0">
                         <!-- Main row content using table layout for perfect alignment -->
                         <div class="main-row-content table table-fixed w-full">
-                          <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
-                            {format_timestamp(pair.request.requested_at)}
+                          <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                            {format_timestamp(pair.request.requested_at, @timezone)}
                           </div>
                           <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
                             <.badge
@@ -1192,14 +1194,34 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     """
   end
 
-  defp format_timestamp(timestamp) do
-    timestamp
-    |> DateTime.to_time()
-    |> Time.to_string()
+  defp format_timestamp(timestamp, timezone) do
+    # Convert UTC timestamp to the specified timezone
+    case DateTime.shift_zone(timestamp, timezone) do
+      {:ok, shifted} ->
+        # Format as YYYY-MM-DD HH:MM:SS.mmm
+        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S") <> 
+          "." <> String.pad_leading(to_string(div(shifted.microsecond |> elem(0), 1000)), 3, "0")
+      
+      {:error, _} ->
+        # Fallback to UTC if timezone conversion fails
+        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S") <> 
+          "." <> String.pad_leading(to_string(div(timestamp.microsecond |> elem(0), 1000)), 3, "0")
+    end
   end
 
   defp format_response_time(nil), do: ""
   defp format_response_time(ms), do: "#{ms}ms"
+
+  defp get_timezone_abbreviation(timezone) do
+    # Get current time in the timezone to determine abbreviation
+    case DateTime.now(timezone) do
+      {:ok, dt} ->
+        # Try to get abbreviation from the zone_abbr field
+        dt.zone_abbr || timezone
+      {:error, _} ->
+        timezone
+    end
+  end
 
   defp load_request_response_pairs(limit) do
     # Load recent requests with their responses, ordered by newest first

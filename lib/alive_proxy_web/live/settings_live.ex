@@ -14,8 +14,12 @@ defmodule AliveProxyWeb.SettingsLive do
       "mask_query_params" => Enum.join(settings.mask_query_params || [], "\n"),
       "mask_body_patterns" => Enum.join(settings.mask_body_patterns || [], "\n"),
       "allow_filter_on_masked_data" => settings.allow_filter_on_masked_data || false,
-      "auto_pause_on_expand" => settings.auto_pause_on_expand
+      "auto_pause_on_expand" => settings.auto_pause_on_expand,
+      "timezone" => settings.timezone || "UTC"
     }
+    
+    # Get list of common timezones
+    timezone_options = get_timezone_options()
 
     # Load existing API keys for the current user
     current_user = socket.assigns[:current_user]
@@ -33,6 +37,7 @@ defmodule AliveProxyWeb.SettingsLive do
       |> assign(:new_api_key, nil)
       |> assign(:show_api_keys, false)
       |> assign(:api_key_name, "")
+      |> assign(:timezone_options, timezone_options)
 
     {:ok, socket}
   end
@@ -48,6 +53,7 @@ defmodule AliveProxyWeb.SettingsLive do
     # Handle checkboxes - they're either "true" or missing entirely when unchecked
     allow_filter_str = Map.get(params, "allow_filter_on_masked_data")
     auto_pause_str = Map.get(params, "auto_pause_on_expand")
+    timezone = Map.get(params, "timezone", "UTC")
     # Parse newline-separated lists and clean them up
     mask_headers =
       headers_text
@@ -82,7 +88,8 @@ defmodule AliveProxyWeb.SettingsLive do
       mask_query_params: mask_query_params,
       mask_body_patterns: mask_body_patterns,
       allow_filter_on_masked_data: allow_filter_on_masked_data,
-      auto_pause_on_expand: auto_pause_on_expand
+      auto_pause_on_expand: auto_pause_on_expand,
+      timezone: timezone
     }
 
     case save_settings(attrs) do
@@ -92,7 +99,8 @@ defmodule AliveProxyWeb.SettingsLive do
           "mask_query_params" => Enum.join(updated_settings.mask_query_params || [], "\n"),
           "mask_body_patterns" => Enum.join(updated_settings.mask_body_patterns || [], "\n"),
           "allow_filter_on_masked_data" => updated_settings.allow_filter_on_masked_data || false,
-          "auto_pause_on_expand" => updated_settings.auto_pause_on_expand
+          "auto_pause_on_expand" => updated_settings.auto_pause_on_expand,
+          "timezone" => updated_settings.timezone || "UTC"
         }
 
         socket =
@@ -124,7 +132,8 @@ defmodule AliveProxyWeb.SettingsLive do
       "mask_query_params" => "",
       "mask_body_patterns" => "",
       "allow_filter_on_masked_data" => false,
-      "auto_pause_on_expand" => false
+      "auto_pause_on_expand" => false,
+      "timezone" => "UTC"
     }
 
     attrs = %{
@@ -132,7 +141,8 @@ defmodule AliveProxyWeb.SettingsLive do
       mask_query_params: [],
       mask_body_patterns: [],
       allow_filter_on_masked_data: false,
-      auto_pause_on_expand: false
+      auto_pause_on_expand: false,
+      timezone: "UTC"
     }
 
     case save_settings(attrs) do
@@ -369,6 +379,26 @@ defmodule AliveProxyWeb.SettingsLive do
                     </p>
                   </div>
                 </div>
+              </div>
+              
+    <!-- Timezone Setting -->
+              <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Display Timezone
+                </label>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+                  Select the timezone for displaying timestamps in the monitoring view
+                </p>
+                <select
+                  name="timezone"
+                  class="w-full max-w-md px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <%= for {value, label} <- @timezone_options do %>
+                    <option value={value} selected={@form[:timezone].value == value}>
+                      {label}
+                    </option>
+                  <% end %>
+                </select>
               </div>
               
     <!-- Action Buttons -->
@@ -629,6 +659,7 @@ defmodule AliveProxyWeb.SettingsLive do
           mask_body_patterns: [],
           allow_filter_on_masked_data: false,
           auto_pause_on_expand: false,
+          timezone: "UTC",
           id: nil
         }
 
@@ -639,6 +670,7 @@ defmodule AliveProxyWeb.SettingsLive do
           mask_body_patterns: [],
           allow_filter_on_masked_data: false,
           auto_pause_on_expand: false,
+          timezone: "UTC",
           id: nil
         }
     end
@@ -753,5 +785,39 @@ defmodule AliveProxyWeb.SettingsLive do
   defp format_datetime(nil), do: "N/A"
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
+  end
+
+  defp get_timezone_options do
+    # List of common timezones - curated for better UX
+    [
+      {"UTC", "UTC"},
+      {"America/New_York", "America/New_York (Eastern)"},
+      {"America/Chicago", "America/Chicago (Central)"},
+      {"America/Denver", "America/Denver (Mountain)"},
+      {"America/Los_Angeles", "America/Los_Angeles (Pacific)"},
+      {"America/Toronto", "America/Toronto"},
+      {"America/Vancouver", "America/Vancouver"},
+      {"America/Mexico_City", "America/Mexico_City"},
+      {"America/Sao_Paulo", "America/Sao_Paulo"},
+      {"Europe/London", "Europe/London"},
+      {"Europe/Paris", "Europe/Paris"},
+      {"Europe/Berlin", "Europe/Berlin"},
+      {"Europe/Rome", "Europe/Rome"},
+      {"Europe/Madrid", "Europe/Madrid"},
+      {"Europe/Amsterdam", "Europe/Amsterdam"},
+      {"Europe/Stockholm", "Europe/Stockholm"},
+      {"Europe/Warsaw", "Europe/Warsaw"},
+      {"Europe/Moscow", "Europe/Moscow"},
+      {"Asia/Dubai", "Asia/Dubai"},
+      {"Asia/Kolkata", "Asia/Kolkata (India)"},
+      {"Asia/Shanghai", "Asia/Shanghai"},
+      {"Asia/Hong_Kong", "Asia/Hong_Kong"},
+      {"Asia/Tokyo", "Asia/Tokyo"},
+      {"Asia/Seoul", "Asia/Seoul"},
+      {"Asia/Singapore", "Asia/Singapore"},
+      {"Australia/Sydney", "Australia/Sydney"},
+      {"Australia/Melbourne", "Australia/Melbourne"},
+      {"Pacific/Auckland", "Pacific/Auckland"}
+    ]
   end
 end

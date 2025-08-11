@@ -33,7 +33,8 @@ defmodule AliveProxy.Proxy.Settings do
         :mask_query_params,
         :mask_body_patterns,
         :allow_filter_on_masked_data,
-        :auto_pause_on_expand
+        :auto_pause_on_expand,
+        :timezone
       ]
     end
 
@@ -45,7 +46,8 @@ defmodule AliveProxy.Proxy.Settings do
         :mask_query_params,
         :mask_body_patterns,
         :allow_filter_on_masked_data,
-        :auto_pause_on_expand
+        :auto_pause_on_expand,
+        :timezone
       ]
     end
 
@@ -90,6 +92,12 @@ defmodule AliveProxy.Proxy.Settings do
     attribute :auto_pause_on_expand, :boolean do
       description "Automatically pause updates when rows are expanded in the monitor"
       default false
+    end
+
+    attribute :timezone, :string do
+      description "Timezone for displaying timestamps in the monitor"
+      default "UTC"
+      constraints max_length: 100
     end
 
     create_timestamp :created_at
