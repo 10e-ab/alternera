@@ -1119,7 +1119,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                             </h3>
                           </div>
                           <!-- Existing details -->
-                          <.row_details pair={pair} />
+                          <.row_details pair={pair} timezone={@timezone} />
                         </div>
                       </td>
                     </tr>
@@ -1182,6 +1182,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             </div>
             <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
               {@pair.request.url}
+            </p>
+          </div>
+
+          <div>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Requested At:</span>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
+              {format_timestamp(@pair.request.requested_at, assigns.timezone)}
             </p>
           </div>
 
@@ -1255,6 +1262,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 <.badge color={status_color(@pair.response.status_code)} variant="solid">
                   {@pair.response.status_code}
                 </.badge>
+              </p>
+            </div>
+            <div>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Responded At:</span>
+              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
+                {format_timestamp(@pair.response.responded_at, assigns.timezone)}
               </p>
             </div>
             <div>

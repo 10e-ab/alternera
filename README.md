@@ -15,7 +15,7 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Add support running request again in the UI
 - [ ] When a ssl termination fails we should save a reponse with status 0 or at least someting to indicate that we changed to a "tunnel" mode
 - [ ] Add json and xml prettify to the UI in expanded view
-- [ ] Add or use both Request timestamp and Response timestamp in the UI
+- [x] Add or use both Request timestamp and Response timestamp in the UI
 
 
 - [ ] Add default values for mask parameters in settings page
