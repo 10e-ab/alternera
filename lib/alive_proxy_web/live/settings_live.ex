@@ -3,6 +3,7 @@ defmodule AliveProxyWeb.SettingsLive do
   Settings page for configuring data masking.
   """
   use AliveProxyWeb, :live_view
+  require Logger
 
   @impl true
   def mount(_params, _session, socket) do
@@ -104,8 +105,11 @@ defmodule AliveProxyWeb.SettingsLive do
       ignored_hosts: ignored_hosts
     }
 
+    Logger.info("Saving settings with ignored_hosts: #{inspect(attrs.ignored_hosts)}")
+    
     case save_settings(attrs) do
       {:ok, updated_settings} ->
+        Logger.info("Settings saved successfully. Ignored hosts: #{inspect(updated_settings.ignored_hosts)}")
         # Refresh the settings cache after saving
         AliveProxy.SettingsCache.refresh()
 

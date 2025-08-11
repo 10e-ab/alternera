@@ -1353,6 +1353,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
         domain = String.slice(pattern, 2..-1//1)
         String.ends_with?(host, domain)
 
+      # Check if pattern is a base domain that should match subdomains
+      # e.g., "google.com" should match "www.google.com", "mail.google.com", etc.
+      !String.contains?(pattern, "*") ->
+        host == pattern || String.ends_with?(host, "." <> pattern)
+
       # No match
       true ->
         false
