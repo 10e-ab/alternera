@@ -521,6 +521,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
       # Disable automatic decompression - pass compressed responses through as-is
       # The client already told us what encodings it accepts via Accept-Encoding header
       decode_body: false,
+      # IMPORTANT: Don't follow redirects - pass them back to the client
+      # As a proxy, we should let the client decide whether to follow redirects
+      redirect: false,
       # Disable SSL verification for upstream requests (MITM proxy behavior)
       connect_options: [
         transport_opts: [
