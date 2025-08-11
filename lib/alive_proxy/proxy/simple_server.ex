@@ -501,9 +501,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
-        # Remove transfer encoding headers (chunked encoding)
+        # Remove hop-by-hop headers and headers we'll set ourselves
         # Keep content-encoding since we're passing compressed body through
-        String.downcase(key) in ["transfer-encoding"]
+        String.downcase(key) in [
+          "transfer-encoding",     # We're not using chunked encoding
+          "content-length",         # We'll add our own calculated length
+          "connection",             # Connection-specific, shouldn't be forwarded
+          "keep-alive",             # Connection-specific settings
+          "proxy-authenticate",     # Proxy-specific authentication
+          "proxy-authorization",    # Contains proxy credentials
+          "trailer",                # Related to chunked encoding
+          "upgrade",                # Connection upgrade negotiation
+          "proxy-connection"        # Old HTTP/1.0 proxy header
+        ]
       end)
 
     # Send filtered headers
@@ -1115,9 +1125,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
-        # Remove transfer encoding headers (chunked encoding)
+        # Remove hop-by-hop headers and headers we'll set ourselves
         # Keep content-encoding since we're passing compressed body through
-        String.downcase(key) in ["transfer-encoding"]
+        String.downcase(key) in [
+          "transfer-encoding",     # We're not using chunked encoding
+          "content-length",         # We'll add our own calculated length
+          "connection",             # Connection-specific, shouldn't be forwarded
+          "keep-alive",             # Connection-specific settings
+          "proxy-authenticate",     # Proxy-specific authentication
+          "proxy-authorization",    # Contains proxy credentials
+          "trailer",                # Related to chunked encoding
+          "upgrade",                # Connection upgrade negotiation
+          "proxy-connection"        # Old HTTP/1.0 proxy header
+        ]
       end)
 
     # Send filtered headers
