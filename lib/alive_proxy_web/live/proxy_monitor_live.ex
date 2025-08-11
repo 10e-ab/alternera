@@ -1069,8 +1069,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                             </.badge>
                           </div>
                           <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
-                            <div class="truncate cursor-help" title={pair.request.url}>
-                              {pair.request.url}
+                            <div class="truncate">
+                              <span class="cursor-help" title={pair.request.url}>
+                                {pair.request.url}
+                              </span>
                             </div>
                           </div>
                           <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
