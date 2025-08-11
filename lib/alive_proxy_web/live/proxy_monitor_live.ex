@@ -1853,7 +1853,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             :if={@record.is_truncated}
             class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200"
           >
-            ⚠️ Content truncated - showing first portion of {format_file_size(@record.body_size)}
+            📄 Large content stored as file - Total size: {format_file_size(@record.body_size)}
             <span :if={@record.storage_type == :file} class="ml-2">
               <button
                 class="underline hover:no-underline"

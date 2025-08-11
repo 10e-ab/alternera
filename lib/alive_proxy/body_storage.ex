@@ -188,14 +188,14 @@ defmodule AliveProxy.BodyStorage do
       end
 
     # Check if content would be truncated for UI display
-    # For text content, we consider it truncated if > 8KB (reasonable display limit)
-    # For binary content, we consider it truncated if > 2KB (since it's shown as hex)
+    # For text content, we show up to 64KB inline (same as inline storage threshold)
+    # For binary content, we limit to 4KB since hex display takes more space
     is_truncated =
       case storage_type do
-        # 8KB limit for text display
-        :inline_text -> size > 8 * 1024
-        # 2KB limit for binary display
-        :inline_binary -> size > 2 * 1024
+        # Show all inline text content (up to 64KB inline threshold)
+        :inline_text -> false
+        # 4KB limit for binary hex display
+        :inline_binary -> size > 4 * 1024
       end
 
     result = %{
