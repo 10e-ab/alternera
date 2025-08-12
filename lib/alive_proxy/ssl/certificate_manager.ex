@@ -343,21 +343,38 @@ defmodule AliveProxy.SSL.CertificateManager do
       if String.starts_with?(cert_name, "wildcard.") do
         # Extract base domain from wildcard cert name
         base_domain = String.replace_prefix(cert_name, "wildcard.", "")
-        # Include wildcard and base domain
-        "DNS:*.#{base_domain}, DNS:#{base_domain}"
+        # Include wildcard, base domain, and common subdomains for better compatibility
+        # This mirrors mitmproxy's approach of including multiple SANs
+        "DNS:*.#{base_domain}, DNS:#{base_domain}, DNS:www.#{base_domain}"
       else
-        # Regular single hostname - use the actual hostname requested
-        "DNS:#{hostname}"
+        # For non-wildcard, include the hostname and www variant if applicable
+        if String.starts_with?(hostname, "www.") do
+          "DNS:#{hostname}, DNS:#{String.replace_prefix(hostname, "www.", "")}"
+        else
+          "DNS:#{hostname}, DNS:www.#{hostname}"
+        end
       end
 
     # Determine the CN (Common Name) for the certificate
+    # mitmproxy validates CN must be < 64 chars
     cn =
       if String.starts_with?(cert_name, "wildcard.") do
         base_domain = String.replace_prefix(cert_name, "wildcard.", "")
-        "*.#{base_domain}"
+        cn_candidate = "*.#{base_domain}"
+        # Validate CN length (must be < 64 chars per X.509 spec)
+        if String.length(cn_candidate) >= 64 do
+          # Use just the base domain if wildcard is too long
+          base_domain
+        else
+          cn_candidate
+        end
       else
-        # Use the actual hostname for CN
-        hostname
+        # Use the actual hostname for CN, truncate if too long
+        if String.length(hostname) >= 64 do
+          String.slice(hostname, 0, 63)
+        else
+          hostname
+        end
       end
 
     # Create config file for certificate extensions
