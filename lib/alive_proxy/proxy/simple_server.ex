@@ -475,7 +475,20 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case make_upstream_https_request(request_data, host, port) do
           {:ok, {response, retry_count}} ->
             response_time = System.monotonic_time(:millisecond) - request_start_time
-            Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+
+            # Enhanced logging for redirects
+            if response.status in [301, 302, 303, 307, 308] do
+              location = get_header_value(response.headers, "location")
+
+              Logger.info(
+                "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
+              )
+
+              # Check for potential redirect loops
+              check_redirect_loop(request_data, host, location)
+            else
+              Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+            end
 
             # Record the response
             record_response_async(proxy_request.id, response, response_time, retry_count)
@@ -542,6 +555,16 @@ defmodule AliveProxy.Proxy.SimpleServer do
       case make_upstream_request(request_data, url) do
         {:ok, {response, retry_count}} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
+
+          # Enhanced logging for redirects
+          if response.status in [301, 302, 303, 307, 308] do
+            location = get_header_value(response.headers, "location")
+            Logger.info("🔄 REDIRECT #{response.status}: #{url} -> #{location}")
+
+            # Check for potential redirect loops
+            host = extract_host_from_url(url)
+            check_redirect_loop(request_data, host, location)
+          end
 
           # Record the response
           record_response_async(request.id, response, response_time, retry_count)
@@ -1717,4 +1740,84 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   defp extract_host_from_url(_), do: nil
+
+  # Helper functions for redirect tracking
+  defp get_header_value(headers, header_name) do
+    header_name_lower = String.downcase(header_name)
+
+    case Enum.find(headers, fn {key, _value} ->
+           String.downcase(key) == header_name_lower
+         end) do
+      {_key, values} when is_list(values) -> List.first(values)
+      {_key, value} -> value
+      nil -> nil
+    end
+  end
+
+  # Redirect loop detection using ETS for tracking
+  defp check_redirect_loop(request_data, host, location) do
+    # Create a unique key for this request chain
+    request_key =
+      {request_data.client_ip, request_data.method, extract_path_from_uri(request_data.uri)}
+
+    # Get or create redirect chain tracking table
+    table_name = :redirect_chains
+    ensure_redirect_table_exists(table_name)
+
+    # Get current chain
+    chain =
+      case :ets.lookup(table_name, request_key) do
+        [{^request_key, existing_chain}] -> existing_chain
+        [] -> []
+      end
+
+    # Add current redirect to chain
+    new_entry = {host, location, System.system_time(:second)}
+    updated_chain = [new_entry | chain]
+
+    # Check for loops
+    if detect_loop_in_chain(updated_chain) do
+      Logger.warning(
+        "⚠️  REDIRECT LOOP DETECTED for #{host}! Chain: #{inspect(Enum.reverse(updated_chain))}"
+      )
+
+      # Clean up the chain since we detected a loop
+      :ets.delete(table_name, request_key)
+    else
+      # Store updated chain with TTL (5 minutes)
+      :ets.insert(table_name, {request_key, updated_chain})
+
+      # Schedule cleanup
+      Process.send_after(self(), {:cleanup_redirect_chain, table_name, request_key}, 300_000)
+
+      # Warn if chain is getting long
+      if length(updated_chain) > 5 do
+        Logger.warning("⚠️  Long redirect chain (#{length(updated_chain)} redirects) for #{host}")
+      end
+    end
+  end
+
+  defp ensure_redirect_table_exists(table_name) do
+    case :ets.whereis(table_name) do
+      :undefined ->
+        :ets.new(table_name, [:named_table, :public, :set])
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp extract_path_from_uri({:abs_path, path}), do: path
+  defp extract_path_from_uri({:absoluteURI, _, _, _, path}), do: path
+  defp extract_path_from_uri(_), do: "/"
+
+  defp detect_loop_in_chain(chain) when length(chain) < 2, do: false
+
+  defp detect_loop_in_chain(chain) do
+    # Check if any location appears multiple times in the chain
+    locations = Enum.map(chain, fn {_host, location, _time} -> location end)
+
+    # If we see the same location twice, it's likely a loop
+    length(locations) != length(Enum.uniq(locations))
+  end
 end
