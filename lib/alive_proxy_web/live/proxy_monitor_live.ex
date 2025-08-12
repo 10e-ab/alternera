@@ -5,14 +5,30 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   """
 
   use AliveProxyWeb, :live_view
+  require Logger
 
   alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse}
   alias AliveProxy.DataMasker
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Telemetry event prefixes
+  @telemetry_prefix [:alive_proxy, :live_view, :proxy_monitor]
+  @health_check_interval 5_000
+
   @impl true
   def mount(params, _session, socket) do
+    # Log mount event with connection status
+    mount_type = if connected?(socket), do: "connected", else: "static"
+    Logger.info("[ProxyMonitor] Mounting LiveView - Type: #{mount_type}, PID: #{inspect(self())}")
+
+    # Emit telemetry event for mount
+    :telemetry.execute(
+      @telemetry_prefix ++ [:mount],
+      %{count: 1},
+      %{connected: connected?(socket), pid: self()}
+    )
+
     # Load settings for auto-pause configuration and timezone
     settings = get_settings()
     auto_pause_enabled = Map.get(settings, :auto_pause_on_expand, false)
@@ -63,11 +79,54 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:auto_pause_enabled, auto_pause_enabled)
       |> assign(:filter_errors, %{})
       |> assign(:timezone, timezone)
+      |> assign(:message_buffer, {[], []})
+      |> assign(:circuit_breaker_open, false)
+      |> assign(:message_count, 0)
+      |> assign(:mount_time, System.system_time(:millisecond))
+      |> assign(:last_message_time, System.system_time(:millisecond))
+      |> assign(:message_rate, 0.0)
+      |> assign(:dropped_messages, 0)
 
-    if connected?(socket) do
-      # Subscribe to real-time proxy events
-      Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy_monitor")
-    end
+    socket =
+      if connected?(socket) do
+        # Check if this is a reconnect by looking for a mount_count in session
+        reconnect =
+          if socket.assigns[:mount_count] && socket.assigns.mount_count > 0 do
+            Logger.warning(
+              "[ProxyMonitor] WebSocket RECONNECTED - Session restored, PID: #{inspect(self())}"
+            )
+
+            # Emit telemetry for reconnect
+            :telemetry.execute(
+              @telemetry_prefix ++ [:reconnect],
+              %{count: 1},
+              %{pid: self(), mount_count: socket.assigns.mount_count + 1}
+            )
+
+            true
+          else
+            Logger.info(
+              "[ProxyMonitor] LiveView connected (first mount), subscribing to PubSub channels"
+            )
+
+            false
+          end
+
+        # Subscribe directly to PubSub for simpler debugging
+        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:requests")
+        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:responses")
+
+        # Start health monitoring
+        Process.send_after(self(), :monitor_health, @health_check_interval)
+
+        # Track mount count for reconnect detection
+        socket
+        |> assign(:mount_count, (socket.assigns[:mount_count] || 0) + 1)
+        |> assign(:is_reconnect, reconnect)
+      else
+        Logger.debug("[ProxyMonitor] Static mount - no subscriptions")
+        socket
+      end
 
     {:ok, socket}
   end
@@ -121,73 +180,422 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   @impl true
   def handle_info({:new_request, request}, socket) do
-    # If paused, just increment the pending counter
+    # Update message tracking
+    now = System.system_time(:millisecond)
+
+    socket =
+      socket
+      |> assign(:message_count, socket.assigns.message_count + 1)
+      |> assign(:last_message_time, now)
+
+    # Emit telemetry for request received
+    :telemetry.execute(
+      @telemetry_prefix ++ [:request_received],
+      %{count: 1},
+      %{paused: socket.assigns.paused, displayed_count: socket.assigns.displayed_count}
+    )
+
+    # Handle individual request - much simpler than batch processing
     if socket.assigns.paused do
-      {:noreply, update(socket, :pending_updates, &(&1 + 1))}
-    else
-      # Create new pair
-      new_pair = %{
-        id: request.id,
-        request: request,
-        response: nil
-      }
-
-      # Check if this request passes current filters
-      passes_filter = passes_all_filters(new_pair, socket.assigns.filters)
-
-      socket =
-        if passes_filter && socket.assigns.displayed_count < 1000 do
-          # Stream the new request at the beginning (limit to prevent memory issues)
-          socket
-          |> stream_insert(:request_pairs, new_pair, at: 0)
-          |> update(:displayed_count, &(&1 + 1))
-        else
-          socket
-        end
-        |> update(:total_count, &(&1 + 1))
-        |> assign(:last_request_id, request.id)
-
+      # When paused, completely ignore messages to prevent process overload
+      Logger.debug("[ProxyMonitor] Dropping request while paused: #{request.id}")
+      socket = update(socket, :dropped_messages, &(&1 + 1))
       {:noreply, socket}
+    else
+      # Only process if not paused and under very conservative limit
+      if socket.assigns.displayed_count < 50 do
+        new_pair = %{
+          id: request.id,
+          request: request,
+          response: nil
+        }
+
+        try do
+          if passes_all_filters(new_pair, socket.assigns.filters) do
+            socket =
+              socket
+              |> stream_insert(:request_pairs, new_pair, at: 0)
+              |> update(:displayed_count, &(&1 + 1))
+              |> update(:total_count, &(&1 + 1))
+              |> assign(:last_request_id, request.id)
+
+            {:noreply, socket}
+          else
+            socket =
+              socket
+              |> update(:total_count, &(&1 + 1))
+              |> assign(:last_request_id, request.id)
+
+            {:noreply, socket}
+          end
+        rescue
+          _error ->
+            # If stream operation fails, just drop the message
+            {:noreply, socket}
+        end
+      else
+        # Drop messages when at limit
+        Logger.debug("[ProxyMonitor] Dropping request - at capacity limit (50): #{request.id}")
+        socket = update(socket, :dropped_messages, &(&1 + 1))
+
+        # Emit telemetry for dropped message
+        :telemetry.execute(
+          @telemetry_prefix ++ [:message_dropped],
+          %{count: 1},
+          %{reason: :capacity_limit, displayed_count: socket.assigns.displayed_count}
+        )
+
+        {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_info({:new_response, request, response}, socket) do
+    # Handle individual response - much simpler
+    if socket.assigns.paused do
+      # When paused, completely ignore messages to prevent process overload
+      {:noreply, socket}
+    else
+      try do
+        updated_pair = %{
+          id: request.id,
+          request: request,
+          response: response,
+          timestamp: request.requested_at
+        }
+
+        if passes_all_filters(updated_pair, socket.assigns.filters) do
+          socket =
+            socket
+            |> stream_delete(:request_pairs, %{id: request.id})
+            |> stream_insert(:request_pairs, updated_pair, at: 0)
+
+          {:noreply, socket}
+        else
+          socket =
+            socket
+            |> stream_delete(:request_pairs, %{id: request.id})
+            |> update(:displayed_count, &max(0, &1 - 1))
+
+          {:noreply, socket}
+        end
+      rescue
+        _error ->
+          # If stream operation fails, just drop the message
+          {:noreply, socket}
+      end
     end
   end
 
   @impl true
-  def handle_info({:new_response, request, response}, socket) do
-    # If paused, just increment the pending counter
-    if socket.assigns.paused do
-      {:noreply, update(socket, :pending_updates, &(&1 + 1))}
-    else
-      # Create updated pair with the response
-      updated_pair = %{
-        id: request.id,
-        request: request,
-        response: response,
-        timestamp: request.requested_at
-      }
+  def handle_info(:monitor_health, socket) do
+    # Schedule next health check
+    Process.send_after(self(), :monitor_health, @health_check_interval)
 
-      # Check if this pair still passes current filters
-      passes_filter = passes_all_filters(updated_pair, socket.assigns.filters)
+    # Get process info
+    {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
+    {:memory, memory} = Process.info(self(), :memory)
 
-      socket =
+    # Calculate message rate (messages per second)
+    now = System.system_time(:millisecond)
+    time_diff = now - socket.assigns.last_message_time
+
+    rate =
+      if time_diff > 0 do
+        socket.assigns.message_count * 1000 / time_diff
+      else
+        0.0
+      end
+
+    # Log health metrics
+    Logger.debug(
+      "[ProxyMonitor] Health: Queue=#{queue_len}, Memory=#{memory}, Rate=#{Float.round(rate, 2)}/s, Dropped=#{socket.assigns.dropped_messages}"
+    )
+
+    # Emit telemetry
+    :telemetry.execute(
+      @telemetry_prefix ++ [:health],
+      %{
+        message_queue_len: queue_len,
+        memory_bytes: memory,
+        message_rate: rate,
+        dropped_messages: socket.assigns.dropped_messages,
+        displayed_count: socket.assigns.displayed_count
+      },
+      %{pid: self(), paused: socket.assigns.paused}
+    )
+
+    # Warn if queue is getting too large
+    if queue_len > 1000 do
+      Logger.warning("[ProxyMonitor] Message queue overflow: #{queue_len} messages pending")
+
+      # Emit warning telemetry
+      :telemetry.execute(
+        @telemetry_prefix ++ [:queue_overflow],
+        %{queue_length: queue_len},
+        %{pid: self()}
+      )
+    end
+
+    # Update socket with current rate
+    {:noreply, assign(socket, message_rate: rate)}
+  end
+
+  # Process batch updates from the GenServer
+  defp process_batch_update(socket, batch) do
+    socket = process_requests(socket, batch.requests)
+    socket = process_responses(socket, batch.responses)
+    socket
+  end
+
+  defp process_requests(socket, requests) do
+    # Check if we need to reset the stream to prevent memory issues
+    socket = maybe_reset_stream_for_memory(socket)
+
+    Enum.reduce(requests, socket, fn request, acc ->
+      try do
+        new_pair = %{
+          id: request.id,
+          request: request,
+          response: nil
+        }
+
+        passes_filter = passes_all_filters(new_pair, acc.assigns.filters)
+
+        acc =
+          if passes_filter && acc.assigns.displayed_count < 300 do
+            acc
+            |> safe_stream_insert(:request_pairs, new_pair, at: 0)
+            |> update(:displayed_count, &(&1 + 1))
+          else
+            acc
+          end
+
+        acc
+        |> update(:total_count, &(&1 + 1))
+        |> assign(:last_request_id, request.id)
+      rescue
+        error ->
+          require Logger
+          Logger.debug("Error processing request: #{inspect(error)}")
+          acc
+      end
+    end)
+  end
+
+  defp process_responses(socket, responses) do
+    # Check if we need to reset the stream to prevent memory issues
+    socket = maybe_reset_stream_for_memory(socket)
+
+    Enum.reduce(responses, socket, fn {request, response}, acc ->
+      try do
+        updated_pair = %{
+          id: request.id,
+          request: request,
+          response: response,
+          timestamp: request.requested_at
+        }
+
+        passes_filter = passes_all_filters(updated_pair, acc.assigns.filters)
+
         if passes_filter do
-          # Delete old and insert updated version with response at the top
-          socket
-          |> stream_delete(:request_pairs, %{id: request.id})
-          |> stream_insert(:request_pairs, updated_pair, at: 0)
+          acc
+          |> safe_stream_delete(:request_pairs, %{id: request.id})
+          |> safe_stream_insert(:request_pairs, updated_pair, at: 0)
         else
-          # Remove from stream if it no longer passes filters
-          socket
-          |> stream_delete(:request_pairs, %{id: request.id})
+          acc
+          |> safe_stream_delete(:request_pairs, %{id: request.id})
           |> update(:displayed_count, &max(0, &1 - 1))
         end
-
-      {:noreply, socket}
-    end
+      rescue
+        error ->
+          require Logger
+          Logger.debug("Error processing response: #{inspect(error)}")
+          acc
+      end
+    end)
   end
 
   @impl true
   def handle_info({:apply_filters, filters}, socket) do
     apply_filters_immediately(socket, filters)
+  end
+
+  # Process buffered messages in batch
+  defp process_buffered_messages(socket) do
+    {requests, responses} = socket.assigns.message_buffer
+
+    # Limit batch size to prevent overwhelming the stream
+    max_batch_size = 50
+    limited_requests = Enum.take(requests, max_batch_size)
+    limited_responses = Enum.take(responses, max_batch_size)
+
+    # Store remaining items for next batch
+    remaining_requests = Enum.drop(requests, max_batch_size)
+    remaining_responses = Enum.drop(responses, max_batch_size)
+
+    # Process requests (reversed to maintain order)
+    socket =
+      Enum.reduce(Enum.reverse(limited_requests), socket, fn request, acc ->
+        try do
+          new_pair = %{
+            id: request.id,
+            request: request,
+            response: nil
+          }
+
+          passes_filter = passes_all_filters(new_pair, acc.assigns.filters)
+
+          acc =
+            if passes_filter && acc.assigns.displayed_count < 1000 do
+              acc
+              |> safe_stream_insert(:request_pairs, new_pair, at: 0)
+              |> update(:displayed_count, &(&1 + 1))
+            else
+              acc
+            end
+
+          acc
+          |> update(:total_count, &(&1 + 1))
+          |> assign(:last_request_id, request.id)
+        rescue
+          error ->
+            require Logger
+            Logger.debug("Error processing request in batch: #{inspect(error)}")
+            acc
+        end
+      end)
+
+    # Process responses (reversed to maintain order)
+    socket =
+      Enum.reduce(Enum.reverse(limited_responses), socket, fn {request, response}, acc ->
+        try do
+          updated_pair = %{
+            id: request.id,
+            request: request,
+            response: response,
+            timestamp: request.requested_at
+          }
+
+          passes_filter = passes_all_filters(updated_pair, acc.assigns.filters)
+
+          if passes_filter do
+            acc
+            |> safe_stream_delete(:request_pairs, %{id: request.id})
+            |> safe_stream_insert(:request_pairs, updated_pair, at: 0)
+          else
+            acc
+            |> safe_stream_delete(:request_pairs, %{id: request.id})
+            |> update(:displayed_count, &max(0, &1 - 1))
+          end
+        rescue
+          error ->
+            require Logger
+            Logger.debug("Error processing response in batch: #{inspect(error)}")
+            acc
+        end
+      end)
+
+    # Update buffer with remaining items and reset counters
+    socket =
+      socket
+      |> assign(:message_buffer, {remaining_requests, remaining_responses})
+      |> assign(:message_count, length(remaining_requests) + length(remaining_responses))
+      |> maybe_close_circuit_breaker()
+
+    socket
+  end
+
+  # Flush all proxy messages from the process mailbox when pausing
+  defp flush_proxy_messages() do
+    # Non-recursive approach to avoid stack overflow
+    # Limit to 1000 messages to prevent infinite loops
+    Enum.reduce_while(1..1000, 0, fn _, count ->
+      receive do
+        {:new_request, _request} ->
+          {:cont, count + 1}
+
+        {:new_response, _request, _response} ->
+          {:cont, count + 1}
+      after
+        0 ->
+          # No more messages in mailbox
+          {:halt, count}
+      end
+    end)
+  end
+
+  # Memory management function to prevent browser crashes
+  defp maybe_reset_stream_for_memory(socket) do
+    # If displayed_count is high, reset the stream to prevent memory issues
+    if socket.assigns.displayed_count > 250 do
+      require Logger
+
+      Logger.debug(
+        "Resetting stream to prevent memory issues (count: #{socket.assigns.displayed_count})"
+      )
+
+      # Load recent request pairs to repopulate
+      limit = get_row_limit(socket.assigns.filters)
+      recent_pairs = load_request_response_pairs(min(limit, 100))
+      filtered_pairs = apply_filters(recent_pairs, socket.assigns.filters)
+
+      socket
+      |> stream(:request_pairs, filtered_pairs, reset: true)
+      |> assign(:displayed_count, length(filtered_pairs))
+    else
+      socket
+    end
+  end
+
+  # Safe stream operations that handle errors gracefully
+  defp safe_stream_insert(socket, stream_name, item, opts \\ []) do
+    try do
+      stream_insert(socket, stream_name, item, opts)
+    rescue
+      error ->
+        require Logger
+        Logger.debug("Stream insert failed: #{inspect(error)}")
+        socket
+    end
+  end
+
+  defp safe_stream_delete(socket, stream_name, item) do
+    try do
+      stream_delete(socket, stream_name, item)
+    rescue
+      error ->
+        require Logger
+        Logger.debug("Stream delete failed: #{inspect(error)}")
+        socket
+    end
+  end
+
+  # Circuit breaker functions to prevent message overflow
+  defp maybe_open_circuit_breaker(socket, message_count) do
+    # Open circuit breaker if we have more than 200 messages queued
+    if message_count > 200 && !socket.assigns.circuit_breaker_open do
+      require Logger
+      Logger.warning("Circuit breaker opened - too many messages queued (#{message_count})")
+      assign(socket, :circuit_breaker_open, true)
+    else
+      socket
+    end
+  end
+
+  defp maybe_close_circuit_breaker(socket) do
+    # Close circuit breaker when message count is manageable
+    if socket.assigns.message_count < 50 && socket.assigns.circuit_breaker_open do
+      require Logger
+
+      Logger.info(
+        "Circuit breaker closed - message queue manageable (#{socket.assigns.message_count})"
+      )
+
+      assign(socket, :circuit_breaker_open, false)
+    else
+      socket
+    end
   end
 
   # Helper function to handle auto-pause/resume based on expanded rows
@@ -241,26 +649,38 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     new_paused_state = !socket.assigns.paused
 
     socket =
-      if new_paused_state do
-        # Manual pausing - set both paused and manually_paused flags
-        socket
-        |> assign(:paused, true)
-        |> assign(:manually_paused, true)
-        |> assign(:pending_updates, 0)
-      else
-        # Manual resuming - clear manually_paused flag and refresh data
-        limit = get_row_limit(socket.assigns.filters)
-        all_request_pairs = load_request_response_pairs(limit)
-        filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+      try do
+        if new_paused_state do
+          # Manual pausing - just update state
+          socket
+          |> assign(:paused, true)
+          |> assign(:manually_paused, true)
+          |> assign(:pending_updates, 0)
+        else
+          # Manual resuming - refresh data since messages were ignored
 
-        socket
-        |> assign(:paused, false)
-        |> assign(:manually_paused, false)
-        |> assign(:pending_updates, 0)
-        |> stream(:request_pairs, filtered_pairs, reset: true)
-        |> assign(:displayed_count, length(filtered_pairs))
-        |> assign(:total_count, length(all_request_pairs))
-        |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+          limit = get_row_limit(socket.assigns.filters)
+          all_request_pairs = load_request_response_pairs(limit)
+          filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+
+          socket
+          |> assign(:paused, false)
+          |> assign(:manually_paused, false)
+          |> assign(:pending_updates, 0)
+          |> stream(:request_pairs, filtered_pairs, reset: true)
+          |> assign(:displayed_count, length(filtered_pairs))
+          |> assign(:total_count, length(all_request_pairs))
+          |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+        end
+      rescue
+        error ->
+          require Logger
+          Logger.error("Error toggling pause state: #{inspect(error)}")
+          # If there's an error, just toggle the pause state without refreshing
+          socket
+          |> assign(:paused, new_paused_state)
+          |> assign(:manually_paused, new_paused_state)
+          |> assign(:pending_updates, 0)
       end
 
     {:noreply, socket}
@@ -395,7 +815,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
     # Extract host from URL
-    host = 
+    host =
       case URI.parse(url) do
         %URI{host: nil} -> nil
         %URI{host: host} -> host
@@ -406,98 +826,107 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       case AliveProxy.Proxy.Settings.read() do
         {:ok, [settings | _]} ->
           current_hosts = settings.ignored_hosts || []
-          
+
           # Check if host is already in the list
           if host in current_hosts do
-            socket = 
+            socket =
               socket
               |> put_flash(:info, "Host #{host} is already in the ignore list")
               |> push_event("notification", %{
                 type: "info",
                 message: "Host #{host} is already in the ignore list"
               })
+
             {:noreply, socket}
           else
             # Add the new host to the ignore list
             updated_hosts = [host | current_hosts]
-            
+
             case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
               {:ok, _updated_settings} ->
                 # Refresh the cache to force reload
                 AliveProxy.SettingsCache.refresh()
-                
-                socket = 
+
+                socket =
                   socket
                   |> put_flash(:success, "✅ Added #{host} to ignore list")
                   |> push_event("notification", %{
                     type: "success",
-                    message: "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+                    message:
+                      "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
                   })
-                
+
                 {:noreply, socket}
-                
+
               {:error, _error} ->
-                socket = 
+                socket =
                   socket
                   |> put_flash(:error, "Failed to update ignore list")
                   |> push_event("notification", %{
                     type: "error",
                     message: "Failed to update ignore list. Please try again."
                   })
+
                 {:noreply, socket}
             end
           end
-          
+
         {:ok, []} ->
           # No settings exist, create with this host
           case AliveProxy.Proxy.Settings.create(%{ignored_hosts: [host]}) do
             {:ok, _settings} ->
               AliveProxy.SettingsCache.refresh()
-              socket = 
+
+              socket =
                 socket
                 |> put_flash(:success, "✅ Added #{host} to ignore list")
                 |> push_event("notification", %{
-                  type: "success", 
-                  message: "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+                  type: "success",
+                  message:
+                    "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
                 })
+
               {:noreply, socket}
-              
+
             {:error, _error} ->
-              socket = 
+              socket =
                 socket
                 |> put_flash(:error, "Failed to create settings")
                 |> push_event("notification", %{
                   type: "error",
                   message: "Failed to create settings. Please try again."
                 })
+
               {:noreply, socket}
           end
-          
+
         {:error, _} ->
-          socket = 
+          socket =
             socket
             |> put_flash(:error, "Failed to load settings")
             |> push_event("notification", %{
               type: "error",
               message: "Failed to load settings. Please try again."
             })
+
           {:noreply, socket}
       end
     else
-      socket = 
+      socket =
         socket
         |> put_flash(:error, "Could not extract host from URL")
         |> push_event("notification", %{
           type: "error",
           message: "Could not extract host from URL"
         })
+
       {:noreply, socket}
     end
   end
 
   def handle_event("ignore_domain", %{"url" => url}, socket) do
     # Extract the top-level domain from the URL
-    domain = 
+    domain =
       case URI.parse(url) do
         %URI{host: nil} -> nil
         %URI{host: host} -> extract_top_domain(host)
@@ -508,91 +937,100 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       case AliveProxy.Proxy.Settings.read() do
         {:ok, [settings | _]} ->
           current_hosts = settings.ignored_hosts || []
-          
+
           # Check if domain is already in the list
           if domain in current_hosts do
-            socket = 
+            socket =
               socket
               |> put_flash(:info, "Domain #{domain} is already in the ignore list")
               |> push_event("notification", %{
                 type: "info",
                 message: "Domain #{domain} is already in the ignore list"
               })
+
             {:noreply, socket}
           else
             # Add the new domain to the ignore list
             updated_hosts = [domain | current_hosts]
-            
+
             case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
               {:ok, _updated_settings} ->
                 # Refresh the cache to force reload
                 AliveProxy.SettingsCache.refresh()
-                
-                socket = 
+
+                socket =
                   socket
                   |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
                   |> push_event("notification", %{
                     type: "success",
-                    message: "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+                    message:
+                      "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
                   })
-                
+
                 {:noreply, socket}
-                
+
               {:error, _error} ->
-                socket = 
+                socket =
                   socket
                   |> put_flash(:error, "Failed to update ignore list")
                   |> push_event("notification", %{
                     type: "error",
                     message: "Failed to update ignore list. Please try again."
                   })
+
                 {:noreply, socket}
             end
           end
-          
+
         {:ok, []} ->
           # No settings exist, create with this domain
           case AliveProxy.Proxy.Settings.create(%{ignored_hosts: [domain]}) do
             {:ok, _settings} ->
               AliveProxy.SettingsCache.refresh()
-              socket = 
+
+              socket =
                 socket
                 |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
                 |> push_event("notification", %{
-                  type: "success", 
-                  message: "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+                  type: "success",
+                  message:
+                    "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
                 })
+
               {:noreply, socket}
-              
+
             {:error, _error} ->
-              socket = 
+              socket =
                 socket
                 |> put_flash(:error, "Failed to create settings")
                 |> push_event("notification", %{
                   type: "error",
                   message: "Failed to create settings. Please try again."
                 })
+
               {:noreply, socket}
           end
-          
+
         {:error, _} ->
-          socket = 
+          socket =
             socket
             |> put_flash(:error, "Failed to load settings")
             |> push_event("notification", %{
               type: "error",
               message: "Failed to load settings. Please try again."
             })
+
           {:noreply, socket}
       end
     else
-      socket = 
+      socket =
         socket
         |> put_flash(:error, "Could not extract domain from URL")
         |> push_event("notification", %{
           type: "error",
           message: "Could not extract domain from URL"
         })
+
       {:noreply, socket}
     end
   end
@@ -755,6 +1193,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               <.button
                 type="button"
                 phx-click="toggle_pause"
+                phx-disable-with="Processing..."
                 class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
               >
                 <%= if @paused do %>
@@ -1838,17 +2277,21 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Extract top-level domain from a host
   defp extract_top_domain(host) when is_binary(host) do
     parts = String.split(host, ".")
-    
+
     case length(parts) do
       # Single part (e.g., "localhost")
-      1 -> host
+      1 ->
+        host
+
       # Two parts (e.g., "example.com")
-      2 -> host
+      2 ->
+        host
+
       # Three or more parts - take last two for most cases
-      _ -> 
+      _ ->
         # Handle special cases like co.uk, com.au, etc.
         if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
-           Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
+             Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
           # Special second-level domain (e.g., "example.co.uk")
           Enum.slice(parts, -3, 3) |> Enum.join(".")
         else

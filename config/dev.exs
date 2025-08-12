@@ -86,6 +86,16 @@ config :alive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgq
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
 
+# Set log level to info (suppresses debug messages)
+config :logger, level: :info
+
+# Temporarily suppress SSL/TLS notice messages
+config :logger,
+  compile_time_purge_matching: [
+    [level_lower_than: :warning, module: :ssl],
+    [level_lower_than: :warning, module: :tls]
+  ]
+
 # Set a higher stacktrace during development. Avoid configuring such
 # in production as building large stacktraces may be expensive.
 config :phoenix, :stacktrace_depth, 20

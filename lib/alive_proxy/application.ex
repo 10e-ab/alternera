@@ -16,6 +16,14 @@ defmodule AliveProxy.Application do
         AliveProxy.Repo,
         {DNSCluster, query: Application.get_env(:alive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: AliveProxy.PubSub},
+        # Registry to track LiveView pause states
+        {Registry, keys: :duplicate, name: AliveProxy.LiveViewRegistry},
+        # Proxy message buffer GenServer
+        AliveProxy.ProxyMessageBuffer,
+        # ProxyMonitor telemetry metrics
+        AliveProxy.Telemetry.ProxyMonitorMetrics,
+        # Socket monitor to detect leaks
+        AliveProxy.Proxy.SocketMonitor,
         # Start settings cache before proxy server
         AliveProxy.SettingsCache,
         # Start a worker by calling: AliveProxy.Worker.start_link(arg)

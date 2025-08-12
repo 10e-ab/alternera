@@ -2,6 +2,7 @@ defmodule AliveProxy.SSL.CertificateManager do
   @moduledoc """
   Manages SSL certificates for MITM proxy functionality.
   Generates a root CA certificate and dynamically creates domain-specific certificates.
+  Includes in-memory caching to avoid repeated disk reads.
   """
 
   require Logger
@@ -9,6 +10,11 @@ defmodule AliveProxy.SSL.CertificateManager do
   @ca_key_file "priv/ssl/ca-key.pem"
   @ca_cert_file "priv/ssl/ca-cert.pem"
   @certs_dir "priv/ssl/certs"
+
+  # ETS table for certificate caching
+  @cert_cache_table :certificate_cache
+  # Cache TTL in milliseconds (1 hour)
+  @cache_ttl_ms 3_600_000
 
   # Certificate validity in days
   # 10 years
@@ -20,6 +26,10 @@ defmodule AliveProxy.SSL.CertificateManager do
   Initialize the certificate manager by ensuring CA certificate exists
   """
   def init do
+    # Create ETS table for certificate caching
+    :ets.new(@cert_cache_table, [:named_table, :public, :set, {:read_concurrency, true}])
+    Logger.info("Certificate cache initialized")
+
     # Ensure SSL directories exist
     File.mkdir_p!("priv/ssl")
     File.mkdir_p!(@certs_dir)
@@ -37,17 +47,105 @@ defmodule AliveProxy.SSL.CertificateManager do
 
   @doc """
   Generate or retrieve a certificate for the given hostname
+  Uses wildcard certificates for subdomains to reduce certificate count
+  Includes in-memory caching to avoid repeated disk reads
   """
   def get_certificate_for_domain(hostname) do
-    cert_file = Path.join(@certs_dir, "#{hostname}.pem")
-    key_file = Path.join(@certs_dir, "#{hostname}-key.pem")
+    # Determine the certificate name to use
+    cert_name = get_cert_name_for_host(hostname)
 
-    if File.exists?(cert_file) and File.exists?(key_file) do
-      # Certificate exists, load it
-      load_domain_certificate(hostname)
-    else
-      # Generate new certificate for this domain
-      generate_domain_certificate(hostname)
+    # Check cache first
+    case get_from_cache(cert_name) do
+      {:ok, cached_cert} ->
+        Logger.debug("Certificate cache HIT for #{cert_name}")
+        {:ok, cached_cert}
+
+      :not_found ->
+        Logger.debug("Certificate cache MISS for #{cert_name}, loading from disk")
+        cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
+        key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+
+        try do
+          if File.exists?(cert_file) and File.exists?(key_file) do
+            # Certificate exists, load it and cache it
+            result = load_domain_certificate(cert_name)
+
+            case result do
+              {:ok, cert_data} ->
+                put_in_cache(cert_name, cert_data)
+                result
+
+              error ->
+                error
+            end
+          else
+            # Generate new certificate for this domain/wildcard
+            result = generate_domain_certificate_for_name(hostname, cert_name)
+
+            case result do
+              {:ok, cert_data} ->
+                put_in_cache(cert_name, cert_data)
+                result
+
+              error ->
+                error
+            end
+          end
+        catch
+          {:invalid_certificate, msg} ->
+            Logger.error("Certificate error for #{hostname}: #{msg}")
+            # Regenerate the certificate
+            File.rm_rf(cert_file)
+            File.rm_rf(key_file)
+
+            try do
+              generate_domain_certificate(hostname)
+            catch
+              error ->
+                Logger.error(
+                  "Failed to regenerate certificate for #{hostname}: #{inspect(error)}"
+                )
+
+                # Return a fallback error
+                {:error, "Certificate generation failed"}
+            end
+
+          {:unsupported_certificate_format, format} ->
+            Logger.error("Unsupported certificate format for #{hostname}: #{inspect(format)}")
+            # Regenerate the certificate
+            File.rm_rf(cert_file)
+            File.rm_rf(key_file)
+
+            try do
+              generate_domain_certificate(hostname)
+            catch
+              error ->
+                Logger.error(
+                  "Failed to regenerate certificate for #{hostname}: #{inspect(error)}"
+                )
+
+                # Return a fallback error
+                {:error, "Certificate generation failed"}
+            end
+
+          {:unsupported_key_format, format} ->
+            Logger.error("Unsupported key format for #{hostname}: #{inspect(format)}")
+            # Regenerate the certificate
+            File.rm_rf(cert_file)
+            File.rm_rf(key_file)
+
+            try do
+              generate_domain_certificate(hostname)
+            catch
+              error ->
+                Logger.error(
+                  "Failed to regenerate certificate for #{hostname}: #{inspect(error)}"
+                )
+
+                # Return a fallback error
+                {:error, "Certificate generation failed"}
+            end
+        end
     end
   end
 
@@ -61,7 +159,112 @@ defmodule AliveProxy.SSL.CertificateManager do
     end
   end
 
+  @doc """
+  Clear the certificate cache (useful for testing or forced reload)
+  """
+  def clear_cache do
+    :ets.delete_all_objects(@cert_cache_table)
+    Logger.info("Certificate cache cleared")
+  end
+
+  @doc """
+  Get cache statistics
+  """
+  def cache_stats do
+    size = :ets.info(@cert_cache_table, :size)
+    memory = :ets.info(@cert_cache_table, :memory)
+    %{size: size, memory_words: memory}
+  end
+
   # Private functions
+
+  defp get_from_cache(cert_name) do
+    case :ets.lookup(@cert_cache_table, cert_name) do
+      [{^cert_name, cert_data, expiry}] ->
+        now = System.monotonic_time(:millisecond)
+
+        if now < expiry do
+          {:ok, cert_data}
+        else
+          # Expired, remove from cache
+          :ets.delete(@cert_cache_table, cert_name)
+          :not_found
+        end
+
+      [] ->
+        :not_found
+    end
+  end
+
+  defp put_in_cache(cert_name, cert_data) do
+    expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
+    :ets.insert(@cert_cache_table, {cert_name, cert_data, expiry})
+    :ok
+  end
+
+  @doc false
+  defp get_cert_name_for_host(hostname) do
+    # Extract the base domain for wildcard certificate
+    # For complex multi-level subdomains, we need to be more careful
+    # Examples:
+    # - "www.google.com" -> "wildcard.google.com"
+    # - "mail.google.com" -> "wildcard.google.com"
+    # - "mq-eu-central-1.eu1.anypoint.mulesoft.com" -> use exact hostname (too complex for wildcard)
+    # - "google.com" -> "google.com"
+    # - "localhost" -> "localhost"
+    # - IP addresses -> use as-is
+
+    cond do
+      # Check if it's an IP address
+      is_ip_address?(hostname) ->
+        hostname
+
+      # Check if it's localhost or a local domain
+      hostname in ["localhost", "127.0.0.1", "::1"] ->
+        hostname
+
+      # For regular domains, use wildcard for subdomains
+      true ->
+        parts = String.split(hostname, ".")
+
+        case length(parts) do
+          1 ->
+            # Single word hostname (e.g., "localhost")
+            hostname
+
+          2 ->
+            # Base domain (e.g., "google.com")
+            hostname
+
+          3 ->
+            # Single-level subdomain (e.g., "www.google.com", "api-v2-staging.google.com")
+            # ALWAYS use wildcard for single-level subdomains, regardless of complexity
+            base_domain = parts |> Enum.take(-2) |> Enum.join(".")
+            "wildcard.#{base_domain}"
+
+          _ ->
+            # Multi-level subdomain (e.g., "mq-eu-central-1.eu1.anypoint.mulesoft.com")
+            # Wildcards don't work for multi-level (*.example.com won't match sub.sub.example.com)
+            # So we must use exact hostname for these
+            hostname
+        end
+    end
+  end
+
+  defp is_ip_address?(hostname) do
+    # Check for IPv4
+    case :inet.parse_ipv4_address(String.to_charlist(hostname)) do
+      {:ok, _} ->
+        true
+
+      {:error, _} ->
+        # Check for IPv6
+        case :inet.parse_ipv6_address(String.to_charlist(hostname)) do
+          {:ok, _} -> true
+          {:error, _} -> false
+        end
+    end
+  end
 
   defp generate_ca_certificate do
     Logger.info("Generating CA certificate using openssl...")
@@ -112,20 +315,42 @@ defmodule AliveProxy.SSL.CertificateManager do
     load_ca_certificate()
   end
 
-  defp generate_domain_certificate(hostname) do
-    Logger.debug("Generating certificate for domain: #{hostname}")
+  defp generate_domain_certificate_for_name(hostname, cert_name) do
+    Logger.debug("Generating certificate '#{cert_name}' for domain: #{hostname}")
 
-    key_file = Path.join(@certs_dir, "#{hostname}-key.pem")
-    cert_file = Path.join(@certs_dir, "#{hostname}.pem")
-    csr_file = Path.join(@certs_dir, "#{hostname}.csr")
-    config_file = Path.join(@certs_dir, "#{hostname}.conf")
+    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+    cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
+    csr_file = Path.join(@certs_dir, "#{cert_name}.csr")
+    config_file = Path.join(@certs_dir, "#{cert_name}.conf")
+
+    # Determine the SAN entries based on cert_name
+    san_entries =
+      if String.starts_with?(cert_name, "wildcard.") do
+        # Extract base domain from wildcard cert name
+        base_domain = String.replace_prefix(cert_name, "wildcard.", "")
+        # Include wildcard and base domain
+        "DNS:*.#{base_domain}, DNS:#{base_domain}"
+      else
+        # Regular single hostname - use the actual hostname requested
+        "DNS:#{hostname}"
+      end
+
+    # Determine the CN (Common Name) for the certificate
+    cn =
+      if String.starts_with?(cert_name, "wildcard.") do
+        base_domain = String.replace_prefix(cert_name, "wildcard.", "")
+        "*.#{base_domain}"
+      else
+        # Use the actual hostname for CN
+        hostname
+      end
 
     # Create config file for certificate extensions
     File.write!(config_file, """
     [v3_req]
     keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment
     extendedKeyUsage = serverAuth
-    subjectAltName = DNS:#{hostname}
+    subjectAltName = #{san_entries}
     """)
 
     # Generate private key
@@ -140,7 +365,7 @@ defmodule AliveProxy.SSL.CertificateManager do
       "-out",
       csr_file,
       "-subj",
-      "/C=US/ST=CA/L=San Francisco/O=Proxy/CN=#{hostname}"
+      "/C=US/ST=CA/L=San Francisco/O=Proxy/CN=#{cn}"
     ])
 
     # Sign certificate with CA
@@ -183,9 +408,9 @@ defmodule AliveProxy.SSL.CertificateManager do
     File.rm(csr_file)
     File.rm(config_file)
 
-    Logger.debug("Generated certificate for #{hostname}")
+    Logger.debug("Generated certificate '#{cert_name}' for #{hostname}")
 
-    load_domain_certificate(hostname)
+    load_domain_certificate(cert_name)
   end
 
   defp load_ca_certificate do
@@ -206,15 +431,33 @@ defmodule AliveProxy.SSL.CertificateManager do
 
     # Load CA certificate
     {:ok, ca_cert_pem} = File.read(@ca_cert_file)
-    [{:Certificate, ca_cert_der, _}] = :public_key.pem_decode(ca_cert_pem)
+
+    ca_cert_der =
+      case :public_key.pem_decode(ca_cert_pem) do
+        [{:Certificate, cert_der, _}] ->
+          cert_der
+
+        [] ->
+          throw({:invalid_certificate, "Empty PEM decode result for CA certificate"})
+
+        other ->
+          throw({:unsupported_certificate_format, other})
+      end
+
     ca_cert = :public_key.pkix_decode_cert(ca_cert_der, :otp)
 
     {ca_key, ca_cert}
   end
 
-  defp load_domain_certificate(hostname) do
-    cert_file = Path.join(@certs_dir, "#{hostname}.pem")
-    key_file = Path.join(@certs_dir, "#{hostname}-key.pem")
+  # Backward compatibility wrapper
+  defp generate_domain_certificate(hostname) do
+    cert_name = get_cert_name_for_host(hostname)
+    generate_domain_certificate_for_name(hostname, cert_name)
+  end
+
+  defp load_domain_certificate(cert_name) do
+    cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
+    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
 
     # Load private key (handle both RSA and PKCS#8 formats)
     {:ok, key_pem} = File.read(key_file)
@@ -233,9 +476,23 @@ defmodule AliveProxy.SSL.CertificateManager do
 
     # Load certificate
     {:ok, cert_pem} = File.read(cert_file)
-    [{:Certificate, cert_der, _}] = :public_key.pem_decode(cert_pem)
-    certificate = :public_key.pkix_decode_cert(cert_der, :otp)
 
-    {:ok, {private_key, certificate}}
+    cert_der =
+      case :public_key.pem_decode(cert_pem) do
+        [{:Certificate, certificate_der, _}] ->
+          certificate_der
+
+        [] ->
+          throw(
+            {:invalid_certificate, "Empty PEM decode result for domain certificate: #{cert_name}"}
+          )
+
+        other ->
+          throw({:unsupported_certificate_format, other})
+      end
+
+    # Return both the private key and the DER-encoded certificate
+    # The DER format is what SSL expects for the cert option
+    {:ok, {private_key, cert_der}}
   end
 end

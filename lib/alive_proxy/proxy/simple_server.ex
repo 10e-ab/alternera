@@ -61,6 +61,17 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   # Private Functions
 
+  # Check if any LiveViews are actively listening (not paused)
+  defp should_broadcast?() do
+    case Registry.lookup(AliveProxy.LiveViewRegistry, "proxy_monitor") do
+      [] ->
+        false
+
+      listeners ->
+        Enum.any?(listeners, fn {_pid, %{paused: paused}} -> !paused end)
+    end
+  end
+
   defp accept_loop(listen_socket) do
     case :gen_tcp.accept(listen_socket) do
       {:ok, client_socket} ->
@@ -203,14 +214,35 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
         # Handle string format like "host:port"
         host_port when is_binary(host_port) ->
-          [host, port_str] = String.split(host_port, ":")
-          {host, String.to_integer(port_str)}
+          case String.split(host_port, ":") do
+            [host, port_str] ->
+              {host, String.to_integer(port_str)}
+
+            [host] ->
+              # Default to port 443 for HTTPS if no port specified
+              {host, 443}
+
+            _ ->
+              Logger.error("Invalid host:port format: #{host_port}")
+              {host_port, 443}
+          end
 
         # Handle other formats
         other ->
           host_port_str = to_string(other)
-          [host, port_str] = String.split(host_port_str, ":")
-          {host, String.to_integer(port_str)}
+
+          case String.split(host_port_str, ":") do
+            [host, port_str] ->
+              {host, String.to_integer(port_str)}
+
+            [host] ->
+              # Default to port 443 for HTTPS if no port specified
+              {host, 443}
+
+            _ ->
+              Logger.error("Invalid host:port format: #{host_port_str}")
+              {host_port_str, 443}
+          end
       end
 
     # Check if this host should be ignored (passthrough)
@@ -260,51 +292,81 @@ defmodule AliveProxy.Proxy.SimpleServer do
     Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
 
     # Generate certificate for this domain
-    {:ok, {_private_key, _certificate}} =
-      AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host)
+    case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
+      {:ok, {private_key, certificate}} ->
+        Logger.debug("Got certificate for #{host}, setting up SSL termination")
 
-    Logger.debug("Got certificate for #{host}, setting up SSL termination")
+        # Send 200 Connection established
+        response = "HTTP/1.1 200 Connection established\r\n\r\n"
 
-    # Send 200 Connection established
-    response = "HTTP/1.1 200 Connection established\r\n\r\n"
+        case :gen_tcp.send(socket, response) do
+          :ok ->
+            Logger.debug("Sent 200 Connection established, starting SSL termination")
 
-    case :gen_tcp.send(socket, response) do
-      :ok ->
-        Logger.debug("Sent 200 Connection established, starting SSL termination")
+            # Don't record response yet - wait to see if SSL handshake succeeds
+            # Set socket to raw mode for SSL and ensure we control it
+            :inet.setopts(socket, packet: :raw, active: false)
+            :gen_tcp.controlling_process(socket, self())
 
-        # Don't record response yet - wait to see if SSL handshake succeeds
-        # Set socket to raw mode for SSL and ensure we control it
-        :inet.setopts(socket, packet: :raw, active: false)
-        :gen_tcp.controlling_process(socket, self())
+            # Use the certificate data directly from cache
+            handle_ssl_termination(
+              socket,
+              host,
+              port,
+              private_key,
+              certificate,
+              proxy_request,
+              request_start_time
+            )
 
-        # Start SSL termination (decrypt client traffic) - pass file paths
-        cert_file = "priv/ssl/certs/#{host}.pem"
-        key_file = "priv/ssl/certs/#{host}-key.pem"
-        handle_ssl_termination(socket, host, port, key_file, cert_file, proxy_request, request_start_time)
+          {:error, reason} ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
+            Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
+            # Record failed CONNECT response
+            record_connect_response_async(
+              proxy_request.id,
+              502,
+              "Failed to send response: #{inspect(reason)}",
+              response_time
+            )
+        end
 
       {:error, reason} ->
+        Logger.error("Failed to get certificate for #{host}: #{reason}")
         response_time = System.monotonic_time(:millisecond) - request_start_time
-        Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
         # Record failed CONNECT response
         record_connect_response_async(
           proxy_request.id,
           502,
-          "Failed to send response: #{inspect(reason)}",
+          "Certificate generation failed: #{reason}",
           response_time
         )
+
+        # Fall back to passthrough mode
+        handle_passthrough_connect(socket, host, port)
     end
   end
 
-  defp handle_ssl_termination(client_socket, host, port, key_file, cert_file, proxy_request, request_start_time) do
+  defp handle_ssl_termination(
+         client_socket,
+         host,
+         port,
+         private_key,
+         certificate,
+         proxy_request,
+         request_start_time
+       ) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
     # Get the real client IP before SSL conversion
     client_ip = get_client_ip(client_socket)
 
-    # Load the certificate files and create SSL context
+    # Create SSL context with certificate data directly
+    # The cert option expects DER-encoded certificate
+    # The key option expects the decoded private key
     ssl_opts = [
-      certfile: cert_file,
-      keyfile: key_file,
+      cert: certificate,
+      key: private_key,
       verify: :verify_none,
       fail_if_no_peer_cert: false,
       mode: :binary,
@@ -324,9 +386,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
       case :ssl.handshake(client_socket, ssl_opts, 10_000) do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
-          
+
           # Record successful CONNECT response now that SSL handshake succeeded
           response_time = System.monotonic_time(:millisecond) - request_start_time
+
           record_connect_response_async(
             proxy_request.id,
             200,
@@ -342,9 +405,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
         {:error, reason} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
-          Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
-          Logger.info("Falling back to tunnel mode for #{host}")
-          
+
+          # Temporarily muted: Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
+          # Temporarily muted: Logger.info("Falling back to tunnel mode for #{host}")
+
           # Record the SSL handshake failure with status 0
           record_connection_failure_async(
             proxy_request,
@@ -352,14 +416,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
             "#{inspect(reason)}",
             response_time
           )
-          
+
           fallback_to_tunnel(client_socket, host, port)
       end
     rescue
       error ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
-        Logger.error("Exception in SSL termination for #{host}: #{inspect(error)}")
-        
+
+        # Temporarily muted: Logger.error("Exception in SSL termination for #{host}: #{inspect(error)}")
+
         # Record the SSL termination exception as a connection failure
         record_connection_failure_async(
           proxy_request,
@@ -367,8 +432,24 @@ defmodule AliveProxy.Proxy.SimpleServer do
           "#{inspect(error)}",
           response_time
         )
-        
+
         fallback_to_tunnel(client_socket, host, port)
+    catch
+      :exit, reason ->
+        Logger.error("Process exit during SSL termination for #{host}: #{inspect(reason)}")
+        :gen_tcp.close(client_socket)
+        :error
+    after
+      # Ensure socket is in a clean state if still open
+      case :inet.peername(client_socket) do
+        {:ok, _} ->
+          # Socket is still open, ensure it's in the right mode
+          :inet.setopts(client_socket, packet: :raw, mode: :binary, active: false)
+
+        {:error, _} ->
+          # Socket is closed, nothing to do
+          :ok
+      end
     end
   end
 
@@ -405,10 +486,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
           {:error, reason} ->
             response_time = System.monotonic_time(:millisecond) - request_start_time
             Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
-            
+
             # Record the failed response (502 since we're sending that to the client)
             record_failed_response_async(proxy_request.id, reason, response_time)
-            
+
             send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
             :ssl.close(ssl_socket)
         end
@@ -417,8 +498,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
         Logger.debug("SSL connection closed by client for #{host}")
         :ssl.close(ssl_socket)
 
-      {:error, reason} ->
-        Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
+      {:error, _reason} ->
+        # Temporarily muted: Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
         :ssl.close(ssl_socket)
     end
   end
@@ -766,12 +847,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} = result ->
-        # Broadcast the new request
-        Phoenix.PubSub.broadcast(
-          AliveProxy.PubSub,
-          "proxy_monitor",
-          {:new_request, request}
-        )
+        # Send to message buffer GenServer instead of PubSub
+        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request})
 
         result
 
@@ -906,11 +983,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 _ -> nil
               end
 
-            # Broadcast the new response with request data
+            # Send to message buffer GenServer
             if request do
               Phoenix.PubSub.broadcast(
                 AliveProxy.PubSub,
-                "proxy_monitor",
+                "proxy:responses",
                 {:new_response, request, response}
               )
             end
@@ -964,8 +1041,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 _ -> nil
               end
 
-            # Broadcast the new CONNECT response with request data
-            if request do
+            # Broadcast the new CONNECT response with request data only if there are active listeners
+            if request && should_broadcast?() do
               Phoenix.PubSub.broadcast(
                 AliveProxy.PubSub,
                 "proxy_monitor",
@@ -988,7 +1065,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
       try do
         # Create a unique record ID for body storage
         record_id = Ecto.UUID.generate()
-        
+
         # Create structured error message for the body
         error_body = """
         [Proxy Connection Error]
@@ -1010,9 +1087,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
           body_file_path: storage_result.file_path,
           is_truncated: storage_result.is_truncated
         }
-        
+
         # Add the appropriate body field based on storage type
-        body_attrs = 
+        body_attrs =
           case storage_result.storage_type do
             :inline_text -> Map.put(body_attrs, :text_body, storage_result.content)
             :inline_binary -> Map.put(body_attrs, :binary_body, storage_result.content)
@@ -1036,11 +1113,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.info("Recorded connection failure for request #{proxy_request.id}")
-            
-            # Broadcast the failure response so LiveView updates in real-time
+
+            # Send to message buffer GenServer
             Phoenix.PubSub.broadcast(
               AliveProxy.PubSub,
-              "proxy_monitor",
+              "proxy:responses",
               {:new_response, proxy_request, response}
             )
 
@@ -1127,10 +1204,118 @@ defmodule AliveProxy.Proxy.SimpleServer do
             error
         end
 
+      {:ok, {:http_error, raw_request}} ->
+        # HTTP parser failed, try to extract basic info from raw request
+        Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_request)}")
+        parse_raw_http_request(raw_request, client_ip)
+
+      {:ok, raw_data} when is_binary(raw_data) ->
+        # Got raw binary data instead of parsed HTTP - parse it manually
+        Logger.warning("Received raw HTTP data, parsing manually")
+        parse_complete_raw_http_request(raw_data, client_ip)
+
+      {:error, :closed} ->
+        {:error, :closed}
+
       error ->
+        Logger.error("Failed to parse SSL request: #{inspect(error)}")
         error
     end
   end
+
+  defp parse_raw_http_request(raw_request, client_ip) when is_binary(raw_request) do
+    # Try to parse the raw HTTP request line
+    case String.split(raw_request, " ", parts: 3) do
+      [method, path, _version] ->
+        # Extract just the essential parts
+        request_data = %{
+          method: method,
+          uri: {:abs_path, path},
+          version: {1, 1},
+          headers: %{},
+          body: "",
+          client_ip: client_ip
+        }
+
+        {:ok, request_data}
+
+      _ ->
+        {:error, {:invalid_request, raw_request}}
+    end
+  end
+
+  defp parse_raw_http_request(raw_request, _client_ip) do
+    {:error, {:invalid_request, raw_request}}
+  end
+
+  defp parse_complete_raw_http_request(raw_data, client_ip) when is_binary(raw_data) do
+    # Split the raw data into lines
+    lines = String.split(raw_data, "\r\n")
+
+    case lines do
+      [request_line | rest] ->
+        # Parse the request line
+        case String.split(request_line, " ", parts: 3) do
+          [method, path, version] ->
+            # Parse headers and body
+            {headers, body} = parse_headers_and_body(rest)
+
+            # Create request data structure
+            request_data = %{
+              method: method,
+              uri: {:abs_path, path},
+              version: parse_http_version(version),
+              headers: headers,
+              body: body,
+              client_ip: client_ip
+            }
+
+            {:ok, request_data}
+
+          _ ->
+            Logger.error("Invalid request line: #{request_line}")
+            {:error, {:invalid_request, raw_data}}
+        end
+
+      _ ->
+        Logger.error("Empty or invalid HTTP request")
+        {:error, {:invalid_request, raw_data}}
+    end
+  end
+
+  defp parse_complete_raw_http_request(_raw_data, _client_ip) do
+    {:error, :invalid_request}
+  end
+
+  defp parse_headers_and_body(lines) do
+    parse_headers_and_body(lines, %{}, false)
+  end
+
+  defp parse_headers_and_body([], headers, _), do: {headers, ""}
+
+  defp parse_headers_and_body(["" | rest], headers, false) do
+    # Empty line marks end of headers
+    body = Enum.join(rest, "\r\n")
+    {headers, body}
+  end
+
+  defp parse_headers_and_body([line | rest], headers, false) do
+    # Parse header line
+    case String.split(line, ":", parts: 2) do
+      [key, value] ->
+        headers = Map.put(headers, String.trim(key), String.trim(value))
+        parse_headers_and_body(rest, headers, false)
+
+      _ ->
+        # Invalid header, skip it
+        parse_headers_and_body(rest, headers, false)
+    end
+  end
+
+  defp parse_http_version("HTTP/1.1"), do: {1, 1}
+  defp parse_http_version("HTTP/1.0"), do: {1, 0}
+  defp parse_http_version("HTTP/2"), do: {2, 0}
+  defp parse_http_version(_), do: {1, 1}
 
   defp read_ssl_headers(ssl_socket) do
     read_ssl_headers_acc(ssl_socket, %{})
@@ -1266,12 +1451,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} = result ->
-        # Broadcast the new request
-        Phoenix.PubSub.broadcast(
-          AliveProxy.PubSub,
-          "proxy_monitor",
-          {:new_request, request}
-        )
+        # Send to message buffer GenServer instead of PubSub
+        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request})
 
         result
 
