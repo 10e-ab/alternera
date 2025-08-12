@@ -293,7 +293,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     # Generate certificate for this domain
     case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
-      {:ok, {private_key, certificate}} ->
+      {:ok, {_private_key, _certificate}} ->
         Logger.debug("Got certificate for #{host}, setting up SSL termination")
 
         # Send 200 Connection established
@@ -308,13 +308,18 @@ defmodule AliveProxy.Proxy.SimpleServer do
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
 
-            # Use the certificate data directly from cache
+            # Use file paths with wildcard cert names
+            # We need to get the cert_name that was used to generate the certificate
+            cert_name = AliveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
+            cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
+            key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
+
             handle_ssl_termination(
               socket,
               host,
               port,
-              private_key,
-              certificate,
+              key_file,
+              cert_file,
               proxy_request,
               request_start_time
             )
@@ -351,8 +356,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
          client_socket,
          host,
          port,
-         private_key,
-         certificate,
+         key_file,
+         cert_file,
          proxy_request,
          request_start_time
        ) do
@@ -361,12 +366,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
     # Get the real client IP before SSL conversion
     client_ip = get_client_ip(client_socket)
 
-    # Create SSL context with certificate data directly
-    # The cert option expects DER-encoded certificate
-    # The key option expects the decoded private key
+    # REVERTED: Use file paths for SSL options
     ssl_opts = [
-      cert: certificate,
-      key: private_key,
+      certfile: cert_file,
+      keyfile: key_file,
       verify: :verify_none,
       fail_if_no_peer_cert: false,
       mode: :binary,
@@ -1207,7 +1210,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {:ok, {:http_error, raw_request}} ->
         # HTTP parser failed, try to extract basic info from raw request
         Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_request)}")
-        parse_raw_http_request(raw_request, client_ip)
+        # For http_error, we should try the complete parser if it looks like a full request
+        if String.contains?(raw_request, "\r\n") do
+          parse_complete_raw_http_request(raw_request, client_ip)
+        else
+          parse_raw_http_request(raw_request, client_ip)
+        end
 
       {:ok, raw_data} when is_binary(raw_data) ->
         # Got raw binary data instead of parsed HTTP - parse it manually
@@ -1224,23 +1232,49 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   defp parse_raw_http_request(raw_request, client_ip) when is_binary(raw_request) do
-    # Try to parse the raw HTTP request line
-    case String.split(raw_request, " ", parts: 3) do
-      [method, path, _version] ->
-        # Extract just the essential parts
-        request_data = %{
-          method: method,
-          uri: {:abs_path, path},
-          version: {1, 1},
-          headers: %{},
-          body: "",
-          client_ip: client_ip
-        }
+    # Extract just the first line for parsing
+    first_line =
+      case String.split(raw_request, "\r\n", parts: 2) do
+        [line | _] -> line
+        _ -> raw_request
+      end
 
-        {:ok, request_data}
+    # Log suspicious data
+    if String.contains?(first_line, "{") or String.contains?(first_line, "[") do
+      Logger.error("JSON detected in request line: #{inspect(first_line)}")
+      Logger.error("Full raw_request: #{inspect(raw_request)}")
+      # If we detect JSON, this is likely not a request line at all
+      # Try to find the actual request line earlier in the data
+      {:error, {:invalid_request, raw_request}}
+    else
+      # Try to parse the raw HTTP request line
+      case String.split(first_line, " ", parts: 3) do
+        [method, path, version] ->
+          # Check if version looks like HTTP
+          if String.starts_with?(version, "HTTP") do
+            # Valid HTTP request line - accept any method string
+            request_data = %{
+              method: method,
+              uri: {:abs_path, path},
+              version: {1, 1},
+              headers: %{},
+              body: "",
+              client_ip: client_ip
+            }
 
-      _ ->
-        {:error, {:invalid_request, raw_request}}
+            {:ok, request_data}
+          else
+            Logger.warning(
+              "Invalid HTTP version: #{inspect(version)} in request: #{inspect(first_line)}"
+            )
+
+            {:error, {:invalid_request, raw_request}}
+          end
+
+        _ ->
+          Logger.warning("Invalid request line format: #{inspect(first_line)}")
+          {:error, {:invalid_request, raw_request}}
+      end
     end
   end
 
@@ -1257,20 +1291,33 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Parse the request line
         case String.split(request_line, " ", parts: 3) do
           [method, path, version] ->
-            # Parse headers and body
-            {headers, body} = parse_headers_and_body(rest)
+            # Check if version looks like HTTP
+            if String.starts_with?(version, "HTTP") do
+              # Parse headers and body - accept any method as long as version is HTTP
+              {headers, body} = parse_headers_and_body(rest)
 
-            # Create request data structure
-            request_data = %{
-              method: method,
-              uri: {:abs_path, path},
-              version: parse_http_version(version),
-              headers: headers,
-              body: body,
-              client_ip: client_ip
-            }
+              # Log if method looks suspicious
+              if String.length(method) > 10 or String.contains?(method, "{") do
+                Logger.error(
+                  "Suspicious method detected: #{inspect(method)} for path: #{inspect(path)}"
+                )
+              end
 
-            {:ok, request_data}
+              # Create request data structure
+              request_data = %{
+                method: method,
+                uri: {:abs_path, path},
+                version: parse_http_version(version),
+                headers: headers,
+                body: body,
+                client_ip: client_ip
+              }
+
+              {:ok, request_data}
+            else
+              Logger.error("Invalid HTTP version in request line: #{request_line}")
+              {:error, {:invalid_request, raw_data}}
+            end
 
           _ ->
             Logger.error("Invalid request line: #{request_line}")

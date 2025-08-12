@@ -51,102 +51,114 @@ defmodule AliveProxy.SSL.CertificateManager do
   Includes in-memory caching to avoid repeated disk reads
   """
   def get_certificate_for_domain(hostname) do
-    # Determine the certificate name to use
+    # RE-ADDING: Wildcard certificate logic for better certificate reuse
     cert_name = get_cert_name_for_host(hostname)
 
-    # Check cache first
-    case get_from_cache(cert_name) do
-      {:ok, cached_cert} ->
-        Logger.debug("Certificate cache HIT for #{cert_name}")
-        {:ok, cached_cert}
+    # TEMPORARILY DISABLED CACHE - Always load from disk
+    # case get_from_cache(cert_name) do
+    #   {:ok, cached_cert} ->
+    #     Logger.debug("Certificate cache HIT for #{cert_name}")
+    #     {:ok, cached_cert}
 
-      :not_found ->
-        Logger.debug("Certificate cache MISS for #{cert_name}, loading from disk")
-        cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
-        key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+    #   :not_found ->
+    Logger.debug("Certificate loading from disk (cache disabled) for cert: #{cert_name}")
+    cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
+    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+
+    try do
+      if File.exists?(cert_file) and File.exists?(key_file) do
+        # Certificate exists, load it (cache disabled)
+        result = load_domain_certificate(cert_name)
+
+        case result do
+          {:ok, cert_data} ->
+            # CACHE DISABLED - not caching
+            # put_in_cache(cert_name, cert_data)
+            result
+
+          error ->
+            error
+        end
+      else
+        # Generate new certificate for this domain/wildcard
+        result = generate_domain_certificate_for_name(hostname, cert_name)
+
+        case result do
+          {:ok, cert_data} ->
+            # CACHE DISABLED - not caching
+            # put_in_cache(cert_name, cert_data)
+            result
+
+          error ->
+            error
+        end
+      end
+    rescue
+      e in RuntimeError ->
+        Logger.error("Certificate error for #{hostname}: #{e.message}")
+        # Regenerate the certificate
+        File.rm_rf(cert_file)
+        File.rm_rf(key_file)
 
         try do
-          if File.exists?(cert_file) and File.exists?(key_file) do
-            # Certificate exists, load it and cache it
-            result = load_domain_certificate(cert_name)
+          generate_domain_certificate_for_name(hostname, cert_name)
+        rescue
+          error ->
+            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
+            # Return a fallback error
+            {:error, "Certificate generation failed: #{Exception.message(error)}"}
+        end
+    catch
+      {:invalid_certificate, msg} ->
+        Logger.error("Certificate error for #{hostname}: #{msg}")
+        # Regenerate the certificate
+        File.rm_rf(cert_file)
+        File.rm_rf(key_file)
 
-            case result do
-              {:ok, cert_data} ->
-                put_in_cache(cert_name, cert_data)
-                result
-
-              error ->
-                error
-            end
-          else
-            # Generate new certificate for this domain/wildcard
-            result = generate_domain_certificate_for_name(hostname, cert_name)
-
-            case result do
-              {:ok, cert_data} ->
-                put_in_cache(cert_name, cert_data)
-                result
-
-              error ->
-                error
-            end
-          end
+        try do
+          generate_domain_certificate(hostname)
         catch
-          {:invalid_certificate, msg} ->
-            Logger.error("Certificate error for #{hostname}: #{msg}")
-            # Regenerate the certificate
-            File.rm_rf(cert_file)
-            File.rm_rf(key_file)
+          error ->
+            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
 
-            try do
-              generate_domain_certificate(hostname)
-            catch
-              error ->
-                Logger.error(
-                  "Failed to regenerate certificate for #{hostname}: #{inspect(error)}"
-                )
+            # Return a fallback error
+            {:error, "Certificate generation failed"}
+        end
 
-                # Return a fallback error
-                {:error, "Certificate generation failed"}
-            end
+      {:unsupported_certificate_format, format} ->
+        Logger.error("Unsupported certificate format for #{hostname}: #{inspect(format)}")
+        # Regenerate the certificate
+        File.rm_rf(cert_file)
+        File.rm_rf(key_file)
 
-          {:unsupported_certificate_format, format} ->
-            Logger.error("Unsupported certificate format for #{hostname}: #{inspect(format)}")
-            # Regenerate the certificate
-            File.rm_rf(cert_file)
-            File.rm_rf(key_file)
+        try do
+          generate_domain_certificate(hostname)
+        catch
+          error ->
+            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
 
-            try do
-              generate_domain_certificate(hostname)
-            catch
-              error ->
-                Logger.error(
-                  "Failed to regenerate certificate for #{hostname}: #{inspect(error)}"
-                )
+            # Return a fallback error
+            {:error, "Certificate generation failed"}
+        end
 
-                # Return a fallback error
-                {:error, "Certificate generation failed"}
-            end
+      {:unsupported_key_format, format} ->
+        Logger.error("Unsupported key format for #{hostname}: #{inspect(format)}")
+        # Regenerate the certificate
+        File.rm_rf(cert_file)
+        File.rm_rf(key_file)
 
-          {:unsupported_key_format, format} ->
-            Logger.error("Unsupported key format for #{hostname}: #{inspect(format)}")
-            # Regenerate the certificate
-            File.rm_rf(cert_file)
-            File.rm_rf(key_file)
+        try do
+          generate_domain_certificate(hostname)
+        catch
+          error ->
+            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
 
-            try do
-              generate_domain_certificate(hostname)
-            catch
-              error ->
-                Logger.error(
-                  "Failed to regenerate certificate for #{hostname}: #{inspect(error)}"
-                )
-
-                # Return a fallback error
-                {:error, "Certificate generation failed"}
-            end
+            # Return a fallback error
+            {:error, "Certificate generation failed"}
         end
     end
+
+    # end # This was the closing for the :not_found case (cache disabled)
   end
 
   @doc """
@@ -202,8 +214,11 @@ defmodule AliveProxy.SSL.CertificateManager do
     :ok
   end
 
-  @doc false
-  defp get_cert_name_for_host(hostname) do
+  @doc """
+  Get the certificate name to use for a given hostname.
+  Implements wildcard logic to reduce certificate count.
+  """
+  def get_cert_name_for_host(hostname) do
     # Extract the base domain for wildcard certificate
     # For complex multi-level subdomains, we need to be more careful
     # Examples:
@@ -417,16 +432,20 @@ defmodule AliveProxy.SSL.CertificateManager do
     # Load CA private key (handle both RSA and PKCS#8 formats)
     {:ok, ca_key_pem} = File.read(@ca_key_file)
 
+    # Improved error handling for PEM decoding
     ca_key =
       case :public_key.pem_decode(ca_key_pem) do
-        [{:RSAPrivateKey, ca_key_der, _}] ->
-          :public_key.der_decode(:RSAPrivateKey, ca_key_der)
+        [{:RSAPrivateKey, key_der, _}] ->
+          :public_key.der_decode(:RSAPrivateKey, key_der)
 
-        [{:PrivateKeyInfo, ca_key_der, _}] ->
-          :public_key.der_decode(:PrivateKeyInfo, ca_key_der)
+        [{:PrivateKeyInfo, key_der, _}] ->
+          :public_key.der_decode(:PrivateKeyInfo, key_der)
+
+        [] ->
+          raise "Empty PEM decode result for CA private key"
 
         other ->
-          throw({:unsupported_key_format, other})
+          raise "Unsupported key format: #{inspect(other)}"
       end
 
     # Load CA certificate
@@ -438,10 +457,10 @@ defmodule AliveProxy.SSL.CertificateManager do
           cert_der
 
         [] ->
-          throw({:invalid_certificate, "Empty PEM decode result for CA certificate"})
+          raise "Empty PEM decode result for CA certificate"
 
         other ->
-          throw({:unsupported_certificate_format, other})
+          raise "Unsupported certificate format: #{inspect(other)}"
       end
 
     ca_cert = :public_key.pkix_decode_cert(ca_cert_der, :otp)
@@ -462,6 +481,7 @@ defmodule AliveProxy.SSL.CertificateManager do
     # Load private key (handle both RSA and PKCS#8 formats)
     {:ok, key_pem} = File.read(key_file)
 
+    # Improved error handling for PEM decoding
     private_key =
       case :public_key.pem_decode(key_pem) do
         [{:RSAPrivateKey, key_der, _}] ->
@@ -470,8 +490,11 @@ defmodule AliveProxy.SSL.CertificateManager do
         [{:PrivateKeyInfo, key_der, _}] ->
           :public_key.der_decode(:PrivateKeyInfo, key_der)
 
+        [] ->
+          raise "Empty PEM decode result for domain private key: #{cert_name}"
+
         other ->
-          throw({:unsupported_key_format, other})
+          raise "Unsupported key format for #{cert_name}: #{inspect(other)}"
       end
 
     # Load certificate
@@ -483,16 +506,15 @@ defmodule AliveProxy.SSL.CertificateManager do
           certificate_der
 
         [] ->
-          throw(
-            {:invalid_certificate, "Empty PEM decode result for domain certificate: #{cert_name}"}
-          )
+          raise "Empty PEM decode result for domain certificate: #{cert_name}"
 
         other ->
-          throw({:unsupported_certificate_format, other})
+          raise "Unsupported certificate format for #{cert_name}: #{inspect(other)}"
       end
 
     # Return both the private key and the DER-encoded certificate
-    # The DER format is what SSL expects for the cert option
+    # The DER format is what SSL expects for the cert option if passing data directly
+    # But since we're using file paths, we return this for compatibility
     {:ok, {private_key, cert_der}}
   end
 end
