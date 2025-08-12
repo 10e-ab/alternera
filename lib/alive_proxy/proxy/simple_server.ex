@@ -1207,6 +1207,26 @@ defmodule AliveProxy.Proxy.SimpleServer do
             error
         end
 
+      {:ok, {:http_header, _, _, _, _}} ->
+        # We got a header instead of request line - the request line was already consumed
+        # This happens when the socket state is out of sync
+        # Reset socket to raw mode and try to read the next request
+        Logger.warning("Received header instead of request line, resetting socket state")
+        :ssl.setopts(ssl_socket, packet: :raw)
+
+        # Try to read raw data for the next request
+        case :ssl.recv(ssl_socket, 0, 1_000) do
+          {:ok, raw_data} when is_binary(raw_data) ->
+            parse_complete_raw_http_request(raw_data, client_ip)
+
+          {:error, :closed} ->
+            {:error, :closed}
+
+          _ ->
+            # If we can't get more data, return an error
+            {:error, :invalid_request_state}
+        end
+
       {:ok, {:http_error, raw_request}} ->
         # HTTP parser failed, try to extract basic info from raw request
         Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_request)}")
