@@ -145,6 +145,7 @@ defmodule AliveProxy.Proxy.ProxyRequest do
   relationships do
     has_one :response, AliveProxy.Proxy.ProxyResponse do
       destination_attribute :request_id
+      sort created_at: :desc
     end
   end
 end
