@@ -56,6 +56,7 @@ defmodule AliveProxyWeb.Router do
       # If an authenticated user must *not* be present:
       # on_mount {AliveProxyWeb.LiveUserAuth, :live_no_user}
 
+      live "/", ProxyMonitorLive, :index
       live "/monitor", ProxyMonitorLive, :index
       live "/settings", SettingsLive, :index
     end
@@ -97,7 +98,6 @@ defmodule AliveProxyWeb.Router do
   scope "/", AliveProxyWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
     auth_routes AuthController, AliveProxy.Accounts.User, path: "/auth"
     sign_out_route AuthController
 
