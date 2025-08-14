@@ -22,7 +22,7 @@ defmodule AliveProxy.MixProject do
   def application do
     [
       mod: {AliveProxy.Application, []},
-      extra_applications: [:logger, :runtime_tools]
+      extra_applications: [:logger, :runtime_tools, :observer, :wx]
     ]
   end
 
