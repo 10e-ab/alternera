@@ -74,9 +74,7 @@ config :alive_proxy, AliveProxyWeb.Endpoint,
       # Watch config files
       ~r"config/.*(exs)$",
       # Watch mix files
-      ~r"mix\.exs$",
-      # Watch priv directory changes (like SSL certs)
-      ~r"priv/.*(exs|ex|pem)$"
+      ~r"mix\.exs$"
     ]
   ]
 
