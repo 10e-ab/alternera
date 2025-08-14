@@ -11,11 +11,14 @@ IO.puts("   ✓ Initialized\n")
 
 # Test certificate validation
 IO.puts("2. Validating all certificates...")
+
 case AliveProxy.SSL.CertificateManager.validate_certificates() do
-  {:ok, msg} -> 
+  {:ok, msg} ->
     IO.puts("   ✓ #{msg}")
+
   {:error, issues} ->
     IO.puts("   ✗ Issues found:")
+
     Enum.each(issues, fn issue ->
       IO.puts("     - #{issue}")
     end)
@@ -38,10 +41,11 @@ IO.puts("\n5. Testing certificate generation with cache...")
 
 # First, ensure GenServer is running
 case GenServer.whereis(AliveProxy.SSL.CertificateManager) do
-  nil -> 
+  nil ->
     IO.puts("   Starting CertificateManager GenServer...")
     {:ok, _pid} = AliveProxy.SSL.CertificateManager.start_link()
-  _pid -> 
+
+  _pid ->
     IO.puts("   CertificateManager GenServer already running")
 end
 
@@ -52,14 +56,15 @@ IO.puts("   Generating certificate for #{test_domain}...")
 case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(test_domain) do
   {:ok, _cert_data} ->
     IO.puts("   ✓ Certificate generated successfully")
-    
+
     # Test cache hit
     IO.puts("   Testing cache hit...")
+
     case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(test_domain) do
       {:ok, _} -> IO.puts("   ✓ Cache hit successful")
       {:error, reason} -> IO.puts("   ✗ Cache hit failed: #{reason}")
     end
-    
+
   {:error, reason} ->
     IO.puts("   ✗ Certificate generation failed: #{inspect(reason)}")
 end
@@ -74,14 +79,15 @@ IO.puts("   Memory usage: #{stats.memory_words} words")
 IO.puts("\n7. Testing concurrent certificate generation...")
 domains = ["site1.example.com", "site2.example.com", "site3.example.com"]
 
-tasks = Enum.map(domains, fn domain ->
-  Task.async(fn ->
-    start_time = System.monotonic_time(:millisecond)
-    result = AliveProxy.SSL.CertificateManager.get_certificate_for_domain(domain)
-    end_time = System.monotonic_time(:millisecond)
-    {domain, result, end_time - start_time}
+tasks =
+  Enum.map(domains, fn domain ->
+    Task.async(fn ->
+      start_time = System.monotonic_time(:millisecond)
+      result = AliveProxy.SSL.CertificateManager.get_certificate_for_domain(domain)
+      end_time = System.monotonic_time(:millisecond)
+      {domain, result, end_time - start_time}
+    end)
   end)
-end)
 
 results = Task.await_many(tasks, 30_000)
 

@@ -10,8 +10,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
   @default_backlog 1024
   @default_max_connections 5000
   @default_accept_workers 10
-  @connection_timeout 60_000  # 60 seconds idle timeout
-  @initial_request_timeout 30_000  # 30 seconds for initial request
+  # 60 seconds idle timeout
+  @connection_timeout 60_000
+  # 30 seconds for initial request
+  @initial_request_timeout 30_000
 
   # Client API
 
@@ -43,34 +45,41 @@ defmodule AliveProxy.Proxy.SimpleServer do
            packet: :http_bin,
            backlog: backlog,
            # Performance tuning
-           sndbuf: 256 * 1024,  # 256KB send buffer
-           recbuf: 256 * 1024,  # 256KB receive buffer
-           nodelay: true        # Disable Nagle's algorithm
+           # 256KB send buffer
+           sndbuf: 256 * 1024,
+           # 256KB receive buffer
+           recbuf: 256 * 1024,
+           # Disable Nagle's algorithm
+           nodelay: true
          ]) do
       {:ok, listen_socket} ->
         Logger.info("HTTP Proxy server started on port #{port}")
-        Logger.info("Configuration: backlog=#{backlog}, max_connections=#{max_connections}, workers=#{accept_workers}")
+
+        Logger.info(
+          "Configuration: backlog=#{backlog}, max_connections=#{max_connections}, workers=#{accept_workers}"
+        )
 
         # Initialize connection tracking
         :ets.new(:proxy_connections, [:named_table, :public, :set, {:write_concurrency, true}])
-        
+
         # Start connection cleanup timer
         schedule_connection_cleanup()
-        
+
         # Start multiple accept workers for better concurrency
         for i <- 1..accept_workers do
-          spawn_link(fn -> 
+          spawn_link(fn ->
             Logger.debug("Starting accept worker #{i}")
             accept_loop(listen_socket, max_connections, i)
           end)
         end
 
-        {:ok, %{
-          port: port, 
-          listen_socket: listen_socket,
-          max_connections: max_connections,
-          active_connections: 0
-        }}
+        {:ok,
+         %{
+           port: port,
+           listen_socket: listen_socket,
+           max_connections: max_connections,
+           active_connections: 0
+         }}
 
       {:error, reason} ->
         Logger.error("Failed to start proxy server: #{inspect(reason)}")
@@ -86,26 +95,28 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   @impl true
   def handle_call(:status, _from, %{port: port} = state) do
-    connection_count = case :ets.info(:proxy_connections, :size) do
-      :undefined -> 0
-      count -> count
-    end
-    
-    {:reply, %{
-      port: port, 
-      status: :running,
-      active_connections: connection_count,
-      max_connections: Map.get(state, :max_connections, @default_max_connections)
-    }, state}
+    connection_count =
+      case :ets.info(:proxy_connections, :size) do
+        :undefined -> 0
+        count -> count
+      end
+
+    {:reply,
+     %{
+       port: port,
+       status: :running,
+       active_connections: connection_count,
+       max_connections: Map.get(state, :max_connections, @default_max_connections)
+     }, state}
   end
-  
+
   @impl true
   def handle_info(:cleanup_connections, state) do
     cleanup_stale_connections()
     schedule_connection_cleanup()
     {:noreply, state}
   end
-  
+
   @impl true
   def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
     # Clean up any connections associated with dead processes
@@ -114,37 +125,43 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   # Private Functions
-  
+
   defp schedule_connection_cleanup do
     # Run cleanup every 30 seconds
     Process.send_after(self(), :cleanup_connections, 30_000)
   end
-  
+
   defp cleanup_stale_connections do
     # Check if table exists
     case :ets.info(:proxy_connections, :size) do
       :undefined ->
         Logger.debug("Connection tracking table not initialized")
-        
+
       _ ->
         now = :os.system_time(:second)
-        stale_threshold = now - 300  # 5 minutes
-        
+        # 5 minutes
+        stale_threshold = now - 300
+
         # Fixed match specification - return as tuple correctly
-        stale = :ets.select(:proxy_connections, [
-          {{:'$1', :'$2', :'$3'}, 
-           [{:'<', :'$3', stale_threshold}], 
-           [{{:'$1', :'$2'}}]}  # Return as tuple
-        ])
-        
+        stale =
+          :ets.select(:proxy_connections, [
+            {
+              {:"$1", :"$2", :"$3"},
+              [{:<, :"$3", stale_threshold}],
+              # Return as tuple
+              [{{:"$1", :"$2"}}]
+            }
+          ])
+
         Enum.each(stale, fn {conn_id, pid} ->
           if Process.alive?(pid) do
             Logger.warning("Killing stale connection #{conn_id}")
             Process.exit(pid, :timeout)
           end
+
           :ets.delete(:proxy_connections, conn_id)
         end)
-        
+
         if length(stale) > 0 do
           Logger.info("Cleaned up #{length(stale)} stale connections")
         end
@@ -165,9 +182,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
   defp accept_loop(listen_socket, max_connections, worker_id) do
     # Check connection limit before accepting
     connection_count = :ets.info(:proxy_connections, :size)
-    
+
     if connection_count >= max_connections do
-      Logger.warning("[Worker #{worker_id}] Connection limit reached (#{connection_count}/#{max_connections}), throttling...")
+      Logger.warning(
+        "[Worker #{worker_id}] Connection limit reached (#{connection_count}/#{max_connections}), throttling..."
+      )
+
       # Backoff when at capacity
       Process.sleep(100)
       accept_loop(listen_socket, max_connections, worker_id)
@@ -176,30 +196,37 @@ defmodule AliveProxy.Proxy.SimpleServer do
         {:ok, client_socket} ->
           # Track the connection
           connection_id = :erlang.unique_integer([:positive])
-          
+
           # Handle connection in separate process with proper socket ownership transfer
-          handler_pid = spawn(fn -> 
-            # Register this connection
-            :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
-            
-            try do
-              handle_connection(client_socket, connection_id)
-            after
-              # Always cleanup on exit
-              :ets.delete(:proxy_connections, connection_id)
-              :gen_tcp.close(client_socket)
-            end
-          end)
+          handler_pid =
+            spawn(fn ->
+              # Register this connection
+              :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
+
+              try do
+                handle_connection(client_socket, connection_id)
+              after
+                # Always cleanup on exit
+                :ets.delete(:proxy_connections, connection_id)
+                :gen_tcp.close(client_socket)
+              end
+            end)
 
           # CRITICAL: Transfer socket ownership to the handler process
           case :gen_tcp.controlling_process(client_socket, handler_pid) do
             :ok ->
               # Monitor the handler process to cleanup if it crashes
               Process.monitor(handler_pid)
-              Logger.debug("[Worker #{worker_id}] Connection #{connection_id} accepted (total: #{connection_count + 1})")
+
+              Logger.debug(
+                "[Worker #{worker_id}] Connection #{connection_id} accepted (total: #{connection_count + 1})"
+              )
 
             {:error, reason} ->
-              Logger.error("[Worker #{worker_id}] Failed to transfer socket ownership: #{inspect(reason)}")
+              Logger.error(
+                "[Worker #{worker_id}] Failed to transfer socket ownership: #{inspect(reason)}"
+              )
+
               :gen_tcp.close(client_socket)
               :ets.delete(:proxy_connections, connection_id)
           end
@@ -214,7 +241,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
           Logger.error("[Worker #{worker_id}] Too many open files, backing off...")
           Process.sleep(1000)
           accept_loop(listen_socket, max_connections, worker_id)
-          
+
         {:error, reason} ->
           Logger.error("[Worker #{worker_id}] Accept error: #{inspect(reason)}")
           Process.sleep(100)
@@ -225,20 +252,23 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   defp handle_connection(socket, connection_id) do
     Logger.debug("[Conn #{connection_id}] New connection accepted")
-    
+
     # Set socket timeouts
     :inet.setopts(socket, [{:send_timeout, @connection_timeout}])
 
     try do
       case parse_request(socket, connection_id) do
         {:ok, request_data} ->
-          Logger.debug("[Conn #{connection_id}] Parsed request: #{inspect(request_data, pretty: true)}")
+          Logger.debug(
+            "[Conn #{connection_id}] Parsed request: #{inspect(request_data, pretty: true)}"
+          )
+
           process_request(socket, request_data, connection_id)
 
         {:error, :timeout} ->
           Logger.warning("[Conn #{connection_id}] Request timeout")
           send_error_response(socket, 408, "Request Timeout")
-          
+
         {:error, reason} ->
           Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
           send_error_response(socket, 400, "Bad Request")
@@ -275,7 +305,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Set socket to read headers
         :inet.setopts(socket, packet: :httph_bin)
         result
-        
+
       {:error, :timeout} ->
         Logger.warning("[Conn #{connection_id}] Request line timeout")
         {:error, :timeout}

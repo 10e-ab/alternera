@@ -10,14 +10,14 @@ defmodule AliveProxy.SSL.DebugHelper do
     # Set SSL application environment for debugging
     :application.set_env(:ssl, :debug, true)
     :application.set_env(:ssl, :log_level, :all)
-    
+
     # Enable sys debug for SSL processes
     :sys.trace(:ssl_manager, true)
-    
+
     # Enable debug for SSL application with dbg
     :dbg.tracer()
     :dbg.p(:all, :c)
-    
+
     # Trace SSL internal functions
     :dbg.tpl(:ssl, :x)
     :dbg.tpl(:ssl_connection, :x)
@@ -26,7 +26,7 @@ defmodule AliveProxy.SSL.DebugHelper do
     :dbg.tpl(:tls_handshake, :x)
     :dbg.tpl(:ssl_cipher, :x)
     :dbg.tpl(:ssl_record, :x)
-    
+
     IO.puts("SSL debug tracing enabled - you will see VERY verbose output")
   end
 
@@ -72,7 +72,7 @@ defmodule AliveProxy.SSL.DebugHelper do
   """
   def test_connection(host, port \\ 443) do
     IO.puts("Testing SSL connection to #{host}:#{port}")
-    
+
     ssl_opts = [
       verify: :verify_none,
       versions: [:"tlsv1.3", :"tlsv1.2"],
@@ -80,7 +80,7 @@ defmodule AliveProxy.SSL.DebugHelper do
       log_level: :debug,
       log_alert: true
     ]
-    
+
     case :ssl.connect(String.to_charlist(host), port, ssl_opts, 5000) do
       {:ok, socket} ->
         IO.puts("✓ Connection successful")
@@ -88,7 +88,7 @@ defmodule AliveProxy.SSL.DebugHelper do
         IO.inspect(info, label: "Connection Details")
         :ssl.close(socket)
         {:ok, info}
-        
+
       {:error, reason} ->
         IO.puts("✗ Connection failed: #{inspect(reason)}")
         {:error, reason}
@@ -100,10 +100,10 @@ defmodule AliveProxy.SSL.DebugHelper do
   """
   def enable_verbose_logging do
     Logger.configure(level: :debug)
-    
+
     # Add metadata to logger
     Logger.metadata(ssl_debug: true)
-    
+
     IO.puts("Verbose SSL logging enabled")
   end
 
@@ -114,14 +114,14 @@ defmodule AliveProxy.SSL.DebugHelper do
     # More targeted debugging - just handshake
     :dbg.tracer()
     :dbg.p(:all, :c)
-    
+
     # Only trace handshake-related functions
     :dbg.tpl(:ssl, :handshake, :cx)
     :dbg.tpl(:ssl_handshake, :hello, :cx)
     :dbg.tpl(:tls_handshake, :hello, :cx)
     :dbg.tpl(:ssl_handshake, :certify, :cx)
     :dbg.tpl(:tls_handshake, :certify, :cx)
-    
+
     IO.puts("SSL handshake debugging enabled")
   end
 
@@ -131,12 +131,12 @@ defmodule AliveProxy.SSL.DebugHelper do
   def debug_alerts do
     :dbg.tracer()
     :dbg.p(:all, :c)
-    
+
     # Trace alert handling
     :dbg.tpl(:ssl_alert, :x)
     :dbg.tpl(:tls_connection, :handle_alert, :cx)
     :dbg.tpl(:ssl_connection, :handle_alert, :cx)
-    
+
     IO.puts("SSL alert debugging enabled")
   end
 
