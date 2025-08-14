@@ -6,10 +6,13 @@ defmodule AliveProxy.SSL.CertificateManager do
   """
 
   require Logger
+  use GenServer
 
   @ca_key_file "priv/ssl/ca-key.pem"
   @ca_cert_file "priv/ssl/ca-cert.pem"
   @certs_dir "priv/ssl/certs"
+  @serial_file "priv/ssl/ca-cert.srl"
+  @serial_backup_file "priv/ssl/ca-cert.srl.backup"
 
   # ETS table for certificate caching
   @cert_cache_table :certificate_cache
@@ -22,10 +25,22 @@ defmodule AliveProxy.SSL.CertificateManager do
   # 1 year
   @cert_validity_days 365
 
+  # GenServer state
+  defmodule State do
+    defstruct [:ca_key, :ca_cert, :generation_lock]
+  end
+
+  @doc """
+  Start the certificate manager GenServer
+  """
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
   @doc """
   Initialize the certificate manager by ensuring CA certificate exists
   """
-  def init do
+  def init(_opts) do
     # Create ETS table for certificate caching
     :ets.new(@cert_cache_table, [:named_table, :public, :set, {:read_concurrency, true}])
     Logger.info("Certificate cache initialized")
@@ -33,6 +48,9 @@ defmodule AliveProxy.SSL.CertificateManager do
     # Ensure SSL directories exist
     File.mkdir_p!("priv/ssl")
     File.mkdir_p!(@certs_dir)
+
+    # Validate and repair serial file if needed
+    validate_and_repair_serial_file()
 
     # Generate CA certificate if it doesn't exist
     if not File.exists?(@ca_cert_file) or not File.exists?(@ca_key_file) do
@@ -42,7 +60,27 @@ defmodule AliveProxy.SSL.CertificateManager do
       Logger.info("Using existing proxy CA certificate")
     end
 
-    {:ok, load_ca_certificate()}
+    {ca_key, ca_cert} = load_ca_certificate()
+    
+    {:ok, %State{
+      ca_key: ca_key,
+      ca_cert: ca_cert,
+      generation_lock: :atomics.new(1, [])
+    }}
+  end
+
+  @doc """
+  Initialize the certificate manager (backward compatibility)
+  """
+  def init do
+    # Start the GenServer if not already started
+    case GenServer.whereis(__MODULE__) do
+      nil -> 
+        {:ok, _pid} = start_link()
+        :ok
+      _pid -> 
+        :ok
+    end
   end
 
   @doc """
@@ -51,114 +89,125 @@ defmodule AliveProxy.SSL.CertificateManager do
   Includes in-memory caching to avoid repeated disk reads
   """
   def get_certificate_for_domain(hostname) do
-    # RE-ADDING: Wildcard certificate logic for better certificate reuse
+    # Use GenServer for coordinated access
+    GenServer.call(__MODULE__, {:get_certificate, hostname}, 30_000)
+  end
+  
+  # GenServer callback for certificate retrieval
+  def handle_call({:get_certificate, hostname}, _from, state) do
     cert_name = get_cert_name_for_host(hostname)
-
-    # TEMPORARILY DISABLED CACHE - Always load from disk
-    # case get_from_cache(cert_name) do
-    #   {:ok, cached_cert} ->
-    #     Logger.debug("Certificate cache HIT for #{cert_name}")
-    #     {:ok, cached_cert}
-
-    #   :not_found ->
-    Logger.debug("Certificate loading from disk (cache disabled) for cert: #{cert_name}")
+    
+    # Check cache first
+    case get_from_cache(cert_name) do
+      {:ok, cached_cert} ->
+        Logger.debug("Certificate cache HIT for #{cert_name}")
+        {:reply, {:ok, cached_cert}, state}
+        
+      :not_found ->
+        Logger.debug("Certificate cache MISS for cert: #{cert_name}")
+        cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
+        key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+        
+        result = if File.exists?(cert_file) and File.exists?(key_file) do
+          # Certificate exists, load it
+          load_and_cache_certificate(cert_name)
+        else
+          # Use atomics for locking certificate generation
+          # This prevents multiple processes from generating the same cert
+          lock_key = :erlang.phash2(cert_name)
+          lock_index = rem(lock_key, 1) + 1
+          
+          case :atomics.compare_exchange(state.generation_lock, lock_index, 0, 1) do
+            :ok ->
+              # We got the lock, generate the certificate
+              try do
+                result = generate_domain_certificate_for_name(hostname, cert_name)
+                
+                # Cache the result if successful
+                case result do
+                  {:ok, cert_data} ->
+                    put_in_cache(cert_name, cert_data)
+                    result
+                  error ->
+                    error
+                end
+              after
+                # Release the lock
+                :atomics.put(state.generation_lock, lock_index, 0)
+              end
+              
+            _ ->
+              # Another process is generating, wait and retry
+              Process.sleep(100)
+              
+              # Check if certificate now exists
+              if File.exists?(cert_file) and File.exists?(key_file) do
+                load_and_cache_certificate(cert_name)
+              else
+                # Wait a bit more and try loading again
+                Process.sleep(500)
+                load_and_cache_certificate(cert_name)
+              end
+          end
+        end
+        
+        {:reply, result, state}
+    end
+  end
+  
+  # Helper function to load and cache certificate
+  defp load_and_cache_certificate(cert_name) do
     cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
     key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
-
+    
     try do
       if File.exists?(cert_file) and File.exists?(key_file) do
-        # Certificate exists, load it (cache disabled)
         result = load_domain_certificate(cert_name)
-
+        
         case result do
           {:ok, cert_data} ->
-            # CACHE DISABLED - not caching
-            # put_in_cache(cert_name, cert_data)
+            # Cache the successfully loaded certificate
+            put_in_cache(cert_name, cert_data)
             result
-
           error ->
             error
         end
       else
-        # Generate new certificate for this domain/wildcard
-        result = generate_domain_certificate_for_name(hostname, cert_name)
-
-        case result do
-          {:ok, cert_data} ->
-            # CACHE DISABLED - not caching
-            # put_in_cache(cert_name, cert_data)
-            result
-
-          error ->
-            error
-        end
+        {:error, "Certificate files not found after generation"}
       end
     rescue
       e in RuntimeError ->
-        Logger.error("Certificate error for #{hostname}: #{e.message}")
+        Logger.error("Certificate error for #{cert_name}: #{e.message}")
         # Regenerate the certificate
         File.rm_rf(cert_file)
         File.rm_rf(key_file)
-
-        try do
-          generate_domain_certificate_for_name(hostname, cert_name)
-        rescue
-          error ->
-            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
-            # Return a fallback error
-            {:error, "Certificate generation failed: #{Exception.message(error)}"}
-        end
+        
+        # Clear from cache
+        :ets.delete(@cert_cache_table, cert_name)
+        
+        {:error, "Certificate loading failed: #{e.message}"}
     catch
       {:invalid_certificate, msg} ->
-        Logger.error("Certificate error for #{hostname}: #{msg}")
-        # Regenerate the certificate
+        Logger.error("Invalid certificate for #{cert_name}: #{msg}")
         File.rm_rf(cert_file)
         File.rm_rf(key_file)
-
-        try do
-          generate_domain_certificate(hostname)
-        catch
-          error ->
-            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
-
-            # Return a fallback error
-            {:error, "Certificate generation failed"}
-        end
-
+        :ets.delete(@cert_cache_table, cert_name)
+        {:error, "Invalid certificate: #{msg}"}
+        
       {:unsupported_certificate_format, format} ->
-        Logger.error("Unsupported certificate format for #{hostname}: #{inspect(format)}")
-        # Regenerate the certificate
+        Logger.error("Unsupported certificate format for #{cert_name}: #{inspect(format)}")
         File.rm_rf(cert_file)
         File.rm_rf(key_file)
-
-        try do
-          generate_domain_certificate(hostname)
-        catch
-          error ->
-            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
-
-            # Return a fallback error
-            {:error, "Certificate generation failed"}
-        end
-
+        :ets.delete(@cert_cache_table, cert_name)
+        {:error, "Unsupported certificate format"}
+        
       {:unsupported_key_format, format} ->
-        Logger.error("Unsupported key format for #{hostname}: #{inspect(format)}")
-        # Regenerate the certificate
+        Logger.error("Unsupported key format for #{cert_name}: #{inspect(format)}")
         File.rm_rf(cert_file)
         File.rm_rf(key_file)
-
-        try do
-          generate_domain_certificate(hostname)
-        catch
-          error ->
-            Logger.error("Failed to regenerate certificate for #{hostname}: #{inspect(error)}")
-
-            # Return a fallback error
-            {:error, "Certificate generation failed"}
-        end
+        :ets.delete(@cert_cache_table, cert_name)
+        {:error, "Unsupported key format"}
     end
-
-    # end # This was the closing for the :not_found case (cache disabled)
   end
 
   @doc """
@@ -169,6 +218,63 @@ defmodule AliveProxy.SSL.CertificateManager do
       {:ok, content} -> {:ok, content}
       {:error, reason} -> {:error, "Failed to read CA certificate: #{reason}"}
     end
+  end
+
+  @doc """
+  Validate all existing certificates and check for issues
+  """
+  def validate_certificates do
+    issues = []
+    
+    # Check CA certificate
+    ca_issues = validate_ca_certificate()
+    issues = issues ++ ca_issues
+    
+    # Check all domain certificates
+    cert_files = Path.wildcard(Path.join(@certs_dir, "*.pem"))
+    |> Enum.reject(&String.contains?(&1, "-key.pem"))
+    
+    cert_issues = Enum.flat_map(cert_files, &validate_domain_certificate/1)
+    issues = issues ++ cert_issues
+    
+    # Check for serial number conflicts
+    serial_issues = check_serial_conflicts(cert_files)
+    issues = issues ++ serial_issues
+    
+    if issues == [] do
+      {:ok, "All certificates valid"}
+    else
+      {:error, issues}
+    end
+  end
+  
+  @doc """
+  Recover serial file from existing certificates
+  """
+  def recover_serial_file do
+    cert_files = Path.wildcard(Path.join(@certs_dir, "*.pem"))
+    |> Enum.reject(&String.contains?(&1, "-key.pem"))
+    
+    max_serial = cert_files
+    |> Enum.map(&get_certificate_serial/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&String.to_integer(&1, 16))
+    |> Enum.max(fn -> 0 end)
+    
+    # Next serial should be max + 1
+    next_serial = max_serial + 1
+    next_serial_hex = Integer.to_string(next_serial, 16) |> String.upcase()
+    
+    # Backup current serial file if it exists
+    if File.exists?(@serial_file) do
+      File.copy!(@serial_file, @serial_backup_file)
+    end
+    
+    # Write new serial file
+    File.write!(@serial_file, next_serial_hex <> "\n")
+    Logger.info("Recovered serial file with next serial: #{next_serial_hex}")
+    
+    {:ok, next_serial_hex}
   end
 
   @doc """
@@ -189,6 +295,136 @@ defmodule AliveProxy.SSL.CertificateManager do
   end
 
   # Private functions
+  
+  defp validate_and_repair_serial_file do
+    cond do
+      not File.exists?(@serial_file) ->
+        Logger.warning("Serial file missing, recovering from certificates...")
+        recover_serial_file()
+        
+      true ->
+        case File.read(@serial_file) do
+          {:ok, content} ->
+            # Validate format (should be hex string)
+            serial = String.trim(content)
+            if Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) do
+              # Backup the valid serial file
+              File.copy!(@serial_file, @serial_backup_file)
+              :ok
+            else
+              Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
+              recover_serial_file()
+            end
+            
+          {:error, reason} ->
+            Logger.error("Failed to read serial file: #{reason}, recovering...")
+            recover_serial_file()
+        end
+    end
+  end
+  
+  defp validate_ca_certificate do
+    issues = []
+    
+    # Check if CA files exist
+    if not File.exists?(@ca_cert_file) do
+      issues = ["CA certificate file missing" | issues]
+    end
+    
+    if not File.exists?(@ca_key_file) do
+      issues = ["CA key file missing" | issues]
+    end
+    
+    # Try to load and validate CA certificate
+    if File.exists?(@ca_cert_file) do
+      case validate_certificate_file(@ca_cert_file) do
+        {:error, msg} -> ["CA cert: #{msg}" | issues]
+        _ -> issues
+      end
+    end
+    
+    issues
+  end
+  
+  defp validate_domain_certificate(cert_file) do
+    cert_name = Path.basename(cert_file, ".pem")
+    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+    issues = []
+    
+    # Check if key file exists
+    if not File.exists?(key_file) do
+      issues = ["Missing key for #{cert_name}" | issues]
+    end
+    
+    # Validate certificate
+    case validate_certificate_file(cert_file) do
+      {:error, msg} -> ["#{cert_name}: #{msg}" | issues]
+      _ -> issues
+    end
+    
+    issues
+  end
+  
+  defp validate_certificate_file(cert_file) do
+    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-checkend", "0"], stderr_to_stdout: true) do
+      {_, 0} -> :ok
+      {output, _} -> 
+        if String.contains?(output, "expired") do
+          {:error, "Certificate expired"}
+        else
+          {:error, "Certificate invalid: #{output}"}
+        end
+    end
+  end
+  
+  defp check_serial_conflicts(cert_files) do
+    serials = cert_files
+    |> Enum.map(fn file -> {file, get_certificate_serial(file)} end)
+    |> Enum.reject(fn {_, serial} -> is_nil(serial) end)
+    
+    # Group by serial to find duplicates
+    grouped = Enum.group_by(serials, fn {_, serial} -> serial end, fn {file, _} -> file end)
+    
+    conflicts = grouped
+    |> Enum.filter(fn {_, files} -> length(files) > 1 end)
+    |> Enum.map(fn {serial, files} -> 
+      "Serial conflict #{serial}: #{Enum.join(files, ", ")}"
+    end)
+    
+    conflicts
+  end
+  
+  defp get_certificate_serial(cert_file) do
+    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-serial"], stderr_to_stdout: true) do
+      {output, 0} ->
+        # Extract serial from output like "serial=3B11FF..."
+        case Regex.run(~r/serial=([0-9A-Fa-f]+)/, output) do
+          [_, serial] -> serial
+          _ -> nil
+        end
+      _ -> nil
+    end
+  end
+  
+  defp backup_serial_file do
+    if File.exists?(@serial_file) do
+      timestamp = :os.system_time(:second)
+      backup_file = "#{@serial_file}.#{timestamp}"
+      File.copy!(@serial_file, backup_file)
+      # Keep only the latest backup
+      File.copy!(backup_file, @serial_backup_file)
+      File.rm!(backup_file)
+    end
+  end
+  
+  defp atomic_write_serial(serial_hex) do
+    # Write to temporary file first
+    temp_file = "#{@serial_file}.tmp"
+    File.write!(temp_file, serial_hex <> "\n")
+    
+    # Atomically move to final location
+    File.rename!(temp_file, @serial_file)
+  end
 
   defp get_from_cache(cert_name) do
     case :ets.lookup(@cert_cache_table, cert_name) do
@@ -400,18 +636,14 @@ defmodule AliveProxy.SSL.CertificateManager do
       "/C=US/ST=CA/L=San Francisco/O=Proxy/CN=#{cn}"
     ])
 
-    # Sign certificate with CA
-    # Use existing serial file if it exists, create it only if missing
-    serial_file = "priv/ssl/ca-cert.srl"
+    # Sign certificate with CA (with serial file protection)
+    # Backup serial file before use
+    backup_serial_file()
+    
+    # Always use serial file (it's validated/created in init)
+    serial_args = ["-CAserial", @serial_file]
 
-    serial_args =
-      if File.exists?(serial_file) do
-        ["-CAserial", serial_file]
-      else
-        ["-CAcreateserial"]
-      end
-
-    System.cmd(
+    {output, exit_code} = System.cmd(
       "openssl",
       [
         "x509",
@@ -433,8 +665,45 @@ defmodule AliveProxy.SSL.CertificateManager do
           "v3_req",
           "-extfile",
           config_file
-        ]
+        ],
+      stderr_to_stdout: true
     )
+    
+    if exit_code != 0 do
+      Logger.error("Certificate signing failed: #{output}")
+      # Try to recover serial file and retry once
+      recover_serial_file()
+      
+      {output2, exit_code2} = System.cmd(
+        "openssl",
+        [
+          "x509",
+          "-req",
+          "-in",
+          csr_file,
+          "-CA",
+          @ca_cert_file,
+          "-CAkey",
+          @ca_key_file
+        ] ++
+          serial_args ++
+          [
+            "-out",
+            cert_file,
+            "-days",
+            to_string(@cert_validity_days),
+            "-extensions",
+            "v3_req",
+            "-extfile",
+            config_file
+          ],
+        stderr_to_stdout: true
+      )
+      
+      if exit_code2 != 0 do
+        raise "Certificate signing failed after recovery: #{output2}"
+      end
+    end
 
     # Clean up temporary files
     File.rm(csr_file)

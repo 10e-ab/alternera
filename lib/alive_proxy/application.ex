@@ -7,6 +7,19 @@ defmodule AliveProxy.Application do
 
   @impl true
   def start(_type, _args) do
+    # Enable low-level SSL debugging in development
+    if Mix.env() == :dev do
+      # Enable SSL application debug logging
+      :application.set_env(:ssl, :debug, true)
+      :application.set_env(:ssl, :log_level, :debug)
+
+      # Enable kernel inet debugging for socket operations
+      # :application.set_env(:kernel, :inet_default_connect_options, [{:debug, true}])
+      # :application.set_env(:kernel, :inet_default_listen_options, [{:debug, true}])
+
+      IO.puts("SSL low-level debugging enabled")
+    end
+
     # Initialize SSL certificate manager
     AliveProxy.SSL.CertificateManager.init()
 
