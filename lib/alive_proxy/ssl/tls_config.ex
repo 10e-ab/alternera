@@ -8,7 +8,8 @@ defmodule AliveProxy.SSL.TLSConfig do
 
   # mitmproxy's default cipher list for maximum compatibility
   # Source: https://github.com/mitmproxy/mitmproxy/blob/main/mitmproxy/net/tls.py
-  @default_ciphers [
+  # Removed unused @default_ciphers - using Erlang defaults
+  _unused_default_ciphers = [
     # TLS 1.3 ciphers (handled separately by OpenSSL)
     # These are automatically included when TLS 1.3 is enabled
 
@@ -42,7 +43,7 @@ defmodule AliveProxy.SSL.TLSConfig do
   @doc """
   Get SSL options for server-side TLS (accepting client connections)
   """
-  def get_server_ssl_options(cert_file, key_file, hostname \\ nil) do
+  def get_server_ssl_options(cert_file, key_file, _hostname \\ nil) do
     # Simplified, more compatible SSL options
     base_opts = [
       certfile: cert_file,
@@ -105,96 +106,17 @@ defmodule AliveProxy.SSL.TLSConfig do
     ]
   end
 
-  # Get supported TLS versions based on hostname
-  defp get_supported_versions(hostname) do
-    cond do
-      # Some old servers don't support TLS 1.3
-      hostname && String.contains?(hostname, ".windows.net") ->
-        [:"tlsv1.2", :"tlsv1.1"]
+  # Removed unused get_supported_versions function
 
-      # Modern servers should support everything
-      true ->
-        [:"tlsv1.3", :"tlsv1.2", :"tlsv1.1", :tlsv1]
-    end
-  end
+  # Removed unused get_cipher_list function
 
-  # Get cipher list based on hostname
-  defp get_cipher_list(hostname) do
-    cond do
-      # Google domains seem to have issues - use their preferred ciphers
-      hostname && String.contains?(hostname, "google") ->
-        # Google's preferred cipher order
-        [
-          "ECDHE-ECDSA-AES128-GCM-SHA256",
-          "ECDHE-RSA-AES128-GCM-SHA256",
-          "ECDHE-ECDSA-AES256-GCM-SHA384",
-          "ECDHE-RSA-AES256-GCM-SHA384",
-          "ECDHE-ECDSA-CHACHA20-POLY1305",
-          "ECDHE-RSA-CHACHA20-POLY1305"
-        ] ++ @default_ciphers
+  # Removed unused format_cipher_list function
 
-      # Microsoft domains
-      hostname &&
-          (String.contains?(hostname, "microsoft") ||
-             String.contains?(hostname, "msft")) ->
-        # Microsoft's preferred ciphers
-        [
-          "ECDHE-RSA-AES256-GCM-SHA384",
-          "ECDHE-RSA-AES128-GCM-SHA256",
-          "ECDHE-RSA-AES256-SHA384",
-          "ECDHE-RSA-AES128-SHA256"
-        ] ++ @default_ciphers
+  # Removed unused get_sni_hosts function
 
-      # Default comprehensive list
-      true ->
-        @default_ciphers
-    end
-    |> Enum.uniq()
-    |> format_cipher_list()
-  end
+  # Removed unused get_dh_params function
 
-  # Format cipher list for Erlang SSL
-  defp format_cipher_list(ciphers) do
-    # For Erlang/OTP 23+, we can use string cipher names
-    # For older versions, we'd need to convert to tuples
-    ciphers
-  end
-
-  # Get SNI hosts configuration
-  defp get_sni_hosts(_hostname) do
-    # Return empty list - we handle SNI differently
-    []
-  end
-
-  # Get DH parameters (for DHE cipher suites)
-  defp get_dh_params do
-    # Use 2048-bit DH params for security
-    # In production, you'd load this from a file
-    :undefined
-  end
-
-  # Add hostname-specific SSL options
-  defp add_hostname_options(opts, nil), do: opts
-
-  defp add_hostname_options(opts, hostname) do
-    cond do
-      # Special handling for problematic domains
-      String.contains?(hostname, "googlesyndication.com") ||
-        String.contains?(hostname, "doubleclick.net") ||
-          String.contains?(hostname, "ampproject.org") ->
-        # These domains seem to have issues with TLS 1.3
-        opts
-        |> Keyword.put(:versions, [:"tlsv1.2"])
-
-      # CloudFlare domains
-      String.contains?(hostname, "cloudflare") ->
-        opts
-        |> Keyword.put(:versions, [:"tlsv1.3", :"tlsv1.2"])
-
-      true ->
-        opts
-    end
-  end
+  # Removed unused add_hostname_options function
 
   @doc """
   Log TLS handshake details for debugging

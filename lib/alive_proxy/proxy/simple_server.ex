@@ -355,7 +355,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     {to_string(method), uri, version}
   end
 
-  defp process_request(socket, request_data, connection_id) do
+  defp process_request(socket, request_data, _connection_id) do
     case request_data.method do
       "CONNECT" ->
         handle_connect_request(socket, request_data)

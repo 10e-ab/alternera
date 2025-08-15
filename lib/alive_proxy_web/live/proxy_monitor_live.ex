@@ -15,13 +15,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Telemetry event prefixes
   @telemetry_prefix [:alive_proxy, :live_view, :proxy_monitor]
   @health_check_interval 5_000
-  # Default maximum items in stream - now configurable via the row_limit filter
-  # When new items are added beyond this limit, the oldest items are removed
-  @default_stream_size 100
-  # Messages per second to trigger protection
-  @high_load_threshold 50
-  # Process messages in smaller batches
-  @batch_size 10
+  # Removed unused @default_stream_size - now uses row_limit filter dynamically
+  # Messages per second to trigger protection (removed unused @high_load_threshold)
+  # Removed unused @batch_size module attribute
 
   @impl true
   def mount(params, _session, socket) do
@@ -345,239 +341,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
      |> assign(:memory_usage, format_memory(memory))}
   end
 
-  # Process batch updates from the GenServer
-  defp process_batch_update(socket, batch) do
-    socket = process_requests(socket, batch.requests)
-    socket = process_responses(socket, batch.responses)
-    socket
-  end
-
-  defp process_requests(socket, requests) do
-    # Check if we need to reset the stream to prevent memory issues
-    socket = maybe_reset_stream_for_memory(socket)
-
-    Enum.reduce(requests, socket, fn request, acc ->
-      try do
-        new_pair = %{
-          id: request.id,
-          request: request,
-          response: nil
-        }
-
-        passes_filter = passes_all_filters(new_pair, acc.assigns.filters)
-
-        acc =
-          if passes_filter && acc.assigns.displayed_count < 300 do
-            acc
-            |> stream_insert(:request_pairs, new_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
-            |> update(:displayed_count, &(&1 + 1))
-          else
-            acc
-          end
-
-        acc
-        |> update(:total_count, &(&1 + 1))
-        |> assign(:last_request_id, request.id)
-      rescue
-        error ->
-          require Logger
-          Logger.debug("Error processing request: #{inspect(error)}")
-          acc
-      end
-    end)
-  end
-
-  defp process_responses(socket, responses) do
-    # Check if we need to reset the stream to prevent memory issues
-    socket = maybe_reset_stream_for_memory(socket)
-
-    Enum.reduce(responses, socket, fn {request, response}, acc ->
-      try do
-        updated_pair = %{
-          id: request.id,
-          request: request,
-          response: response,
-          timestamp: request.requested_at
-        }
-
-        passes_filter = passes_all_filters(updated_pair, acc.assigns.filters)
-
-        if passes_filter do
-          acc
-          |> stream_delete(:request_pairs, %{id: request.id})
-          |> stream_insert(:request_pairs, updated_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
-        else
-          acc
-          |> stream_delete(:request_pairs, %{id: request.id})
-          |> update(:displayed_count, &max(0, &1 - 1))
-        end
-      rescue
-        error ->
-          require Logger
-          Logger.debug("Error processing response: #{inspect(error)}")
-          acc
-      end
-    end)
-  end
+  # Removed unused batch processing functions (process_batch_update, process_requests, process_responses)
 
   @impl true
   def handle_info({:apply_filters, filters}, socket) do
     apply_filters_immediately(socket, filters)
   end
 
-  # Process buffered messages in batch
-  defp process_buffered_messages(socket) do
-    {requests, responses} = socket.assigns.message_buffer
+  # Removed unused buffered message processing function
 
-    # Limit batch size to prevent overwhelming the stream
-    max_batch_size = 50
-    limited_requests = Enum.take(requests, max_batch_size)
-    limited_responses = Enum.take(responses, max_batch_size)
+  # Removed unused flush_proxy_messages function
 
-    # Store remaining items for next batch
-    remaining_requests = Enum.drop(requests, max_batch_size)
-    remaining_responses = Enum.drop(responses, max_batch_size)
+  # Removed unused memory management function (maybe_reset_stream_for_memory)
 
-    # Process requests (reversed to maintain order)
-    socket =
-      Enum.reduce(Enum.reverse(limited_requests), socket, fn request, acc ->
-        try do
-          new_pair = %{
-            id: request.id,
-            request: request,
-            response: nil
-          }
-
-          passes_filter = passes_all_filters(new_pair, acc.assigns.filters)
-
-          acc =
-            if passes_filter && acc.assigns.displayed_count < 1000 do
-              acc
-              |> stream_insert(:request_pairs, new_pair, at: 0)
-              |> update(:displayed_count, &(&1 + 1))
-            else
-              acc
-            end
-
-          acc
-          |> update(:total_count, &(&1 + 1))
-          |> assign(:last_request_id, request.id)
-        rescue
-          error ->
-            require Logger
-            Logger.debug("Error processing request in batch: #{inspect(error)}")
-            acc
-        end
-      end)
-
-    # Process responses (reversed to maintain order)
-    socket =
-      Enum.reduce(Enum.reverse(limited_responses), socket, fn {request, response}, acc ->
-        try do
-          updated_pair = %{
-            id: request.id,
-            request: request,
-            response: response,
-            timestamp: request.requested_at
-          }
-
-          passes_filter = passes_all_filters(updated_pair, acc.assigns.filters)
-
-          if passes_filter do
-            acc
-            |> stream_delete(:request_pairs, %{id: request.id})
-            |> stream_insert(:request_pairs, updated_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
-          else
-            acc
-            |> stream_delete(:request_pairs, %{id: request.id})
-            |> update(:displayed_count, &max(0, &1 - 1))
-          end
-        rescue
-          error ->
-            require Logger
-            Logger.debug("Error processing response in batch: #{inspect(error)}")
-            acc
-        end
-      end)
-
-    # Update buffer with remaining items and reset counters
-    socket =
-      socket
-      |> assign(:message_buffer, {remaining_requests, remaining_responses})
-      |> assign(:message_count, length(remaining_requests) + length(remaining_responses))
-      |> maybe_close_circuit_breaker()
-
-    socket
-  end
-
-  # Flush all proxy messages from the process mailbox when pausing
-  defp flush_proxy_messages() do
-    # Non-recursive approach to avoid stack overflow
-    # Limit to 1000 messages to prevent infinite loops
-    Enum.reduce_while(1..1000, 0, fn _, count ->
-      receive do
-        {:new_request, _request} ->
-          {:cont, count + 1}
-
-        {:new_response, _request, _response} ->
-          {:cont, count + 1}
-      after
-        0 ->
-          # No more messages in mailbox
-          {:halt, count}
-      end
-    end)
-  end
-
-  # Memory management function to prevent browser crashes
-  defp maybe_reset_stream_for_memory(socket) do
-    # If displayed_count is high, reset the stream to prevent memory issues
-    if socket.assigns.displayed_count > 250 do
-      require Logger
-
-      Logger.debug(
-        "Resetting stream to prevent memory issues (count: #{socket.assigns.displayed_count})"
-      )
-
-      # Load recent request pairs to repopulate
-      limit = get_row_limit(socket.assigns.filters)
-      recent_pairs = load_request_response_pairs(min(limit, 100))
-      filtered_pairs = apply_filters(recent_pairs, socket.assigns.filters)
-
-      socket
-      |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
-      |> assign(:displayed_count, length(filtered_pairs))
-    else
-      socket
-    end
-  end
-
-  # Circuit breaker functions to prevent message overflow
-  defp maybe_open_circuit_breaker(socket, message_count) do
-    # Open circuit breaker if we have more than 200 messages queued
-    if message_count > 200 && !socket.assigns.circuit_breaker_open do
-      require Logger
-      Logger.warning("Circuit breaker opened - too many messages queued (#{message_count})")
-      assign(socket, :circuit_breaker_open, true)
-    else
-      socket
-    end
-  end
-
-  defp maybe_close_circuit_breaker(socket) do
-    # Close circuit breaker when message count is manageable
-    if socket.assigns.message_count < 50 && socket.assigns.circuit_breaker_open do
-      require Logger
-
-      Logger.info(
-        "Circuit breaker closed - message queue manageable (#{socket.assigns.message_count})"
-      )
-
-      assign(socket, :circuit_breaker_open, false)
-    else
-      socket
-    end
-  end
+  # Removed unused circuit breaker functions (maybe_open_circuit_breaker, maybe_close_circuit_breaker)
 
   # Helper function to handle auto-pause/resume based on expanded rows
   defp handle_auto_pause_resume(socket, updated_expanded_rows) do
@@ -1141,7 +918,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     body_id = params["body-id"]
     record_id = params["record-id"]
     record_type = params["record-type"]
-    has_nested_from_param = params["has-nested"] == "true"
+    _has_nested_from_param = params["has-nested"] == "true"
     
     # Find the record to get the full content
     record = find_record_by_id_and_type_from_db(record_id, record_type)
@@ -2191,16 +1968,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp get_last_request_id([%{request: %{id: id}} | _]), do: id
 
 
-  defp batch_stream_operations(socket, items, stream_name, opts \\ []) do
-    # Process items in batches to avoid overwhelming the stream
-    items
-    |> Enum.chunk_every(@batch_size)
-    |> Enum.reduce(socket, fn batch, acc_socket ->
-      Enum.reduce(batch, acc_socket, fn item, inner_socket ->
-        stream_insert(inner_socket, stream_name, item, opts)
-      end)
-    end)
-  end
+  # Removed unused batch_stream_operations function
 
   defp build_pairs(requests) do
     Enum.map(requests, fn request ->
@@ -3192,7 +2960,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp prettify_nested_strings(value), do: value
   
   # Add JSON syntax highlighting with HTML
-  defp colorize_json(json_string, mark_nested \\ false) do
+  defp colorize_json(json_string, _mark_nested \\ false) do
     json_string
     # Escape HTML first
     |> Phoenix.HTML.html_escape()

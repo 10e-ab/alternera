@@ -336,12 +336,16 @@ defmodule AliveProxy.SSL.CertificateManager do
     issues = []
 
     # Check if CA files exist
-    if not File.exists?(@ca_cert_file) do
-      issues = ["CA certificate file missing" | issues]
+    issues = if not File.exists?(@ca_cert_file) do
+      ["CA certificate file missing" | issues]
+    else
+      issues
     end
 
-    if not File.exists?(@ca_key_file) do
-      issues = ["CA key file missing" | issues]
+    issues = if not File.exists?(@ca_key_file) do
+      ["CA key file missing" | issues]
+    else
+      issues
     end
 
     # Try to load and validate CA certificate
@@ -350,9 +354,9 @@ defmodule AliveProxy.SSL.CertificateManager do
         {:error, msg} -> ["CA cert: #{msg}" | issues]
         _ -> issues
       end
+    else
+      issues
     end
-
-    issues
   end
 
   defp validate_domain_certificate(cert_file) do
@@ -361,8 +365,10 @@ defmodule AliveProxy.SSL.CertificateManager do
     issues = []
 
     # Check if key file exists
-    if not File.exists?(key_file) do
-      issues = ["Missing key for #{cert_name}" | issues]
+    issues = if not File.exists?(key_file) do
+      ["Missing key for #{cert_name}" | issues]
+    else
+      issues
     end
 
     # Validate certificate
@@ -436,14 +442,7 @@ defmodule AliveProxy.SSL.CertificateManager do
     end
   end
 
-  defp atomic_write_serial(serial_hex) do
-    # Write to temporary file first
-    temp_file = "#{@serial_file}.tmp"
-    File.write!(temp_file, serial_hex <> "\n")
-
-    # Atomically move to final location
-    File.rename!(temp_file, @serial_file)
-  end
+  # Removed unused atomic_write_serial function
 
   defp get_from_cache(cert_name) do
     case :ets.lookup(@cert_cache_table, cert_name) do
@@ -775,11 +774,7 @@ defmodule AliveProxy.SSL.CertificateManager do
     {ca_key, ca_cert}
   end
 
-  # Backward compatibility wrapper
-  defp generate_domain_certificate(hostname) do
-    cert_name = get_cert_name_for_host(hostname)
-    generate_domain_certificate_for_name(hostname, cert_name)
-  end
+  # Removed unused generate_domain_certificate backward compatibility wrapper
 
   defp load_domain_certificate(cert_name) do
     cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
