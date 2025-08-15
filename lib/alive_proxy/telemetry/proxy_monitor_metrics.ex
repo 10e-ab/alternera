@@ -261,6 +261,7 @@ defmodule AliveProxy.Telemetry.ProxyMonitorMetrics do
       :requests_received_while_active,
       :total_messages_dropped,
       :messages_dropped_capacity_limit,
+      :messages_dropped_paused,
       :queue_overflow_events
     ]
 
@@ -302,19 +303,24 @@ defmodule AliveProxy.Telemetry.ProxyMonitorMetrics do
     Logger.info("""
 
     ========== ProxyMonitor Metrics Report ==========
+    Note: "Received" counts messages that arrived at the LiveView.
+          Messages can be received AND dropped if capacity limits are hit.
     Lifecycle:
       Total Mounts: #{metrics.mount_count} (Connected: #{metrics.mount_connected_count}, Static: #{metrics.mount_static_count})
       Reconnects: #{metrics.reconnect_count}
 
     Request Processing:
       Total Received: #{metrics.total_requests_received}
-      Active Processing: #{metrics.requests_received_while_active}
-      Dropped (Paused): #{metrics.requests_received_while_paused}
-      Dropped (Capacity): #{metrics.messages_dropped_capacity_limit}
+      Received While Active: #{metrics.requests_received_while_active}
+      Received While Paused: #{metrics.requests_received_while_paused}
+      
+    Dropped Messages:
+      Dropped (Paused): #{metrics.messages_dropped_paused}
+      Dropped (Capacity Limit): #{metrics.messages_dropped_capacity_limit}
       Total Dropped: #{metrics.total_messages_dropped}
 
     Current Health:
-      Message Rate: #{Float.round(Map.get(health, :message_rate, 0), 2)}/s (Avg: #{avg_rate}/s)
+      Message Rate: #{Float.round(Map.get(health, :message_rate, 0.0), 2)}/s (Avg: #{avg_rate}/s)
       Queue Length: #{Map.get(health, :message_queue_len, 0)}
       Memory: #{format_bytes(Map.get(health, :memory_bytes, 0))} (Avg: #{format_bytes(avg_memory)})
       Displayed Items: #{Map.get(health, :displayed_count, 0)}
