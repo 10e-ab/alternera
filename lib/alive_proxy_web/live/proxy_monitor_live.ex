@@ -1691,11 +1691,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                     <tr
                       id={dom_id}
                       data-row-id={pair.id}
-                      class="group cursor-pointer transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
+                      class="group transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
                     >
                       <td colspan="6" class="p-0">
                         <!-- Main row content using table layout for perfect alignment -->
-                        <div class="main-row-content table table-fixed w-full">
+                        <div class="main-row-content table table-fixed w-full cursor-pointer">
                           <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                             {format_timestamp(pair.request.requested_at, @timezone)}
                           </div>
@@ -1742,7 +1742,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                         
     <!-- Expanded details (always in DOM, hidden by default) -->
                         <div
-                          class="row-details px-6 py-4 bg-blue-50 dark:bg-blue-900/30 border-t border-gray-200 dark:border-gray-700"
+                          class="row-details px-6 py-4 border-t border-gray-200 dark:border-gray-700"
                           style="display: none;"
                         >
                           <!-- Collapse header -->
@@ -2767,10 +2767,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 phx-value-record-type={@record_type}
                 phx-value-has-nested={@has_nested}
                 class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
-                title="Expand nested JSON strings"
+                title="Prettify nested JSON strings"
               >
                 <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" />
-                Expand
+                Prettify nested
               </button>
             </div>
             

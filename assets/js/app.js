@@ -118,7 +118,7 @@ const BodyDisplay = {
           this.isPrettified = true;
           this.isExpanded = true;
           
-          // Update expand button to show "Collapse"
+          // Update expand button to show "Raw nested"
           const expandBtn = container.querySelector('button[phx-click="expand_nested_json"]');
           if (expandBtn) {
             const icon = expandBtn.querySelector('svg');
@@ -126,9 +126,9 @@ const BodyDisplay = {
             const newIcon = document.createElement('span');
             newIcon.innerHTML = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19l-7-7 7-7m8 14l7-7-7-7"></path></svg>';
             expandBtn.appendChild(newIcon.firstChild);
-            expandBtn.appendChild(document.createTextNode(' Collapse'));
+            expandBtn.appendChild(document.createTextNode(' Raw nested'));
             expandBtn.setAttribute('phx-click', 'collapse_nested_json');
-            expandBtn.setAttribute('title', 'Collapse to prettified view');
+            expandBtn.setAttribute('title', 'Show raw nested view');
           }
           
           // Keep the Original button visible (don't hide it)
@@ -140,7 +140,7 @@ const BodyDisplay = {
             this.isPrettified = true;
             this.isExpanded = false;
             
-            // Reset expand button back to "Expand"
+            // Reset expand button back to "Prettify nested"
             const expandBtn = container.querySelector('button[phx-click="collapse_nested_json"]');
             if (expandBtn) {
               expandBtn.innerHTML = '';
@@ -148,9 +148,9 @@ const BodyDisplay = {
               const iconSpan = document.createElement('span');
               iconSpan.innerHTML = iconHtml;
               expandBtn.appendChild(iconSpan.firstChild);
-              expandBtn.appendChild(document.createTextNode(' Expand'));
+              expandBtn.appendChild(document.createTextNode(' Prettify nested'));
               expandBtn.setAttribute('phx-click', 'expand_nested_json');
-              expandBtn.setAttribute('title', 'Expand nested JSON strings');
+              expandBtn.setAttribute('title', 'Prettify nested JSON strings');
             }
           }
           
@@ -236,12 +236,12 @@ const BodyDisplay = {
               const iconSpan = document.createElement('span');
               iconSpan.innerHTML = iconHtml;
               btn.appendChild(iconSpan.firstChild);
-              btn.appendChild(document.createTextNode(' Expand'));
+              btn.appendChild(document.createTextNode(' Prettify nested'));
               btn.setAttribute('phx-click', 'expand_nested_json');
               btn.setAttribute('phx-value-body-id', bodyId);
               if (recordId) btn.setAttribute('phx-value-record-id', recordId);
               if (recordType) btn.setAttribute('phx-value-record-type', recordType);
-              btn.setAttribute('title', 'Expand nested JSON strings');
+              btn.setAttribute('title', 'Prettify nested JSON strings');
               // Hide it since we're back to original
               btn.style.display = 'none';
             }
@@ -267,7 +267,7 @@ const RowExpander = {
         const rowId = tr.getAttribute("data-row-id");
         
         detailsDiv.style.display = "none";
-        tr.classList.remove("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
+        tr.classList.remove("bg-gray-50", "dark:bg-gray-700");
         tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
         
         // Notify server
@@ -293,7 +293,7 @@ const RowExpander = {
       // Toggle visibility
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
-        tr.classList.add("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
+        tr.classList.add("bg-gray-50", "dark:bg-gray-700");
         tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700");
         
         // Auto-prettify JSON content when expanding
@@ -307,7 +307,7 @@ const RowExpander = {
         this.pushEvent("client_expanded_row", {id: rowId});
       } else {
         detailsDiv.style.display = "none";
-        tr.classList.remove("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
+        tr.classList.remove("bg-gray-50", "dark:bg-gray-700");
         tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
         
         // Notify server that we collapsed a row (for auto-pause)
