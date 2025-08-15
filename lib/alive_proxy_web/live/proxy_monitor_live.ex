@@ -15,8 +15,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Telemetry event prefixes
   @telemetry_prefix [:alive_proxy, :live_view, :proxy_monitor]
   @health_check_interval 5_000
-  # Maximum items in stream to prevent memory issues
-  @max_stream_size 100
+  # Default maximum items in stream - now configurable via the row_limit filter
+  # When new items are added beyond this limit, the oldest items are removed
+  @default_stream_size 100
   # Messages per second to trigger protection
   @high_load_threshold 50
   # Process messages in smaller batches
@@ -67,7 +68,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     active_count = count_active_filters(filters)
 
     # Limit initial load to prevent memory issues
-    limited_pairs = Enum.take(filtered_pairs, @max_stream_size)
+    stream_limit = get_stream_limit(filters)
+    limited_pairs = Enum.take(filtered_pairs, stream_limit)
 
     socket =
       socket
@@ -75,7 +77,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:last_request_id, get_last_request_id(all_request_pairs))
       |> assign(:expanded_rows, MapSet.new())
-      |> stream(:request_pairs, limited_pairs, reset: true)
+      |> stream(:request_pairs, limited_pairs, reset: true, limit: stream_limit)
       |> assign(:displayed_count, length(limited_pairs))
       |> assign(:total_count, length(all_request_pairs))
       |> assign(:filters, filters)
@@ -177,7 +179,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
         |> assign(:expanded_rows, MapSet.new())
-        |> stream(:request_pairs, filtered_pairs, reset: true)
+        |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
         |> assign(:displayed_count, length(filtered_pairs))
         |> assign(:total_count, length(all_request_pairs))
         |> assign(:active_filter_count, active_count)
@@ -211,50 +213,37 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       # When paused, completely ignore messages to prevent process overload
       Logger.debug("[ProxyMonitor] Dropping request while paused: #{request.id}")
       socket = update(socket, :dropped_messages, &(&1 + 1))
+      
+      # Emit telemetry for dropped message
+      :telemetry.execute(
+        @telemetry_prefix ++ [:message_dropped],
+        %{count: 1},
+        %{reason: :paused}
+      )
+      
       {:noreply, socket}
     else
-      # Only process if not paused and under very conservative limit
-      if socket.assigns.displayed_count < 50 do
-        new_pair = %{
-          id: request.id,
-          request: request,
-          response: nil
-        }
+      # Process if not paused - let Phoenix streams handle size limits
+      new_pair = %{
+        id: request.id,
+        request: request,
+        response: nil
+      }
 
-        try do
-          if passes_all_filters(new_pair, socket.assigns.filters) do
-            socket =
-              socket
-              |> safe_stream_insert(:request_pairs, new_pair, at: 0)
-              |> update(:displayed_count, &min(&1 + 1, @max_stream_size))
-              |> update(:total_count, &(&1 + 1))
-              |> assign(:last_request_id, request.id)
+      if passes_all_filters(new_pair, socket.assigns.filters) do
+        socket =
+          socket
+          |> stream_insert(:request_pairs, new_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
+          |> update(:displayed_count, &min(&1 + 1, get_stream_limit(socket.assigns.filters)))
+          |> update(:total_count, &(&1 + 1))
+          |> assign(:last_request_id, request.id)
 
-            {:noreply, socket}
-          else
-            socket =
-              socket
-              |> update(:total_count, &(&1 + 1))
-              |> assign(:last_request_id, request.id)
-
-            {:noreply, socket}
-          end
-        rescue
-          _error ->
-            # If stream operation fails, just drop the message
-            {:noreply, socket}
-        end
+        {:noreply, socket}
       else
-        # Drop messages when at limit
-        Logger.debug("[ProxyMonitor] Dropping request - at capacity limit (50): #{request.id}")
-        socket = update(socket, :dropped_messages, &(&1 + 1))
-
-        # Emit telemetry for dropped message
-        :telemetry.execute(
-          @telemetry_prefix ++ [:message_dropped],
-          %{count: 1},
-          %{reason: :capacity_limit, displayed_count: socket.assigns.displayed_count}
-        )
+        socket =
+          socket
+          |> update(:total_count, &(&1 + 1))
+          |> assign(:last_request_id, request.id)
 
         {:noreply, socket}
       end
@@ -278,14 +267,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         if passes_all_filters(updated_pair, socket.assigns.filters) do
           socket =
             socket
-            |> safe_stream_delete(:request_pairs, %{id: request.id})
-            |> safe_stream_insert(:request_pairs, updated_pair, at: 0)
+            |> stream_delete(:request_pairs, %{id: request.id})
+            |> stream_insert(:request_pairs, updated_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
 
           {:noreply, socket}
         else
           socket =
             socket
-            |> safe_stream_delete(:request_pairs, %{id: request.id})
+            |> stream_delete(:request_pairs, %{id: request.id})
             |> update(:displayed_count, &max(0, &1 - 1))
 
           {:noreply, socket}
@@ -380,7 +369,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         acc =
           if passes_filter && acc.assigns.displayed_count < 300 do
             acc
-            |> safe_stream_insert(:request_pairs, new_pair, at: 0)
+            |> stream_insert(:request_pairs, new_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
             |> update(:displayed_count, &(&1 + 1))
           else
             acc
@@ -415,11 +404,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
         if passes_filter do
           acc
-          |> safe_stream_delete(:request_pairs, %{id: request.id})
-          |> safe_stream_insert(:request_pairs, updated_pair, at: 0)
+          |> stream_delete(:request_pairs, %{id: request.id})
+          |> stream_insert(:request_pairs, updated_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
         else
           acc
-          |> safe_stream_delete(:request_pairs, %{id: request.id})
+          |> stream_delete(:request_pairs, %{id: request.id})
           |> update(:displayed_count, &max(0, &1 - 1))
         end
       rescue
@@ -464,7 +453,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           acc =
             if passes_filter && acc.assigns.displayed_count < 1000 do
               acc
-              |> safe_stream_insert(:request_pairs, new_pair, at: 0)
+              |> stream_insert(:request_pairs, new_pair, at: 0)
               |> update(:displayed_count, &(&1 + 1))
             else
               acc
@@ -496,11 +485,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
           if passes_filter do
             acc
-            |> safe_stream_delete(:request_pairs, %{id: request.id})
-            |> safe_stream_insert(:request_pairs, updated_pair, at: 0)
+            |> stream_delete(:request_pairs, %{id: request.id})
+            |> stream_insert(:request_pairs, updated_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
           else
             acc
-            |> safe_stream_delete(:request_pairs, %{id: request.id})
+            |> stream_delete(:request_pairs, %{id: request.id})
             |> update(:displayed_count, &max(0, &1 - 1))
           end
         rescue
@@ -556,7 +545,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       filtered_pairs = apply_filters(recent_pairs, socket.assigns.filters)
 
       socket
-      |> stream(:request_pairs, filtered_pairs, reset: true)
+      |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
       |> assign(:displayed_count, length(filtered_pairs))
     else
       socket
@@ -624,7 +613,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           socket
           |> assign(:paused, false)
           |> assign(:pending_updates, 0)
-          |> stream(:request_pairs, filtered_pairs, reset: true)
+          |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
           |> assign(:displayed_count, length(filtered_pairs))
           |> assign(:total_count, length(all_request_pairs))
           |> assign(:last_request_id, get_last_request_id(all_request_pairs))
@@ -659,7 +648,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           |> assign(:paused, false)
           |> assign(:manually_paused, false)
           |> assign(:pending_updates, 0)
-          |> stream(:request_pairs, filtered_pairs, reset: true)
+          |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
           |> assign(:displayed_count, length(filtered_pairs))
           |> assign(:total_count, length(all_request_pairs))
           |> assign(:last_request_id, get_last_request_id(all_request_pairs))
@@ -685,12 +674,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
 
     # Limit to prevent memory issues
-    limited_pairs = Enum.take(filtered_pairs, @max_stream_size)
+    stream_limit = get_stream_limit(socket.assigns.filters)
+    limited_pairs = Enum.take(filtered_pairs, stream_limit)
 
     socket =
       socket
       |> assign(:last_request_id, get_last_request_id(all_request_pairs))
-      |> stream(:request_pairs, limited_pairs, reset: true)
+      |> stream(:request_pairs, limited_pairs, reset: true, limit: stream_limit)
       |> assign(:displayed_count, length(limited_pairs))
       |> assign(:total_count, length(all_request_pairs))
 
@@ -701,7 +691,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # Clear the display without deleting from database
     socket =
       socket
-      |> stream(:request_pairs, [], reset: true)
+      |> stream(:request_pairs, [], reset: true, limit: get_stream_limit(socket.assigns.filters))
       |> assign(:displayed_count, 0)
       |> assign(:total_count, 0)
       |> assign(:expanded_rows, MapSet.new())
@@ -755,7 +745,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> stream(:request_pairs, all_request_pairs, reset: true)
+      |> stream(:request_pairs, all_request_pairs, reset: true, limit: get_stream_limit(initial_filters))
       |> assign(:displayed_count, length(all_request_pairs))
       |> assign(:total_count, length(all_request_pairs))
       |> assign(:active_filter_count, 0)
@@ -1209,7 +1199,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     active_count = count_active_filters(filters)
 
     # Limit to prevent memory issues
-    limited_pairs = Enum.take(filtered_pairs, @max_stream_size)
+    stream_limit = get_stream_limit(filters)
+    limited_pairs = Enum.take(filtered_pairs, stream_limit)
 
     # Clear expanded rows when filters change to avoid confusion
     socket =
@@ -1217,7 +1208,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:expanded_rows, MapSet.new())
-      |> stream(:request_pairs, limited_pairs, reset: true)
+      |> stream(:request_pairs, limited_pairs, reset: true, limit: stream_limit)
       |> assign(:displayed_count, length(limited_pairs))
       |> assign(:total_count, length(all_request_pairs))
       |> assign(:active_filter_count, active_count)
@@ -1708,7 +1699,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 <%!-- Row Limit --%>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
-                    Row Limit
+                    Row Limit (1-100)
                   </label>
                   <input
                     type="number"
@@ -1717,9 +1708,24 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                     value={@filters["row_limit"] || "100"}
                     placeholder="100"
                     min="1"
-                    max="1000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    max="100"
+                    title="Enter a value between 1 and 100"
+                    class={[
+                      "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2",
+                      if Map.get(@filter_errors, :row_limit) do
+                        "border-red-500 dark:border-red-500 focus:ring-red-500"
+                      else
+                        "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                      end,
+                      "dark:bg-gray-700 dark:text-white"
+                    ]}
                   />
+                  <p
+                    :if={Map.get(@filter_errors, :row_limit)}
+                    class="mt-1 text-xs text-red-600 dark:text-red-400"
+                  >
+                    {Map.get(@filter_errors, :row_limit)}
+                  </p>
                 </div>
               </div>
 
@@ -2184,32 +2190,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp get_last_request_id([]), do: nil
   defp get_last_request_id([%{request: %{id: id}} | _]), do: id
 
-  # Safe stream operations with size limits
-  defp safe_stream_insert(socket, stream_name, item, opts \\ []) do
-    # Get current stream size from displayed_count
-    current_size = socket.assigns[:displayed_count] || 0
-
-    if current_size >= @max_stream_size do
-      # At capacity - need to remove oldest item before inserting new one
-      socket
-      |> remove_oldest_from_stream(stream_name)
-      |> stream_insert(stream_name, item, opts)
-    else
-      # Under capacity - safe to insert
-      stream_insert(socket, stream_name, item, opts)
-    end
-  end
-
-  defp safe_stream_delete(socket, stream_name, item) do
-    stream_delete(socket, stream_name, item)
-  end
-
-  defp remove_oldest_from_stream(socket, :request_pairs) do
-    # Find the oldest item in the stream to remove
-    # Since we can't directly access stream items, we track them separately
-    # This is handled by the stream limits
-    socket
-  end
 
   defp batch_stream_operations(socket, items, stream_name, opts \\ []) do
     # Process items in batches to avoid overwhelming the stream
@@ -2217,7 +2197,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     |> Enum.chunk_every(@batch_size)
     |> Enum.reduce(socket, fn batch, acc_socket ->
       Enum.reduce(batch, acc_socket, fn item, inner_socket ->
-        safe_stream_insert(inner_socket, stream_name, item, opts)
+        stream_insert(inner_socket, stream_name, item, opts)
       end)
     end)
   end
@@ -2581,6 +2561,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp validate_size_filters(filters) do
     errors = %{}
 
+    # Validate row limit
+    errors =
+      case validate_row_limit(filters["row_limit"]) do
+        {:ok, _} ->
+          errors
+        {:error, message} ->
+          Map.put(errors, :row_limit, message)
+      end
+
     # Validate request body size filter
     errors =
       case filters["request_body_size"] do
@@ -2748,17 +2737,40 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       limit_str when is_binary(limit_str) ->
         case Integer.parse(limit_str) do
-          {limit, ""} when limit > 0 and limit <= 1000 -> limit
+          {limit, ""} when limit > 0 and limit <= 100 -> limit
           _ -> 100
         end
 
-      limit when is_integer(limit) and limit > 0 and limit <= 1000 ->
+      limit when is_integer(limit) and limit > 0 and limit <= 100 ->
         limit
 
       _ ->
         100
     end
   end
+
+  # Get the stream limit based on user's row_limit setting
+  # This ensures the stream respects the user's configured limit
+  defp get_stream_limit(filters) do
+    get_row_limit(filters)
+  end
+
+  # Validate row limit is within acceptable range
+  defp validate_row_limit(row_limit_str) when is_binary(row_limit_str) do
+    case Integer.parse(row_limit_str) do
+      {limit, ""} when limit > 0 and limit <= 100 ->
+        {:ok, limit}
+      {limit, ""} when limit > 100 ->
+        {:error, "Row limit cannot exceed 100"}
+      {_limit, ""} ->
+        {:error, "Row limit must be at least 1"}
+      _ ->
+        {:error, "Row limit must be a valid number"}
+    end
+  end
+
+  defp validate_row_limit(""), do: {:ok, 100}
+  defp validate_row_limit(nil), do: {:ok, 100}
 
   # Masking functions for sensitive data
   defp mask_headers(headers) do
