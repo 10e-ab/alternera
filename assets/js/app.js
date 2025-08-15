@@ -95,6 +95,163 @@ const DownloadHook = {
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 
+// Hook to handle body display and prettification
+const BodyDisplay = {
+  mounted() {
+    this.originalContent = this.el.innerHTML;
+    this.originalTextContent = this.el.textContent;
+    this.isPrettified = false;
+    this.isExpanded = false;
+    this.prettifiedContent = null;
+    
+    this.handleEvent("update_body_display", (payload) => {
+      if (payload.body_id === this.el.id) {
+        const container = this.el.parentElement;
+        
+        if (payload.is_expanded) {
+          // Handle expanded nested JSON
+          if (!this.isPrettified) {
+            this.originalContent = this.el.innerHTML;
+            this.originalTextContent = this.el.textContent;
+          }
+          this.el.innerHTML = payload.content;
+          this.isPrettified = true;
+          this.isExpanded = true;
+          
+          // Update expand button to show "Collapse"
+          const expandBtn = container.querySelector('button[phx-click="expand_nested_json"]');
+          if (expandBtn) {
+            const icon = expandBtn.querySelector('svg');
+            expandBtn.innerHTML = '';
+            const newIcon = document.createElement('span');
+            newIcon.innerHTML = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19l-7-7 7-7m8 14l7-7-7-7"></path></svg>';
+            expandBtn.appendChild(newIcon.firstChild);
+            expandBtn.appendChild(document.createTextNode(' Collapse'));
+            expandBtn.setAttribute('phx-click', 'collapse_nested_json');
+            expandBtn.setAttribute('title', 'Collapse to prettified view');
+          }
+          
+          // Keep the Original button visible (don't hide it)
+          
+        } else if (payload.is_collapsed) {
+          // Handle collapse back to prettified state
+          if (this.prettifiedContent) {
+            this.el.innerHTML = this.prettifiedContent;
+            this.isPrettified = true;
+            this.isExpanded = false;
+            
+            // Reset expand button back to "Expand"
+            const expandBtn = container.querySelector('button[phx-click="collapse_nested_json"]');
+            if (expandBtn) {
+              expandBtn.innerHTML = '';
+              const iconHtml = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>';
+              const iconSpan = document.createElement('span');
+              iconSpan.innerHTML = iconHtml;
+              expandBtn.appendChild(iconSpan.firstChild);
+              expandBtn.appendChild(document.createTextNode(' Expand'));
+              expandBtn.setAttribute('phx-click', 'expand_nested_json');
+              expandBtn.setAttribute('title', 'Expand nested JSON strings');
+            }
+          }
+          
+        } else if (payload.is_prettified && !this.isExpanded) {
+          // Handle regular prettification
+          if (!this.isPrettified) {
+            this.originalContent = this.el.innerHTML;
+            this.originalTextContent = this.el.textContent;
+          }
+          this.el.innerHTML = payload.content;
+          this.prettifiedContent = payload.content;
+          this.isPrettified = true;
+          this.isExpanded = false;
+          
+          // Update prettify button to show "Original"
+          const button = container.querySelector('button[phx-click="prettify_body"]');
+          if (button) {
+            const icon = button.querySelector('svg');
+            const bodyId = button.getAttribute('phx-value-body-id');
+            
+            button.innerHTML = '';
+            if (icon) button.appendChild(icon.cloneNode(true));
+            button.appendChild(document.createTextNode(' Raw'));
+            button.setAttribute('phx-click', 'show_raw_body');
+            button.setAttribute('phx-value-body-id', bodyId);
+            button.setAttribute('title', 'Show raw format');
+          }
+          
+          // Show expand button if there's nested JSON (check from payload)
+          if (payload.has_nested) {
+            const expandBtn = document.getElementById(`expand-button-${payload.body_id}`);
+            if (expandBtn) {
+              expandBtn.style.display = '';
+            }
+          }
+          
+        } else {
+          // Show original content
+          this.el.innerHTML = this.originalContent;
+          this.isPrettified = false;
+          this.isExpanded = false;
+          
+          // Hide expand button when going back to original
+          const expandBtn = container.querySelector('[id^="expand-button-"]');
+          if (expandBtn) {
+            expandBtn.style.display = 'none';
+          }
+          
+          // Reset buttons to original state
+          const allButtons = container.querySelectorAll('button');
+          
+          allButtons.forEach(btn => {
+            const clickHandler = btn.getAttribute('phx-click') || '';
+            
+            // Only reset the prettify/raw button (not expand/collapse)
+            if (clickHandler === 'show_raw_body' || clickHandler === 'prettify_body') {
+              const bodyId = btn.getAttribute('phx-value-body-id') || this.el.id.replace('body-', '');
+              const recordId = btn.getAttribute('phx-value-record-id') || this.el.dataset.recordId;
+              const recordType = btn.getAttribute('phx-value-record-type') || this.el.dataset.recordType;
+              
+              btn.innerHTML = '';
+              const iconHtml = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>';
+              const iconSpan = document.createElement('span');
+              iconSpan.innerHTML = iconHtml;
+              btn.appendChild(iconSpan.firstChild);
+              btn.appendChild(document.createTextNode(' Prettify'));
+              btn.setAttribute('phx-click', 'prettify_body');
+              btn.setAttribute('phx-value-body-id', bodyId);
+              if (recordId) btn.setAttribute('phx-value-record-id', recordId);
+              if (recordType) btn.setAttribute('phx-value-record-type', recordType);
+              btn.setAttribute('title', 'Prettify JSON');
+              btn.style.display = '';
+            }
+            
+            // Reset expand/collapse button back to expand
+            if (clickHandler === 'collapse_nested_json') {
+              const bodyId = btn.getAttribute('phx-value-body-id') || this.el.id.replace('body-', '');
+              const recordId = btn.getAttribute('phx-value-record-id') || this.el.dataset.recordId;
+              const recordType = btn.getAttribute('phx-value-record-type') || this.el.dataset.recordType;
+              
+              btn.innerHTML = '';
+              const iconHtml = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>';
+              const iconSpan = document.createElement('span');
+              iconSpan.innerHTML = iconHtml;
+              btn.appendChild(iconSpan.firstChild);
+              btn.appendChild(document.createTextNode(' Expand'));
+              btn.setAttribute('phx-click', 'expand_nested_json');
+              btn.setAttribute('phx-value-body-id', bodyId);
+              if (recordId) btn.setAttribute('phx-value-record-id', recordId);
+              if (recordType) btn.setAttribute('phx-value-record-type', recordType);
+              btn.setAttribute('title', 'Expand nested JSON strings');
+              // Hide it since we're back to original
+              btn.style.display = 'none';
+            }
+          });
+        }
+      }
+    });
+  }
+};
+
 // Hook to handle row expansion in the monitoring view
 const RowExpander = {
   mounted() {
@@ -138,6 +295,13 @@ const RowExpander = {
         detailsDiv.style.display = "block";
         tr.classList.add("bg-blue-100", "dark:bg-blue-800/60", "hover:bg-blue-200", "dark:hover:bg-blue-700/70");
         tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700");
+        
+        // Auto-prettify JSON content when expanding
+        const formatButtons = detailsDiv.querySelectorAll('button[phx-click="prettify_body"]');
+        formatButtons.forEach(btn => {
+          // Trigger click to prettify
+          btn.click();
+        });
         
         // Notify server that we expanded a row (for auto-pause)
         this.pushEvent("client_expanded_row", {id: rowId});
@@ -222,6 +386,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     FilterPersistence: FilterPersistenceHook,
     Download: DownloadHook,
     RowExpander: RowExpander,
+    BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
   },
 });

@@ -104,3 +104,89 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 /* This file is for your main application CSS */
+
+/* JSON Syntax Highlighting */
+.json-key {
+  color: #0969da; /* Blue for property names */
+  font-weight: 600;
+}
+
+.json-string {
+  color: #0a3069; /* Dark green for strings */
+}
+
+.json-number {
+  color: #953800; /* Orange for numbers */
+}
+
+.json-boolean {
+  color: #8250df; /* Purple for booleans */
+}
+
+.json-null {
+  color: #6e7781; /* Gray for null */
+}
+
+.json-bracket {
+  color: #1f2328; /* Dark gray for brackets */
+  font-weight: 600;
+}
+
+/* Dark mode colors */
+[data-theme="dark"] .json-key {
+  color: #79c0ff; /* Light blue */
+  font-weight: 600;
+}
+
+[data-theme="dark"] .json-string {
+  color: #a5d6ff; /* Light green */
+}
+
+[data-theme="dark"] .json-number {
+  color: #ffa657; /* Light orange */
+}
+
+[data-theme="dark"] .json-boolean {
+  color: #d2a8ff; /* Light purple */
+}
+
+[data-theme="dark"] .json-null {
+  color: #8b949e; /* Light gray */
+}
+
+[data-theme="dark"] .json-bracket {
+  color: #c9d1d9; /* Light gray for brackets */
+  font-weight: 600;
+}
+
+/* Nested JSON String Highlighting */
+.json-nested {
+  background-color: #fff9e6; /* Light yellow background */
+  border-left: 3px solid #fbbf24; /* Yellow border */
+  padding-left: 8px;
+  margin: 2px 0;
+  display: inline-block;
+}
+
+[data-theme="dark"] .json-nested {
+  background-color: rgba(251, 191, 36, 0.1); /* Dark yellow background */
+  border-left-color: #fbbf24;
+}
+
+/* Expanded nested JSON indicator */
+.json-expanded-nested {
+  position: relative;
+  padding-left: 20px;
+}
+
+.json-expanded-nested::before {
+  content: "↳";
+  position: absolute;
+  left: 0;
+  color: #8250df;
+  font-weight: bold;
+}
+
+[data-theme="dark"] .json-expanded-nested::before {
+  color: #d2a8ff;
+}

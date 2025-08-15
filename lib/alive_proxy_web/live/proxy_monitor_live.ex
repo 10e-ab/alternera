@@ -1086,6 +1086,107 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         {:noreply, socket}
     end
   end
+  
+  def handle_event("show_raw_body", %{"body-id" => body_id}, socket) do
+    # Simply push event to restore raw content
+    socket = push_event(socket, "update_body_display", %{
+      "body_id" => body_id,
+      "is_prettified" => false
+    })
+    {:noreply, socket}
+  end
+  
+  def handle_event("collapse_nested_json", %{"body-id" => body_id}, socket) do
+    # Push event to collapse back to prettified state
+    socket = push_event(socket, "update_body_display", %{
+      "body_id" => body_id,
+      "is_collapsed" => true
+    })
+    {:noreply, socket}
+  end
+  
+  def handle_event("expand_nested_json", %{"body-id" => body_id, "record-id" => record_id, "record-type" => record_type}, socket) do
+    # Find the record to get the full content
+    record = find_record_by_id_and_type_from_db(record_id, record_type)
+    
+    case record do
+      nil ->
+        {:noreply, socket}
+      
+      _ ->
+        # Get the displayable content
+        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+          {:ok, :text, content} ->
+            # Try to prettify with nested expansion
+            case prettify_json_with_nested(content, true) do
+              {:ok, expanded} ->
+                # Push event to update the display client-side
+                socket = push_event(socket, "update_body_display", %{
+                  "body_id" => body_id,
+                  "content" => expanded,
+                  "is_expanded" => true,
+                  "is_prettified" => true
+                })
+                {:noreply, socket}
+              
+              :error ->
+                # If expansion fails, show error
+                socket = put_flash(socket, :error, "Failed to expand nested JSON")
+                {:noreply, socket}
+            end
+          
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+  
+  def handle_event("prettify_body", params, socket) do
+    body_id = params["body-id"]
+    record_id = params["record-id"]
+    record_type = params["record-type"]
+    has_nested_from_param = params["has-nested"] == "true"
+    
+    # Find the record to get the full content
+    record = find_record_by_id_and_type_from_db(record_id, record_type)
+    
+    case record do
+      nil ->
+        {:noreply, socket}
+      
+      _ ->
+        # Get the displayable content
+        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+          {:ok, :text, content} ->
+            # Try to prettify as JSON
+            case prettify_json(content) do
+              {:ok, prettified} ->
+                # Check if the JSON actually has nested JSON
+                actual_has_nested = case Jason.decode(content) do
+                  {:ok, json} -> has_nested_json?(json)
+                  _ -> false
+                end
+                
+                # Push event to update the display client-side
+                socket = push_event(socket, "update_body_display", %{
+                  "body_id" => body_id,
+                  "content" => prettified,
+                  "is_prettified" => true,
+                  "has_nested" => actual_has_nested
+                })
+                {:noreply, socket}
+              
+              :error ->
+                # If prettification fails, show error
+                socket = put_flash(socket, :error, "Failed to prettify - content may not be valid JSON")
+                {:noreply, socket}
+            end
+          
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
 
   defp apply_filters_immediately(socket, filters) do
     apply_filters_immediately(socket, filters, true)
@@ -2596,11 +2697,30 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       end
 
     assigns = assign(assigns, :record_type, record_type)
+    
+    # Generate a unique ID for this body display
+    body_id = "body-#{record_type}-#{assigns.record.id}"
+    assigns = assign(assigns, :body_id, body_id)
 
     case AliveProxy.DataMasker.get_displayable_body_content(assigns.record) do
       {:ok, :text, content} ->
         assigns = assign(assigns, :content, content)
         assigns = assign(assigns, :content_type, :text)
+        
+        # Check if content might be JSON
+        is_json = is_json_content?(assigns.record.content_type, content)
+        assigns = assign(assigns, :is_json, is_json)
+        
+        # Check for nested JSON if this is JSON content
+        has_nested = if is_json do
+          case Jason.decode(content) do
+            {:ok, json} -> has_nested_json?(json)
+            _ -> false
+          end
+        else
+          false
+        end
+        assigns = assign(assigns, :has_nested, has_nested)
 
         ~H"""
         <div class="text-body-display">
@@ -2620,8 +2740,47 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               </button>
             </span>
           </div>
-
-          <pre class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"><%= @content %></pre>
+          
+          <div class="relative">
+            <div :if={@is_json} class="absolute top-2 right-2 z-10 flex gap-1">
+              <button
+                type="button"
+                phx-click="prettify_body"
+                phx-value-body-id={@body_id}
+                phx-value-record-id={@record.id}
+                phx-value-record-type={@record_type}
+                phx-value-has-nested={@has_nested}
+                class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+                title="Prettify JSON"
+              >
+                <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" />
+                Prettify
+              </button>
+              
+              <button
+                id={"expand-button-#{@body_id}"}
+                style="display: none;"
+                type="button"
+                phx-click="expand_nested_json"
+                phx-value-body-id={@body_id}
+                phx-value-record-id={@record.id}
+                phx-value-record-type={@record_type}
+                phx-value-has-nested={@has_nested}
+                class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
+                title="Expand nested JSON strings"
+              >
+                <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" />
+                Expand
+              </button>
+            </div>
+            
+            <pre 
+              id={@body_id}
+              class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
+              phx-hook="BodyDisplay"
+              data-original-content={@content}
+            ><%= @content %></pre>
+          </div>
 
           <div :if={@record.storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
             Stored as file: {format_file_size(@record.body_size)} | Type: {@record.content_type ||
@@ -2698,6 +2857,213 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp format_file_size(_), do: "0 bytes"
+  
+  # Check if content is likely JSON based on content type or content structure
+  defp is_json_content?(content_type, content) when is_binary(content) do
+    # Check content type first
+    is_json_type = content_type && String.contains?(String.downcase(content_type), "json")
+    
+    # If not JSON by content type, check if content looks like JSON
+    if is_json_type do
+      true
+    else
+      # Simple heuristic: check if it starts with { or [ after trimming
+      trimmed = String.trim(content)
+      String.starts_with?(trimmed, "{") || String.starts_with?(trimmed, "[")
+    end
+  end
+  
+  defp is_json_content?(_, _), do: false
+  
+  # Prettify JSON content
+  defp prettify_json(content) when is_binary(content) do
+    try do
+      # Try to decode and re-encode with pretty printing
+      case Jason.decode(content) do
+        {:ok, json} ->
+          case Jason.encode(json, pretty: true) do
+            {:ok, prettified} -> 
+              # Add syntax highlighting
+              colorized = colorize_json(prettified, false)
+              {:ok, colorized}
+            {:error, _} -> :error
+          end
+        {:error, _} ->
+          :error
+      end
+    rescue
+      _ -> :error
+    end
+  end
+  
+  defp prettify_json(_), do: :error
+  
+  # Detect if a string contains nested JSON
+  defp detect_nested_json(str) when is_binary(str) do
+    trimmed = String.trim(str)
+    if String.starts_with?(trimmed, ["{", "["]) do
+      case Jason.decode(str) do
+        {:ok, _} -> true
+        {:error, _} -> false
+      end
+    else
+      false
+    end
+  end
+  
+  defp detect_nested_json(_), do: false
+  
+  # Check if JSON contains any nested JSON strings
+  defp has_nested_json?(json) when is_map(json) do
+    Enum.any?(json, fn
+      {_key, value} when is_binary(value) -> detect_nested_json(value)
+      {_key, value} when is_map(value) -> has_nested_json?(value)
+      {_key, value} when is_list(value) -> has_nested_json?(value)
+      _ -> false
+    end)
+  end
+  
+  defp has_nested_json?(json) when is_list(json) do
+    Enum.any?(json, fn
+      value when is_binary(value) -> detect_nested_json(value)
+      value when is_map(value) -> has_nested_json?(value)
+      value when is_list(value) -> has_nested_json?(value)
+      _ -> false
+    end)
+  end
+  
+  defp has_nested_json?(_), do: false
+  
+  # Prettify JSON with nested JSON expansion
+  defp prettify_json_with_nested(content, expand_nested \\ false) when is_binary(content) do
+    try do
+      case Jason.decode(content) do
+        {:ok, json} ->
+          processed = if expand_nested do
+            expand_nested_json(json)
+          else
+            prettify_nested_strings(json)
+          end
+          
+          case Jason.encode(processed, pretty: true) do
+            {:ok, prettified} ->
+              colorized = colorize_json(prettified, expand_nested)
+              {:ok, colorized}
+            {:error, _} -> :error
+          end
+        {:error, _} ->
+          :error
+      end
+    rescue
+      _ -> :error
+    end
+  end
+  
+  defp prettify_json_with_nested(_, _), do: :error
+  
+  # Expand nested JSON strings into actual objects
+  defp expand_nested_json(value) when is_binary(value) do
+    if detect_nested_json(value) do
+      case Jason.decode(value) do
+        {:ok, nested} -> expand_nested_json(nested)
+        {:error, _} -> value
+      end
+    else
+      value
+    end
+  end
+  
+  defp expand_nested_json(value) when is_map(value) do
+    Map.new(value, fn {k, v} -> {k, expand_nested_json(v)} end)
+  end
+  
+  defp expand_nested_json(value) when is_list(value) do
+    Enum.map(value, &expand_nested_json/1)
+  end
+  
+  defp expand_nested_json(value), do: value
+  
+  # Prettify nested JSON strings but keep them as strings
+  defp prettify_nested_strings(value) when is_binary(value) do
+    if detect_nested_json(value) do
+      case Jason.decode(value) do
+        {:ok, nested} ->
+          prettified_nested = prettify_nested_strings(nested)
+          case Jason.encode(prettified_nested, pretty: true) do
+            {:ok, pretty_str} -> pretty_str
+            {:error, _} -> value
+          end
+        {:error, _} -> value
+      end
+    else
+      value
+    end
+  end
+  
+  defp prettify_nested_strings(value) when is_map(value) do
+    Map.new(value, fn {k, v} -> {k, prettify_nested_strings(v)} end)
+  end
+  
+  defp prettify_nested_strings(value) when is_list(value) do
+    Enum.map(value, &prettify_nested_strings/1)
+  end
+  
+  defp prettify_nested_strings(value), do: value
+  
+  # Add JSON syntax highlighting with HTML
+  defp colorize_json(json_string, mark_nested \\ false) do
+    json_string
+    # Escape HTML first
+    |> Phoenix.HTML.html_escape()
+    |> Phoenix.HTML.safe_to_string()
+    # Color brackets and braces first (dark gray)
+    |> String.replace(~r/(\{|\}|\[|\])/, "<span class=\"json-bracket\">\\1</span>")
+    # Color strings (using &quot; for escaped quotes)
+    |> String.replace(
+      ~r/&quot;([^&]*)&quot;/,
+      "<span class=\"json-string\">&quot;\\1&quot;</span>"
+    )
+    # Color property names (blue) - they are strings followed by colon
+    |> String.replace(
+      ~r/<span class="json-string">&quot;([^&]+)&quot;<\/span>(\s*):/, 
+      "<span class=\"json-key\">&quot;\\1&quot;</span>\\2:"
+    )
+    # Color numbers (orange) - match numbers not in quotes
+    |> String.replace(
+      ~r/:\s*(-?\d+\.?\d*)(?=\s*[,\}\]])/,
+      ": <span class=\"json-number\">\\1</span>"
+    )
+    # Color array numbers (including first element)
+    |> String.replace(
+      ~r/(\[\s*|\,\s*)(-?\d+\.?\d*)(?=\s*[,\]])/,
+      "\\1<span class=\"json-number\">\\2</span>"
+    )
+    # Color standalone numbers in arrays
+    |> String.replace(
+      ~r/(\s+)(\d+\.?\d*)(?=\s*[,\]])/,
+      "\\1<span class=\"json-number\">\\2</span>"
+    )
+    # Color booleans (purple)
+    |> String.replace(
+      ~r/:\s*(true|false)(?=\s*[,\}\]])/,
+      ": <span class=\"json-boolean\">\\1</span>"
+    )
+    # Color array booleans
+    |> String.replace(
+      ~r/(\[\s*|\,\s*)(true|false)(?=\s*[,\]])/,
+      "\\1<span class=\"json-boolean\">\\2</span>"
+    )
+    # Color null (gray)
+    |> String.replace(
+      ~r/:\s*(null)(?=\s*[,\}\]]?)/,
+      ": <span class=\"json-null\">\\1</span>"
+    )
+    # Color array nulls
+    |> String.replace(
+      ~r/(\[\s*|\,\s*)(null)(?=\s*[,\]])/,
+      "\\1<span class=\"json-null\">\\2</span>"
+    )
+  end
 
   # Display body sizes for both request and response with emojis
   defp body_sizes_display(pair) do
