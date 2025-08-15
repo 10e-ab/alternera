@@ -267,7 +267,7 @@ const RowExpander = {
         const rowId = tr.getAttribute("data-row-id");
         
         detailsDiv.style.display = "none";
-        tr.classList.remove("bg-gray-50", "dark:bg-gray-700");
+        tr.classList.remove("bg-white", "dark:bg-gray-800");
         tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
         
         // Notify server
@@ -293,7 +293,7 @@ const RowExpander = {
       // Toggle visibility
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
-        tr.classList.add("bg-gray-50", "dark:bg-gray-700");
+        tr.classList.add("bg-white", "dark:bg-gray-800");
         tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700");
         
         // Auto-prettify JSON content when expanding
@@ -307,7 +307,7 @@ const RowExpander = {
         this.pushEvent("client_expanded_row", {id: rowId});
       } else {
         detailsDiv.style.display = "none";
-        tr.classList.remove("bg-gray-50", "dark:bg-gray-700");
+        tr.classList.remove("bg-white", "dark:bg-gray-800");
         tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
         
         // Notify server that we collapsed a row (for auto-pause)
