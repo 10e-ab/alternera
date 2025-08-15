@@ -95,6 +95,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:last_message_time, System.system_time(:millisecond))
       |> assign(:message_rate, 0.0)
       |> assign(:dropped_messages, 0)
+      |> assign(:message_queue_len, 0)
+      |> assign(:memory_usage, "0 KB")
 
     socket =
       if connected?(socket) do
@@ -346,8 +348,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       )
     end
 
-    # Update socket with current rate
-    {:noreply, assign(socket, message_rate: rate)}
+    # Update socket with current stats for UI display
+    {:noreply, 
+     socket
+     |> assign(:message_rate, rate)
+     |> assign(:message_queue_len, queue_len)
+     |> assign(:memory_usage, format_memory(memory))}
   end
 
   # Process batch updates from the GenServer
@@ -1252,65 +1258,170 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         phx-hook="FilterPersistence"
         id="monitor-container"
       >
-        <div class="w-full px-4 py-6">
-          <div class="mb-6 flex justify-between items-center">
-            <div>
-              <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-                Proxy Monitor
-                <span
-                  :if={@paused}
-                  class="ml-2 text-sm font-normal text-amber-600 dark:text-amber-400"
-                >
-                  (Paused)
-                </span>
-              </h1>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                <%= if @paused do %>
-                  <%= if MapSet.size(@expanded_rows) > 0 do %>
-                    Updates auto-paused while viewing details - Collapse rows to resume
-                  <% else %>
-                    Updates paused - Click Resume to continue monitoring
-                  <% end %>
-                <% else %>
-                  Real-time monitoring of proxy requests and responses
-                <% end %>
-              </p>
-            </div>
-            <div class="flex items-center space-x-2">
+        <div class="w-full px-4 py-2">
+          <%!-- Header Section --%>
+          <div class="mb-4">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+              Proxy Monitor
               <span
-                :if={@paused && @pending_updates > 0}
-                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse"
+                :if={@paused}
+                class="ml-2 text-sm font-normal text-amber-600 dark:text-amber-400"
               >
-                {@pending_updates} pending
+                (Paused)
               </span>
-              <.button
-                type="button"
-                phx-click="toggle_pause"
-                phx-disable-with="Processing..."
-                class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
-              >
-                <%= if @paused do %>
-                  <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+            </h1>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              <%= if @paused do %>
+                <%= if MapSet.size(@expanded_rows) > 0 do %>
+                  Updates auto-paused while viewing details - Collapse rows to resume
                 <% else %>
-                  <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                  Updates paused - Click Resume to continue monitoring
                 <% end %>
-              </.button>
-              <.button
-                type="button"
-                phx-click="refresh"
-                class="bg-blue-600 hover:bg-blue-700 whitespace-nowrap"
-              >
-                Refresh
-              </.button>
-              <.button
-                type="button"
-                phx-click="clear"
-                class="bg-yellow-600 hover:bg-yellow-700 whitespace-nowrap"
-              >
-                Clear
-              </.button>
+              <% else %>
+                Real-time monitoring of proxy requests and responses
+              <% end %>
+            </p>
+          </div>
+
+          <%!-- Statistics Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6 mb-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              System Statistics
+            </h2>
+            
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+              <%!-- Displayed/Total Count --%>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                  Showing
+                </div>
+                <div class="text-2xl font-bold text-gray-900 dark:text-white">
+                  {@displayed_count}
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-400">
+                  of {@total_count} total
+                </div>
+              </div>
+              
+              <%!-- Dropped Messages --%>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                  Dropped
+                </div>
+                <div class={[
+                  "text-2xl font-bold",
+                  if(@dropped_messages > 0, do: "text-red-600 dark:text-red-400", else: "text-gray-900 dark:text-white")
+                ]}>
+                  {@dropped_messages}
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-400">
+                  messages
+                </div>
+              </div>
+              
+              <%!-- Message Queue --%>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                  Queue
+                </div>
+                <div class={[
+                  "text-2xl font-bold",
+                  cond do
+                    @message_queue_len > 1000 -> "text-red-600 dark:text-red-400"
+                    @message_queue_len > 100 -> "text-amber-600 dark:text-amber-400"
+                    true -> "text-gray-900 dark:text-white"
+                  end
+                ]}>
+                  {@message_queue_len}
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-400">
+                  pending
+                </div>
+              </div>
+              
+              <%!-- Message Rate --%>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                  Rate
+                </div>
+                <div class="text-2xl font-bold text-gray-900 dark:text-white">
+                  {Float.round(@message_rate, 1)}
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-400">
+                  msg/sec
+                </div>
+              </div>
+              
+              <%!-- Memory Usage --%>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                  Memory
+                </div>
+                <div class={[
+                  "text-2xl font-bold",
+                  if(String.contains?(@memory_usage, "MB") && parse_memory_mb(@memory_usage) > 50.0,
+                     do: "text-amber-600 dark:text-amber-400",
+                     else: "text-gray-900 dark:text-white")
+                ]}>
+                  {@memory_usage}
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-400">
+                  used
+                </div>
+              </div>
+              
+              <%!-- Circuit Breaker Status --%>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                  Protection
+                </div>
+                <div class={[
+                  "text-2xl font-bold",
+                  if(@circuit_breaker_open, do: "text-red-600 dark:text-red-400", else: "text-green-600 dark:text-green-400")
+                ]}>
+                  <%= if @circuit_breaker_open do %>
+                    Active
+                  <% else %>
+                    Normal
+                  <% end %>
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-400">
+                  circuit
+                </div>
+              </div>
+            </div>
+            
+            <%!-- Warnings/Alerts --%>
+            <div :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open} class="mt-4">
+              <div :if={@circuit_breaker_open} class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 mb-2">
+                <div class="flex items-center">
+                  <.icon name="hero-exclamation-triangle" class="w-5 h-5 text-red-600 dark:text-red-400 mr-2" />
+                  <span class="text-sm text-red-800 dark:text-red-200">
+                    Circuit breaker activated - system is under heavy load
+                  </span>
+                </div>
+              </div>
+              
+              <div :if={@message_queue_len > 1000} class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 mb-2">
+                <div class="flex items-center">
+                  <.icon name="hero-exclamation-circle" class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2" />
+                  <span class="text-sm text-amber-800 dark:text-amber-200">
+                    High message queue - consider pausing to catch up
+                  </span>
+                </div>
+              </div>
+              
+              <div :if={@dropped_messages > 0} class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                <div class="flex items-center">
+                  <.icon name="hero-information-circle" class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2" />
+                  <span class="text-sm text-amber-800 dark:text-amber-200">
+                    {@dropped_messages} messages were dropped due to system overload
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
+
 
           <%!-- Filter Panel --%>
           <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
@@ -1623,12 +1734,46 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   >
                     {@active_filter_count} active filters
                   </span>
+                  <span
+                    :if={@paused && @pending_updates > 0}
+                    class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+                  >
+                    {@pending_updates} pending
+                  </span>
                   <.button
                     type="button"
                     phx-click="clear_filters"
                     class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap"
                   >
                     Clear All Filters
+                  </.button>
+                  <.button
+                    type="button"
+                    phx-click="toggle_pause"
+                    phx-disable-with="Processing..."
+                    class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+                  >
+                    <%= if @paused do %>
+                      <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+                    <% else %>
+                      <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                    <% end %>
+                  </.button>
+                  <.button
+                    type="button"
+                    phx-click="refresh"
+                    class="bg-blue-600 hover:bg-blue-700 whitespace-nowrap"
+                  >
+                    <.icon name="hero-arrow-path" class="w-4 h-4 mr-1" /> Refresh
+                  </.button>
+                  <.button
+                    type="button"
+                    phx-click="clear"
+                    phx-disable-with="Clearing..."
+                    data-confirm="Are you sure? This will clear all request/response data from the current view."
+                    class="bg-red-600 hover:bg-red-700 whitespace-nowrap"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Clear
                   </.button>
                 </div>
               </div>
@@ -2857,6 +3002,30 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp format_file_size(_), do: "0 bytes"
+  
+  # Format memory size for display
+  defp format_memory(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} B"
+    end
+  end
+  
+  defp format_memory(_), do: "0 KB"
+  
+  # Parse memory value in MB from string like "50.5 MB"
+  defp parse_memory_mb(memory_str) do
+    case Regex.run(~r/^([\d.]+)\s*MB/, memory_str) do
+      [_, value] -> 
+        case Float.parse(value) do
+          {num, _} -> num
+          _ -> 0.0
+        end
+      _ -> 0.0
+    end
+  end
   
   # Check if content is likely JSON based on content type or content structure
   defp is_json_content?(content_type, content) when is_binary(content) do
