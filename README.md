@@ -14,8 +14,9 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Add support for allow/block lists for url to save large payloads for
 - [ ] Add support running request again in the UI
 - [x] When a ssl termination fails we should save a reponse with status 0 or at least someting to indicate that we changed to a "tunnel" mode
-- [ ] Add json and xml prettify to the UI in expanded view
+- [x] Add json and xml prettify to the UI in expanded view
 - [x] Add or use both Request timestamp and Response timestamp in the UI
+- [ ] Add support for searching in all text fields. That is request url, request body, response body, request headers, response headers, method, status code, etc.
 
 
 - [ ] Add default values for mask parameters in settings page

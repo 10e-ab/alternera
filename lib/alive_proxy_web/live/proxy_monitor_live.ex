@@ -3018,14 +3018,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     |> Phoenix.HTML.safe_to_string()
     # Color brackets and braces first (dark gray)
     |> String.replace(~r/(\{|\}|\[|\])/, "<span class=\"json-bracket\">\\1</span>")
-    # Color strings (using &quot; for escaped quotes)
+    # Color strings (using &quot; for escaped quotes, matching everything except unescaped quotes)
     |> String.replace(
-      ~r/&quot;([^&]*)&quot;/,
+      ~r/&quot;((?:[^&]|&(?!quot;))*)&quot;/,
       "<span class=\"json-string\">&quot;\\1&quot;</span>"
     )
     # Color property names (blue) - they are strings followed by colon
     |> String.replace(
-      ~r/<span class="json-string">&quot;([^&]+)&quot;<\/span>(\s*):/, 
+      ~r/<span class="json-string">&quot;((?:[^&]|&(?!quot;))*)&quot;<\/span>(\s*):/, 
       "<span class=\"json-key\">&quot;\\1&quot;</span>\\2:"
     )
     # Color numbers (orange) - match numbers not in quotes
