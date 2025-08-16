@@ -39,6 +39,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Initialize filters from URL parameters if present
     initial_filters = %{
+      "all" => "",
       "methods" => [],
       "status" => "",
       "url" => "",
@@ -133,7 +134,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         |> assign(:mount_count, (socket.assigns[:mount_count] || 0) + 1)
         |> assign(:is_reconnect, reconnect)
       else
-        Logger.debug("[ProxyMonitor] Static mount - no subscriptions")
         socket
       end
 
@@ -146,6 +146,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # This is called when filters change and URL is updated
     filters =
       load_filters_from_params(params, %{
+        "all" => "",
         "methods" => [],
         "status" => "",
         "url" => "",
@@ -175,7 +176,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
         |> assign(:expanded_rows, MapSet.new())
-        |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
+        |> stream(:request_pairs, filtered_pairs,
+          reset: true,
+          limit: get_stream_limit(socket.assigns.filters)
+        )
         |> assign(:displayed_count, length(filtered_pairs))
         |> assign(:total_count, length(all_request_pairs))
         |> assign(:active_filter_count, active_count)
@@ -204,16 +208,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # Handle individual request - much simpler than batch processing
     if socket.assigns.paused do
       # When paused, completely ignore messages to prevent process overload
-      Logger.debug("[ProxyMonitor] Dropping request while paused: #{request.id}")
       socket = update(socket, :dropped_messages, &(&1 + 1))
-      
+
       # Emit telemetry for dropped message
       :telemetry.execute(
         @telemetry_prefix ++ [:message_dropped],
         %{count: 1},
         %{reason: :paused}
       )
-      
+
       {:noreply, socket}
     else
       # Process if not paused - let Phoenix streams handle size limits
@@ -226,7 +229,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       if passes_all_filters(new_pair, socket.assigns.filters) do
         socket =
           socket
-          |> stream_insert(:request_pairs, new_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
+          |> stream_insert(:request_pairs, new_pair,
+            at: 0,
+            limit: get_stream_limit(socket.assigns.filters)
+          )
           |> update(:displayed_count, &min(&1 + 1, get_stream_limit(socket.assigns.filters)))
           |> update(:total_count, &(&1 + 1))
           |> assign(:last_request_id, request.id)
@@ -246,7 +252,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def handle_info({:new_response, request, response}, socket) do
     # Update message counter for rate calculation
     socket = update(socket, :message_count, &(&1 + 1))
-    
+
     # Handle individual response
     if socket.assigns.paused do
       # When paused, completely ignore messages to prevent process overload
@@ -264,7 +270,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           socket =
             socket
             |> stream_delete(:request_pairs, %{id: request.id})
-            |> stream_insert(:request_pairs, updated_pair, at: 0, limit: get_stream_limit(socket.assigns.filters))
+            |> stream_insert(:request_pairs, updated_pair,
+              at: 0,
+              limit: get_stream_limit(socket.assigns.filters)
+            )
 
           {:noreply, socket}
         else
@@ -296,7 +305,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # This is the actual rate over the measurement period since last health check
     now = System.system_time(:millisecond)
     time_since_last_check = now - socket.assigns.last_health_check_time
-    
+
     # Calculate rate based on messages received since last health check
     rate =
       if time_since_last_check > 0 do
@@ -306,10 +315,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         0.0
       end
 
-    # Log health metrics
-    Logger.debug(
-      "[ProxyMonitor] Health: Queue=#{queue_len}, Memory=#{memory}, Rate=#{Float.round(rate, 2)}/s (#{socket.assigns.message_count} msgs in #{time_since_last_check}ms), Dropped=#{socket.assigns.dropped_messages}"
-    )
 
     # Emit telemetry
     :telemetry.execute(
@@ -338,20 +343,24 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Update socket with current stats for UI display
     # Reset message count for next period measurement
-    {:noreply, 
+    {:noreply,
      socket
      |> assign(:message_rate, rate)
      |> assign(:message_queue_len, queue_len)
      |> assign(:memory_usage, format_memory(memory))
-     |> assign(:message_count, 0)  # Reset counter for next period
-     |> assign(:last_health_check_time, now)}  # Track when we last checked
+     # Reset counter for next period
+     |> assign(:message_count, 0)
+     # Track when we last checked
+     |> assign(:last_health_check_time, now)}
   end
 
   # Removed unused batch processing functions (process_batch_update, process_requests, process_responses)
 
   @impl true
-  def handle_info({:apply_filters, filters}, socket) do
-    apply_filters_immediately(socket, filters)
+  def handle_info({:apply_filters, filters_from_message}, socket) do
+    # Use the filters from the socket assigns, not the ones from the message
+    # because the socket may have been updated multiple times during the debounce period
+    apply_filters_immediately(socket, socket.assigns.filters)
   end
 
   # Removed unused buffered message processing function
@@ -397,7 +406,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           |> assign(:paused, false)
           |> assign(:pending_updates, 0)
           |> assign(:dropped_messages, 0)
-          |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
+          |> stream(:request_pairs, filtered_pairs,
+            reset: true,
+            limit: get_stream_limit(socket.assigns.filters)
+          )
           |> assign(:displayed_count, length(filtered_pairs))
           |> assign(:total_count, length(all_request_pairs))
           |> assign(:last_request_id, get_last_request_id(all_request_pairs))
@@ -433,7 +445,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           |> assign(:manually_paused, false)
           |> assign(:pending_updates, 0)
           |> assign(:dropped_messages, 0)
-          |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
+          |> stream(:request_pairs, filtered_pairs,
+            reset: true,
+            limit: get_stream_limit(socket.assigns.filters)
+          )
           |> assign(:displayed_count, length(filtered_pairs))
           |> assign(:total_count, length(all_request_pairs))
           |> assign(:last_request_id, get_last_request_id(all_request_pairs))
@@ -499,7 +514,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     if should_debounce do
       # Debounce text inputs by 300ms
       timer = Process.send_after(self(), {:apply_filters, filters}, 300)
-      socket = assign(socket, :filter_timer, timer)
+      # Update the filters in the socket immediately so they're available when the timer fires
+      socket = socket
+        |> assign(:filters, filters)
+        |> assign(:filter_form, to_form(filters))
+        |> assign(:filter_timer, timer)
       {:noreply, socket}
     else
       # Apply filters immediately for checkboxes and dropdowns
@@ -509,6 +528,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
+      "all" => "",
       "methods" => [],
       "status" => "",
       "url" => "",
@@ -530,7 +550,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> stream(:request_pairs, all_request_pairs, reset: true, limit: get_stream_limit(initial_filters))
+      |> stream(:request_pairs, all_request_pairs,
+        reset: true,
+        limit: get_stream_limit(initial_filters)
+      )
       |> assign(:displayed_count, length(all_request_pairs))
       |> assign(:total_count, length(all_request_pairs))
       |> assign(:active_filter_count, 0)
@@ -867,33 +890,41 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         {:noreply, socket}
     end
   end
-  
+
   def handle_event("show_raw_body", %{"body-id" => body_id}, socket) do
     # Simply push event to restore raw content
-    socket = push_event(socket, "update_body_display", %{
-      "body_id" => body_id,
-      "is_prettified" => false
-    })
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_prettified" => false
+      })
+
     {:noreply, socket}
   end
-  
+
   def handle_event("collapse_nested_json", %{"body-id" => body_id}, socket) do
     # Push event to collapse back to prettified state
-    socket = push_event(socket, "update_body_display", %{
-      "body_id" => body_id,
-      "is_collapsed" => true
-    })
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_collapsed" => true
+      })
+
     {:noreply, socket}
   end
-  
-  def handle_event("expand_nested_json", %{"body-id" => body_id, "record-id" => record_id, "record-type" => record_type}, socket) do
+
+  def handle_event(
+        "expand_nested_json",
+        %{"body-id" => body_id, "record-id" => record_id, "record-type" => record_type},
+        socket
+      ) do
     # Find the record to get the full content
     record = find_record_by_id_and_type_from_db(record_id, record_type)
-    
+
     case record do
       nil ->
         {:noreply, socket}
-      
+
       _ ->
         # Get the displayable content
         case AliveProxy.DataMasker.get_displayable_body_content(record) do
@@ -902,39 +933,41 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             case prettify_json_with_nested(content, true) do
               {:ok, expanded} ->
                 # Push event to update the display client-side
-                socket = push_event(socket, "update_body_display", %{
-                  "body_id" => body_id,
-                  "content" => expanded,
-                  "is_expanded" => true,
-                  "is_prettified" => true
-                })
+                socket =
+                  push_event(socket, "update_body_display", %{
+                    "body_id" => body_id,
+                    "content" => expanded,
+                    "is_expanded" => true,
+                    "is_prettified" => true
+                  })
+
                 {:noreply, socket}
-              
+
               :error ->
                 # If expansion fails, show error
                 socket = put_flash(socket, :error, "Failed to expand nested JSON")
                 {:noreply, socket}
             end
-          
+
           _ ->
             {:noreply, socket}
         end
     end
   end
-  
+
   def handle_event("prettify_body", params, socket) do
     body_id = params["body-id"]
     record_id = params["record-id"]
     record_type = params["record-type"]
     _has_nested_from_param = params["has-nested"] == "true"
-    
+
     # Find the record to get the full content
     record = find_record_by_id_and_type_from_db(record_id, record_type)
-    
+
     case record do
       nil ->
         {:noreply, socket}
-      
+
       _ ->
         # Get the displayable content
         case AliveProxy.DataMasker.get_displayable_body_content(record) do
@@ -943,26 +976,31 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             case prettify_json(content) do
               {:ok, prettified} ->
                 # Check if the JSON actually has nested JSON
-                actual_has_nested = case Jason.decode(content) do
-                  {:ok, json} -> has_nested_json?(json)
-                  _ -> false
-                end
-                
+                actual_has_nested =
+                  case Jason.decode(content) do
+                    {:ok, json} -> has_nested_json?(json)
+                    _ -> false
+                  end
+
                 # Push event to update the display client-side
-                socket = push_event(socket, "update_body_display", %{
-                  "body_id" => body_id,
-                  "content" => prettified,
-                  "is_prettified" => true,
-                  "has_nested" => actual_has_nested
-                })
+                socket =
+                  push_event(socket, "update_body_display", %{
+                    "body_id" => body_id,
+                    "content" => prettified,
+                    "is_prettified" => true,
+                    "has_nested" => actual_has_nested
+                  })
+
                 {:noreply, socket}
-              
+
               :error ->
                 # If prettification fails, show error
-                socket = put_flash(socket, :error, "Failed to prettify - content may not be valid JSON")
+                socket =
+                  put_flash(socket, :error, "Failed to prettify - content may not be valid JSON")
+
                 {:noreply, socket}
             end
-          
+
           _ ->
             {:noreply, socket}
         end
@@ -1013,7 +1051,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp has_text_input_changes?(old_filters, new_filters) do
-    old_filters["url"] != new_filters["url"] or
+    old_filters["all"] != new_filters["all"] or
+      old_filters["url"] != new_filters["url"] or
       old_filters["query_params"] != new_filters["query_params"] or
       old_filters["headers"] != new_filters["headers"] or
       old_filters["body"] != new_filters["body"] or
@@ -1064,7 +1103,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               System Statistics
             </h2>
-            
+
             <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
               <%!-- Displayed/Total Count --%>
               <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
@@ -1078,7 +1117,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   of {@total_count} total
                 </div>
               </div>
-              
+
               <%!-- Dropped Messages --%>
               <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
                 <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
@@ -1086,7 +1125,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 </div>
                 <div class={[
                   "text-2xl font-bold",
-                  if(@dropped_messages > 0, do: "text-red-600 dark:text-red-400", else: "text-gray-900 dark:text-white")
+                  if(@dropped_messages > 0,
+                    do: "text-red-600 dark:text-red-400",
+                    else: "text-gray-900 dark:text-white"
+                  )
                 ]}>
                   {@dropped_messages}
                 </div>
@@ -1094,7 +1136,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   messages
                 </div>
               </div>
-              
+
               <%!-- Message Queue --%>
               <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
                 <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
@@ -1114,7 +1156,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   pending
                 </div>
               </div>
-              
+
               <%!-- Message Rate --%>
               <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
                 <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
@@ -1127,7 +1169,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   msg/sec
                 </div>
               </div>
-              
+
               <%!-- Memory Usage --%>
               <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
                 <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
@@ -1136,8 +1178,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 <div class={[
                   "text-2xl font-bold",
                   if(String.contains?(@memory_usage, "MB") && parse_memory_mb(@memory_usage) > 50.0,
-                     do: "text-amber-600 dark:text-amber-400",
-                     else: "text-gray-900 dark:text-white")
+                    do: "text-amber-600 dark:text-amber-400",
+                    else: "text-gray-900 dark:text-white"
+                  )
                 ]}>
                   {@memory_usage}
                 </div>
@@ -1145,7 +1188,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   used
                 </div>
               </div>
-              
+
               <%!-- Circuit Breaker Status --%>
               <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
                 <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
@@ -1153,7 +1196,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 </div>
                 <div class={[
                   "text-2xl font-bold",
-                  if(@circuit_breaker_open, do: "text-red-600 dark:text-red-400", else: "text-green-600 dark:text-green-400")
+                  if(@circuit_breaker_open,
+                    do: "text-red-600 dark:text-red-400",
+                    else: "text-green-600 dark:text-green-400"
+                  )
                 ]}>
                   <%= if @circuit_breaker_open do %>
                     Active
@@ -1166,30 +1212,51 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 </div>
               </div>
             </div>
-            
+
             <%!-- Warnings/Alerts --%>
-            <div :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open} class="mt-4">
-              <div :if={@circuit_breaker_open} class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 mb-2">
+            <div
+              :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open}
+              class="mt-4"
+            >
+              <div
+                :if={@circuit_breaker_open}
+                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 mb-2"
+              >
                 <div class="flex items-center">
-                  <.icon name="hero-exclamation-triangle" class="w-5 h-5 text-red-600 dark:text-red-400 mr-2" />
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class="w-5 h-5 text-red-600 dark:text-red-400 mr-2"
+                  />
                   <span class="text-sm text-red-800 dark:text-red-200">
                     Circuit breaker activated - system is under heavy load
                   </span>
                 </div>
               </div>
-              
-              <div :if={@message_queue_len > 1000} class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 mb-2">
+
+              <div
+                :if={@message_queue_len > 1000}
+                class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 mb-2"
+              >
                 <div class="flex items-center">
-                  <.icon name="hero-exclamation-circle" class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2" />
+                  <.icon
+                    name="hero-exclamation-circle"
+                    class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2"
+                  />
                   <span class="text-sm text-amber-800 dark:text-amber-200">
                     High message queue - consider pausing to catch up
                   </span>
                 </div>
               </div>
-              
-              <div :if={@dropped_messages > 0} class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+
+              <div
+                :if={@dropped_messages > 0}
+                class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3"
+              >
                 <div class="flex items-center">
-                  <.icon name="hero-information-circle" class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2" />
+                  <.icon
+                    name="hero-information-circle"
+                    class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2"
+                  />
                   <span class="text-sm text-amber-800 dark:text-amber-200">
                     {@dropped_messages} messages were dropped while paused
                   </span>
@@ -1197,7 +1264,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               </div>
             </div>
           </div>
-
 
           <%!-- Filter Panel --%>
           <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
@@ -1292,10 +1358,25 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   </div>
                 </div>
 
+                <%!-- All Filter --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
+                    All
+                  </label>
+                  <input
+                    type="text"
+                    name="filters[all]"
+                    id="all-filter"
+                    value={@filters["all"] || ""}
+                    placeholder="Search everything... (use | for OR)"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+
                 <%!-- URL Filter --%>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
-                    URL Contains
+                    URL
                   </label>
                   <input
                     type="text"
@@ -1975,7 +2056,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp get_last_request_id([]), do: nil
   defp get_last_request_id([%{request: %{id: id}} | _]), do: id
 
-
   # Removed unused batch_stream_operations function
 
   defp build_pairs(requests) do
@@ -1997,7 +2077,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp apply_filters(pairs, filters) do
-    pairs
+    result = pairs
+    |> filter_by_all(filters["all"])
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
     |> filter_by_url(filters["url"])
@@ -2007,7 +2088,84 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
     |> filter_by_request_body_size(filters["request_body_size"])
     |> filter_by_response_body_size(filters["response_body_size"])
+    
+    result
   end
+
+  defp filter_by_all(pairs, nil), do: pairs
+  defp filter_by_all(pairs, ""), do: pairs
+
+  defp filter_by_all(pairs, search_query) do
+    search_terms = parse_or_terms(search_query)
+
+    pairs |> Enum.filter(fn pair ->
+      # Create a single searchable string from all relevant fields
+      searchable_content =
+        [
+          # Request fields
+          pair.request.method,
+          pair.request.url,
+          headers_to_searchable_string(pair.request.headers),
+          map_to_searchable_string(pair.request.query_params),
+          get_body_content(pair.request),
+          pair.request.user_agent,
+          pair.request.client_ip,
+
+          # Response fields (if present)
+          if pair.response do
+            [
+              to_string(pair.response.status_code),
+              headers_to_searchable_string(pair.response.headers),
+              get_body_content(pair.response)
+            ]
+          else
+            []
+          end
+        ]
+        |> List.flatten()
+        |> Enum.filter(& &1)
+        |> Enum.join(" ")
+        |> String.downcase()
+
+      # Check if any search term matches
+      Enum.any?(search_terms, fn term ->
+        String.contains?(searchable_content, String.downcase(term))
+      end)
+    end)
+  end
+
+  defp headers_to_searchable_string(nil), do: ""
+
+  defp headers_to_searchable_string(headers) when is_map(headers) do
+    headers
+    |> Enum.map(fn {key, value} -> "#{key}: #{value}" end)
+    |> Enum.join(" ")
+  end
+
+  defp headers_to_searchable_string(_), do: ""
+
+  defp map_to_searchable_string(nil), do: ""
+
+  defp map_to_searchable_string(map) when is_map(map) do
+    map
+    |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
+    |> Enum.join(" ")
+  end
+
+  defp map_to_searchable_string(_), do: ""
+
+  defp get_body_content(nil), do: ""
+  defp get_body_content(%{text_body: text}) when is_binary(text), do: text
+
+  defp get_body_content(%{binary_body: binary}) when is_binary(binary) do
+    # Try to convert binary to string if possible
+    case String.valid?(binary) do
+      true -> binary
+      false -> ""
+    end
+  end
+
+  defp get_body_content(_), do: ""
 
   defp filter_by_methods(pairs, nil), do: pairs
   defp filter_by_methods(pairs, []), do: pairs
@@ -2342,6 +2500,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       case validate_row_limit(filters["row_limit"]) do
         {:ok, _} ->
           errors
+
         {:error, message} ->
           Map.put(errors, :row_limit, message)
       end
@@ -2536,10 +2695,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     case Integer.parse(row_limit_str) do
       {limit, ""} when limit > 0 and limit <= 100 ->
         {:ok, limit}
+
       {limit, ""} when limit > 100 ->
         {:error, "Row limit cannot exceed 100"}
+
       {_limit, ""} ->
         {:error, "Row limit must be at least 1"}
+
       _ ->
         {:error, "Row limit must be a valid number"}
     end
@@ -2576,6 +2738,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp load_filters_from_params(params, default_filters) do
     default_filters
     |> Map.merge(%{
+      "all" => params["all"] || "",
       "methods" => params["methods"] || [],
       "status" => params["status"] || "",
       "url" => params["url"] || "",
@@ -2630,7 +2793,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       end
 
     assigns = assign(assigns, :record_type, record_type)
-    
+
     # Generate a unique ID for this body display
     body_id = "body-#{record_type}-#{assigns.record.id}"
     assigns = assign(assigns, :body_id, body_id)
@@ -2639,20 +2802,22 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:ok, :text, content} ->
         assigns = assign(assigns, :content, content)
         assigns = assign(assigns, :content_type, :text)
-        
+
         # Check if content might be JSON
         is_json = is_json_content?(assigns.record.content_type, content)
         assigns = assign(assigns, :is_json, is_json)
-        
+
         # Check for nested JSON if this is JSON content
-        has_nested = if is_json do
-          case Jason.decode(content) do
-            {:ok, json} -> has_nested_json?(json)
-            _ -> false
+        has_nested =
+          if is_json do
+            case Jason.decode(content) do
+              {:ok, json} -> has_nested_json?(json)
+              _ -> false
+            end
+          else
+            false
           end
-        else
-          false
-        end
+
         assigns = assign(assigns, :has_nested, has_nested)
 
         ~H"""
@@ -2673,7 +2838,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               </button>
             </span>
           </div>
-          
+
           <div class="relative">
             <div :if={@is_json} class="absolute top-2 right-2 z-10 flex gap-1">
               <button
@@ -2686,10 +2851,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
                 title="Prettify JSON"
               >
-                <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" />
-                Prettify
+                <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
               </button>
-              
+
               <button
                 id={"expand-button-#{@body_id}"}
                 style="display: none;"
@@ -2702,12 +2866,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
                 title="Prettify nested JSON strings"
               >
-                <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" />
-                Prettify nested
+                <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Prettify nested
               </button>
             </div>
-            
-            <pre 
+
+            <pre
               id={@body_id}
               class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
               phx-hook="BodyDisplay"
@@ -2790,7 +2953,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp format_file_size(_), do: "0 bytes"
-  
+
   # Format memory size for display
   defp format_memory(bytes) when is_integer(bytes) do
     cond do
@@ -2800,26 +2963,28 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       true -> "#{bytes} B"
     end
   end
-  
+
   defp format_memory(_), do: "0 KB"
-  
+
   # Parse memory value in MB from string like "50.5 MB"
   defp parse_memory_mb(memory_str) do
     case Regex.run(~r/^([\d.]+)\s*MB/, memory_str) do
-      [_, value] -> 
+      [_, value] ->
         case Float.parse(value) do
           {num, _} -> num
           _ -> 0.0
         end
-      _ -> 0.0
+
+      _ ->
+        0.0
     end
   end
-  
+
   # Check if content is likely JSON based on content type or content structure
   defp is_json_content?(content_type, content) when is_binary(content) do
     # Check content type first
     is_json_type = content_type && String.contains?(String.downcase(content_type), "json")
-    
+
     # If not JSON by content type, check if content looks like JSON
     if is_json_type do
       true
@@ -2829,9 +2994,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       String.starts_with?(trimmed, "{") || String.starts_with?(trimmed, "[")
     end
   end
-  
+
   defp is_json_content?(_, _), do: false
-  
+
   # Prettify JSON content
   defp prettify_json(content) when is_binary(content) do
     try do
@@ -2839,12 +3004,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       case Jason.decode(content) do
         {:ok, json} ->
           case Jason.encode(json, pretty: true) do
-            {:ok, prettified} -> 
+            {:ok, prettified} ->
               # Add syntax highlighting
               colorized = colorize_json(prettified, false)
               {:ok, colorized}
-            {:error, _} -> :error
+
+            {:error, _} ->
+              :error
           end
+
         {:error, _} ->
           :error
       end
@@ -2852,12 +3020,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       _ -> :error
     end
   end
-  
+
   defp prettify_json(_), do: :error
-  
+
   # Detect if a string contains nested JSON
   defp detect_nested_json(str) when is_binary(str) do
     trimmed = String.trim(str)
+
     if String.starts_with?(trimmed, ["{", "["]) do
       case Jason.decode(str) do
         {:ok, _} -> true
@@ -2867,9 +3036,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       false
     end
   end
-  
+
   defp detect_nested_json(_), do: false
-  
+
   # Check if JSON contains any nested JSON strings
   defp has_nested_json?(json) when is_map(json) do
     Enum.any?(json, fn
@@ -2879,7 +3048,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       _ -> false
     end)
   end
-  
+
   defp has_nested_json?(json) when is_list(json) do
     Enum.any?(json, fn
       value when is_binary(value) -> detect_nested_json(value)
@@ -2888,26 +3057,30 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       _ -> false
     end)
   end
-  
+
   defp has_nested_json?(_), do: false
-  
+
   # Prettify JSON with nested JSON expansion
   defp prettify_json_with_nested(content, expand_nested \\ false) when is_binary(content) do
     try do
       case Jason.decode(content) do
         {:ok, json} ->
-          processed = if expand_nested do
-            expand_nested_json(json)
-          else
-            prettify_nested_strings(json)
-          end
-          
+          processed =
+            if expand_nested do
+              expand_nested_json(json)
+            else
+              prettify_nested_strings(json)
+            end
+
           case Jason.encode(processed, pretty: true) do
             {:ok, prettified} ->
               colorized = colorize_json(prettified, expand_nested)
               {:ok, colorized}
-            {:error, _} -> :error
+
+            {:error, _} ->
+              :error
           end
+
         {:error, _} ->
           :error
       end
@@ -2915,9 +3088,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       _ -> :error
     end
   end
-  
+
   defp prettify_json_with_nested(_, _), do: :error
-  
+
   # Expand nested JSON strings into actual objects
   defp expand_nested_json(value) when is_binary(value) do
     if detect_nested_json(value) do
@@ -2929,44 +3102,47 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       value
     end
   end
-  
+
   defp expand_nested_json(value) when is_map(value) do
     Map.new(value, fn {k, v} -> {k, expand_nested_json(v)} end)
   end
-  
+
   defp expand_nested_json(value) when is_list(value) do
     Enum.map(value, &expand_nested_json/1)
   end
-  
+
   defp expand_nested_json(value), do: value
-  
+
   # Prettify nested JSON strings but keep them as strings
   defp prettify_nested_strings(value) when is_binary(value) do
     if detect_nested_json(value) do
       case Jason.decode(value) do
         {:ok, nested} ->
           prettified_nested = prettify_nested_strings(nested)
+
           case Jason.encode(prettified_nested, pretty: true) do
             {:ok, pretty_str} -> pretty_str
             {:error, _} -> value
           end
-        {:error, _} -> value
+
+        {:error, _} ->
+          value
       end
     else
       value
     end
   end
-  
+
   defp prettify_nested_strings(value) when is_map(value) do
     Map.new(value, fn {k, v} -> {k, prettify_nested_strings(v)} end)
   end
-  
+
   defp prettify_nested_strings(value) when is_list(value) do
     Enum.map(value, &prettify_nested_strings/1)
   end
-  
+
   defp prettify_nested_strings(value), do: value
-  
+
   # Add JSON syntax highlighting with HTML
   defp colorize_json(json_string, _mark_nested \\ false) do
     json_string
@@ -2982,7 +3158,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     )
     # Color property names (blue) - they are strings followed by colon
     |> String.replace(
-      ~r/<span class="json-string">&quot;((?:[^&]|&(?!quot;))*)&quot;<\/span>(\s*):/, 
+      ~r/<span class="json-string">&quot;((?:[^&]|&(?!quot;))*)&quot;<\/span>(\s*):/,
       "<span class=\"json-key\">&quot;\\1&quot;</span>\\2:"
     )
     # Color numbers (orange) - match numbers not in quotes
@@ -3092,6 +3268,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Check if a pair passes all current filters
   defp passes_all_filters(pair, filters) do
     [pair]
+    |> filter_by_all(filters["all"])
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
     |> filter_by_url(filters["url"])

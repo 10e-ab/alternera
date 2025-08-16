@@ -336,17 +336,19 @@ defmodule AliveProxy.SSL.CertificateManager do
     issues = []
 
     # Check if CA files exist
-    issues = if not File.exists?(@ca_cert_file) do
-      ["CA certificate file missing" | issues]
-    else
-      issues
-    end
+    issues =
+      if not File.exists?(@ca_cert_file) do
+        ["CA certificate file missing" | issues]
+      else
+        issues
+      end
 
-    issues = if not File.exists?(@ca_key_file) do
-      ["CA key file missing" | issues]
-    else
-      issues
-    end
+    issues =
+      if not File.exists?(@ca_key_file) do
+        ["CA key file missing" | issues]
+      else
+        issues
+      end
 
     # Try to load and validate CA certificate
     if File.exists?(@ca_cert_file) do
@@ -365,11 +367,12 @@ defmodule AliveProxy.SSL.CertificateManager do
     issues = []
 
     # Check if key file exists
-    issues = if not File.exists?(key_file) do
-      ["Missing key for #{cert_name}" | issues]
-    else
-      issues
-    end
+    issues =
+      if not File.exists?(key_file) do
+        ["Missing key for #{cert_name}" | issues]
+      else
+        issues
+      end
 
     # Validate certificate
     case validate_certificate_file(cert_file) do

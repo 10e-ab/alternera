@@ -682,7 +682,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {:error, {:invalid_request, raw_data}} ->
         # Log a sample of the invalid data for debugging (truncate for safety)
         sample = String.slice(raw_data || "", 0, 200)
-        Logger.warning("Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}")
+
+        Logger.warning(
+          "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}"
+        )
+
         # Send a 400 Bad Request response before closing
         send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
         :ssl.close(ssl_socket)
