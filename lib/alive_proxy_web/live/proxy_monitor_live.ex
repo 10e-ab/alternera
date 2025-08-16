@@ -90,7 +90,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:circuit_breaker_open, false)
       |> assign(:message_count, 0)
       |> assign(:mount_time, System.system_time(:millisecond))
-      |> assign(:last_message_time, System.system_time(:millisecond))
+      |> assign(:last_health_check_time, System.system_time(:millisecond))
       |> assign(:message_rate, 0.0)
       |> assign(:dropped_messages, 0)
       |> assign(:message_queue_len, 0)
@@ -189,13 +189,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   @impl true
   def handle_info({:new_request, request}, socket) do
-    # Update message tracking
-    now = System.system_time(:millisecond)
-
+    # Update message counter for rate calculation
     socket =
       socket
-      |> assign(:message_count, socket.assigns.message_count + 1)
-      |> assign(:last_message_time, now)
+      |> update(:message_count, &(&1 + 1))
 
     # Emit telemetry for request received
     :telemetry.execute(
@@ -247,7 +244,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:new_response, request, response}, socket) do
-    # Handle individual response - much simpler
+    # Update message counter for rate calculation
+    socket = update(socket, :message_count, &(&1 + 1))
+    
+    # Handle individual response
     if socket.assigns.paused do
       # When paused, completely ignore messages to prevent process overload
       {:noreply, socket}
@@ -293,19 +293,22 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     {:memory, memory} = Process.info(self(), :memory)
 
     # Calculate message rate (messages per second)
+    # This is the actual rate over the measurement period since last health check
     now = System.system_time(:millisecond)
-    time_diff = now - socket.assigns.last_message_time
-
+    time_since_last_check = now - socket.assigns.last_health_check_time
+    
+    # Calculate rate based on messages received since last health check
     rate =
-      if time_diff > 0 do
-        socket.assigns.message_count * 1000 / time_diff
+      if time_since_last_check > 0 do
+        # Convert to messages per second (time_since_last_check is in milliseconds)
+        socket.assigns.message_count * 1000.0 / time_since_last_check
       else
         0.0
       end
 
     # Log health metrics
     Logger.debug(
-      "[ProxyMonitor] Health: Queue=#{queue_len}, Memory=#{memory}, Rate=#{Float.round(rate, 2)}/s, Dropped=#{socket.assigns.dropped_messages}"
+      "[ProxyMonitor] Health: Queue=#{queue_len}, Memory=#{memory}, Rate=#{Float.round(rate, 2)}/s (#{socket.assigns.message_count} msgs in #{time_since_last_check}ms), Dropped=#{socket.assigns.dropped_messages}"
     )
 
     # Emit telemetry
@@ -334,11 +337,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
 
     # Update socket with current stats for UI display
+    # Reset message count for next period measurement
     {:noreply, 
      socket
      |> assign(:message_rate, rate)
      |> assign(:message_queue_len, queue_len)
-     |> assign(:memory_usage, format_memory(memory))}
+     |> assign(:memory_usage, format_memory(memory))
+     |> assign(:message_count, 0)  # Reset counter for next period
+     |> assign(:last_health_check_time, now)}  # Track when we last checked
   end
 
   # Removed unused batch processing functions (process_batch_update, process_requests, process_responses)
@@ -390,6 +396,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           socket
           |> assign(:paused, false)
           |> assign(:pending_updates, 0)
+          |> assign(:dropped_messages, 0)
           |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
           |> assign(:displayed_count, length(filtered_pairs))
           |> assign(:total_count, length(all_request_pairs))
@@ -425,6 +432,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           |> assign(:paused, false)
           |> assign(:manually_paused, false)
           |> assign(:pending_updates, 0)
+          |> assign(:dropped_messages, 0)
           |> stream(:request_pairs, filtered_pairs, reset: true, limit: get_stream_limit(socket.assigns.filters))
           |> assign(:displayed_count, length(filtered_pairs))
           |> assign(:total_count, length(all_request_pairs))
@@ -1183,7 +1191,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 <div class="flex items-center">
                   <.icon name="hero-information-circle" class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2" />
                   <span class="text-sm text-amber-800 dark:text-amber-200">
-                    {@dropped_messages} messages were dropped due to system overload
+                    {@dropped_messages} messages were dropped while paused
                   </span>
                 </div>
               </div>
