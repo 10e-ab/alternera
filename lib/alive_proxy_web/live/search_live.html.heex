@@ -1,0 +1,413 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <div
+    class="min-h-screen bg-gray-50 dark:bg-gray-900"
+    phx-hook="Download"
+    id="search-download-hook"
+  >
+    <div class="w-full px-4 py-2">
+      <div class="mb-4">
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+          Search History
+        </h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Search and filter through historical proxy requests and responses
+        </p>
+      </div>
+
+      <%!-- Filter Panel --%>
+      <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+        <.form for={@filter_form} phx-change="update_filters" phx-submit="search" id="filter-form">
+          <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4">
+            <%!-- Method Filter --%>
+            <div class="row-span-2">
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Methods
+              </label>
+              <div class="space-y-2 max-h-[7.5rem] overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600">
+                <%= for method <- ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"] do %>
+                  <label class="flex items-center space-x-2 text-sm">
+                    <input
+                      type="checkbox"
+                      name="filters[methods][]"
+                      value={method}
+                      checked={method in (@filters["methods"] || [])}
+                      class="rounded text-blue-600 focus:ring-blue-500"
+                    />
+                    <span class="text-gray-700 dark:text-gray-300">{method}</span>
+                  </label>
+                <% end %>
+              </div>
+            </div>
+
+            <%!-- All Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                All
+              </label>
+              <input
+                type="text"
+                name="filters[all]"
+                value={@filters["all"] || ""}
+                placeholder="Search everything... (use | for OR)"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- URL Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                URL
+              </label>
+              <input
+                type="text"
+                name="filters[url]"
+                value={@filters["url"] || ""}
+                placeholder="Search URL..."
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Status Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Status
+              </label>
+              <input
+                type="text"
+                name="filters[status]"
+                value={@filters["status"] || ""}
+                placeholder="e.g., 200, 4xx"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Query Params Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Query Params
+              </label>
+              <input
+                type="text"
+                name="filters[query_params]"
+                value={@filters["query_params"] || ""}
+                placeholder="e.g., param=value"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Headers Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Headers
+              </label>
+              <input
+                type="text"
+                name="filters[headers]"
+                value={@filters["headers"] || ""}
+                placeholder="e.g., Content-Type"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Body Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Body
+              </label>
+              <input
+                type="text"
+                name="filters[body]"
+                value={@filters["body"] || ""}
+                placeholder="Search in body..."
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Response Time Min --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Min Time (ms)
+              </label>
+              <input
+                type="number"
+                name="filters[response_time_min]"
+                value={@filters["response_time_min"] || ""}
+                placeholder="0"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Response Time Max --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Max Time (ms)
+              </label>
+              <input
+                type="number"
+                name="filters[response_time_max]"
+                value={@filters["response_time_max"] || ""}
+                placeholder="10000"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Request Body Size --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Req Size
+              </label>
+              <input
+                type="text"
+                name="filters[request_body_size]"
+                value={@filters["request_body_size"] || ""}
+                placeholder="e.g., >1KB"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Response Body Size --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Resp Size
+              </label>
+              <input
+                type="text"
+                name="filters[response_body_size]"
+                value={@filters["response_body_size"] || ""}
+                placeholder="e.g., <100KB"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Page Size --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Page Size
+              </label>
+              <select
+                name="filters[row_limit]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="20" selected={@filters["row_limit"] == "20"}>20</option>
+                <option value="50" selected={@filters["row_limit"] == "50"}>50</option>
+                <option
+                  value="100"
+                  selected={@filters["row_limit"] == "100" || @filters["row_limit"] == nil}
+                >
+                  100
+                </option>
+                <option value="200" selected={@filters["row_limit"] == "200"}>200</option>
+                <option value="500" selected={@filters["row_limit"] == "500"}>500</option>
+              </select>
+            </div>
+          </div>
+
+          <%!-- Date Range Filters - Second Row --%>
+          <div class="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+            <%!-- Time Range Selector --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Time Range
+              </label>
+              <select
+                name="filters[time_range]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                phx-change="time_range_changed"
+              >
+                <option value="">All Time</option>
+                <option value="5m" selected={@filters["time_range"] == "5m"}>
+                  Last 5 minutes
+                </option>
+                <option value="15m" selected={@filters["time_range"] == "15m"}>
+                  Last 15 minutes
+                </option>
+                <option value="30m" selected={@filters["time_range"] == "30m"}>
+                  Last 30 minutes
+                </option>
+                <option value="1h" selected={@filters["time_range"] == "1h"}>Last 1 hour</option>
+                <option value="3h" selected={@filters["time_range"] == "3h"}>Last 3 hours</option>
+                <option value="6h" selected={@filters["time_range"] == "6h"}>Last 6 hours</option>
+                <option value="12h" selected={@filters["time_range"] == "12h"}>
+                  Last 12 hours
+                </option>
+                <option value="24h" selected={@filters["time_range"] == "24h"}>
+                  Last 24 hours
+                </option>
+                <option value="3d" selected={@filters["time_range"] == "3d"}>Last 3 days</option>
+                <option value="7d" selected={@filters["time_range"] == "7d"}>Last 7 days</option>
+                <option value="custom" selected={@filters["time_range"] == "custom"}>
+                  Custom Range
+                </option>
+              </select>
+            </div>
+
+            <%!-- Custom Time Value (shown when relative time selected) --%>
+            <div :if={@filters["time_range"] not in ["", "custom", nil]} style="display: none;">
+              <!-- This is a placeholder for alignment when using preset ranges -->
+            </div>
+
+            <%!-- From Date --%>
+            <div :if={@filters["time_range"] == "custom"}>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                From Date
+              </label>
+              <input
+                type="datetime-local"
+                name="filters[date_from]"
+                value={@filters["date_from"] || ""}
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- To Date --%>
+            <div :if={@filters["time_range"] == "custom"}>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                To Date
+              </label>
+              <input
+                type="datetime-local"
+                name="filters[date_to]"
+                value={@filters["date_to"] || ""}
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Timezone Display --%>
+            <div class="col-span-1 lg:col-span-3 flex items-end">
+              <div class="text-sm text-gray-600 dark:text-gray-400">
+                <.icon name="hero-clock" class="w-4 h-4 inline-block mr-1" />
+                Timezone: {@timezone}
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-4 flex justify-between items-center">
+            <div class="text-sm text-gray-600 dark:text-gray-400">
+              Showing {@displayed_count} of {@total_count} results
+              <span
+                :if={@active_filter_count > 0}
+                class="ml-2 px-2 py-1 text-xs bg-blue-600 text-white rounded-full"
+              >
+                {@active_filter_count} active filters
+              </span>
+            </div>
+            <div class="flex items-center space-x-2">
+              <button
+                type="button"
+                phx-click="clear_filters"
+                class="px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
+              >
+                Clear Filters
+              </button>
+              <button
+                type="submit"
+                phx-disable-with="Searching..."
+                class="px-4 py-2 min-w-[120px] bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <.icon name="hero-magnifying-glass" class="w-4 h-4 mr-1 inline" /> Search
+              </button>
+            </div>
+          </div>
+        </.form>
+      </div>
+      
+<!-- Use shared table component -->
+      <.request_response_table
+        stream={@streams.request_pairs}
+        timezone={@timezone}
+        displayed_count={@displayed_count}
+        show_ignore_buttons={false}
+      />
+
+      <%!-- Pagination Controls --%>
+      <div
+        :if={@displayed_count > 0 && @total_pages > 1}
+        class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
+      >
+        <div class="flex-1 flex justify-between sm:hidden">
+          <button
+            type="button"
+            phx-click="prev_page"
+            disabled={@current_page == 1}
+            class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            phx-click="next_page"
+            disabled={@current_page == @total_pages}
+            class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Next
+          </button>
+        </div>
+        <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
+          <div>
+            <p class="text-sm text-gray-700 dark:text-gray-300">
+              Showing page <span class="font-medium">{@current_page}</span>
+              of <span class="font-medium">{@total_pages}</span>
+              <span class="ml-2">
+                ({(@current_page - 1) * @per_page + 1} - {min(
+                  @current_page * @per_page,
+                  @displayed_count
+                )} of {@displayed_count} results)
+              </span>
+            </p>
+          </div>
+          <div>
+            <nav
+              class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
+              aria-label="Pagination"
+            >
+              <button
+                type="button"
+                phx-click="prev_page"
+                disabled={@current_page == 1}
+                class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span class="sr-only">Previous</span>
+                <.icon name="hero-chevron-left" class="h-5 w-5" />
+              </button>
+
+              <%= for page <- pagination_links(@current_page, @total_pages) do %>
+                <%= if page == "..." do %>
+                  <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
+                    ...
+                  </span>
+                <% else %>
+                  <button
+                    type="button"
+                    phx-click="goto_page"
+                    phx-value-page={page}
+                    class={[
+                      "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
+                      if(page == @current_page,
+                        do:
+                          "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
+                        else:
+                          "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+                      )
+                    ]}
+                  >
+                    {page}
+                  </button>
+                <% end %>
+              <% end %>
+
+              <button
+                type="button"
+                phx-click="next_page"
+                disabled={@current_page == @total_pages}
+                class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span class="sr-only">Next</span>
+                <.icon name="hero-chevron-right" class="h-5 w-5" />
+              </button>
+            </nav>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</Layouts.app>
