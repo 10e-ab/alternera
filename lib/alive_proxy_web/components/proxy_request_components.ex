@@ -26,6 +26,9 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
   attr :id, :string, default: "request-pairs-stream"
+  attr :masking_enabled, :boolean, default: true
+  attr :mask_headers, :list, default: []
+  attr :mask_query_params, :list, default: []
 
   def request_response_table(assigns) do
     ~H"""
@@ -125,6 +128,9 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                     pair={pair}
                     timezone={@timezone}
                     show_ignore_buttons={@show_ignore_buttons}
+                    masking_enabled={@masking_enabled}
+                    mask_headers={@mask_headers}
+                    mask_query_params={@mask_query_params}
                   />
                 </div>
               </td>
@@ -146,6 +152,9 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :pair, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
+  attr :masking_enabled, :boolean, default: true
+  attr :mask_headers, :list, default: []
+  attr :mask_query_params, :list, default: []
 
   def row_details(assigns) do
     ~H"""
@@ -229,7 +238,8 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               <dl class="text-xs space-y-1">
                 <div
                   :for={
-                    {key, value} <- mask_sensitive_data(@pair.request.headers, @show_ignore_buttons)
+                    {key, value} <-
+                      mask_sensitive_data(@pair.request.headers, @masking_enabled, :headers)
                   }
                   class="flex"
                 >
@@ -258,7 +268,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 <div
                   :for={
                     {key, value} <-
-                      mask_sensitive_data(@pair.request.query_params, @show_ignore_buttons)
+                      mask_sensitive_data(@pair.request.query_params, @masking_enabled, :query_params)
                   }
                   class="flex"
                 >
@@ -322,11 +332,23 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
             <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
-                <div :for={{key, value} <- @pair.response.headers} class="flex">
+                <div
+                  :for={
+                    {key, value} <-
+                      mask_sensitive_data(@pair.response.headers, @masking_enabled, :headers)
+                  }
+                  class="flex"
+                >
                   <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                     {key}:
                   </dt>
-                  <dd class="text-gray-600 dark:text-gray-400 break-all">
+                  <dd class={[
+                    "break-all",
+                    if(is_masked_value?(value),
+                      do: "font-mono text-red-600 dark:text-red-400",
+                      else: "text-gray-600 dark:text-gray-400"
+                    )
+                  ]}>
                     {value}
                   </dd>
                 </div>
@@ -771,17 +793,22 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
     |> String.replace("_", " ")
   end
 
-  defp mask_sensitive_data(data, true) when is_map(data) do
-    # When show_ignore_buttons is true (monitor page), apply masking
+  defp mask_sensitive_data(data, true, :headers) when is_map(data) do
+    # When masking is enabled for headers, use DataMasker
     DataMasker.mask_headers(data)
   end
 
-  defp mask_sensitive_data(data, false) when is_map(data) do
-    # When show_ignore_buttons is false (search page), don't mask
+  defp mask_sensitive_data(data, true, :query_params) when is_map(data) do
+    # When masking is enabled for query params, use DataMasker
+    DataMasker.mask_query_params(data)
+  end
+
+  defp mask_sensitive_data(data, false, _type) when is_map(data) do
+    # When masking is disabled, return data as-is
     data
   end
 
-  defp mask_sensitive_data(data, _), do: data
+  defp mask_sensitive_data(data, _, _), do: data
 
   defp is_masked_value?(value) do
     value == DataMasker.mask_value()

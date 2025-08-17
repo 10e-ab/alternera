@@ -13,9 +13,11 @@ defmodule AliveProxyWeb.SearchLive do
   def mount(_params, _session, socket) do
     Logger.info("[Search] Mounting SearchLive")
 
-    # Load settings for timezone
+    # Load settings for timezone and masking
     settings = get_settings()
     timezone = get_timezone(settings)
+    mask_headers = Map.get(settings, :mask_headers, [])
+    mask_query_params = Map.get(settings, :mask_query_params, [])
 
     # Initialize filters
     initial_filters = %{
@@ -51,6 +53,9 @@ defmodule AliveProxyWeb.SearchLive do
       |> assign(:current_page, 1)
       |> assign(:per_page, get_row_limit(initial_filters))
       |> assign(:total_pages, 0)
+      |> assign(:masking_enabled, true)
+      |> assign(:mask_headers, mask_headers)
+      |> assign(:mask_query_params, mask_query_params)
       |> stream(:request_pairs, [], reset: true)
 
     # Don't auto-load data, wait for user to click Search
