@@ -58,6 +58,7 @@ defmodule AliveProxyWeb.Router do
 
       live "/", ProxyMonitorLive, :index
       live "/monitor", ProxyMonitorLive, :index
+      live "/search", SearchLive, :index
       live "/settings", SettingsLive, :index
     end
   end

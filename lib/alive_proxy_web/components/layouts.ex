@@ -57,6 +57,15 @@ defmodule AliveProxyWeb.Layouts do
           </li>
           <li>
             <.link
+              navigate="/search"
+              class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+            >
+              <.icon name="hero-magnifying-glass" class="w-4 h-4 inline-block mr-1" /> Search
+              <.keyboard class="ml-2 text-xs opacity-70">H</.keyboard>
+            </.link>
+          </li>
+          <li>
+            <.link
               navigate="/settings"
               class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
             >

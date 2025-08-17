@@ -424,7 +424,7 @@ window.addEventListener("keydown", function(event) {
 
   // Handle navigation shortcuts
   const key = event.key.toLowerCase();
-  if ((key === 'm' || key === 's') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  if ((key === 'm' || key === 's' || key === 'h') && !event.ctrlKey && !event.metaKey && !event.altKey) {
     console.log('Keyboard shortcut triggered:', key); // Debug log
     event.preventDefault();
     
@@ -488,6 +488,13 @@ window.addEventListener("keydown", function(event) {
       console.log('Settings link found:', settingsLink); // Debug log
       if (settingsLink) {
         settingsLink.click();
+      }
+    } else if (key === 'h' && !window.location.pathname.includes('/search')) {
+      // Navigate to search page
+      const searchLink = document.querySelector('a[href="/search"]');
+      console.log('Search link found:', searchLink); // Debug log
+      if (searchLink) {
+        searchLink.click();
       }
     }
   }
