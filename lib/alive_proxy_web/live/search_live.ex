@@ -5,6 +5,7 @@ defmodule AliveProxyWeb.SearchLive do
 
   use AliveProxyWeb, :live_view
   require Logger
+  alias AliveProxyWeb.Components.JsonFormatter
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -227,12 +228,12 @@ defmodule AliveProxyWeb.SearchLive do
         case AliveProxy.DataMasker.get_displayable_body_content(record) do
           {:ok, :text, content} ->
             # Try to prettify as JSON
-            case prettify_json(content) do
+            case JsonFormatter.prettify_json_colored(content) do
               {:ok, prettified} ->
                 # Check if the JSON actually has nested JSON
                 actual_has_nested =
                   case Jason.decode(content) do
-                    {:ok, json} -> has_nested_json?(json)
+                    {:ok, json} -> JsonFormatter.has_nested_json?(json)
                     _ -> false
                   end
 
@@ -286,7 +287,7 @@ defmodule AliveProxyWeb.SearchLive do
         case AliveProxy.DataMasker.get_displayable_body_content(record) do
           {:ok, :text, content} ->
             # Try to prettify with nested expansion
-            case prettify_json_with_nested(content, true) do
+            case JsonFormatter.prettify_json_with_nested(content, true) do
               {:ok, expanded} ->
                 # Push event to update the display client-side
                 socket =
@@ -1098,207 +1099,101 @@ defmodule AliveProxyWeb.SearchLive do
               </div>
             </.form>
           </div>
+          
+    <!-- Use shared table component -->
+          <.request_response_table
+            stream={@streams.request_pairs}
+            timezone={@timezone}
+            displayed_count={@displayed_count}
+            show_ignore_buttons={false}
+          />
 
-          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-            <div class="overflow-x-auto">
-              <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-                <thead class="bg-gray-50 dark:bg-gray-700">
-                  <tr>
-                    <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Timestamp
-                    </th>
-                    <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Method
-                    </th>
-                    <th class="min-w-0 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      URL
-                    </th>
-                    <th class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Status
-                    </th>
-                    <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Time
-                    </th>
-                    <th class="w-52 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Size
-                    </th>
-                  </tr>
-                </thead>
-                <tbody
-                  id="request-pairs-stream"
-                  phx-update="stream"
-                  phx-hook="RowExpander"
-                  class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
-                >
-                  <tr
-                    :for={{dom_id, pair} <- @streams.request_pairs}
-                    id={dom_id}
-                    data-row-id={pair.id}
-                    class="group transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
-                  >
-                    <td colspan="6" class="p-0">
-                      <!-- Main row content using table layout for perfect alignment -->
-                      <div class="main-row-content table table-fixed w-full cursor-pointer">
-                        <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
-                          {format_timestamp(pair.request.requested_at, @timezone)}
-                        </div>
-                        <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
-                          <span class={[
-                            "px-2 py-1 text-xs font-medium rounded-full",
-                            method_badge_class(pair.request.method)
-                          ]}>
-                            {pair.request.method}
-                          </span>
-                        </div>
-                        <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
-                          <div class="truncate">
-                            <span class="cursor-help" title={pair.request.url}>
-                              {pair.request.url}
-                            </span>
-                          </div>
-                        </div>
-                        <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
-                          <span
-                            :if={pair.response}
-                            class={[
-                              "px-2 py-1 text-xs font-medium rounded-full",
-                              status_badge_class(pair.response.status_code)
-                            ]}
-                          >
-                            {pair.response.status_code}
-                          </span>
-                          <span :if={!pair.response} class="text-gray-400 text-sm">-</span>
-                        </div>
-                        <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                          <span :if={pair.response}>
-                            {format_duration(pair.response.response_time_ms)}
-                          </span>
-                          <span :if={!pair.response}>-</span>
-                        </div>
-                        <div class="table-cell w-52 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                          {body_sizes_display(pair)}
-                        </div>
-                      </div>
-                      
-    <!-- Expanded details (always in DOM, hidden by default) -->
-                      <div
-                        class="row-details px-6 py-4 border-t border-gray-200 dark:border-gray-700"
-                        style="display: none;"
-                      >
-                        <!-- Collapse header -->
-                        <div class="flex items-center mb-4">
-                          <button
-                            type="button"
-                            class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                            title="Collapse details"
-                            aria-label="Collapse row details"
-                          >
-                            <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                            <span class="hidden sm:inline">Collapse</span>
-                          </button>
-                          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                            Request & Response Details
-                          </h3>
-                        </div>
-                        <!-- Existing details -->
-                        <.row_details pair={pair} timezone={@timezone} />
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-              <div :if={@displayed_count == 0} class="text-center py-8 text-gray-500">
-                No results to display
-              </div>
+          <%!-- Pagination Controls --%>
+          <div
+            :if={@displayed_count > 0 && @total_pages > 1}
+            class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
+          >
+            <div class="flex-1 flex justify-between sm:hidden">
+              <button
+                type="button"
+                phx-click="prev_page"
+                disabled={@current_page == 1}
+                class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                phx-click="next_page"
+                disabled={@current_page == @total_pages}
+                class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Next
+              </button>
             </div>
-
-            <%!-- Pagination Controls --%>
-            <div
-              :if={@displayed_count > 0 && @total_pages > 1}
-              class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6"
-            >
-              <div class="flex-1 flex justify-between sm:hidden">
-                <button
-                  type="button"
-                  phx-click="prev_page"
-                  disabled={@current_page == 1}
-                  class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  phx-click="next_page"
-                  disabled={@current_page == @total_pages}
-                  class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  Next
-                </button>
+            <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
+              <div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Showing page <span class="font-medium">{@current_page}</span>
+                  of <span class="font-medium">{@total_pages}</span>
+                  <span class="ml-2">
+                    ({(@current_page - 1) * @per_page + 1} - {min(
+                      @current_page * @per_page,
+                      @displayed_count
+                    )} of {@displayed_count} results)
+                  </span>
+                </p>
               </div>
-              <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-                <div>
-                  <p class="text-sm text-gray-700 dark:text-gray-300">
-                    Showing page <span class="font-medium">{@current_page}</span>
-                    of <span class="font-medium">{@total_pages}</span>
-                    <span class="ml-2">
-                      ({(@current_page - 1) * @per_page + 1} - {min(
-                        @current_page * @per_page,
-                        @displayed_count
-                      )} of {@displayed_count} results)
-                    </span>
-                  </p>
-                </div>
-                <div>
-                  <nav
-                    class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-                    aria-label="Pagination"
+              <div>
+                <nav
+                  class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
+                  aria-label="Pagination"
+                >
+                  <button
+                    type="button"
+                    phx-click="prev_page"
+                    disabled={@current_page == 1}
+                    class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <button
-                      type="button"
-                      phx-click="prev_page"
-                      disabled={@current_page == 1}
-                      class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <span class="sr-only">Previous</span>
-                      <.icon name="hero-chevron-left" class="h-5 w-5" />
-                    </button>
+                    <span class="sr-only">Previous</span>
+                    <.icon name="hero-chevron-left" class="h-5 w-5" />
+                  </button>
 
-                    <%= for page <- pagination_links(@current_page, @total_pages) do %>
-                      <%= if page == "..." do %>
-                        <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
-                          ...
-                        </span>
-                      <% else %>
-                        <button
-                          type="button"
-                          phx-click="goto_page"
-                          phx-value-page={page}
-                          class={[
-                            "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
-                            if(page == @current_page,
-                              do:
-                                "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
-                              else:
-                                "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
-                            )
-                          ]}
-                        >
-                          {page}
-                        </button>
-                      <% end %>
+                  <%= for page <- pagination_links(@current_page, @total_pages) do %>
+                    <%= if page == "..." do %>
+                      <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
+                        ...
+                      </span>
+                    <% else %>
+                      <button
+                        type="button"
+                        phx-click="goto_page"
+                        phx-value-page={page}
+                        class={[
+                          "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
+                          if(page == @current_page,
+                            do:
+                              "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
+                            else:
+                              "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+                          )
+                        ]}
+                      >
+                        {page}
+                      </button>
                     <% end %>
+                  <% end %>
 
-                    <button
-                      type="button"
-                      phx-click="next_page"
-                      disabled={@current_page == @total_pages}
-                      class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <span class="sr-only">Next</span>
-                      <.icon name="hero-chevron-right" class="h-5 w-5" />
-                    </button>
-                  </nav>
-                </div>
+                  <button
+                    type="button"
+                    phx-click="next_page"
+                    disabled={@current_page == @total_pages}
+                    class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span class="sr-only">Next</span>
+                    <.icon name="hero-chevron-right" class="h-5 w-5" />
+                  </button>
+                </nav>
               </div>
             </div>
           </div>
@@ -1345,87 +1240,6 @@ defmodule AliveProxyWeb.SearchLive do
       pages ++ [total_pages]
     else
       pages
-    end
-  end
-
-  # Helper functions for formatting
-  defp format_timestamp(timestamp, timezone) do
-    case DateTime.shift_zone(timestamp, timezone) do
-      {:ok, shifted} ->
-        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
-
-      {:error, _} ->
-        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
-    end
-  end
-
-  defp format_duration(nil), do: "-"
-
-  defp format_duration(ms) when is_number(ms) do
-    cond do
-      ms < 1000 -> "#{round(ms)}ms"
-      ms < 60000 -> "#{Float.round(ms / 1000, 1)}s"
-      true -> "#{Float.round(ms / 60000, 1)}m"
-    end
-  end
-
-  defp format_duration(_), do: "-"
-
-  defp format_size(nil), do: "-"
-
-  defp format_size(bytes) when is_number(bytes) do
-    cond do
-      bytes < 1024 -> "#{bytes}B"
-      bytes < 1024 * 1024 -> "#{Float.round(bytes / 1024, 1)}KB"
-      bytes < 1024 * 1024 * 1024 -> "#{Float.round(bytes / (1024 * 1024), 1)}MB"
-      true -> "#{Float.round(bytes / (1024 * 1024 * 1024), 1)}GB"
-    end
-  end
-
-  defp format_size(_), do: "-"
-
-  # Display helpers
-  defp body_sizes_display(pair) do
-    req_size = format_size(pair.request.body_size || 0)
-    resp_size = if pair.response, do: format_size(pair.response.body_size || 0), else: "-"
-    "↑ #{req_size} / ↓ #{resp_size}"
-  end
-
-  defp method_badge_class(method) do
-    base = "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-
-    case method do
-      "GET" -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-      "POST" -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-      "PUT" -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-      "DELETE" -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-      "PATCH" -> "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-      "OPTIONS" -> "bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200"
-      "HEAD" -> "bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
-      "CONNECT" -> "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-      _ -> base
-    end
-  end
-
-  defp status_badge_class(status_code) do
-    cond do
-      status_code == 0 ->
-        "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-
-      status_code >= 200 and status_code < 300 ->
-        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-
-      status_code >= 300 and status_code < 400 ->
-        "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-
-      status_code >= 400 and status_code < 500 ->
-        "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-
-      status_code >= 500 ->
-        "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-
-      true ->
-        "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
     end
   end
 
@@ -1560,405 +1374,6 @@ defmodule AliveProxyWeb.SearchLive do
     |> Enum.reject(&(&1 == ""))
   end
 
-  defp headers_to_searchable_string(nil), do: ""
-
-  defp headers_to_searchable_string(headers) when is_map(headers) do
-    headers
-    |> Enum.map(fn {k, v} -> "#{k}: #{v}" end)
-    |> Enum.join(" ")
-  end
-
-  defp headers_to_searchable_string(_), do: ""
-
-  defp map_to_searchable_string(nil), do: ""
-
-  defp map_to_searchable_string(map) when is_map(map) do
-    map
-    |> Enum.map(fn {k, v} -> "#{k}=#{v}" end)
-    |> Enum.join(" ")
-  end
-
-  defp map_to_searchable_string(_), do: ""
-
-  defp get_body_content(nil), do: ""
-  defp get_body_content(%{text_body: text_body}) when is_binary(text_body), do: text_body
-  defp get_body_content(%{binary_body: binary_body}) when is_binary(binary_body), do: binary_body
-  defp get_body_content(_), do: ""
-
-  # Row details component
-  defp row_details(assigns) do
-    ~H"""
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <!-- Request Details -->
-      <div class="space-y-4">
-        <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
-        <div class="space-y-3">
-          <div>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
-            <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
-              {@pair.request.url}
-            </p>
-          </div>
-          <div>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Requested At:</span>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
-              {format_timestamp(@pair.request.requested_at, @timezone)}
-            </p>
-          </div>
-          <div :if={@pair.request.client_ip}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP:</span>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              {@pair.request.client_ip}
-            </p>
-          </div>
-          <div :if={@pair.request.headers && map_size(@pair.request.headers) > 0}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
-              <dl class="text-xs space-y-1">
-                <div :for={{key, value} <- @pair.request.headers} class="flex">
-                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                    {key}:
-                  </dt>
-                  <dd class="text-gray-600 dark:text-gray-400 break-all">
-                    {value}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          </div>
-          <div :if={@pair.request.query_params && map_size(@pair.request.query_params) > 0}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Query Parameters:
-            </span>
-            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
-              <dl class="text-xs space-y-1">
-                <div :for={{key, value} <- @pair.request.query_params} class="flex">
-                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                    {key}:
-                  </dt>
-                  <dd class="text-gray-600 dark:text-gray-400 break-all">
-                    {value}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          </div>
-          <div :if={AliveProxy.DataMasker.record_has_body?(@pair.request)}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-            <.body_display_new record={@pair.request} />
-          </div>
-        </div>
-      </div>
-      
-    <!-- Response Details -->
-      <div class="space-y-4">
-        <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
-        <div :if={@pair.response} class="space-y-3">
-          <div class="grid grid-cols-1 gap-4">
-            <div>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
-              <p class="mt-1">
-                <.badge color={status_color(@pair.response.status_code)} variant="solid">
-                  {format_status_code(@pair.response.status_code)}
-                </.badge>
-              </p>
-            </div>
-            <div>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Responded At:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
-                {format_timestamp(@pair.response.responded_at, @timezone)}
-              </p>
-            </div>
-            <div>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Response Time:</span>
-              <p class="mt-1 text-sm text-gray-900 dark:text-white">
-                {format_response_time(@pair.response.response_time_ms)}
-              </p>
-            </div>
-          </div>
-          <div :if={@pair.response.retry_count > 0}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries:</span>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              {@pair.response.retry_count}
-            </p>
-          </div>
-          <div :if={@pair.response.headers && map_size(@pair.response.headers) > 0}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
-              <dl class="text-xs space-y-1">
-                <div :for={{key, value} <- @pair.response.headers} class="flex">
-                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                    {key}:
-                  </dt>
-                  <dd class="text-gray-600 dark:text-gray-400 break-all">
-                    {value}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          </div>
-          <div :if={AliveProxy.DataMasker.record_has_body?(@pair.response)}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-            <.body_display_new record={@pair.response} />
-          </div>
-        </div>
-        <div :if={!@pair.response} class="text-center py-8">
-          <div class="text-gray-500 dark:text-gray-400">
-            <.icon name="hero-x-circle" class="w-8 h-8 mx-auto mb-2" />
-            <p>No response received</p>
-          </div>
-        </div>
-      </div>
-    </div>
-    """
-  end
-
-  defp body_display_new(assigns) do
-    # Determine if this is a request or response record based on the struct module
-    record_type =
-      case assigns.record.__struct__ do
-        AliveProxy.Proxy.ProxyRequest -> "request"
-        AliveProxy.Proxy.ProxyResponse -> "response"
-        _ -> "unknown"
-      end
-
-    assigns = assign(assigns, :record_type, record_type)
-
-    # Generate a unique ID for this body display
-    body_id = "body-#{record_type}-#{assigns.record.id}"
-    assigns = assign(assigns, :body_id, body_id)
-
-    case AliveProxy.DataMasker.get_displayable_body_content(assigns.record) do
-      {:ok, :text, content} ->
-        assigns = assign(assigns, :content, content)
-        assigns = assign(assigns, :content_type, :text)
-
-        # Check if content might be JSON
-        is_json = is_json_content?(assigns.record.content_type, content)
-        assigns = assign(assigns, :is_json, is_json)
-
-        # Check for nested JSON if this is JSON content
-        has_nested =
-          if is_json do
-            case Jason.decode(content) do
-              {:ok, json} -> has_nested_json?(json)
-              _ -> false
-            end
-          else
-            false
-          end
-
-        assigns = assign(assigns, :has_nested, has_nested)
-
-        ~H"""
-        <div class="text-body-display">
-          <div
-            :if={@record.is_truncated}
-            class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200"
-          >
-            📄 Large content stored as file - Total size: {format_file_size(@record.body_size)}
-            <span :if={@record.storage_type == :file} class="ml-2">
-              <button
-                class="underline hover:no-underline"
-                phx-click="download_body"
-                phx-value-record-id={@record.id}
-                phx-value-type={@record_type}
-              >
-                Download full content
-              </button>
-            </span>
-          </div>
-
-          <div class="relative">
-            <div :if={@is_json} class="absolute top-2 right-2 z-10 flex gap-1">
-              <button
-                type="button"
-                phx-click="prettify_body"
-                phx-value-body-id={@body_id}
-                phx-value-record-id={@record.id}
-                phx-value-record-type={@record_type}
-                phx-value-has-nested={@has_nested}
-                class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
-                title="Prettify JSON"
-              >
-                <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
-              </button>
-
-              <button
-                id={"expand-button-#{@body_id}"}
-                style="display: none;"
-                type="button"
-                phx-click="expand_nested_json"
-                phx-value-body-id={@body_id}
-                phx-value-record-id={@record.id}
-                phx-value-record-type={@record_type}
-                phx-value-has-nested={@has_nested}
-                class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
-                title="Prettify nested JSON strings"
-              >
-                <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Prettify nested
-              </button>
-            </div>
-
-            <pre
-              id={@body_id}
-              class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
-              phx-hook="BodyDisplay"
-              data-original-content={@content}
-            ><%= @content %></pre>
-          </div>
-
-          <div :if={@record.storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-            Stored as file: {format_file_size(@record.body_size)} | Type: {@record.content_type ||
-              "unknown"}
-          </div>
-        </div>
-        """
-
-      {:ok, :binary, hex_preview} ->
-        assigns = assign(assigns, :hex_preview, hex_preview)
-
-        ~H"""
-        <div class="binary-body-display">
-          <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
-            📁 Binary content ({format_file_size(@record.body_size)}) - {@record.content_type ||
-              "unknown type"}
-            <span :if={@record.storage_type == :file} class="ml-2">
-              <button
-                class="underline hover:no-underline"
-                phx-click="download_body"
-                phx-value-record-id={@record.id}
-                phx-value-type={@record_type}
-              >
-                Download
-              </button>
-            </span>
-          </div>
-
-          <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">Hex preview (first 256 bytes):</div>
-          <pre class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"><%= @hex_preview %></pre>
-        </div>
-        """
-
-      {:ok, :empty, _} ->
-        ~H"""
-        <div class="text-xs text-gray-500 dark:text-gray-400 italic">
-          No body content
-        </div>
-        """
-
-      {:error, reason} ->
-        assigns = assign(assigns, :error_reason, reason)
-
-        ~H"""
-        <div class="text-xs text-red-600 dark:text-red-400">
-          <div class="font-semibold">Error loading body content</div>
-          <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            <%= cond do %>
-              <% @error_reason == :display_error -> %>
-                Internal display error. Check logs for details.
-              <% @error_reason == :file_not_found -> %>
-                Body file not found on disk.
-              <% is_atom(@error_reason) -> %>
-                Error: {Atom.to_string(@error_reason)}
-              <% true -> %>
-                Error: {inspect(@error_reason)}
-            <% end %>
-          </div>
-          <div class="text-xs text-gray-400 mt-1">
-            Record type: {Map.get(assigns.record, :storage_type, "unknown")}
-          </div>
-        </div>
-        """
-    end
-  end
-
-  defp format_file_size(bytes) when is_integer(bytes) do
-    cond do
-      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
-      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
-      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      true -> "#{bytes} bytes"
-    end
-  end
-
-  defp format_file_size(_), do: "0 bytes"
-
-  defp format_response_time(nil), do: "-"
-
-  defp format_response_time(ms) when is_number(ms) do
-    cond do
-      ms < 1000 -> "#{round(ms)}ms"
-      ms < 60000 -> "#{Float.round(ms / 1000, 1)}s"
-      true -> "#{Float.round(ms / 60000, 1)}m"
-    end
-  end
-
-  defp format_response_time(_), do: "-"
-
-  defp format_status_code(0), do: "Failed"
-  defp format_status_code(code), do: to_string(code)
-
-  defp status_color(0), do: "red"
-  defp status_color(code) when code in 200..299, do: "green"
-  defp status_color(code) when code in 300..399, do: "yellow"
-  defp status_color(code) when code in 400..499, do: "orange"
-  defp status_color(code) when code >= 500, do: "red"
-  defp status_color(_), do: "gray"
-
-  # Check if content is likely JSON based on content type or content structure
-  defp is_json_content?(content_type, content) when is_binary(content) do
-    # Check content type first
-    is_json_type = content_type && String.contains?(String.downcase(content_type), "json")
-
-    if is_json_type do
-      true
-    else
-      # Simple heuristic: check if it starts with { or [ after trimming
-      trimmed = String.trim(content)
-      String.starts_with?(trimmed, "{") || String.starts_with?(trimmed, "[")
-    end
-  end
-
-  defp is_json_content?(_, _), do: false
-
-  # Check if JSON contains any nested JSON strings
-  defp has_nested_json?(json) when is_map(json) do
-    Enum.any?(json, fn
-      {_key, value} when is_binary(value) -> detect_nested_json(value)
-      {_key, value} when is_map(value) -> has_nested_json?(value)
-      {_key, value} when is_list(value) -> has_nested_json?(value)
-      _ -> false
-    end)
-  end
-
-  defp has_nested_json?(json) when is_list(json) do
-    Enum.any?(json, fn
-      value when is_binary(value) -> detect_nested_json(value)
-      value when is_map(value) -> has_nested_json?(value)
-      value when is_list(value) -> has_nested_json?(value)
-      _ -> false
-    end)
-  end
-
-  defp has_nested_json?(_), do: false
-
-  # Detect if a string contains nested JSON
-  defp detect_nested_json(str) when is_binary(str) do
-    trimmed = String.trim(str)
-
-    if String.starts_with?(trimmed, ["{", "["]) do
-      case Jason.decode(str) do
-        {:ok, _} -> true
-        {:error, _} -> false
-      end
-    else
-      false
-    end
-  end
-
-  defp detect_nested_json(_), do: false
-
   # Helper function to find record by ID and type
   defp find_record_by_id_and_type(record_id, "request") do
     AliveProxy.Proxy.ProxyRequest
@@ -1980,139 +1395,5 @@ defmodule AliveProxyWeb.SearchLive do
   defp generate_download_filename(record, type) do
     timestamp = DateTime.utc_now() |> DateTime.to_unix()
     "#{type}_#{record.id}_#{timestamp}.dat"
-  end
-
-  # Prettify JSON content
-  defp prettify_json(content) when is_binary(content) do
-    try do
-      # Try to decode and re-encode with pretty printing
-      case Jason.decode(content) do
-        {:ok, json} ->
-          case Jason.encode(json, pretty: true) do
-            {:ok, prettified} ->
-              # Add syntax highlighting
-              colorized = colorize_json(prettified, false)
-              {:ok, colorized}
-
-            {:error, _} ->
-              :error
-          end
-
-        {:error, _} ->
-          :error
-      end
-    rescue
-      _ -> :error
-    end
-  end
-
-  defp prettify_json(_), do: :error
-
-  # Prettify JSON with nested JSON expansion
-  defp prettify_json_with_nested(content, expand_nested \\ false)
-
-  defp prettify_json_with_nested(content, expand_nested) when is_binary(content) do
-    try do
-      case Jason.decode(content) do
-        {:ok, json} ->
-          processed =
-            if expand_nested do
-              expand_nested_json(json)
-            else
-              prettify_nested_strings(json)
-            end
-
-          case Jason.encode(processed, pretty: true) do
-            {:ok, prettified} ->
-              colorized = colorize_json(prettified, expand_nested)
-              {:ok, colorized}
-
-            {:error, _} ->
-              :error
-          end
-
-        {:error, _} ->
-          :error
-      end
-    rescue
-      _ -> :error
-    end
-  end
-
-  defp prettify_json_with_nested(_, _), do: :error
-
-  # Expand nested JSON strings into actual objects
-  defp expand_nested_json(value) when is_binary(value) do
-    if detect_nested_json(value) do
-      case Jason.decode(value) do
-        {:ok, json} -> expand_nested_json(json)
-        {:error, _} -> value
-      end
-    else
-      value
-    end
-  end
-
-  defp expand_nested_json(value) when is_map(value) do
-    Map.new(value, fn {k, v} -> {k, expand_nested_json(v)} end)
-  end
-
-  defp expand_nested_json(value) when is_list(value) do
-    Enum.map(value, &expand_nested_json/1)
-  end
-
-  defp expand_nested_json(value), do: value
-
-  # Prettify nested JSON strings
-  defp prettify_nested_strings(value) when is_binary(value) do
-    if detect_nested_json(value) do
-      case Jason.decode(value) do
-        {:ok, json} ->
-          case Jason.encode(json, pretty: true) do
-            {:ok, prettified} -> prettified
-            {:error, _} -> value
-          end
-
-        {:error, _} ->
-          value
-      end
-    else
-      value
-    end
-  end
-
-  defp prettify_nested_strings(value) when is_map(value) do
-    Map.new(value, fn {k, v} -> {k, prettify_nested_strings(v)} end)
-  end
-
-  defp prettify_nested_strings(value) when is_list(value) do
-    Enum.map(value, &prettify_nested_strings/1)
-  end
-
-  defp prettify_nested_strings(value), do: value
-
-  # Colorize JSON for display
-  defp colorize_json(json_string, _is_expanded) do
-    json_string
-    |> String.replace(
-      ~r/"([^"]+)":/,
-      ~s(<span class="text-blue-600 dark:text-blue-400">"\\1":</span>)
-    )
-    |> String.replace(
-      ~r/: "([^"]*)"/,
-      ~s(: <span class="text-green-600 dark:text-green-400">"\\1"</span>)
-    )
-    |> String.replace(
-      ~r/: (\d+\.?\d*)/,
-      ~s(: <span class="text-orange-600 dark:text-orange-400">\\1</span>)
-    )
-    |> String.replace(
-      ~r/: (true|false)/,
-      ~s(: <span class="text-purple-600 dark:text-purple-400">\\1</span>)
-    )
-    |> String.replace(
-      ~r/: (null)/,
-      ~s(: <span class="text-gray-500 dark:text-gray-400">\\1</span>)
-    )
   end
 end

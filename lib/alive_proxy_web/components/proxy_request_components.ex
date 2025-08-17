@@ -1,0 +1,803 @@
+defmodule AliveProxyWeb.Components.ProxyRequestComponents do
+  @moduledoc """
+  Shared components for displaying proxy requests and responses.
+  Used by both ProxyMonitorLive and SearchLive to maintain consistency.
+  """
+  use Phoenix.Component
+  use Gettext, backend: AliveProxyWeb.Gettext
+
+  alias AliveProxy.DataMasker
+  alias AliveProxyWeb.Components.JsonFormatter
+  # Import all Mishka components including icon and badge
+  use AliveProxyWeb.Components.MishkaComponents
+
+  @doc """
+  Renders a table of proxy requests and responses with expandable rows.
+
+  ## Attributes
+  - `stream` - The request/response pairs stream
+  - `timezone` - Timezone for timestamp formatting
+  - `displayed_count` - Number of items displayed
+  - `show_ignore_buttons` - Whether to show ignore buttons (monitor only)
+  - `id` - Optional table ID
+  """
+  attr :stream, :any, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :displayed_count, :integer, default: 0
+  attr :show_ignore_buttons, :boolean, default: false
+  attr :id, :string, default: "request-pairs-stream"
+
+  def request_response_table(assigns) do
+    ~H"""
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+          <thead class="bg-gray-50 dark:bg-gray-700">
+            <tr>
+              <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                Timestamp
+                <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
+                  ({get_timezone_abbreviation(@timezone)})
+                </span>
+              </th>
+              <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                Method
+              </th>
+              <th class="min-w-0 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                URL
+              </th>
+              <th class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                Status
+              </th>
+              <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                Time
+              </th>
+              <th class="w-52 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                Size
+              </th>
+            </tr>
+          </thead>
+          <tbody
+            id={@id}
+            phx-update="stream"
+            phx-hook="RowExpander"
+            class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+          >
+            <tr
+              :for={{dom_id, pair} <- @stream}
+              id={dom_id}
+              data-row-id={pair.id}
+              class="group transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              <td colspan="6" class="p-0">
+                <!-- Main row content using table layout for perfect alignment -->
+                <div class="main-row-content table table-fixed w-full cursor-pointer">
+                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                    {format_timestamp(pair.request.requested_at, @timezone)}
+                  </div>
+                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
+                    <.method_badge method={pair.request.method} />
+                  </div>
+                  <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="truncate">
+                      <span class="cursor-help" title={pair.request.url}>
+                        {pair.request.url}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
+                    <.status_badge :if={pair.response} status_code={pair.response.status_code} />
+                    <span :if={!pair.response} class="text-gray-400 text-sm">-</span>
+                  </div>
+                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <span :if={pair.response && pair.response.response_time_ms}>
+                      {format_duration(pair.response.response_time_ms)}
+                    </span>
+                    <span :if={!pair.response || !pair.response.response_time_ms}>-</span>
+                  </div>
+                  <div class="table-cell w-52 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    {body_sizes_display(pair)}
+                  </div>
+                </div>
+                
+    <!-- Expanded details (always in DOM, hidden by default) -->
+                <div
+                  class="row-details px-6 py-4 border-t border-gray-200 dark:border-gray-700"
+                  style="display: none;"
+                >
+                  <!-- Collapse header -->
+                  <div class="flex items-center mb-4">
+                    <button
+                      type="button"
+                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                      title="Collapse details"
+                      aria-label="Collapse row details"
+                    >
+                      <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                      <span class="hidden sm:inline">Collapse</span>
+                    </button>
+                    <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Request & Response Details
+                    </h3>
+                  </div>
+                  <!-- Existing details -->
+                  <.row_details
+                    pair={pair}
+                    timezone={@timezone}
+                    show_ignore_buttons={@show_ignore_buttons}
+                  />
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div :if={@displayed_count == 0} class="text-center py-8 text-gray-500">
+        No results to display
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the detailed view of a request/response pair.
+  """
+  attr :pair, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :show_ignore_buttons, :boolean, default: false
+
+  def row_details(assigns) do
+    ~H"""
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Request Details -->
+      <div class="space-y-4">
+        <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
+
+        <div class="space-y-3">
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
+              <div :if={@show_ignore_buttons} class="flex gap-2">
+                <button
+                  type="button"
+                  phx-click="add_host_to_ignore"
+                  phx-value-url={@pair.request.url}
+                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+                  title="Add exact host to ignore list"
+                  data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
+                >
+                  <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1.5" />
+                  <span>Ignore Host</span>
+                </button>
+                <button
+                  type="button"
+                  phx-click="ignore_domain"
+                  phx-value-url={@pair.request.url}
+                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+                  title="Add entire domain to ignore list (includes all subdomains)"
+                  data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
+                >
+                  <.icon name="hero-globe-alt" class="w-3.5 h-3.5 mr-1.5" />
+                  <span>Ignore Domain</span>
+                </button>
+              </div>
+            </div>
+            <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+              {@pair.request.url}
+            </p>
+          </div>
+
+          <div>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Requested At:</span>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
+              {format_timestamp(@pair.request.requested_at, @timezone)}
+            </p>
+          </div>
+
+          <div :if={@pair.request.client_ip}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP:</span>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              {@pair.request.client_ip}
+            </p>
+          </div>
+
+          <div :if={@pair.request.headers && map_size(@pair.request.headers) > 0}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
+            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
+              <dl class="text-xs space-y-1">
+                <div
+                  :for={
+                    {key, value} <- mask_sensitive_data(@pair.request.headers, @show_ignore_buttons)
+                  }
+                  class="flex"
+                >
+                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                    {key}:
+                  </dt>
+                  <dd class={[
+                    "text-gray-600 dark:text-gray-400 break-all",
+                    if(is_masked_value?(value),
+                      do: "font-mono text-red-600 dark:text-red-400"
+                    )
+                  ]}>
+                    {value}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <div :if={@pair.request.query_params && map_size(@pair.request.query_params) > 0}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Query Parameters:
+            </span>
+            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
+              <dl class="text-xs space-y-1">
+                <div
+                  :for={
+                    {key, value} <-
+                      mask_sensitive_data(@pair.request.query_params, @show_ignore_buttons)
+                  }
+                  class="flex"
+                >
+                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                    {key}:
+                  </dt>
+                  <dd class={[
+                    "text-gray-600 dark:text-gray-400 break-all",
+                    if(is_masked_value?(value),
+                      do: "font-mono text-red-600 dark:text-red-400"
+                    )
+                  ]}>
+                    {value}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <div :if={DataMasker.record_has_body?(@pair.request)}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+            <.body_display record={@pair.request} />
+          </div>
+        </div>
+      </div>
+      
+    <!-- Response Details -->
+      <div class="space-y-4">
+        <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
+
+        <div :if={@pair.response} class="space-y-3">
+          <div class="grid grid-cols-1 gap-4">
+            <div>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
+              <p class="mt-1">
+                <.status_badge status_code={@pair.response.status_code} />
+              </p>
+            </div>
+            <div>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Responded At:</span>
+              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
+                {format_timestamp(@pair.response.responded_at, @timezone)}
+              </p>
+            </div>
+            <div>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Response Time:</span>
+              <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                {format_response_time(@pair.response.response_time_ms)}
+              </p>
+            </div>
+          </div>
+
+          <div :if={@pair.response.retry_count > 0}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries:</span>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              {@pair.response.retry_count}
+            </p>
+          </div>
+
+          <div :if={@pair.response.headers && map_size(@pair.response.headers) > 0}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
+            <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
+              <dl class="text-xs space-y-1">
+                <div :for={{key, value} <- @pair.response.headers} class="flex">
+                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                    {key}:
+                  </dt>
+                  <dd class="text-gray-600 dark:text-gray-400 break-all">
+                    {value}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <div :if={DataMasker.record_has_body?(@pair.response)}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+            <.body_display record={@pair.response} />
+          </div>
+        </div>
+
+        <div :if={!@pair.response} class="flex items-center justify-center py-8">
+          <div class="text-center">
+            <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2">
+            </div>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+              Waiting for response...
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders JSON content with prettification and expansion controls.
+  """
+  attr :content, :string, required: true
+  attr :body_id, :string, required: true
+  attr :record_id, :string, required: true
+  attr :record_type, :string, required: true
+  attr :is_json, :boolean, default: true
+  attr :has_nested, :boolean, default: false
+  attr :storage_type, :atom, default: nil
+  attr :body_size, :integer, default: nil
+  attr :is_truncated, :boolean, default: false
+  attr :content_type, :string, default: nil
+
+  def json_display(assigns) do
+    ~H"""
+    <div class="text-body-display">
+      <div
+        :if={@is_truncated}
+        class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200"
+      >
+        📄 Large content stored as file - Total size: {format_size(@body_size)}
+        <span :if={@storage_type == :file} class="ml-2">
+          <button
+            class="underline hover:no-underline"
+            phx-click="download_body"
+            phx-value-record-id={@record_id}
+            phx-value-type={@record_type}
+          >
+            Download full content
+          </button>
+        </span>
+      </div>
+
+      <div class="relative">
+        <div class="absolute top-2 right-2 z-10 flex gap-1">
+          <button
+            :if={@is_json}
+            type="button"
+            phx-click="prettify_body"
+            phx-value-body-id={@body_id}
+            phx-value-record-id={@record_id}
+            phx-value-record-type={@record_type}
+            class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+            title="Prettify JSON"
+          >
+            <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
+          </button>
+
+          <button
+            :if={@has_nested && @is_json}
+            id={"expand-button-#{@body_id}"}
+            style="display: none;"
+            type="button"
+            phx-click="expand_nested_json"
+            phx-value-body-id={@body_id}
+            phx-value-record-id={@record_id}
+            phx-value-record-type={@record_type}
+            class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
+            title="Prettify nested JSON strings"
+          >
+            <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Prettify nested
+          </button>
+        </div>
+
+        <pre
+          id={@body_id}
+          class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
+          phx-hook="BodyDisplay"
+          data-original-content={@content}
+        ><%= @content %></pre>
+      </div>
+
+      <div :if={@storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+        Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the body content of a request or response with prettification options.
+  """
+  attr :record, :map, required: true
+
+  def body_display(assigns) do
+    # Determine if this is a request or response record based on the struct module
+    record_type =
+      case assigns.record.__struct__ do
+        AliveProxy.Proxy.ProxyRequest -> "request"
+        AliveProxy.Proxy.ProxyResponse -> "response"
+        _ -> "unknown"
+      end
+
+    assigns = assign(assigns, :record_type, record_type)
+
+    # Generate a unique ID for this body display
+    body_id = "body-#{record_type}-#{assigns.record.id}"
+    assigns = assign(assigns, :body_id, body_id)
+
+    case AliveProxy.DataMasker.get_displayable_body_content(assigns.record) do
+      {:ok, :text, content} ->
+        assigns = assign(assigns, :content, content)
+        assigns = assign(assigns, :content_type, :text)
+
+        # Check if content might be JSON
+        is_json = is_json_content?(assigns.record.content_type, content)
+
+        # Check for nested JSON if this is JSON content
+        has_nested =
+          if is_json do
+            case Jason.decode(content) do
+              {:ok, json} -> JsonFormatter.has_nested_json?(json)
+              _ -> false
+            end
+          else
+            false
+          end
+
+        assigns = assign(assigns, :content, content)
+        assigns = assign(assigns, :is_json, is_json)
+        assigns = assign(assigns, :has_nested, has_nested)
+        assigns = assign(assigns, :record_id, to_string(assigns.record.id))
+        assigns = assign(assigns, :storage_type, Map.get(assigns.record, :storage_type))
+        assigns = assign(assigns, :body_size, Map.get(assigns.record, :body_size))
+        assigns = assign(assigns, :is_truncated, Map.get(assigns.record, :is_truncated, false))
+        assigns = assign(assigns, :content_type_attr, assigns.record.content_type)
+
+        ~H"""
+        <div class="mt-1">
+          <.json_display
+            content={@content}
+            body_id={@body_id}
+            record_id={@record_id}
+            record_type={@record_type}
+            is_json={@is_json}
+            has_nested={@has_nested}
+            storage_type={@storage_type}
+            body_size={@body_size}
+            is_truncated={@is_truncated}
+            content_type={@content_type_attr}
+          />
+        </div>
+        """
+
+      {:ok, :binary, hex_preview} ->
+        assigns = assign(assigns, :hex_preview, hex_preview)
+        assigns = assign(assigns, :content_type, assigns.record.content_type || "unknown type")
+
+        ~H"""
+        <div class="mt-1">
+          <div class="binary-body-display">
+            <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
+              📁 Binary content ({format_size(@record.body_size)}) - {@content_type}
+              <span :if={@record.storage_type == :file} class="ml-2">
+                <button
+                  class="underline hover:no-underline"
+                  phx-click="download_body"
+                  phx-value-record-id={@record.id}
+                  phx-value-type={@record_type}
+                >
+                  Download
+                </button>
+              </span>
+            </div>
+
+            <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
+              Hex preview (first 256 bytes):
+            </div>
+            <pre class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"><%= @hex_preview %></pre>
+          </div>
+        </div>
+        """
+
+      {:ok, :masked} ->
+        ~H"""
+        <div class="mt-1 bg-red-50 dark:bg-red-900/20 rounded p-3 text-xs">
+          <span class="text-red-600 dark:text-red-400 font-mono">
+            [CONTENT MASKED]
+          </span>
+        </div>
+        """
+
+      {:ok, :empty, _} ->
+        ~H"""
+        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
+          No body content
+        </div>
+        """
+
+      {:error, :no_body} ->
+        ~H"""
+        <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
+          <span class="text-gray-500 dark:text-gray-400 italic">No body content</span>
+        </div>
+        """
+
+      {:error, reason} ->
+        assigns = assign(assigns, :error_reason, reason)
+
+        ~H"""
+        <div class="mt-1 text-xs text-red-600 dark:text-red-400">
+          <div class="font-semibold">Error loading body content</div>
+          <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            <%= cond do %>
+              <% @error_reason == :display_error -> %>
+                Internal display error. Check logs for details.
+              <% @error_reason == :file_not_found -> %>
+                Body file not found on disk.
+              <% is_atom(@error_reason) -> %>
+                Error: {Atom.to_string(@error_reason)}
+              <% true -> %>
+                Error: {inspect(@error_reason)}
+            <% end %>
+          </div>
+          <div class="text-xs text-gray-400 mt-1">
+            Record type: {Map.get(@record, :storage_type, "unknown")}
+          </div>
+        </div>
+        """
+    end
+  end
+
+  @doc """
+  Renders a method badge with appropriate coloring.
+  """
+  attr :method, :string, required: true
+
+  def method_badge(assigns) do
+    ~H"""
+    <.badge
+      color={method_color(@method)}
+      variant="solid"
+      class="text-xs"
+    >
+      {@method}
+    </.badge>
+    """
+  end
+
+  @doc """
+  Renders a status code badge with appropriate coloring.
+  """
+  attr :status_code, :integer, required: true
+
+  def status_badge(assigns) do
+    ~H"""
+    <.badge
+      color={status_color(@status_code)}
+      variant="solid"
+      class="text-xs"
+    >
+      {format_status_code(@status_code)}
+    </.badge>
+    """
+  end
+
+  # Helper functions
+  defp method_color("CONNECT"), do: "purple"
+  defp method_color("GET"), do: "green"
+  defp method_color("POST"), do: "blue"
+  defp method_color("PUT"), do: "yellow"
+  defp method_color("PATCH"), do: "orange"
+  defp method_color("DELETE"), do: "red"
+  defp method_color("HEAD"), do: "indigo"
+  defp method_color("OPTIONS"), do: "cyan"
+  defp method_color(_), do: "gray"
+
+  defp status_color(0), do: "red"
+  defp status_color(code) when code in 200..299, do: "green"
+  defp status_color(code) when code in 300..399, do: "yellow"
+  defp status_color(code) when code in 400..499, do: "orange"
+  defp status_color(code) when code >= 500, do: "red"
+  defp status_color(_), do: "gray"
+
+  defp format_status_code(0), do: "Failed"
+  defp format_status_code(code), do: to_string(code)
+
+  defp format_timestamp(timestamp, timezone) do
+    case DateTime.shift_zone(timestamp, timezone) do
+      {:ok, shifted} ->
+        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
+
+      {:error, _} ->
+        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
+    end
+  end
+
+  defp format_duration(nil), do: "-"
+
+  defp format_duration(ms) when is_number(ms) do
+    cond do
+      ms < 1000 -> "#{round(ms)}ms"
+      ms < 60000 -> "#{Float.round(ms / 1000, 1)}s"
+      true -> "#{Float.round(ms / 60000, 1)}m"
+    end
+  end
+
+  defp format_duration(_), do: "-"
+
+  defp format_response_time(nil), do: ""
+  defp format_response_time(ms), do: "#{ms}ms"
+
+  defp format_size(nil), do: "-"
+
+  defp format_size(bytes) when is_number(bytes) do
+    cond do
+      bytes < 1024 -> "#{bytes}B"
+      bytes < 1024 * 1024 -> "#{Float.round(bytes / 1024, 1)}KB"
+      bytes < 1024 * 1024 * 1024 -> "#{Float.round(bytes / (1024 * 1024), 1)}MB"
+      true -> "#{Float.round(bytes / (1024 * 1024 * 1024), 1)}GB"
+    end
+  end
+
+  defp format_size(_), do: "-"
+
+  defp body_sizes_display(pair) do
+    request_display =
+      if AliveProxy.DataMasker.record_has_body?(pair.request) do
+        size = get_body_size(pair.request)
+        truncated = if Map.get(pair.request, :is_truncated, false), do: "✂️", else: ""
+        "⬆️ #{format_file_size(size)}#{truncated}"
+      else
+        nil
+      end
+
+    response_display =
+      if pair.response && AliveProxy.DataMasker.record_has_body?(pair.response) do
+        size = get_body_size(pair.response)
+        truncated = if Map.get(pair.response, :is_truncated, false), do: "✂️", else: ""
+        "⬇️ #{format_file_size(size)}#{truncated}"
+      else
+        nil
+      end
+
+    case {request_display, response_display} do
+      {nil, nil} -> "-"
+      {req, nil} -> req
+      {nil, resp} -> resp
+      {req, resp} -> "#{req} #{resp}"
+    end
+  end
+
+  # Get body size from record based on storage type
+  defp get_body_size(record) do
+    case Map.get(record, :storage_type) do
+      :inline_text ->
+        text_body = Map.get(record, :text_body, "")
+        if is_binary(text_body), do: byte_size(text_body), else: 0
+
+      :inline_binary ->
+        binary_body = Map.get(record, :binary_body, <<>>)
+        if is_binary(binary_body), do: byte_size(binary_body), else: 0
+
+      :file ->
+        Map.get(record, :body_size, 0) || 0
+
+      _ ->
+        0
+    end
+  end
+
+  defp format_file_size(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} bytes"
+    end
+  end
+
+  defp format_file_size(_), do: "0 bytes"
+
+  # Format memory size for display
+  defp format_memory(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} B"
+    end
+  end
+
+  defp format_memory(_), do: "0 KB"
+
+  # Parse memory value in MB from string like "50.5 MB"
+  defp parse_memory_mb(memory_str) do
+    case Regex.run(~r/^([\d.]+)\s*MB/, memory_str) do
+      [_, value] ->
+        case Float.parse(value) do
+          {num, _} -> num
+          _ -> 0.0
+        end
+
+      _ ->
+        0.0
+    end
+  end
+
+  defp get_timezone_abbreviation("America/New_York"), do: "EST/EDT"
+  defp get_timezone_abbreviation("America/Chicago"), do: "CST/CDT"
+  defp get_timezone_abbreviation("America/Denver"), do: "MST/MDT"
+  defp get_timezone_abbreviation("America/Los_Angeles"), do: "PST/PDT"
+  defp get_timezone_abbreviation("Europe/London"), do: "GMT/BST"
+  defp get_timezone_abbreviation("Europe/Paris"), do: "CET/CEST"
+  defp get_timezone_abbreviation("Asia/Tokyo"), do: "JST"
+  defp get_timezone_abbreviation("Australia/Sydney"), do: "AEDT/AEST"
+  defp get_timezone_abbreviation("UTC"), do: "UTC"
+
+  defp get_timezone_abbreviation(tz) do
+    # Extract the city name as a fallback
+    tz
+    |> String.split("/")
+    |> List.last()
+    |> String.replace("_", " ")
+  end
+
+  defp mask_sensitive_data(data, true) when is_map(data) do
+    # When show_ignore_buttons is true (monitor page), apply masking
+    DataMasker.mask_headers(data)
+  end
+
+  defp mask_sensitive_data(data, false) when is_map(data) do
+    # When show_ignore_buttons is false (search page), don't mask
+    data
+  end
+
+  defp mask_sensitive_data(data, _), do: data
+
+  defp is_masked_value?(value) do
+    value == DataMasker.mask_value()
+  end
+
+  defp mask_headers(headers) do
+    AliveProxy.DataMasker.mask_headers(headers)
+  end
+
+  defp mask_query_params(query_params) do
+    AliveProxy.DataMasker.mask_query_params(query_params)
+  end
+
+  defp is_json_content?(content_type, content)
+       when is_binary(content_type) and is_binary(content) do
+    is_json_type = String.contains?(String.downcase(content_type), "json")
+
+    if is_json_type do
+      true
+    else
+      # Try to detect JSON even if content-type doesn't say so
+      case String.trim(content) do
+        "{" <> _ -> true
+        "[" <> _ -> true
+        _ -> false
+      end
+    end
+  end
+
+  defp is_json_content?(_, content) when is_binary(content) do
+    # No content type, try to detect JSON
+    case String.trim(content) do
+      "{" <> _ -> true
+      "[" <> _ -> true
+      _ -> false
+    end
+  end
+
+  defp is_json_content?(_, _), do: false
+end

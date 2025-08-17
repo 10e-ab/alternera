@@ -105,14 +105,8 @@ defmodule AliveProxyWeb.SettingsLive do
       ignored_hosts: ignored_hosts
     }
 
-    Logger.info("Saving settings with ignored_hosts: #{inspect(attrs.ignored_hosts)}")
-
     case save_settings(attrs) do
       {:ok, updated_settings} ->
-        Logger.info(
-          "Settings saved successfully. Ignored hosts: #{inspect(updated_settings.ignored_hosts)}"
-        )
-
         # Refresh the settings cache after saving
         AliveProxy.SettingsCache.refresh()
 
