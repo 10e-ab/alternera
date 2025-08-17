@@ -414,7 +414,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
     if should_ignore_host?(host) do
       handle_passthrough_connect(socket, host, port)
     else
-      handle_intercepted_connect(socket, request_data, host, port, request_start_time)
+      # Check for mock header in CONNECT request
+      case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
+        {:mock, request_id} ->
+          Logger.info("🎭 MOCK CONNECT detected for request ID: #{request_id}")
+          handle_mocked_connect(socket, request_data, host, port, request_id, request_start_time)
+
+        :no_mock ->
+          handle_intercepted_connect(socket, request_data, host, port, request_start_time)
+      end
     end
   end
 
@@ -514,6 +522,85 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
         # Fall back to passthrough mode
         handle_passthrough_connect(socket, host, port)
+    end
+  end
+
+  defp handle_mocked_connect(
+         socket,
+         request_data,
+         host,
+         port,
+         mock_request_id,
+         request_start_time
+       ) do
+    # Record the CONNECT request
+    {:ok, proxy_request} = record_request(request_data, build_url(request_data))
+
+    Logger.info(
+      "🎭 MOCK CONNECT to #{host}:#{port} - will terminate SSL without upstream connection"
+    )
+
+    # Generate certificate for this domain
+    case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
+      {:ok, {_private_key, _certificate}} ->
+        Logger.debug(
+          "Got certificate for #{host}, setting up SSL termination for mocked requests"
+        )
+
+        # Send 200 Connection established
+        response = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+        case :gen_tcp.send(socket, response) do
+          :ok ->
+            Logger.debug("Sent 200 Connection established for mocked connection")
+
+            # Set socket to raw mode for SSL
+            :inet.setopts(socket, packet: :raw, active: false)
+            :gen_tcp.controlling_process(socket, self())
+
+            # Get certificate files
+            cert_name = AliveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
+            cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
+            key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
+
+            # Handle SSL termination with mock-only mode
+            handle_mocked_ssl_termination(
+              socket,
+              host,
+              port,
+              key_file,
+              cert_file,
+              proxy_request,
+              mock_request_id,
+              request_start_time
+            )
+
+          {:error, reason} ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
+            Logger.error("Failed to send CONNECT response for mock: #{inspect(reason)}")
+
+            record_connect_response_async(
+              proxy_request.id,
+              502,
+              "Failed to send response: #{inspect(reason)}",
+              response_time
+            )
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to get certificate for mocked #{host}: #{reason}")
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        record_connect_response_async(
+          proxy_request.id,
+          502,
+          "Certificate generation failed: #{reason}",
+          response_time
+        )
+
+        # Send error to client
+        error_response = "HTTP/1.1 502 Bad Gateway\r\n\r\n"
+        :gen_tcp.send(socket, error_response)
     end
   end
 
@@ -621,58 +708,159 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
+  defp handle_mocked_ssl_termination(
+         client_socket,
+         host,
+         port,
+         key_file,
+         cert_file,
+         proxy_request,
+         mock_request_id,
+         request_start_time
+       ) do
+    Logger.info(
+      "🎭 Starting SSL termination for MOCKED connection to #{host} - NO upstream connection"
+    )
+
+    # Get the real client IP before SSL conversion
+    client_ip = get_client_ip(client_socket)
+
+    # SSL options with certificate files
+    ssl_opts = [
+      certfile: cert_file,
+      keyfile: key_file,
+      verify: :verify_none,
+      fail_if_no_peer_cert: false,
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.2", :"tlsv1.3"]
+    ]
+
+    Logger.debug("SSL options configured for mocked #{host}, attempting SSL handshake")
+
+    try do
+      # Ensure socket is in the right state for SSL
+      :inet.setopts(client_socket, active: false, mode: :binary, packet: :raw)
+
+      # Try SSL handshake with client
+      case :ssl.handshake(client_socket, ssl_opts, 10_000) do
+        {:ok, ssl_socket} ->
+          Logger.info("🔓 SSL handshake SUCCESS for MOCKED #{host}")
+
+          # Record successful CONNECT response
+          response_time = System.monotonic_time(:millisecond) - request_start_time
+
+          record_connect_response_async(
+            proxy_request.id,
+            200,
+            "Connection established (mocked)",
+            response_time
+          )
+
+          # Set up for HTTP packet parsing
+          :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
+          # Handle all SSL requests as mocked - never connect to upstream
+          handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_request_id)
+
+        {:error, reason} ->
+          response_time = System.monotonic_time(:millisecond) - request_start_time
+          Logger.error("SSL handshake failed for mocked #{host}: #{inspect(reason)}")
+
+          # Record the SSL handshake failure
+          record_connection_failure_async(
+            proxy_request,
+            "SSL Handshake Failed (Mock)",
+            "#{inspect(reason)}",
+            response_time
+          )
+
+          # Close the connection
+          :gen_tcp.close(client_socket)
+      end
+    rescue
+      error ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+        Logger.error("Exception in mocked SSL termination for #{host}: #{inspect(error)}")
+
+        record_connection_failure_async(
+          proxy_request,
+          "SSL Termination Exception (Mock)",
+          "#{inspect(error)}",
+          response_time
+        )
+
+        :gen_tcp.close(client_socket)
+    catch
+      :exit, reason ->
+        Logger.error("Process exit during mocked SSL termination for #{host}: #{inspect(reason)}")
+        :gen_tcp.close(client_socket)
+        :error
+    end
+  end
+
   # Perform the actual SSL server handshake with multiple approaches
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip) do
     case parse_ssl_request(ssl_socket, client_ip) do
       {:ok, request_data} ->
-        Logger.info(
-          "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
-        )
+        # Check for mock/replay header first
+        case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
+          {:mock, request_id} ->
+            Logger.info("🎭 MOCK HTTPS request for ID: #{request_id}")
+            handle_mocked_ssl_request(ssl_socket, request_id, host, port, client_ip)
 
-        # Record the decrypted request (now has real client IP)
-        {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
+          :no_mock ->
+            # Continue with normal HTTPS request processing
+            Logger.info(
+              "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
+            )
 
-        # Start timing the upstream request
-        request_start_time = System.monotonic_time(:millisecond)
+            # Record the decrypted request (now has real client IP)
+            {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
 
-        # Make upstream HTTPS request
-        case make_upstream_https_request(request_data, host, port) do
-          {:ok, {response, retry_count}} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
+            # Start timing the upstream request
+            request_start_time = System.monotonic_time(:millisecond)
 
-            # Enhanced logging for redirects
-            if response.status in [301, 302, 303, 307, 308] do
-              location = get_header_value(response.headers, "location")
+            # Make upstream HTTPS request
+            case make_upstream_https_request(request_data, host, port) do
+              {:ok, {response, retry_count}} ->
+                response_time = System.monotonic_time(:millisecond) - request_start_time
 
-              Logger.info(
-                "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
-              )
+                # Enhanced logging for redirects
+                if response.status in [301, 302, 303, 307, 308] do
+                  location = get_header_value(response.headers, "location")
 
-              # Check for potential redirect loops
-              check_redirect_loop(request_data, host, location)
-            else
-              Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+                  Logger.info(
+                    "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
+                  )
+
+                  # Check for potential redirect loops
+                  check_redirect_loop(request_data, host, location)
+                else
+                  Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+                end
+
+                # Record the response
+                record_response_async(proxy_request.id, response, response_time, retry_count)
+
+                # Send the response back to client through SSL
+                send_ssl_response_to_client(ssl_socket, response)
+
+                # Continue handling more requests on this SSL connection
+                handle_ssl_requests(ssl_socket, host, port, client_ip)
+
+              {:error, reason} ->
+                response_time = System.monotonic_time(:millisecond) - request_start_time
+                Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+
+                # Record the failed response (502 since we're sending that to the client)
+                record_failed_response_async(proxy_request.id, reason, response_time)
+
+                send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
+                :ssl.close(ssl_socket)
             end
-
-            # Record the response
-            record_response_async(proxy_request.id, response, response_time, retry_count)
-
-            # Send the response back to client through SSL
-            send_ssl_response_to_client(ssl_socket, response)
-
-            # Continue handling more requests on this SSL connection
-            handle_ssl_requests(ssl_socket, host, port, client_ip)
-
-          {:error, reason} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
-            Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
-
-            # Record the failed response (502 since we're sending that to the client)
-            record_failed_response_async(proxy_request.id, reason, response_time)
-
-            send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
-            :ssl.close(ssl_socket)
         end
 
       {:error, :closed} ->
@@ -698,6 +886,90 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
+  defp handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_request_id) do
+    case parse_ssl_request(ssl_socket, client_ip) do
+      {:ok, request_data} ->
+        Logger.info(
+          "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} (using mock ID: #{mock_request_id})"
+        )
+
+        # Always use the mock request ID from the CONNECT header
+        # The actual request might not have the header, so we use the one from CONNECT
+        handle_mocked_ssl_request_with_id(ssl_socket, mock_request_id, host, port, client_ip)
+
+      {:error, :closed} ->
+        Logger.debug("SSL connection closed by client for mocked #{host}")
+        :ssl.close(ssl_socket)
+
+      {:error, {:invalid_request, raw_data}} ->
+        # Log a sample of the invalid data for debugging
+        sample = String.slice(raw_data || "", 0, 200)
+        Logger.warning("Invalid request format for mocked #{host}: #{inspect(sample)}")
+
+        # Send a 400 Bad Request response before closing
+        send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
+        :ssl.close(ssl_socket)
+
+      {:error, reason} ->
+        Logger.error("Failed to parse SSL request for mocked #{host}: #{inspect(reason)}")
+        send_ssl_error_response(ssl_socket, 400, "Bad Request")
+        :ssl.close(ssl_socket)
+    end
+  end
+
+  defp handle_mocked_ssl_request_with_id(ssl_socket, request_id, host, port, client_ip) do
+    Logger.info("🎭 Retrieving mocked response for ID: #{request_id}")
+
+    case AliveProxy.Proxy.MockReplay.get_mocked_response(request_id) do
+      {:ok, mock_response} ->
+        # Create a Req.Response from the mocked data
+        response = AliveProxy.Proxy.MockReplay.create_req_response(mock_response)
+
+        Logger.info(
+          "✅ Returning mocked HTTPS response: #{response.status} (no upstream connection)"
+        )
+
+        # Send the mocked response through SSL socket
+        send_ssl_response_to_client(ssl_socket, response)
+
+        # Continue handling more requests on this SSL connection
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, request_id)
+
+      {:error, :request_not_found, message} ->
+        Logger.warning("❌ Mock failed - request not found: #{request_id}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(404, message, request_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, request_id)
+
+      {:error, :response_not_found, message} ->
+        Logger.warning("❌ Mock failed - response not found: #{request_id}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(404, message, request_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, request_id)
+
+      {:error, _reason, message} ->
+        Logger.error("❌ Mock failed with error: #{message}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(500, message, request_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, request_id)
+    end
+  end
+
   defp fallback_to_tunnel(client_socket, host, port) do
     # Fall back to simple tunneling if SSL termination fails
     Logger.debug("Falling back to simple tunnel for #{host}:#{port}")
@@ -714,6 +986,112 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   defp handle_http_request(socket, request_data) do
+    # Check for mock/replay header first
+    case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
+      {:mock, request_id} ->
+        handle_mocked_request(socket, request_id)
+
+      :no_mock ->
+        # Continue with normal request processing
+        handle_normal_http_request(socket, request_data)
+    end
+  end
+
+  defp handle_mocked_request(socket, request_id) do
+    Logger.info("🎭 MOCK request for ID: #{request_id}")
+
+    case AliveProxy.Proxy.MockReplay.get_mocked_response(request_id) do
+      {:ok, mock_response} ->
+        # Create a Req.Response from the mocked data
+        response = AliveProxy.Proxy.MockReplay.create_req_response(mock_response)
+
+        Logger.info(
+          "✅ Returning mocked response: #{response.status} for request ID: #{request_id}"
+        )
+
+        # Send the mocked response to client
+        send_response_to_client(socket, response)
+
+      {:error, :request_not_found, message} ->
+        Logger.warning("❌ Mock failed - request not found: #{request_id}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(404, message, request_id)
+
+        send_response_to_client(socket, error_response)
+
+      {:error, :response_not_found, message} ->
+        Logger.warning("❌ Mock failed - response not found: #{request_id}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(404, message, request_id)
+
+        send_response_to_client(socket, error_response)
+
+      {:error, _reason, message} ->
+        Logger.error("❌ Mock failed with error: #{message}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(500, message, request_id)
+
+        send_response_to_client(socket, error_response)
+    end
+  end
+
+  defp handle_mocked_ssl_request(ssl_socket, request_id, host, port, client_ip) do
+    Logger.info("🎭 MOCK HTTPS request for ID: #{request_id}")
+
+    case AliveProxy.Proxy.MockReplay.get_mocked_response(request_id) do
+      {:ok, mock_response} ->
+        # Create a Req.Response from the mocked data
+        response = AliveProxy.Proxy.MockReplay.create_req_response(mock_response)
+
+        Logger.info(
+          "✅ Returning mocked HTTPS response: #{response.status} for request ID: #{request_id}"
+        )
+
+        # Send the mocked response through SSL socket
+        send_ssl_response_to_client(ssl_socket, response)
+
+        # Continue handling more requests on this SSL connection
+        handle_ssl_requests(ssl_socket, host, port, client_ip)
+
+      {:error, :request_not_found, message} ->
+        Logger.warning("❌ Mock failed - request not found: #{request_id}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(404, message, request_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests on this SSL connection
+        handle_ssl_requests(ssl_socket, host, port, client_ip)
+
+      {:error, :response_not_found, message} ->
+        Logger.warning("❌ Mock failed - response not found: #{request_id}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(404, message, request_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests on this SSL connection
+        handle_ssl_requests(ssl_socket, host, port, client_ip)
+
+      {:error, _reason, message} ->
+        Logger.error("❌ Mock failed with error: #{message}")
+
+        error_response =
+          AliveProxy.Proxy.MockReplay.create_error_response(500, message, request_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests on this SSL connection
+        handle_ssl_requests(ssl_socket, host, port, client_ip)
+    end
+  end
+
+  defp handle_normal_http_request(socket, request_data) do
     url = build_url(request_data)
 
     # Extract host from URL to check if it should be ignored
