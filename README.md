@@ -24,6 +24,7 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Add support for http2
 - [ ] Investigate search performance and posibly redesign the table structure. 
 - [ ] Should we save the query params and headers as text or json?
+- [ ] The logic for searching should be shared between the Search and the MCP tool
   
 
 

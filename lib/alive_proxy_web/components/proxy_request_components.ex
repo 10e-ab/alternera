@@ -202,6 +202,13 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             </p>
           </div>
 
+          <div :if={@pair.request.id}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Request Id:</span>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              {@pair.request.id}
+            </p>
+          </div>
+
           <div :if={@pair.request.headers && map_size(@pair.request.headers) > 0}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
             <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
