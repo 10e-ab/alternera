@@ -315,7 +315,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         0.0
       end
 
-
     # Emit telemetry
     :telemetry.execute(
       @telemetry_prefix ++ [:health],
@@ -515,10 +514,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       # Debounce text inputs by 300ms
       timer = Process.send_after(self(), {:apply_filters, filters}, 300)
       # Update the filters in the socket immediately so they're available when the timer fires
-      socket = socket
+      socket =
+        socket
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
         |> assign(:filter_timer, timer)
+
       {:noreply, socket}
     else
       # Apply filters immediately for checkboxes and dropdowns
@@ -2077,18 +2078,19 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp apply_filters(pairs, filters) do
-    result = pairs
-    |> filter_by_all(filters["all"])
-    |> filter_by_methods(filters["methods"])
-    |> filter_by_status(filters["status"])
-    |> filter_by_url(filters["url"])
-    |> filter_by_query_params(filters["query_params"])
-    |> filter_by_headers(filters["headers"])
-    |> filter_by_body(filters["body"])
-    |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
-    |> filter_by_request_body_size(filters["request_body_size"])
-    |> filter_by_response_body_size(filters["response_body_size"])
-    
+    result =
+      pairs
+      |> filter_by_all(filters["all"])
+      |> filter_by_methods(filters["methods"])
+      |> filter_by_status(filters["status"])
+      |> filter_by_url(filters["url"])
+      |> filter_by_query_params(filters["query_params"])
+      |> filter_by_headers(filters["headers"])
+      |> filter_by_body(filters["body"])
+      |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
+      |> filter_by_request_body_size(filters["request_body_size"])
+      |> filter_by_response_body_size(filters["response_body_size"])
+
     result
   end
 
@@ -2098,7 +2100,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp filter_by_all(pairs, search_query) do
     search_terms = parse_or_terms(search_query)
 
-    pairs |> Enum.filter(fn pair ->
+    pairs
+    |> Enum.filter(fn pair ->
       # Create a single searchable string from all relevant fields
       searchable_content =
         [
