@@ -2,31 +2,30 @@ defmodule AliveProxy.Proxy.MockReplay do
   @moduledoc """
   Handles mock/replay functionality for the proxy.
   When a request contains the TIONDE-MOCK-REQUESTID header, this module
-  retrieves the original response from the database and returns it instead
-  of forwarding the request to the upstream server.
+  retrieves the mocked response from the mocks table or the original response
+  from the database and returns it instead of forwarding the request to the upstream server.
   """
 
   require Logger
-  alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse}
+  alias AliveProxy.Proxy.Mock
   alias AliveProxy.BodyStorage
 
-  @mock_header "tionde-mock-requestid"
-  @mock_header_uppercase "TIONDE-MOCK-REQUESTID"
+  @mock_header "tionde-mock-id"
+  @mock_header_uppercase "TIONDE-MOCK-ID"
 
   @doc """
   Checks if a request has the mock header.
-  Returns {:mock, request_id} if present, :no_mock otherwise.
+  Returns {:mock, mock_id} if present, :no_mock otherwise.
   """
   def check_mock_header(headers) when is_map(headers) do
-    # Check for the header in various cases
-    request_id =
+    # Check for the mock ID header
+    mock_id =
       Map.get(headers, @mock_header) ||
         Map.get(headers, @mock_header_uppercase) ||
-        Map.get(headers, "Tionde-Mock-RequestId") ||
-        Map.get(headers, "Tionde-Mock-Requestid")
+        Map.get(headers, "Tionde-Mock-Id")
 
-    if request_id do
-      {:mock, request_id}
+    if mock_id do
+      {:mock, mock_id}
     else
       :no_mock
     end
@@ -35,24 +34,48 @@ defmodule AliveProxy.Proxy.MockReplay do
   def check_mock_header(_), do: :no_mock
 
   @doc """
-  Retrieves a mocked response for the given request ID.
+  Retrieves a mocked response for the given mock ID.
   Returns {:ok, response_map} or {:error, reason}
   """
-  def get_mocked_response(request_id) do
-    with {:ok, request} <- fetch_request(request_id),
-         {:ok, response} <- fetch_response(request.id),
-         {:ok, response_body} <- retrieve_response_body(response) do
-      {:ok, build_mock_response(request, response, response_body)}
-    else
-      {:error, :request_not_found} ->
-        {:error, :request_not_found, "No request found with ID: #{request_id}"}
+  def get_mocked_response(mock_id) do
+    Logger.info("[MockReplay] Looking for mock with mock_id: #{mock_id}")
 
-      {:error, :response_not_found} ->
-        {:error, :response_not_found,
-         "Request found but no response available for ID: #{request_id}"}
+    # Get the mock directly by ID
+    case Ash.get(Mock, mock_id, actor: :system, authorize?: false) do
+      {:ok, mock} when not is_nil(mock) and mock.enabled == true ->
+        Logger.info("[MockReplay] Found enabled mock with ID #{mock_id}")
 
-      {:error, reason} ->
-        {:error, :retrieval_error, "Failed to retrieve mocked response: #{inspect(reason)}"}
+        # Increment the mock usage count asynchronously
+        Task.start(fn ->
+          case Ash.update(mock, %{},
+                 action: :increment_mock_count,
+                 actor: :system,
+                 authorize?: false
+               ) do
+            {:ok, updated_mock} ->
+              Logger.info("[MockReplay] Updated mock count to #{updated_mock.mock_count}")
+
+            {:error, error} ->
+              Logger.error("[MockReplay] Failed to update mock count: #{inspect(error)}")
+          end
+        end)
+
+        # Build response from mock data
+        with {:ok, response_body} <- retrieve_mock_response_body(mock) do
+          {:ok, build_mock_response_from_mock(mock, response_body)}
+        else
+          {:error, reason} ->
+            Logger.error("[MockReplay] Failed to retrieve mock body: #{inspect(reason)}")
+            {:error, :retrieval_error, "Failed to retrieve mock body: #{inspect(reason)}"}
+        end
+
+      {:ok, mock} when not is_nil(mock) ->
+        Logger.warning("[MockReplay] Mock #{mock_id} is disabled")
+        {:error, :mock_disabled, "Mock #{mock_id} is disabled"}
+
+      _ ->
+        Logger.warning("[MockReplay] Mock not found with ID #{mock_id}")
+        {:error, :mock_not_found, "Mock not found with ID: #{mock_id}"}
     end
   end
 
@@ -67,68 +90,42 @@ defmodule AliveProxy.Proxy.MockReplay do
     }
   end
 
+  @doc """
+  Creates an error response for mock failures.
+  """
+  def create_error_response(status_code, error_message, request_id \\ nil) do
+    body =
+      Jason.encode!(%{
+        error: error_message,
+        request_id: request_id,
+        timestamp: DateTime.utc_now()
+      })
+
+    %Req.Response{
+      status: status_code,
+      headers: %{
+        "Content-Type" => ["application/json"],
+        "X-Tionde-Mock-Error" => ["true"]
+      },
+      body: body
+    }
+  end
+
   # Private functions
 
-  defp fetch_request(request_id) do
-    case Ash.get(ProxyRequest, request_id,
-           load: [:response],
-           actor: :system,
-           authorize?: false
-         ) do
-      {:ok, request} when not is_nil(request) ->
-        {:ok, request}
-
-      {:ok, nil} ->
-        {:error, :request_not_found}
-
-      {:error, _} ->
-        {:error, :request_not_found}
-    end
-  end
-
-  defp fetch_response(request_id) do
-    # First try to get it from the preloaded relationship
-    case Ash.get(ProxyRequest, request_id,
-           load: [:response],
-           actor: :system,
-           authorize?: false
-         ) do
-      {:ok, request} when not is_nil(request.response) ->
-        {:ok, request.response}
-
-      {:ok, _request} ->
-        # If not preloaded, query directly
-        import Ash.Query
-
-        query =
-          ProxyResponse
-          |> filter(request_id == ^request_id)
-          |> limit(1)
-
-        case Ash.read(query, actor: :system, authorize?: false) do
-          {:ok, [response | _]} -> {:ok, response}
-          {:ok, []} -> {:error, :response_not_found}
-          {:error, reason} -> {:error, reason}
-        end
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp retrieve_response_body(response) do
-    case response.storage_type do
+  defp retrieve_mock_response_body(mock) do
+    case mock.response_storage_type do
       :inline_text ->
-        {:ok, response.text_body || ""}
+        {:ok, mock.response_text_body || ""}
 
       :inline_binary ->
-        {:ok, response.binary_body || ""}
+        {:ok, mock.response_binary_body || ""}
 
       :file ->
-        if response.body_file_path do
+        if mock.response_body_file_path do
           BodyStorage.retrieve_body(%{
             storage_type: :file,
-            file_path: response.body_file_path
+            file_path: mock.response_body_file_path
           })
         else
           {:ok, ""}
@@ -139,24 +136,27 @@ defmodule AliveProxy.Proxy.MockReplay do
         {:ok, ""}
 
       _ ->
-        Logger.warning("Unknown storage type: #{inspect(response.storage_type)}")
+        Logger.warning("Unknown storage type: #{inspect(mock.response_storage_type)}")
         {:ok, ""}
     end
   end
 
-  defp build_mock_response(request, response, body) do
+  defp build_mock_response_from_mock(mock, body) do
     %{
-      status_code: response.status_code,
-      headers: response.headers || %{},
+      status_code: mock.status_code,
+      headers: mock.response_headers || %{},
       body: body,
       # Metadata about the mock
       metadata: %{
-        original_request_id: request.id,
-        original_url: request.url,
-        original_method: request.method,
-        original_timestamp: request.requested_at,
-        original_response_time_ms: response.response_time_ms,
-        mocked_at: DateTime.utc_now()
+        original_request_id: mock.created_from_request_id,
+        original_url: mock.url,
+        original_method: mock.method,
+        original_timestamp: mock.inserted_at,
+        original_response_time_ms: mock.response_time_ms,
+        mocked_at: DateTime.utc_now(),
+        mock_id: mock.id,
+        mock_name: mock.name,
+        mock_usage_count: (mock.mock_count || 0) + 1
       }
     }
   end
@@ -168,12 +168,19 @@ defmodule AliveProxy.Proxy.MockReplay do
     # Add mock metadata headers
     metadata_headers = %{
       "X-Tionde-Mocked" => "true",
-      "X-Tionde-Original-Request-Id" => to_string(mock_response.metadata.original_request_id),
-      "X-Tionde-Original-Timestamp" => to_string(mock_response.metadata.original_timestamp),
-      "X-Tionde-Original-Method" => mock_response.metadata.original_method,
-      "X-Tionde-Original-Url" => mock_response.metadata.original_url,
+      "X-Tionde-Mock-Id" => to_string(mock_response.metadata.mock_id),
+      "X-Tionde-Mock-Usage-Count" => to_string(mock_response.metadata.mock_usage_count),
+      "X-Tionde-Original-Request-Id" =>
+        to_string(mock_response.metadata.original_request_id || ""),
+      "X-Tionde-Original-Timestamp" => to_string(mock_response.metadata.original_timestamp || ""),
+      "X-Tionde-Original-Method" => mock_response.metadata.original_method || "",
+      "X-Tionde-Original-Url" => mock_response.metadata.original_url || "",
       "X-Tionde-Mocked-At" => to_string(mock_response.metadata.mocked_at)
     }
+
+    # Add mock name if present
+    metadata_headers =
+      maybe_put_header(metadata_headers, "X-Tionde-Mock-Name", mock_response.metadata.mock_name)
 
     # Add original response time if available
     metadata_headers =
@@ -199,24 +206,7 @@ defmodule AliveProxy.Proxy.MockReplay do
     end)
   end
 
-  @doc """
-  Creates an error response for mock failures.
-  """
-  def create_error_response(status_code, error_message, request_id \\ nil) do
-    body =
-      Jason.encode!(%{
-        error: error_message,
-        request_id: request_id,
-        timestamp: DateTime.utc_now()
-      })
-
-    %Req.Response{
-      status: status_code,
-      headers: %{
-        "Content-Type" => ["application/json"],
-        "X-Tionde-Mock-Error" => ["true"]
-      },
-      body: body
-    }
-  end
+  defp maybe_put_header(headers, _key, nil), do: headers
+  defp maybe_put_header(headers, _key, ""), do: headers
+  defp maybe_put_header(headers, key, value), do: Map.put(headers, key, to_string(value))
 end

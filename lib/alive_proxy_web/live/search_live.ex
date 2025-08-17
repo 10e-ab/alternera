@@ -323,6 +323,65 @@ defmodule AliveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
+    # Load the request with its response
+    case AliveProxy.Proxy.ProxyRequest |> Ash.get(request_id) do
+      {:ok, request} ->
+        # Load the response
+        request = Ash.load!(request, :response)
+
+        if request.response do
+          # Create mock from request/response
+          mock_params = %{
+            name: nil,
+            description: nil,
+            enabled: true,
+            method: request.method,
+            url: request.url,
+            request_headers: request.headers,
+            query_params: request.query_params,
+            request_text_body: request.text_body,
+            request_binary_body: request.binary_body,
+            request_body_file_path: request.body_file_path,
+            request_content_type: request.content_type,
+            request_body_size: request.body_size,
+            request_storage_type: request.storage_type,
+            request_is_truncated: request.is_truncated,
+            status_code: request.response.status_code,
+            response_headers: request.response.headers,
+            response_text_body: request.response.text_body,
+            response_binary_body: request.response.binary_body,
+            response_body_file_path: request.response.body_file_path,
+            response_content_type: request.response.content_type,
+            response_body_size: request.response.body_size,
+            response_storage_type: request.response.storage_type,
+            response_is_truncated: request.response.is_truncated,
+            response_time_ms: request.response.response_time_ms,
+            client_ip: request.client_ip,
+            user_agent: request.user_agent,
+            created_from_request_id: request.id
+          }
+
+          case AliveProxy.Proxy.Mock.create(mock_params) do
+            {:ok, _mock} ->
+              socket = put_flash(socket, :info, "Mock created successfully")
+              {:noreply, socket}
+
+            {:error, _changeset} ->
+              socket = put_flash(socket, :error, "Failed to create mock")
+              {:noreply, socket}
+          end
+        else
+          socket = put_flash(socket, :error, "No response available for this request")
+          {:noreply, socket}
+        end
+
+      {:error, _} ->
+        socket = put_flash(socket, :error, "Request not found")
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
     # Find the record directly from database
     record = find_record_by_id_and_type(record_id, type)

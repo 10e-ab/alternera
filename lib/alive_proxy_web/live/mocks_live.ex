@@ -1,0 +1,641 @@
+defmodule AliveProxyWeb.MocksLive do
+  @moduledoc """
+  LiveView for managing mock responses.
+  """
+
+  use AliveProxyWeb, :live_view
+  require Logger
+  import AliveProxyWeb.Components.MockDetailsComponents
+  alias AliveProxyWeb.Components.JsonFormatter
+
+  on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
+
+  @impl true
+  def mount(_params, _session, socket) do
+    Logger.info("[Mocks] Mounting MocksLive")
+
+    # Load settings for timezone and masking
+    settings = get_settings()
+    timezone = get_timezone(settings)
+    mask_headers = Map.get(settings, :mask_headers, [])
+    mask_query_params = Map.get(settings, :mask_query_params, [])
+
+    # Initialize filters
+    initial_filters = %{
+      "all" => "",
+      "methods" => [],
+      "url" => "",
+      "enabled" => "all",
+      "name" => "",
+      "row_limit" => "100"
+    }
+
+    socket =
+      socket
+      |> assign(:page_title, "Mock Management")
+      |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:total_count, 0)
+      |> assign(:displayed_count, 0)
+      |> assign(:timezone, timezone)
+      |> assign(:filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:active_filter_count, 0)
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:current_page, 1)
+      |> assign(:per_page, get_row_limit(initial_filters))
+      |> assign(:total_pages, 0)
+      |> assign(:masking_enabled, true)
+      |> assign(:mask_headers, mask_headers)
+      |> assign(:mask_query_params, mask_query_params)
+      |> stream(:mocks, [], reset: true)
+      |> load_mocks()
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("search", _params, socket) do
+    Logger.info("[Mocks] Performing search with filters: #{inspect(socket.assigns.filters)}")
+
+    socket =
+      socket
+      |> assign(:current_page, 1)
+      |> load_mocks()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_filters", %{"filters" => filters}, socket) do
+    Logger.info("[Mocks] Updating filters")
+
+    # Update filter count
+    active_count = count_active_filters(filters)
+
+    # Check if page size changed
+    old_page_size = get_row_limit(socket.assigns.filters)
+    new_page_size = get_row_limit(filters)
+
+    socket =
+      socket
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:active_filter_count, active_count)
+      |> then(fn s ->
+        # Update page size if it changed
+        if old_page_size != new_page_size do
+          s |> assign(:per_page, new_page_size)
+        else
+          s
+        end
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_filters", _params, socket) do
+    initial_filters = %{
+      "all" => "",
+      "methods" => [],
+      "url" => "",
+      "enabled" => "all",
+      "name" => "",
+      "row_limit" => "100"
+    }
+
+    socket =
+      socket
+      |> assign(:filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:active_filter_count, 0)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_enabled", %{"mock-id" => mock_id}, socket) do
+    case AliveProxy.Proxy.Mock |> Ash.get(mock_id) do
+      {:ok, mock} ->
+        case AliveProxy.Proxy.Mock.update(mock, %{enabled: !mock.enabled}) do
+          {:ok, _updated_mock} ->
+            socket =
+              socket
+              |> put_flash(:info, "Mock #{if(!mock.enabled, do: "enabled", else: "disabled")}")
+              |> load_mocks()
+
+            {:noreply, socket}
+
+          {:error, _reason} ->
+            socket = put_flash(socket, :error, "Failed to update mock")
+            {:noreply, socket}
+        end
+
+      {:error, _reason} ->
+        socket = put_flash(socket, :error, "Mock not found")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_mock", %{"mock-id" => mock_id}, socket) do
+    case AliveProxy.Proxy.Mock |> Ash.get(mock_id) do
+      {:ok, mock} ->
+        case AliveProxy.Proxy.Mock.destroy(mock) do
+          :ok ->
+            socket =
+              socket
+              |> put_flash(:info, "Mock deleted successfully")
+              |> load_mocks()
+
+            {:noreply, socket}
+
+          {:error, _reason} ->
+            socket = put_flash(socket, :error, "Failed to delete mock")
+            {:noreply, socket}
+        end
+
+      {:error, _reason} ->
+        socket = put_flash(socket, :error, "Mock not found")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("edit_mock", %{"mock-id" => _mock_id}, socket) do
+    # TODO: Implement edit modal or navigation to edit page
+    socket = put_flash(socket, :info, "Edit functionality coming soon")
+    {:noreply, socket}
+  end
+
+  def handle_event("next_page", _params, socket) do
+    new_page = min(socket.assigns.current_page + 1, socket.assigns.total_pages)
+
+    socket =
+      socket
+      |> assign(:current_page, new_page)
+      |> load_mocks()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("prev_page", _params, socket) do
+    new_page = max(socket.assigns.current_page - 1, 1)
+
+    socket =
+      socket
+      |> assign(:current_page, new_page)
+      |> load_mocks()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("goto_page", %{"page" => page_str}, socket) do
+    case Integer.parse(page_str) do
+      {page, _} ->
+        new_page = page |> max(1) |> min(socket.assigns.total_pages)
+
+        socket =
+          socket
+          |> assign(:current_page, new_page)
+          |> load_mocks()
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    updated_rows = MapSet.put(expanded_rows, row_id)
+
+    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+  end
+
+  def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    updated_rows = MapSet.delete(expanded_rows, row_id)
+
+    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+  end
+
+  def handle_event("prettify_body", params, socket) do
+    body_id = params["body-id"]
+    record_id = params["record-id"]
+    record_type = params["record-type"]
+
+    # For mocks, we need to extract the mock ID from the record_id
+    # record_id format is "mock-request-{mock_id}" or "mock-response-{mock_id}"
+    mock_id =
+      case String.split(record_id, "-", parts: 3) do
+        ["mock", _type, id] -> id
+        _ -> nil
+      end
+
+    # Find the mock
+    mock =
+      if mock_id do
+        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: :system, authorize?: false) do
+          {:ok, mock} -> mock
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    case mock do
+      nil ->
+        {:noreply, socket}
+
+      _ ->
+        # Build a record structure for the DataMasker
+        record = build_record_for_body(mock, record_type)
+
+        # Get the displayable content
+        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+          {:ok, :text, content} ->
+            # Try to prettify as JSON
+            case JsonFormatter.prettify_json_colored(content) do
+              {:ok, prettified} ->
+                # Check if the JSON actually has nested JSON
+                actual_has_nested =
+                  case Jason.decode(content) do
+                    {:ok, json} -> JsonFormatter.has_nested_json?(json)
+                    _ -> false
+                  end
+
+                # Push event to update the display client-side
+                socket =
+                  push_event(socket, "update_body_display", %{
+                    "body_id" => body_id,
+                    "content" => prettified,
+                    "is_prettified" => true,
+                    "has_nested" => actual_has_nested
+                  })
+
+                {:noreply, socket}
+
+              :error ->
+                # Not JSON or prettification failed
+                {:noreply, socket}
+            end
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("show_raw_body", %{"body-id" => body_id}, socket) do
+    # Simply push event to restore raw content
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_prettified" => false
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    body_id = params["body-id"]
+    record_id = params["record-id"]
+    record_type = params["record-type"]
+
+    # For mocks, we need to extract the mock ID from the record_id
+    mock_id =
+      case String.split(record_id, "-", parts: 3) do
+        ["mock", _type, id] -> id
+        _ -> nil
+      end
+
+    # Find the mock
+    mock =
+      if mock_id do
+        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: :system, authorize?: false) do
+          {:ok, mock} -> mock
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    case mock do
+      nil ->
+        {:noreply, socket}
+
+      _ ->
+        # Build a record structure for the DataMasker
+        record = build_record_for_body(mock, record_type)
+
+        # Get the displayable content
+        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+          {:ok, :text, content} ->
+            # Try to prettify with nested expansion
+            case JsonFormatter.prettify_json_with_nested(content, true) do
+              {:ok, expanded} ->
+                # Push event to update the display client-side
+                socket =
+                  push_event(socket, "update_body_display", %{
+                    "body_id" => body_id,
+                    "content" => expanded,
+                    "is_expanded" => true,
+                    "is_prettified" => true
+                  })
+
+                {:noreply, socket}
+
+              :error ->
+                # If expansion fails, show error
+                socket = put_flash(socket, :error, "Failed to expand nested JSON")
+                {:noreply, socket}
+            end
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("collapse_nested_json", %{"body-id" => body_id}, socket) do
+    # Push event to collapse back to prettified state
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_collapsed" => true
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("download_body", params, socket) do
+    _body_id = params["body-id"]
+    record_id = params["record-id"]
+    type = params["record-type"]
+
+    # For mocks, we need to extract the mock ID from the record_id
+    mock_id =
+      case String.split(record_id, "-", parts: 3) do
+        ["mock", _type, id] -> id
+        _ -> nil
+      end
+
+    # Find the mock
+    mock =
+      if mock_id do
+        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: :system, authorize?: false) do
+          {:ok, mock} -> mock
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    case mock do
+      nil ->
+        {:noreply, socket}
+
+      _ ->
+        # Build a record structure for the BodyStorage
+        record = build_record_for_body(mock, type)
+
+        # Retrieve the body content
+        case AliveProxy.BodyStorage.retrieve_body(record) do
+          {:ok, body_content} ->
+            # Generate filename
+            filename = generate_download_filename(mock, type)
+
+            # Push event to trigger download
+            socket =
+              push_event(socket, "download_file", %{
+                "content" => Base.encode64(body_content),
+                "filename" => filename,
+                "mimetype" => "application/octet-stream"
+              })
+
+            {:noreply, socket}
+
+          {:error, _reason} ->
+            socket = put_flash(socket, :error, "Failed to retrieve body for download")
+            {:noreply, socket}
+        end
+    end
+  end
+
+  defp load_mocks(socket) do
+    import Ash.Query
+
+    # Get page size from row_limit filter
+    per_page = get_row_limit(socket.assigns.filters)
+
+    # Get current page offset
+    current_page = socket.assigns.current_page
+    offset = (current_page - 1) * per_page
+
+    # Build query with filters
+    query =
+      AliveProxy.Proxy.Mock
+      |> sort(inserted_at: :desc)
+
+    # Apply filters
+    query =
+      query
+      |> apply_method_filter(socket.assigns.filters["methods"])
+      |> apply_url_filter(socket.assigns.filters["url"])
+      |> apply_enabled_filter(socket.assigns.filters["enabled"])
+      |> apply_name_filter(socket.assigns.filters["name"])
+      |> apply_all_filter(socket.assigns.filters["all"])
+
+    # Get total count
+    total_count =
+      case Ash.count(query, actor: :system, authorize?: false) do
+        {:ok, count} -> count
+        {:error, _} -> 0
+      end
+
+    # Get paginated results
+    paginated_query =
+      query
+      |> limit(per_page)
+      |> offset(offset)
+
+    mocks =
+      case Ash.read(paginated_query, actor: :system, authorize?: false) do
+        {:ok, results} -> results
+        {:error, _} -> []
+      end
+
+    # Calculate pagination
+    total_pages = max(1, div(total_count + per_page - 1, per_page))
+    current_page = min(current_page, total_pages)
+
+    socket
+    |> stream(:mocks, mocks, reset: true)
+    |> assign(:total_count, total_count)
+    |> assign(:displayed_count, length(mocks))
+    |> assign(:current_page, current_page)
+    |> assign(:total_pages, total_pages)
+    |> assign(:per_page, per_page)
+  end
+
+  defp apply_method_filter(query, nil), do: query
+  defp apply_method_filter(query, []), do: query
+
+  defp apply_method_filter(query, methods) do
+    import Ash.Query
+    filter(query, method in ^methods)
+  end
+
+  defp apply_url_filter(query, nil), do: query
+  defp apply_url_filter(query, ""), do: query
+
+  defp apply_url_filter(query, url) do
+    import Ash.Query
+    filter(query, ilike(url, ^"%#{url}%"))
+  end
+
+  defp apply_enabled_filter(query, "all"), do: query
+
+  defp apply_enabled_filter(query, "enabled") do
+    import Ash.Query
+    filter(query, enabled == true)
+  end
+
+  defp apply_enabled_filter(query, "disabled") do
+    import Ash.Query
+    filter(query, enabled == false)
+  end
+
+  defp apply_enabled_filter(query, _), do: query
+
+  defp apply_name_filter(query, nil), do: query
+  defp apply_name_filter(query, ""), do: query
+
+  defp apply_name_filter(query, name) do
+    import Ash.Query
+    filter(query, ilike(name, ^"%#{name}%") or ilike(description, ^"%#{name}%"))
+  end
+
+  defp apply_all_filter(query, nil), do: query
+  defp apply_all_filter(query, ""), do: query
+
+  defp apply_all_filter(query, search_str) do
+    import Ash.Query
+    pattern = "%#{search_str}%"
+
+    filter(
+      query,
+      ilike(name, ^pattern) or
+        ilike(description, ^pattern) or
+        ilike(url, ^pattern) or
+        ilike(method, ^pattern)
+    )
+  end
+
+  defp get_row_limit(filters) do
+    case Integer.parse(filters["row_limit"] || "100") do
+      {limit, _} when limit in [20, 50, 100, 200, 500] -> limit
+      {limit, _} when limit > 0 and limit <= 1000 -> limit
+      _ -> 100
+    end
+  end
+
+  defp count_active_filters(filters) do
+    filters
+    |> Enum.count(fn
+      {"methods", methods} -> methods != nil and methods != []
+      {"row_limit", _} -> false
+      {"enabled", "all"} -> false
+      {_, value} -> value != nil and value != ""
+    end)
+  end
+
+  defp get_settings do
+    case AliveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
+      {:ok, [settings]} -> settings
+      {:ok, [settings | _]} -> settings
+      {:ok, []} -> %{}
+      _ -> %{}
+    end
+  end
+
+  defp get_timezone(settings) do
+    case settings do
+      %{timezone: tz} when is_binary(tz) -> tz
+      _ -> "UTC"
+    end
+  end
+
+  # Pagination helper to generate page links
+  defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
+    1..total_pages |> Enum.to_list()
+  end
+
+  defp pagination_links(current_page, total_pages) do
+    # Show first page, last page, current page, and 2 pages on each side
+    pages = [1]
+
+    pages =
+      if current_page > 4 do
+        pages ++ ["..."]
+      else
+        pages
+      end
+
+    start_page = max(2, current_page - 2)
+    end_page = min(total_pages - 1, current_page + 2)
+
+    pages = pages ++ (start_page..end_page |> Enum.to_list())
+
+    pages =
+      if current_page < total_pages - 3 do
+        pages ++ ["..."]
+      else
+        pages
+      end
+
+    if total_pages > 1 do
+      pages ++ [total_pages]
+    else
+      pages
+    end
+  end
+
+  # Helper function to build a record structure for body operations
+  defp build_record_for_body(mock, "request") do
+    %{
+      __struct__: AliveProxy.Proxy.ProxyRequest,
+      id: "mock-request-#{mock.id}",
+      text_body: mock.request_text_body,
+      binary_body: mock.request_binary_body,
+      body_file_path: mock.request_body_file_path,
+      content_type: mock.request_content_type,
+      body_size: mock.request_body_size,
+      storage_type: mock.request_storage_type,
+      is_truncated: mock.request_is_truncated || false
+    }
+  end
+
+  defp build_record_for_body(mock, "response") do
+    %{
+      __struct__: AliveProxy.Proxy.ProxyResponse,
+      id: "mock-response-#{mock.id}",
+      text_body: mock.response_text_body,
+      binary_body: mock.response_binary_body,
+      body_file_path: mock.response_body_file_path,
+      content_type: mock.response_content_type,
+      body_size: mock.response_body_size,
+      storage_type: mock.response_storage_type,
+      is_truncated: mock.response_is_truncated || false
+    }
+  end
+
+  defp build_record_for_body(mock, type) when type in ["mock-request", "mock-response"] do
+    # Handle type with prefix already
+    actual_type = String.replace(type, "mock-", "")
+    build_record_for_body(mock, actual_type)
+  end
+
+  # Generate download filename for mock body
+  defp generate_download_filename(mock, type) do
+    timestamp = DateTime.utc_now() |> DateTime.to_unix()
+    "mock_#{type}_#{mock.id}_#{timestamp}.dat"
+  end
+end
