@@ -16,7 +16,16 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [x] When a ssl termination fails we should save a reponse with status 0 or at least someting to indicate that we changed to a "tunnel" mode
 - [x] Add json and xml prettify to the UI in expanded view
 - [x] Add or use both Request timestamp and Response timestamp in the UI
-- [ ] Add support for searching in all text fields. That is request url, request body, response body, request headers, response headers, method, status code, etc.
+- [x] Add support for searching in all text fields. That is request url, request body, response body, request headers, response headers, method, status code, etc.
+- [ ] Make components for the table view and request/response view
+- [ ] Add some sort of rate limiting to the UI
+- [ ] Add some sort of rate limiting to the Proxy. 
+- [ ] Add fallback to pass through mode if the proxy is receiving to many requests
+- [ ] Add support for http2
+- [ ] Investigate search performance and posibly redesign the table structure. 
+- [ ] Should we save the query params and headers as text or json?
+  
+
 
 
 - [ ] Add default values for mask parameters in settings page
