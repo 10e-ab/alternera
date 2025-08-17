@@ -458,10 +458,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp handle_intercepted_connect(socket, request_data, host, port, request_start_time) do
-    # Record the CONNECT request
-    {:ok, proxy_request} = record_request(request_data, build_url(request_data))
-
+  defp handle_intercepted_connect(socket, _request_data, host, port, _request_start_time) do
+    # Don't record CONNECT requests - they're just tunnel setup
     Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
 
     # Generate certificate for this domain
@@ -476,7 +474,6 @@ defmodule AliveProxy.Proxy.SimpleServer do
           :ok ->
             Logger.debug("Sent 200 Connection established, starting SSL termination")
 
-            # Don't record response yet - wait to see if SSL handshake succeeds
             # Set socket to raw mode for SSL and ensure we control it
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
@@ -492,34 +489,16 @@ defmodule AliveProxy.Proxy.SimpleServer do
               host,
               port,
               key_file,
-              cert_file,
-              proxy_request,
-              request_start_time
+              cert_file
             )
 
           {:error, reason} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
             Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
-            # Record failed CONNECT response
-            record_connect_response_async(
-              proxy_request.id,
-              502,
-              "Failed to send response: #{inspect(reason)}",
-              response_time
-            )
+            # Don't record CONNECT failures
         end
 
       {:error, reason} ->
         Logger.error("Failed to get certificate for #{host}: #{reason}")
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-        # Record failed CONNECT response
-        record_connect_response_async(
-          proxy_request.id,
-          502,
-          "Certificate generation failed: #{reason}",
-          response_time
-        )
-
         # Fall back to passthrough mode
         handle_passthrough_connect(socket, host, port)
     end
@@ -527,15 +506,13 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   defp handle_mocked_connect(
          socket,
-         request_data,
+         _request_data,
          host,
          port,
          mock_request_id,
-         request_start_time
+         _request_start_time
        ) do
-    # Record the CONNECT request
-    {:ok, proxy_request} = record_request(request_data, build_url(request_data))
-
+    # Don't record CONNECT requests - they're just tunnel setup
     Logger.info(
       "🎭 MOCK CONNECT to #{host}:#{port} - will terminate SSL without upstream connection"
     )
@@ -570,33 +547,16 @@ defmodule AliveProxy.Proxy.SimpleServer do
               port,
               key_file,
               cert_file,
-              proxy_request,
-              mock_request_id,
-              request_start_time
+              mock_request_id
             )
 
           {:error, reason} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
             Logger.error("Failed to send CONNECT response for mock: #{inspect(reason)}")
-
-            record_connect_response_async(
-              proxy_request.id,
-              502,
-              "Failed to send response: #{inspect(reason)}",
-              response_time
-            )
+            # Don't record CONNECT failures
         end
 
       {:error, reason} ->
         Logger.error("Failed to get certificate for mocked #{host}: #{reason}")
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-
-        record_connect_response_async(
-          proxy_request.id,
-          502,
-          "Certificate generation failed: #{reason}",
-          response_time
-        )
 
         # Send error to client
         error_response = "HTTP/1.1 502 Bad Gateway\r\n\r\n"
@@ -609,9 +569,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
          host,
          port,
          key_file,
-         cert_file,
-         proxy_request,
-         request_start_time
+         cert_file
        ) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
@@ -642,52 +600,24 @@ defmodule AliveProxy.Proxy.SimpleServer do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
 
-          # Record successful CONNECT response now that SSL handshake succeeded
-          response_time = System.monotonic_time(:millisecond) - request_start_time
-
-          record_connect_response_async(
-            proxy_request.id,
-            200,
-            "Connection established",
-            response_time
-          )
-
           # Set up for HTTP packet parsing
           :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
 
           # Handle SSL requests directly in this process, passing real client IP
           handle_ssl_requests(ssl_socket, host, port, client_ip)
 
-        {:error, reason} ->
-          response_time = System.monotonic_time(:millisecond) - request_start_time
-
+        {:error, _reason} ->
           # Temporarily muted: Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
           # Temporarily muted: Logger.info("Falling back to tunnel mode for #{host}")
 
-          # Record the SSL handshake failure with status 0
-          record_connection_failure_async(
-            proxy_request,
-            "SSL Handshake Failed",
-            "#{inspect(reason)}",
-            response_time
-          )
-
+          # Don't record CONNECT failures - just fall back to tunnel
           fallback_to_tunnel(client_socket, host, port)
       end
     rescue
-      error ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-
+      _error ->
         # Temporarily muted: Logger.error("Exception in SSL termination for #{host}: #{inspect(error)}")
 
-        # Record the SSL termination exception as a connection failure
-        record_connection_failure_async(
-          proxy_request,
-          "SSL Termination Exception",
-          "#{inspect(error)}",
-          response_time
-        )
-
+        # Don't record CONNECT failures - just fall back to tunnel
         fallback_to_tunnel(client_socket, host, port)
     catch
       :exit, reason ->
@@ -714,9 +644,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
          port,
          key_file,
          cert_file,
-         proxy_request,
-         mock_request_id,
-         request_start_time
+         mock_request_id
        ) do
     Logger.info(
       "🎭 Starting SSL termination for MOCKED connection to #{host} - NO upstream connection"
@@ -748,16 +676,6 @@ defmodule AliveProxy.Proxy.SimpleServer do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL handshake SUCCESS for MOCKED #{host}")
 
-          # Record successful CONNECT response
-          response_time = System.monotonic_time(:millisecond) - request_start_time
-
-          record_connect_response_async(
-            proxy_request.id,
-            200,
-            "Connection established (mocked)",
-            response_time
-          )
-
           # Set up for HTTP packet parsing
           :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
 
@@ -765,32 +683,14 @@ defmodule AliveProxy.Proxy.SimpleServer do
           handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_request_id)
 
         {:error, reason} ->
-          response_time = System.monotonic_time(:millisecond) - request_start_time
           Logger.error("SSL handshake failed for mocked #{host}: #{inspect(reason)}")
-
-          # Record the SSL handshake failure
-          record_connection_failure_async(
-            proxy_request,
-            "SSL Handshake Failed (Mock)",
-            "#{inspect(reason)}",
-            response_time
-          )
 
           # Close the connection
           :gen_tcp.close(client_socket)
       end
     rescue
       error ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
         Logger.error("Exception in mocked SSL termination for #{host}: #{inspect(error)}")
-
-        record_connection_failure_async(
-          proxy_request,
-          "SSL Termination Exception (Mock)",
-          "#{inspect(error)}",
-          response_time
-        )
-
         :gen_tcp.close(client_socket)
     catch
       :exit, reason ->
@@ -1584,134 +1484,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_connect_response_async(request_id, status_code, message, response_time_ms) do
-    Task.start(fn ->
-      try do
-        # Create a unique record ID for body storage
-        record_id = Ecto.UUID.generate()
-
-        # Store message using new body storage system
-        {:ok, storage_result} =
-          AliveProxy.BodyStorage.store_body(message, "text/plain", record_id, %{})
-
-        storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-
-        attrs =
-          %{
-            request_id: request_id,
-            status_code: status_code,
-            headers: %{"x-proxy-method" => "CONNECT"},
-            response_time_ms: response_time_ms,
-            retry_count: 0,
-            responded_at: DateTime.utc_now()
-          }
-          |> Map.merge(storage_attrs)
-
-        case AliveProxy.Proxy.ProxyResponse.create(attrs) do
-          {:ok, response} ->
-            Logger.debug(
-              "CONNECT response recorded successfully: #{response.id} (#{status_code})"
-            )
-
-            # Fetch the request to include in broadcast
-            request =
-              case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id,
-                     actor: :system,
-                     authorize?: false
-                   ) do
-                {:ok, req} -> req
-                _ -> nil
-              end
-
-            # Broadcast the new CONNECT response with request data only if there are active listeners
-            if request && should_broadcast?() do
-              Phoenix.PubSub.broadcast(
-                AliveProxy.PubSub,
-                "proxy_monitor",
-                {:new_response, request, response}
-              )
-            end
-
-          {:error, reason} ->
-            Logger.error("Failed to record CONNECT response: #{inspect(reason)}")
-        end
-      rescue
-        error ->
-          Logger.error("Error in record_connect_response_async: #{inspect(error)}")
-      end
-    end)
-  end
-
-  defp record_connection_failure_async(proxy_request, error_type, error_details, response_time_ms) do
-    Task.start(fn ->
-      try do
-        # Create a unique record ID for body storage
-        record_id = Ecto.UUID.generate()
-
-        # Create structured error message for the body
-        error_body = """
-        [Proxy Connection Error]
-        Type: #{error_type}
-        Reason: #{error_details}
-        Duration: #{response_time_ms}ms
-        Details: No HTTP response was sent to the client
-        """
-
-        # Store error message using body storage system
-        {:ok, storage_result} =
-          AliveProxy.BodyStorage.store_body(error_body, "text/plain", record_id, %{})
-
-        # Map storage result fields to ProxyResponse field names
-        body_attrs = %{
-          storage_type: storage_result.storage_type,
-          content_type: storage_result.content_type,
-          body_size: storage_result.size,
-          body_file_path: storage_result.file_path,
-          is_truncated: storage_result.is_truncated
-        }
-
-        # Add the appropriate body field based on storage type
-        body_attrs =
-          case storage_result.storage_type do
-            :inline_text -> Map.put(body_attrs, :text_body, storage_result.content)
-            :inline_binary -> Map.put(body_attrs, :binary_body, storage_result.content)
-            :file -> body_attrs
-          end
-
-        # Create response record with status 0
-        attrs =
-          %{
-            request_id: proxy_request.id,
-            # Status 0 indicates connection failure - no HTTP response sent
-            status_code: 0,
-            # Empty headers - nothing was sent to client
-            headers: %{},
-            response_time_ms: response_time_ms,
-            retry_count: 0,
-            responded_at: DateTime.utc_now()
-          }
-          |> Map.merge(body_attrs)
-
-        case AliveProxy.Proxy.ProxyResponse.create(attrs) do
-          {:ok, response} ->
-            Logger.info("Recorded connection failure for request #{proxy_request.id}")
-
-            # Send to message buffer GenServer
-            Phoenix.PubSub.broadcast(
-              AliveProxy.PubSub,
-              "proxy:responses",
-              {:new_response, proxy_request, response}
-            )
-
-          {:error, reason} ->
-            Logger.error("Failed to record connection failure: #{inspect(reason)}")
-        end
-      rescue
-        error ->
-          Logger.error("Error in record_connection_failure_async: #{inspect(error)}")
-      end
-    end)
-  end
+  # Removed record_connect_response_async and record_connection_failure_async
+  # We don't record CONNECT requests/responses anymore since they're just tunnel setup
 
   defp get_client_ip(socket) do
     case :inet.peername(socket) do
