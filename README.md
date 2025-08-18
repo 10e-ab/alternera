@@ -25,6 +25,8 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Investigate search performance and posibly redesign the table structure. 
 - [ ] Should we save the query params and headers as text or json?
 - [ ] The logic for searching should be shared between the Search and the MCP tool
+- [ ] Add obfuscation support
+- [ ] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
   
 
 
