@@ -10,8 +10,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
   @default_backlog 1024
   @default_max_connections 5000
   @default_accept_workers 10
-  # 60 seconds idle timeout
-  @connection_timeout 60_000
+  # 10 minutes idle timeout
+  @connection_timeout 600_000
   # 30 seconds for initial request
   @initial_request_timeout 30_000
 
@@ -1096,8 +1096,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
     options = [
       body: request_data.body,
       headers: headers,
-      # 10 second timeout
-      receive_timeout: 10_000,
+      # 10 minute timeout for receiving response
+      receive_timeout: 600_000,
       # Use simple retry with logging
       retry: :safe_transient,
       max_retries: 3,
