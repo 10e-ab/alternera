@@ -350,26 +350,43 @@ defmodule AliveProxyWeb.Components.MockDetailsComponents do
               </span>
               <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <div
-                    :for={
-                      {key, value} <-
-                        mask_sensitive_data(@mock.request_headers, @masking_enabled, :headers)
-                    }
-                    class="flex"
-                  >
-                    <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                      {key}:
-                    </dt>
-                    <dd class={[
-                      "break-all",
-                      if(is_masked_value?(value),
-                        do: "font-mono text-red-600 dark:text-red-400",
-                        else: "text-gray-600 dark:text-gray-400"
-                      )
-                    ]}>
-                      {show_value(value)}
-                    </dd>
-                  </div>
+                  <%= for {key, value} <- mask_sensitive_data(@mock.request_headers, @masking_enabled, :headers) do %>
+                    <%= if is_list(value) do %>
+                      <%!-- Handle headers with multiple values --%>
+                      <%= for single_value <- value do %>
+                        <div class="flex">
+                          <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                            {key}:
+                          </dt>
+                          <dd class={[
+                            "break-all",
+                            if(is_masked_value?(single_value),
+                              do: "font-mono text-red-600 dark:text-red-400",
+                              else: "text-gray-600 dark:text-gray-400"
+                            )
+                          ]}>
+                            {show_value(single_value)}
+                          </dd>
+                        </div>
+                      <% end %>
+                    <% else %>
+                      <%!-- Handle single value headers --%>
+                      <div class="flex">
+                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                          {key}:
+                        </dt>
+                        <dd class={[
+                          "break-all",
+                          if(is_masked_value?(value),
+                            do: "font-mono text-red-600 dark:text-red-400",
+                            else: "text-gray-600 dark:text-gray-400"
+                          )
+                        ]}>
+                          {show_value(value)}
+                        </dd>
+                      </div>
+                    <% end %>
+                  <% end %>
                 </dl>
               </div>
             </div>
@@ -440,26 +457,43 @@ defmodule AliveProxyWeb.Components.MockDetailsComponents do
               </span>
               <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <div
-                    :for={
-                      {key, value} <-
-                        mask_sensitive_data(@mock.response_headers, @masking_enabled, :headers)
-                    }
-                    class="flex"
-                  >
-                    <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                      {key}:
-                    </dt>
-                    <dd class={[
-                      "break-all",
-                      if(is_masked_value?(value),
-                        do: "font-mono text-red-600 dark:text-red-400",
-                        else: "text-gray-600 dark:text-gray-400"
-                      )
-                    ]}>
-                      {show_value(value)}
-                    </dd>
-                  </div>
+                  <%= for {key, value} <- mask_sensitive_data(@mock.response_headers, @masking_enabled, :headers) do %>
+                    <%= if is_list(value) do %>
+                      <%!-- Handle headers with multiple values (like Set-Cookie) --%>
+                      <%= for single_value <- value do %>
+                        <div class="flex">
+                          <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                            {key}:
+                          </dt>
+                          <dd class={[
+                            "break-all",
+                            if(is_masked_value?(single_value),
+                              do: "font-mono text-red-600 dark:text-red-400",
+                              else: "text-gray-600 dark:text-gray-400"
+                            )
+                          ]}>
+                            {show_value(single_value)}
+                          </dd>
+                        </div>
+                      <% end %>
+                    <% else %>
+                      <%!-- Handle single value headers --%>
+                      <div class="flex">
+                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                          {key}:
+                        </dt>
+                        <dd class={[
+                          "break-all",
+                          if(is_masked_value?(value),
+                            do: "font-mono text-red-600 dark:text-red-400",
+                            else: "text-gray-600 dark:text-gray-400"
+                          )
+                        ]}>
+                          {show_value(value)}
+                        </dd>
+                      </div>
+                    <% end %>
+                  <% end %>
                 </dl>
               </div>
             </div>
