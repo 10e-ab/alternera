@@ -1100,7 +1100,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
       receive_timeout: 600_000,
       # Use simple retry with logging
       retry: :safe_transient,
-      max_retries: 3,
+      max_retries: 0,
       # 1 second delay
       retry_delay: 1000,
       # Log retries so we can see them
@@ -1358,7 +1358,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
             headers: %{"x-proxy-error" => "upstream_connection_failed"},
             response_time_ms: response_time_ms,
             # Assume max retries were attempted
-            retry_count: 3,
+            retry_count: 0,
             responded_at: DateTime.utc_now()
           }
           |> Map.merge(storage_attrs)
@@ -1383,11 +1383,17 @@ defmodule AliveProxy.Proxy.SimpleServer do
         # Create a unique record ID for body storage
         record_id = Ecto.UUID.generate()
 
-        # Normalize headers
+        # Normalize headers - keep Set-Cookie headers as separate entries
         normalized_headers =
           Map.new(response.headers, fn
-            {key, value} when is_list(value) -> {key, Enum.join(value, "; ")}
-            {key, value} -> {key, to_string(value)}
+            {"set-cookie", values} when is_list(values) -> 
+              # For Set-Cookie, keep as list - each cookie must be a separate header
+              {"set-cookie", values}
+            {key, value} when is_list(value) -> 
+              # For other headers, join with comma (standard HTTP header combining)
+              {key, Enum.join(value, ", ")}
+            {key, value} -> 
+              {key, to_string(value)}
           end)
 
         # Handle body storage using the new system
@@ -1942,6 +1948,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
     if byte_size(body_binary) > 0 do
       :ssl.send(ssl_socket, body_binary)
     end
+    
+    # Reset socket to HTTP packet mode for next request
+    :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
   end
 
   defp send_ssl_error_response(ssl_socket, status_code, status_text) do
