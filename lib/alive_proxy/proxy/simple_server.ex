@@ -1337,7 +1337,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp record_failed_response_async(mock_id, error_reason, response_time_ms) do
+  defp record_failed_response_async(request_id, error_reason, response_time_ms) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
@@ -1352,7 +1352,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
         attrs =
           %{
-            mock_id: mock_id,
+            request_id: request_id,
             # Bad Gateway for upstream failures
             status_code: 502,
             headers: %{"x-proxy-error" => "upstream_connection_failed"},
@@ -1377,7 +1377,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_response_async(mock_id, response, response_time_ms, retry_count) do
+  defp record_response_async(request_id, response, response_time_ms, retry_count) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
@@ -1420,7 +1420,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
               storage_attrs = convert_storage_result_to_db_attrs(storage_result)
 
               %{
-                mock_id: mock_id,
+                request_id: request_id,
                 status_code: response.status,
                 headers: normalized_headers,
                 response_time_ms: response_time_ms,
@@ -1434,7 +1434,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
               Logger.error("Body storage failed for response: #{inspect(reason)}")
 
               %{
-                mock_id: mock_id,
+                request_id: request_id,
                 status_code: response.status,
                 headers: normalized_headers,
                 text_body: "[Body storage error: #{inspect(reason)}]",
@@ -1455,7 +1455,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
             Logger.debug("Response recorded successfully: #{response.id}")
             # Fetch the request to include in broadcast
             request =
-              case Ash.get(AliveProxy.Proxy.ProxyRequest, mock_id,
+              case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id,
                      actor: :system,
                      authorize?: false
                    ) do
