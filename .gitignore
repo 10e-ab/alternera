@@ -37,3 +37,6 @@ npm-debug.log
 
 priv/ssl
 priv/body_storage/
+
+# Log files
+/logs/
