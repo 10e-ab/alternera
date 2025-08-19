@@ -1365,11 +1365,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
       end
 
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
-      {:ok, request} = result ->
+      {:ok, request} ->
+        # Load user relationship if user_id is present
+        request_with_user = 
+          if user_id do
+            Ash.load!(request, [:user], authorize?: false)
+          else
+            request
+          end
+        
         # Send to message buffer GenServer instead of PubSub
-        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request})
+        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request_with_user})
 
-        result
+        {:ok, request}
 
       error ->
         error
@@ -1524,7 +1532,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             request =
               case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id,
                      actor: :system,
-                     authorize?: false
+                     authorize?: false,
+                     load: [:user]
                    ) do
                 {:ok, req} -> req
                 _ -> nil
@@ -1949,11 +1958,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
       end
 
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
-      {:ok, request} = result ->
+      {:ok, request} ->
+        # Load user relationship if user_id is present
+        request_with_user = 
+          if user_id do
+            Ash.load!(request, [:user], authorize?: false)
+          else
+            request
+          end
+        
         # Send to message buffer GenServer instead of PubSub
-        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request})
+        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request_with_user})
 
-        result
+        {:ok, request}
 
       error ->
         error

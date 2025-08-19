@@ -306,16 +306,19 @@ defmodule AliveProxyWeb.SettingsLive do
     if current_user do
       alias AliveProxy.Accounts.ProxyCredential
       
-      case ProxyCredential.create(%{user_id: current_user.id, active: true}, authorize?: false) do
+      case Ash.create(ProxyCredential, %{user_id: current_user.id, active: true}, authorize?: false) do
         {:ok, credential} ->
           plaintext_password = credential.__metadata__.plaintext_password
+          
+          # Load calculations for the new credential
+          credential_with_calcs = Ash.load!(credential, [:total_requests, :last_used_at], authorize?: false)
           
           # Clear auth cache for the user
           AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
           
           {:noreply,
            socket
-           |> assign(:proxy_credential, credential)
+           |> assign(:proxy_credential, credential_with_calcs)
            |> assign(:new_proxy_password, plaintext_password)
            |> assign(:show_proxy_password, true)
            |> put_flash(:info, "Proxy credentials generated successfully!")}
@@ -336,16 +339,19 @@ defmodule AliveProxyWeb.SettingsLive do
     if current_user && credential do
       alias AliveProxy.Accounts.ProxyCredential
       
-      case ProxyCredential.regenerate(credential, authorize?: false) do
+      case Ash.update(credential, %{}, action: :regenerate, authorize?: false) do
         {:ok, updated_credential} ->
           plaintext_password = updated_credential.__metadata__.plaintext_password
+          
+          # Load calculations for the updated credential
+          credential_with_calcs = Ash.load!(updated_credential, [:total_requests, :last_used_at], authorize?: false)
           
           # Clear auth cache for the user
           AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
           
           {:noreply,
            socket
-           |> assign(:proxy_credential, updated_credential)
+           |> assign(:proxy_credential, credential_with_calcs)
            |> assign(:new_proxy_password, plaintext_password)
            |> assign(:show_proxy_password, true)
            |> put_flash(:info, "Proxy password regenerated successfully!")}

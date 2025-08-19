@@ -127,7 +127,7 @@ defmodule AliveProxy.Proxy.Authenticator do
          |> Ash.Query.filter(username == ^username and active == true)
          |> Ash.read(authorize?: false) do
       {:ok, [credential]} ->
-        # Verify password
+        # Verify password with Bcrypt
         if Bcrypt.verify_pass(password, credential.password_hash) do
           {:ok, credential.user_id}
         else

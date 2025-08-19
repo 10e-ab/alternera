@@ -36,7 +36,8 @@ defmodule AliveProxy.Accounts.ProxyCredential do
       
       # Make plaintext password available in metadata
       change fn changeset, _context ->
-        case Ash.Changeset.get_context(changeset, :plaintext_password) do
+        context = changeset.context || %{}
+        case Map.get(context, :plaintext_password) do
           nil -> changeset
           password ->
             Ash.Changeset.after_action(changeset, fn _changeset, result ->
@@ -67,7 +68,8 @@ defmodule AliveProxy.Accounts.ProxyCredential do
       
       # Make plaintext password available in metadata
       change fn changeset, _context ->
-        case Ash.Changeset.get_context(changeset, :plaintext_password) do
+        context = changeset.context || %{}
+        case Map.get(context, :plaintext_password) do
           nil -> changeset
           password ->
             Ash.Changeset.after_action(changeset, fn _changeset, result ->
@@ -134,52 +136,86 @@ defmodule AliveProxy.Accounts.ProxyCredential do
     # Calculate usage statistics from proxy_requests table
     calculate :total_requests, :integer do
       calculation fn records, _opts ->
-        user_ids = Enum.map(records, & &1.user_id)
-        
-        query = """
-        SELECT user_id, COUNT(*) as count
-        FROM proxy_requests
-        WHERE user_id = ANY($1::uuid[])
-        GROUP BY user_id
-        """
-        
-        case Ecto.Adapters.SQL.query(AliveProxy.Repo, query, [user_ids]) do
-          {:ok, %{rows: rows}} ->
-            counts = Map.new(rows, fn [user_id, count] -> {user_id, count} end)
-            
-            Enum.map(records, fn record ->
-              Map.get(counts, record.user_id, 0)
-            end)
-            
-          _ ->
+        if Enum.empty?(records) do
+          []
+        else
+          # Convert string UUIDs to binary format for PostgreSQL
+          user_ids = Enum.map(records, fn r -> 
+            case Ecto.UUID.dump(r.user_id) do
+              {:ok, binary} -> binary
+              _ -> nil
+            end
+          end) |> Enum.reject(&is_nil/1)
+          
+          if Enum.empty?(user_ids) do
             Enum.map(records, fn _ -> 0 end)
+          else
+            query = """
+            SELECT user_id, COUNT(*) as count
+            FROM proxy_requests
+            WHERE user_id = ANY($1::uuid[])
+            GROUP BY user_id
+            """
+            
+            case Ecto.Adapters.SQL.query(AliveProxy.Repo, query, [user_ids]) do
+              {:ok, %{rows: rows}} ->
+                # Convert binary UUIDs back to strings for comparison
+                counts = Map.new(rows, fn [user_id, count] -> 
+                  {:ok, string_id} = Ecto.UUID.load(user_id)
+                  {string_id, count}
+                end)
+                
+                Enum.map(records, fn record ->
+                  Map.get(counts, record.user_id, 0)
+                end)
+                
+              _ ->
+                Enum.map(records, fn _ -> 0 end)
+            end
+          end
         end
       end
     end
     
     calculate :last_used_at, :utc_datetime_usec do
       calculation fn records, _opts ->
-        user_ids = Enum.map(records, & &1.user_id)
-        
-        query = """
-        SELECT user_id, MAX(created_at) as last_used
-        FROM proxy_requests
-        WHERE user_id = ANY($1::uuid[])
-        GROUP BY user_id
-        """
-        
-        case Ecto.Adapters.SQL.query(AliveProxy.Repo, query, [user_ids]) do
-          {:ok, %{rows: rows}} ->
-            last_used_map = Map.new(rows, fn [user_id, last_used] -> 
-              {user_id, last_used}
-            end)
-            
-            Enum.map(records, fn record ->
-              Map.get(last_used_map, record.user_id)
-            end)
-            
-          _ ->
+        if Enum.empty?(records) do
+          []
+        else
+          # Convert string UUIDs to binary format for PostgreSQL
+          user_ids = Enum.map(records, fn r -> 
+            case Ecto.UUID.dump(r.user_id) do
+              {:ok, binary} -> binary
+              _ -> nil
+            end
+          end) |> Enum.reject(&is_nil/1)
+          
+          if Enum.empty?(user_ids) do
             Enum.map(records, fn _ -> nil end)
+          else
+            query = """
+            SELECT user_id, MAX(created_at) as last_used
+            FROM proxy_requests
+            WHERE user_id = ANY($1::uuid[])
+            GROUP BY user_id
+            """
+            
+            case Ecto.Adapters.SQL.query(AliveProxy.Repo, query, [user_ids]) do
+              {:ok, %{rows: rows}} ->
+                # Convert binary UUIDs back to strings for comparison
+                last_used_map = Map.new(rows, fn [user_id, last_used] -> 
+                  {:ok, string_id} = Ecto.UUID.load(user_id)
+                  {string_id, last_used}
+                end)
+                
+                Enum.map(records, fn record ->
+                  Map.get(last_used_map, record.user_id)
+                end)
+                
+              _ ->
+                Enum.map(records, fn _ -> nil end)
+            end
+          end
         end
       end
     end
