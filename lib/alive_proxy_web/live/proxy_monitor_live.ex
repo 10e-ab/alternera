@@ -221,9 +221,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:noreply, socket}
     else
       # Process if not paused - let Phoenix streams handle size limits
+      # Load user relationship if not already loaded
+      request_with_user = 
+        if Ash.Resource.loaded?(request, :user) do
+          request
+        else
+          case Ash.load(request, :user, authorize?: false) do
+            {:ok, loaded} -> loaded
+            _ -> request
+          end
+        end
+      
       new_pair = %{
         id: request.id,
-        request: request,
+        request: request_with_user,
         response: nil
       }
 
@@ -1073,7 +1084,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       ProxyRequest
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(limit)
-      |> Ash.Query.load(:response)
+      |> Ash.Query.load([:response, :user])
 
     case Ash.read(query, actor: :system, authorize?: false) do
       {:ok, requests} ->

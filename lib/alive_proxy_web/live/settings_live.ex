@@ -30,6 +30,9 @@ defmodule AliveProxyWeb.SettingsLive do
     # Load existing API keys for the current user
     current_user = socket.assigns[:current_user]
     api_keys = if current_user, do: load_user_api_keys(current_user.id), else: []
+    
+    # Load proxy credentials for the current user
+    proxy_credential = if current_user, do: load_user_proxy_credential(current_user.id), else: nil
 
     socket =
       socket
@@ -44,6 +47,9 @@ defmodule AliveProxyWeb.SettingsLive do
       |> assign(:show_api_keys, false)
       |> assign(:api_key_name, "")
       |> assign(:timezone_options, timezone_options)
+      |> assign(:proxy_credential, proxy_credential)
+      |> assign(:new_proxy_password, nil)
+      |> assign(:show_proxy_password, false)
 
     {:ok, socket}
   end
@@ -291,6 +297,70 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_event("toggle_api_keys", _params, socket) do
     {:noreply, assign(socket, :show_api_keys, !socket.assigns.show_api_keys)}
+  end
+  
+  @impl true
+  def handle_event("generate_proxy_credential", _params, socket) do
+    current_user = socket.assigns[:current_user]
+    
+    if current_user do
+      alias AliveProxy.Accounts.ProxyCredential
+      
+      case ProxyCredential.create(%{user_id: current_user.id, active: true}, authorize?: false) do
+        {:ok, credential} ->
+          plaintext_password = credential.__metadata__.plaintext_password
+          
+          # Clear auth cache for the user
+          AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
+          
+          {:noreply,
+           socket
+           |> assign(:proxy_credential, credential)
+           |> assign(:new_proxy_password, plaintext_password)
+           |> assign(:show_proxy_password, true)
+           |> put_flash(:info, "Proxy credentials generated successfully!")}
+           
+        {:error, _error} ->
+          {:noreply, put_flash(socket, :error, "Failed to generate proxy credentials")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You must be logged in to generate proxy credentials")}
+    end
+  end
+  
+  @impl true
+  def handle_event("regenerate_proxy_password", _params, socket) do
+    current_user = socket.assigns[:current_user]
+    credential = socket.assigns[:proxy_credential]
+    
+    if current_user && credential do
+      alias AliveProxy.Accounts.ProxyCredential
+      
+      case ProxyCredential.regenerate(credential, authorize?: false) do
+        {:ok, updated_credential} ->
+          plaintext_password = updated_credential.__metadata__.plaintext_password
+          
+          # Clear auth cache for the user
+          AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
+          
+          {:noreply,
+           socket
+           |> assign(:proxy_credential, updated_credential)
+           |> assign(:new_proxy_password, plaintext_password)
+           |> assign(:show_proxy_password, true)
+           |> put_flash(:info, "Proxy password regenerated successfully!")}
+           
+        {:error, _error} ->
+          {:noreply, put_flash(socket, :error, "Failed to regenerate proxy password")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "No proxy credentials to regenerate")}
+    end
+  end
+  
+  @impl true
+  def handle_event("toggle_proxy_password", _params, socket) do
+    {:noreply, assign(socket, :show_proxy_password, !socket.assigns.show_proxy_password)}
   end
 
   @impl true
@@ -812,6 +882,116 @@ defmodule AliveProxyWeb.SettingsLive do
               </div>
             </div>
             
+    <!-- Proxy Credentials Section -->
+            <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
+              <div class="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg p-6">
+                <h3 class="text-lg font-semibold text-purple-800 dark:text-purple-200 mb-3">
+                  Proxy Authentication Credentials
+                </h3>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  These credentials are used to authenticate with the HTTP proxy (port 8080). Configure your browser or application to use these credentials with the proxy.
+                </p>
+                
+                <%= if @proxy_credential do %>
+                  <!-- Existing Credentials -->
+                  <div class="bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+                    <div class="space-y-3">
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                          Username
+                        </label>
+                        <div class="flex items-center">
+                          <code class="flex-1 px-3 py-2 bg-gray-100 dark:bg-gray-700 rounded text-sm font-mono">
+                            {@proxy_credential.username}
+                          </code>
+                        </div>
+                      </div>
+                      
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                          Password
+                        </label>
+                        <%= if @new_proxy_password do %>
+                          <!-- Show new password -->
+                          <div class="bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg p-3">
+                            <p class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+                              New password generated! Save it now - it won't be shown again.
+                            </p>
+                            <code class="block px-3 py-2 bg-white dark:bg-gray-800 rounded text-sm font-mono border border-green-300 dark:border-green-700">
+                              {@new_proxy_password}
+                            </code>
+                          </div>
+                        <% else %>
+                          <div class="flex items-center gap-2">
+                            <input
+                              type={if @show_proxy_password, do: "text", else: "password"}
+                              value="••••••••••••••••"
+                              readonly
+                              class="flex-1 px-3 py-2 bg-gray-100 dark:bg-gray-700 rounded text-sm font-mono"
+                            />
+                            <button
+                              type="button"
+                              phx-click="regenerate_proxy_password"
+                              class="px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-md text-sm font-medium"
+                            >
+                              <.icon name="hero-arrow-path" class="w-4 h-4 mr-1 inline" />
+                              Regenerate Password
+                            </button>
+                          </div>
+                        <% end %>
+                      </div>
+                      
+                      <!-- Usage Statistics -->
+                      <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Usage Statistics</h4>
+                        <div class="grid grid-cols-2 gap-4 text-sm">
+                          <div>
+                            <span class="text-gray-500 dark:text-gray-400">Total Requests:</span>
+                            <span class="ml-2 font-medium text-gray-900 dark:text-white">
+                              <%= @proxy_credential.total_requests || 0 %>
+                            </span>
+                          </div>
+                          <div>
+                            <span class="text-gray-500 dark:text-gray-400">Last Used:</span>
+                            <span class="ml-2 font-medium text-gray-900 dark:text-white">
+                              <%= if @proxy_credential.last_used_at do %>
+                                <%= format_datetime(@proxy_credential.last_used_at) %>
+                              <% else %>
+                                Never
+                              <% end %>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <!-- Proxy Configuration Help -->
+                  <div class="mt-4 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+                    <p class="text-xs font-medium text-blue-800 dark:text-blue-200 mb-1">Configure your proxy:</p>
+                    <code class="text-xs text-gray-700 dark:text-gray-300">
+                      HTTP Proxy: localhost:8080 | Username: {@proxy_credential.username}
+                    </code>
+                  </div>
+                <% else %>
+                  <!-- No Credentials -->
+                  <div class="bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+                    <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                      You don't have proxy credentials yet. Generate them to start using the authenticated proxy.
+                    </p>
+                    <button
+                      type="button"
+                      phx-click="generate_proxy_credential"
+                      class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-md text-sm font-medium"
+                    >
+                      <.icon name="hero-key" class="w-4 h-4 mr-1 inline" />
+                      Generate Proxy Credentials
+                    </button>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+            
     <!-- Database Reset Section -->
             <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
               <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6">
@@ -959,6 +1139,20 @@ defmodule AliveProxyWeb.SettingsLive do
          |> Ash.read(authorize?: false) do
       {:ok, keys} -> keys
       _ -> []
+    end
+  end
+  
+  defp load_user_proxy_credential(user_id) do
+    alias AliveProxy.Accounts.ProxyCredential
+    require Ash.Query
+    
+    case ProxyCredential
+         |> Ash.Query.new()
+         |> Ash.Query.filter(user_id: user_id, active: true)
+         |> Ash.Query.load([:total_requests, :last_used_at])
+         |> Ash.read(authorize?: false) do
+      {:ok, [credential | _]} -> credential
+      _ -> nil
     end
   end
 

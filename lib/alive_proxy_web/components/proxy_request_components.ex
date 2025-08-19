@@ -224,6 +224,13 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               {@pair.request.client_ip}
             </p>
           </div>
+          
+          <div :if={@pair.request.user}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">User:</span>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              {@pair.request.user.email}
+            </p>
+          </div>
 
           <div :if={@pair.request.id}>
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Request Id:</span>

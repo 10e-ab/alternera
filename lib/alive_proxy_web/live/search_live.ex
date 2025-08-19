@@ -333,7 +333,7 @@ defmodule AliveProxyWeb.SearchLive do
     case AliveProxy.Proxy.ProxyRequest |> Ash.get(request_id) do
       {:ok, request} ->
         # Load the response
-        request = Ash.load!(request, :response)
+        request = Ash.load!(request, [:response, :user])
 
         if request.response do
           # Create mock from request/response
@@ -531,7 +531,7 @@ defmodule AliveProxyWeb.SearchLive do
       AliveProxy.Proxy.ProxyRequest
       |> apply_date_filter(date_range)
       |> sort(requested_at: :desc)
-      |> load(:response)
+      |> load([:response, :user])
 
     # Apply database-level filters where possible
     query =
