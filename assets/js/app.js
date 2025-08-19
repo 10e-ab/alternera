@@ -372,6 +372,58 @@ const NotificationHook = {
   }
 };
 
+// Clipboard Hook for copying content to clipboard
+const ClipboardHook = {
+  mounted() {
+    this.el.addEventListener("click", () => {
+      const text = this.el.dataset.clipboardText;
+      
+      if (!text) {
+        console.error("No text to copy specified in data-clipboard-text");
+        return;
+      }
+      
+      navigator.clipboard.writeText(text)
+        .then(() => {
+          // Show success feedback
+          const originalContent = this.el.innerHTML;
+          const successContent = `
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+            </svg>
+            Copied!
+          `;
+          
+          this.el.innerHTML = successContent;
+          this.el.classList.add('bg-green-600', 'hover:bg-green-700');
+          this.el.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+          
+          // Reset after 2 seconds
+          setTimeout(() => {
+            this.el.innerHTML = originalContent;
+            this.el.classList.remove('bg-green-600', 'hover:bg-green-700');
+            this.el.classList.add('bg-blue-600', 'hover:bg-blue-700');
+          }, 2000);
+        })
+        .catch((err) => {
+          console.error("Failed to copy text: ", err);
+          // Show error feedback
+          const originalContent = this.el.innerHTML;
+          this.el.innerHTML = `
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+            </svg>
+            Failed to copy
+          `;
+          
+          setTimeout(() => {
+            this.el.innerHTML = originalContent;
+          }, 2000);
+        });
+    });
+  }
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -388,6 +440,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     RowExpander: RowExpander,
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
+    Clipboard: ClipboardHook,
   },
 });
 // Show progress bar on live navigation and form submits

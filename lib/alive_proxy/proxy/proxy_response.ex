@@ -39,7 +39,8 @@ defmodule AliveProxy.Proxy.ProxyResponse do
         :is_truncated,
         :response_time_ms,
         :retry_count,
-        :responded_at
+        :responded_at,
+        :user_id
       ]
     end
 
@@ -138,6 +139,11 @@ defmodule AliveProxy.Proxy.ProxyResponse do
     belongs_to :request, AliveProxy.Proxy.ProxyRequest do
       primary_key? false
       allow_nil? false
+    end
+    
+    belongs_to :user, AliveProxy.Accounts.User do
+      allow_nil? true
+      description "The user who made the request through the proxy"
     end
   end
 end

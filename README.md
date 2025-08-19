@@ -25,13 +25,17 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Investigate search performance and posibly redesign the table structure. 
 - [ ] Should we save the query params and headers as text or json?
 - [ ] The logic for searching should be shared between the Search and the MCP tool
-- [ ] Add obfuscation support
+- [x] Add Redact support
 - [ ] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
-- [ ] Check if we have a truncated column in the database, if so we should not display it in the UI
+- [ ] Check if we have a truncated column in the database, if so we should not display it in the UI and expose it in the MCP tool
 - [ ] Add support to MCP to get/download large payloads/files(if possible)
+- [ ] Make app multitenant
+- [ ] Support for proxy authentication
+- [ ] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
+- [ ] Rename simple_server to something more descriptive
+- [ ] Use module attributes for the common settings
+
   
-
-
 
 - [ ] Add default values for mask parameters in settings page
   - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token

@@ -355,18 +355,37 @@ defmodule AliveProxy.Proxy.SimpleServer do
     {to_string(method), uri, version}
   end
 
-  defp process_request(socket, request_data, _connection_id) do
-    case request_data.method do
-      "CONNECT" ->
-        handle_connect_request(socket, request_data)
+  defp process_request(socket, request_data, connection_id) do
+    # Check authentication
+    case AliveProxy.Proxy.Authenticator.authenticate(request_data.headers) do
+      {:ok, user_id} ->
+        Logger.debug("[Conn #{connection_id}] Authenticated user: #{user_id}")
+        
+        # Add user_id to request_data for downstream processing
+        request_data_with_user = Map.put(request_data, :user_id, user_id)
+        
+        case request_data.method do
+          "CONNECT" ->
+            handle_connect_request(socket, request_data_with_user)
 
-      _ ->
-        handle_http_request(socket, request_data)
+          _ ->
+            handle_http_request(socket, request_data_with_user)
+        end
+        
+      {:error, reason} ->
+        Logger.warning("[Conn #{connection_id}] Authentication failed: #{inspect(reason)}")
+        # Send 407 Proxy Authentication Required
+        response = AliveProxy.Proxy.Authenticator.build_auth_required_response()
+        :gen_tcp.send(socket, response)
+        :gen_tcp.close(socket)
     end
   end
 
   defp handle_connect_request(socket, request_data) do
     request_start_time = System.monotonic_time(:millisecond)
+    
+    # Extract user_id if present
+    user_id = Map.get(request_data, :user_id)
 
     {host, port} =
       case request_data.uri do
@@ -412,21 +431,21 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     # Check if this host should be ignored (passthrough)
     if should_ignore_host?(host) do
-      handle_passthrough_connect(socket, host, port)
+      handle_passthrough_connect(socket, host, port, user_id)
     else
       # Check for mock header in CONNECT request
       case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
         {:mock, mock_id} ->
           Logger.info("🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
-          handle_mocked_connect(socket, request_data, host, port, mock_id, request_start_time)
+          handle_mocked_connect(socket, request_data, host, port, mock_id, request_start_time, user_id)
 
         :no_mock ->
-          handle_intercepted_connect(socket, request_data, host, port, request_start_time)
+          handle_intercepted_connect(socket, request_data, host, port, request_start_time, user_id)
       end
     end
   end
 
-  defp handle_passthrough_connect(socket, host, port) do
+  defp handle_passthrough_connect(socket, host, port, _user_id) do
     Logger.info("🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
 
     # Connect to upstream server first
@@ -458,7 +477,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp handle_intercepted_connect(socket, _request_data, host, port, _request_start_time) do
+  defp handle_intercepted_connect(socket, _request_data, host, port, _request_start_time, user_id) do
     # Don't record CONNECT requests - they're just tunnel setup
     Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
 
@@ -489,7 +508,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
               host,
               port,
               key_file,
-              cert_file
+              cert_file,
+              user_id
             )
 
           {:error, reason} ->
@@ -500,7 +520,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {:error, reason} ->
         Logger.error("Failed to get certificate for #{host}: #{reason}")
         # Fall back to passthrough mode
-        handle_passthrough_connect(socket, host, port)
+        handle_passthrough_connect(socket, host, port, user_id)
     end
   end
 
@@ -510,7 +530,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
          host,
          port,
          mock_id,
-         _request_start_time
+         _request_start_time,
+         user_id
        ) do
     # Don't record CONNECT requests - they're just tunnel setup
     Logger.info(
@@ -547,7 +568,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
               port,
               key_file,
               cert_file,
-              mock_id
+              mock_id,
+              user_id
             )
 
           {:error, reason} ->
@@ -569,7 +591,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
          host,
          port,
          key_file,
-         cert_file
+         cert_file,
+         user_id
        ) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
@@ -604,7 +627,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
           :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
 
           # Handle SSL requests directly in this process, passing real client IP
-          handle_ssl_requests(ssl_socket, host, port, client_ip)
+          handle_ssl_requests(ssl_socket, host, port, client_ip, user_id)
 
         {:error, _reason} ->
           # Temporarily muted: Logger.error("SSL handshake failed for #{host}: #{inspect(reason)}")
@@ -644,7 +667,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
          port,
          key_file,
          cert_file,
-         mock_mock_id
+         mock_mock_id,
+         _user_id
        ) do
     Logger.info(
       "🎭 Starting SSL termination for MOCKED connection to #{host} - NO upstream connection"
@@ -702,7 +726,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   # Perform the actual SSL server handshake with multiple approaches
 
-  defp handle_ssl_requests(ssl_socket, host, port, client_ip) do
+  defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id \\ nil) do
     case parse_ssl_request(ssl_socket, client_ip) do
       {:ok, request_data} ->
         # Check for mock/replay header first
@@ -717,8 +741,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
               "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
             )
 
-            # Record the decrypted request (now has real client IP)
-            {:ok, proxy_request} = record_decrypted_request(request_data, host, port)
+            # Record the decrypted request (now has real client IP and user_id)
+            {:ok, proxy_request} = record_decrypted_request(request_data, host, port, user_id)
 
             # Start timing the upstream request
             request_start_time = System.monotonic_time(:millisecond)
@@ -742,14 +766,14 @@ defmodule AliveProxy.Proxy.SimpleServer do
                   Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
                 end
 
-                # Record the response
-                record_response_async(proxy_request.id, response, response_time, retry_count)
+                # Record the response with user_id from the request
+                record_response_async(proxy_request.id, response, response_time, retry_count, user_id)
 
                 # Send the response back to client through SSL
                 send_ssl_response_to_client(ssl_socket, response)
 
                 # Continue handling more requests on this SSL connection
-                handle_ssl_requests(ssl_socket, host, port, client_ip)
+                handle_ssl_requests(ssl_socket, host, port, client_ip, user_id)
 
               {:error, reason} ->
                 response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -1002,8 +1026,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
       # Normal processing with recording
       request_start_time = System.monotonic_time(:millisecond)
 
-      # Record the request
-      {:ok, request} = record_request(request_data, url)
+      # Record the request with user_id
+      user_id = Map.get(request_data, :user_id)
+      {:ok, request} = record_request(request_data, url, user_id)
 
       # Make upstream request
       case make_upstream_request(request_data, url) do
@@ -1020,8 +1045,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             check_redirect_loop(request_data, host, location)
           end
 
-          # Record the response
-          record_response_async(request.id, response, response_time, retry_count)
+          # Record the response with user_id
+          record_response_async(request.id, response, response_time, retry_count, user_id)
 
           # Send response back to client
           send_response_to_client(socket, response)
@@ -1259,7 +1284,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp record_request(request_data, url) do
+  defp record_request(request_data, url, user_id \\ nil) do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
@@ -1311,7 +1336,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             query_params: redacted_query_params,
             client_ip: request_data.client_ip,
             user_agent: Map.get(redacted_headers, "User-Agent"),
-            requested_at: DateTime.utc_now()
+            requested_at: DateTime.utc_now(),
+            user_id: user_id
           }
           |> Map.merge(storage_attrs)
 
@@ -1333,7 +1359,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             is_truncated: false,
             client_ip: request_data.client_ip,
             user_agent: Map.get(request_data.headers, "User-Agent"),
-            requested_at: DateTime.utc_now()
+            requested_at: DateTime.utc_now(),
+            user_id: user_id
           }
       end
 
@@ -1389,7 +1416,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_response_async(request_id, response, response_time_ms, retry_count) do
+  defp record_response_async(request_id, response, response_time_ms, retry_count, user_id \\ nil) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
@@ -1463,7 +1490,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 headers: redacted_headers,
                 response_time_ms: response_time_ms,
                 retry_count: retry_count,
-                responded_at: DateTime.utc_now()
+                responded_at: DateTime.utc_now(),
+                user_id: user_id
               }
               |> Map.merge(storage_attrs)
 
@@ -1484,7 +1512,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 is_truncated: false,
                 response_time_ms: response_time_ms,
                 retry_count: retry_count,
-                responded_at: DateTime.utc_now()
+                responded_at: DateTime.utc_now(),
+                user_id: user_id
               }
           end
 
@@ -1826,7 +1855,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     make_upstream_request(request_data, url)
   end
 
-  defp record_decrypted_request(request_data, host, port) do
+  defp record_decrypted_request(request_data, host, port, user_id \\ nil) do
     # Handle URI tuple properly for URL building
     path =
       case request_data.uri do
@@ -1890,7 +1919,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             # Use real client IP from request_data
             client_ip: request_data.client_ip,
             user_agent: Map.get(request_data.headers, "User-Agent"),
-            requested_at: DateTime.utc_now()
+            requested_at: DateTime.utc_now(),
+            user_id: user_id
           }
           |> Map.merge(storage_attrs)
 
@@ -1913,7 +1943,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             # Use real client IP from request_data
             client_ip: request_data.client_ip,
             user_agent: Map.get(redacted_headers, "User-Agent"),
-            requested_at: DateTime.utc_now()
+            requested_at: DateTime.utc_now(),
+            user_id: user_id
           }
       end
 

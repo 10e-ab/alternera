@@ -9,5 +9,6 @@ defmodule AliveProxy.Accounts do
     resource AliveProxy.Accounts.Token
     resource AliveProxy.Accounts.User
     resource AliveProxy.Accounts.ApiKey
+    resource AliveProxy.Accounts.ProxyCredential
   end
 end

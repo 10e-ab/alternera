@@ -648,9 +648,21 @@ defmodule AliveProxyWeb.SettingsLive do
                           New API Key Generated! Save this key now - it won't be shown again.
                         </p>
                         <div class="bg-white dark:bg-gray-800 p-3 rounded border border-green-300 dark:border-green-700">
-                          <code class="text-xs font-mono text-gray-900 dark:text-gray-100 break-all select-all">
-                            {@new_api_key}
-                          </code>
+                          <div class="flex items-center justify-between">
+                            <code class="text-xs font-mono text-gray-900 dark:text-gray-100 break-all select-all flex-1">
+                              {@new_api_key}
+                            </code>
+                            <button
+                              type="button"
+                              id="copy-new-api-key"
+                              phx-hook="Clipboard"
+                              data-clipboard-text={@new_api_key}
+                              class="ml-3 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs rounded flex items-center"
+                            >
+                              <.icon name="hero-clipboard-document" class="w-4 h-4 mr-1" />
+                              Copy
+                            </button>
+                          </div>
                         </div>
                         <p class="text-xs text-gray-600 dark:text-gray-400 mt-2">
                           Use this key with:
@@ -739,7 +751,19 @@ defmodule AliveProxyWeb.SettingsLive do
                                 <% end %>
                               </td>
                               <td class="px-4 py-2 text-sm font-mono text-gray-900 dark:text-gray-100">
-                                {String.slice(to_string(key.id), 0..7)}...
+                                <div class="flex items-center">
+                                  <span>{String.slice(to_string(key.id), 0..7)}...</span>
+                                  <button
+                                    type="button"
+                                    id={"copy-key-#{key.id}"}
+                                    phx-hook="Clipboard"
+                                    data-clipboard-text={to_string(key.id)}
+                                    class="ml-2 p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
+                                    title="Copy full key ID"
+                                  >
+                                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                                  </button>
+                                </div>
                               </td>
                               <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-400">
                                 {format_datetime(key.inserted_at)}
