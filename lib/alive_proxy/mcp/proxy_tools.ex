@@ -117,7 +117,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
   # Build the Ash query with all filters applied using the same logic as SearchLive
   defp build_filtered_query(arguments) do
     import Ash.Query
-    
+
     # Ensure limit is extracted properly
     limit = Map.get(arguments, :limit) || Map.get(arguments, "limit") || 100
 
@@ -142,7 +142,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
   # Apply request ID filter
   defp apply_request_id_filter(query, nil), do: query
   defp apply_request_id_filter(query, ""), do: query
-  
+
   defp apply_request_id_filter(query, request_id) do
     import Ash.Query
     filter(query, id == ^request_id)
@@ -150,11 +150,11 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
   # Apply date range filter
   defp apply_date_range_filter(query, nil, nil), do: query
-  
+
   defp apply_date_range_filter(query, date_from, date_to) do
     import Ash.Query
-    
-    query = 
+
+    query =
       if date_from do
         case parse_datetime(date_from) do
           {:ok, from_dt} -> filter(query, requested_at >= ^from_dt)
@@ -163,7 +163,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
       else
         query
       end
-      
+
     if date_to do
       case parse_datetime(date_to) do
         {:ok, to_dt} -> filter(query, requested_at <= ^to_dt)
@@ -175,18 +175,22 @@ defmodule AliveProxy.Mcp.ProxyTools do
   end
 
   # Parse ISO 8601 datetime string
-  defp parse_datetime(nil), do: {:error, :nil}
+  defp parse_datetime(nil), do: {:error, nil}
   defp parse_datetime(""), do: {:error, :empty}
-  
+
   defp parse_datetime(datetime_str) do
     case DateTime.from_iso8601(datetime_str) do
-      {:ok, dt, _offset} -> {:ok, dt}
+      {:ok, dt, _offset} ->
+        {:ok, dt}
+
       {:error, _} ->
         # Try parsing as naive and assume UTC
         case NaiveDateTime.from_iso8601(datetime_str) do
-          {:ok, naive_dt} -> 
+          {:ok, naive_dt} ->
             {:ok, DateTime.from_naive!(naive_dt, "Etc/UTC")}
-          {:error, _} -> {:error, :invalid_format}
+
+          {:error, _} ->
+            {:error, :invalid_format}
         end
     end
   end
@@ -277,14 +281,14 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
   defp apply_response_time_filter(query, min, max) do
     import Ash.Query
-    
-    query = 
+
+    query =
       if min do
         filter(query, exists(response, response_time_ms >= ^min))
       else
         query
       end
-      
+
     if max do
       filter(query, exists(response, response_time_ms <= ^max))
     else
@@ -300,12 +304,14 @@ defmodule AliveProxy.Mcp.ProxyTools do
     case parse_body_size(size_filter) do
       {:ok, operator, size} ->
         import Ash.Query
+
         case operator do
           :gt -> filter(query, body_size > ^size)
           :lt -> filter(query, body_size < ^size)
           :eq -> filter(query, body_size == ^size)
           _ -> query
         end
+
       _ ->
         query
     end
@@ -319,12 +325,14 @@ defmodule AliveProxy.Mcp.ProxyTools do
     case parse_body_size(size_filter) do
       {:ok, operator, size} ->
         import Ash.Query
+
         case operator do
           :gt -> filter(query, exists(response, body_size > ^size))
           :lt -> filter(query, exists(response, body_size < ^size))
           :eq -> filter(query, exists(response, body_size == ^size))
           _ -> query
         end
+
       _ ->
         query
     end
@@ -336,27 +344,27 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
   defp apply_status_filter(query, status_filter) do
     import Ash.Query
-    
+
     case Integer.parse(status_filter) do
       {status_code, ""} ->
         # Use exists to filter requests that have a response with the specified status code
         filter(query, exists(response, status_code == ^status_code))
-        
+
       _ ->
         # Handle status ranges like "2xx", "4xx" etc.
         case status_filter do
           "2xx" ->
             filter(query, exists(response, status_code >= 200 and status_code < 300))
-            
+
           "3xx" ->
             filter(query, exists(response, status_code >= 300 and status_code < 400))
-            
+
           "4xx" ->
             filter(query, exists(response, status_code >= 400 and status_code < 500))
-            
+
           "5xx" ->
             filter(query, exists(response, status_code >= 500 and status_code < 600))
-            
+
           _ ->
             query
         end
@@ -366,10 +374,10 @@ defmodule AliveProxy.Mcp.ProxyTools do
   # Apply all filter using full-text search like SearchLive
   defp apply_all_filter(query, nil), do: query
   defp apply_all_filter(query, ""), do: query
-  
+
   defp apply_all_filter(query, search_str) do
     import Ash.Query
-    
+
     # Use the full-text search vector for best performance
     search_query =
       search_str
@@ -378,7 +386,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
       |> Enum.reject(&(&1 == ""))
       |> Enum.map(&escape_tsquery_term/1)
       |> Enum.join(" | ")
-      
+
     if search_query != "" do
       # Search in both request and response search vectors
       filter(
@@ -414,13 +422,13 @@ defmodule AliveProxy.Mcp.ProxyTools do
   # Parse body size filter string matching SearchLive implementation
   defp parse_body_size(nil), do: :error
   defp parse_body_size(""), do: :error
-  
+
   defp parse_body_size(size_str) do
     case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
       [_, op, num_str, unit] ->
         case Float.parse(num_str) do
           {num, _} ->
-            multiplier = 
+            multiplier =
               case String.upcase(unit || "B") do
                 "B" -> 1
                 "KB" -> 1024
@@ -428,22 +436,22 @@ defmodule AliveProxy.Mcp.ProxyTools do
                 "GB" -> 1024 * 1024 * 1024
                 _ -> 1
               end
-              
+
             size_bytes = round(num * multiplier)
-            
-            operator = 
+
+            operator =
               case op do
                 ">" -> :gt
                 "<" -> :lt
                 _ -> :eq
               end
-              
+
             {:ok, operator, size_bytes}
-            
+
           _ ->
             :error
         end
-        
+
       _ ->
         :error
     end

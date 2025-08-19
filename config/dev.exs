@@ -81,11 +81,29 @@ config :alive_proxy, AliveProxyWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :alive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
-# Do not include metadata nor timestamps in development logs
-config :logger, :default_formatter, format: "[$level] $message\n"
+# Configure logger with file backends
+config :logger,
+  level: :debug,
+  backends: [:console, {LoggerFileBackend, :debug_log}, {LoggerFileBackend, :info_log}]
 
-# Set log level to debug for SSL debugging
-config :logger, level: :debug
+# Console configuration
+config :logger, :console,
+  format: "[$level] $message\n",
+  metadata: [:request_id]
+
+# Debug log file configuration
+config :logger, :debug_log,
+  path: "logs/debug.log",
+  level: :debug,
+  format: "$time [$level] $message\n",
+  metadata: [:request_id]
+
+# Info log file configuration
+config :logger, :info_log,
+  path: "logs/alive_proxy.log",
+  level: :info,
+  format: "$time [$level] $message\n",
+  metadata: [:request_id]
 
 # Set a higher stacktrace during development. Avoid configuring such
 # in production as building large stacktraces may be expensive.

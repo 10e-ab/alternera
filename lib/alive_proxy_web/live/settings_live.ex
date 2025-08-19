@@ -17,7 +17,11 @@ defmodule AliveProxyWeb.SettingsLive do
       "allow_filter_on_masked_data" => settings.allow_filter_on_masked_data || false,
       "auto_pause_on_expand" => settings.auto_pause_on_expand,
       "timezone" => settings.timezone || "UTC",
-      "ignored_hosts" => Enum.join(settings.ignored_hosts || [], "\n")
+      "ignored_hosts" => Enum.join(settings.ignored_hosts || [], "\n"),
+      "redaction_enabled" => settings.redaction_enabled || false,
+      "redact_headers" => Enum.join(settings.redact_headers || [], "\n"),
+      "redact_query_params" => Enum.join(settings.redact_query_params || [], "\n"),
+      "redact_body_patterns" => Enum.join(settings.redact_body_patterns || [], "\n")
     }
 
     # Get list of common timezones
@@ -54,9 +58,15 @@ defmodule AliveProxyWeb.SettingsLive do
 
     ignored_hosts_text = Map.get(params, "ignored_hosts", "")
 
+    # Get redaction fields
+    redact_headers_text = Map.get(params, "redact_headers", "")
+    redact_query_params_text = Map.get(params, "redact_query_params", "")
+    redact_body_patterns_text = Map.get(params, "redact_body_patterns", "")
+
     # Handle checkboxes - they're either "true" or missing entirely when unchecked
     allow_filter_str = Map.get(params, "allow_filter_on_masked_data")
     auto_pause_str = Map.get(params, "auto_pause_on_expand")
+    redaction_enabled_str = Map.get(params, "redaction_enabled")
     timezone = Map.get(params, "timezone", "UTC")
     # Parse newline-separated lists and clean them up
     mask_headers =
@@ -91,9 +101,35 @@ defmodule AliveProxyWeb.SettingsLive do
 
     # Keep hosts as-is (no case normalization)
 
+    # Parse redaction fields
+    redact_headers =
+      redact_headers_text
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      # Normalize to lowercase for case-insensitive matching
+      |> Enum.map(&String.downcase/1)
+
+    redact_query_params =
+      redact_query_params_text
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      # Normalize to lowercase for case-insensitive matching
+      |> Enum.map(&String.downcase/1)
+
+    redact_body_patterns =
+      redact_body_patterns_text
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    # Don't normalize patterns as they need to be exact for regex matching
+
     # Parse booleans from checkboxes (come as "true" or missing)
     allow_filter_on_masked_data = allow_filter_str == "true"
     auto_pause_on_expand = auto_pause_str == "true"
+    redaction_enabled = redaction_enabled_str == "true"
 
     attrs = %{
       mask_headers: mask_headers,
@@ -102,7 +138,11 @@ defmodule AliveProxyWeb.SettingsLive do
       allow_filter_on_masked_data: allow_filter_on_masked_data,
       auto_pause_on_expand: auto_pause_on_expand,
       timezone: timezone,
-      ignored_hosts: ignored_hosts
+      ignored_hosts: ignored_hosts,
+      redaction_enabled: redaction_enabled,
+      redact_headers: redact_headers,
+      redact_query_params: redact_query_params,
+      redact_body_patterns: redact_body_patterns
     }
 
     case save_settings(attrs) do
@@ -117,7 +157,11 @@ defmodule AliveProxyWeb.SettingsLive do
           "allow_filter_on_masked_data" => updated_settings.allow_filter_on_masked_data || false,
           "auto_pause_on_expand" => updated_settings.auto_pause_on_expand,
           "timezone" => updated_settings.timezone || "UTC",
-          "ignored_hosts" => Enum.join(updated_settings.ignored_hosts || [], "\n")
+          "ignored_hosts" => Enum.join(updated_settings.ignored_hosts || [], "\n"),
+          "redaction_enabled" => updated_settings.redaction_enabled || false,
+          "redact_headers" => Enum.join(updated_settings.redact_headers || [], "\n"),
+          "redact_query_params" => Enum.join(updated_settings.redact_query_params || [], "\n"),
+          "redact_body_patterns" => Enum.join(updated_settings.redact_body_patterns || [], "\n")
         }
 
         socket =
@@ -148,6 +192,10 @@ defmodule AliveProxyWeb.SettingsLive do
       "mask_headers" => "",
       "mask_query_params" => "",
       "mask_body_patterns" => "",
+      "redact_headers" => "",
+      "redact_query_params" => "",
+      "redact_body_patterns" => "",
+      "redaction_enabled" => false,
       "allow_filter_on_masked_data" => false,
       "auto_pause_on_expand" => false,
       "timezone" => "UTC",
@@ -358,6 +406,109 @@ defmodule AliveProxyWeb.SettingsLive do
                   placeholder="Enter one regex pattern per line&#10;client_secret=[^&\s]+&#10;password=[^&\s]+&#10;&quot;password&quot;:\s*&quot;[^&quot;]*&quot;&#10;&quot;token&quot;:\s*&quot;[^&quot;]*&quot;"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
                 ><%= @form[:mask_body_patterns].value || "" %></textarea>
+              </div>
+              
+    <!-- Data Redaction Section -->
+              <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
+                <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-3">
+                  Data Redaction (Permanent Removal)
+                </h3>
+                <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-4">
+                  <div class="flex">
+                    <.icon
+                      name="hero-exclamation-triangle"
+                      class="w-5 h-5 text-yellow-600 dark:text-yellow-400 mr-2 flex-shrink-0 mt-0.5"
+                    />
+                    <div class="text-sm text-yellow-800 dark:text-yellow-200">
+                      <p class="font-semibold mb-1">Important: Redaction vs Masking</p>
+                      <ul class="list-disc list-inside space-y-1">
+                        <li>
+                          <strong>Masking</strong>
+                          (above): Hides sensitive data with ********** in the UI only. Original data is stored in database.
+                        </li>
+                        <li>
+                          <strong>Redaction</strong>
+                          (below): Permanently replaces sensitive data with [REDACTED] before storage. Original data is never saved.
+                        </li>
+                      </ul>
+                      <p class="mt-2 font-medium">⚠️ Redaction is irreversible. Use with caution.</p>
+                    </div>
+                  </div>
+                </div>
+                
+    <!-- Enable Redaction Checkbox -->
+                <div class="mb-4">
+                  <div class="flex items-start">
+                    <div class="flex items-center h-5">
+                      <input
+                        type="checkbox"
+                        name="redaction_enabled"
+                        value="true"
+                        checked={@form[:redaction_enabled].value}
+                        class="w-4 h-4 text-red-600 bg-gray-100 border-gray-300 rounded focus:ring-red-500 dark:focus:ring-red-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                      />
+                    </div>
+                    <div class="ml-3 text-sm">
+                      <label class="font-medium text-gray-700 dark:text-gray-300">
+                        Enable permanent data redaction
+                      </label>
+                      <p class="text-gray-500 dark:text-gray-400">
+                        When enabled, sensitive data will be permanently replaced with [REDACTED] before being stored in the database.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                
+    <!-- Redact Headers -->
+                <div class="mt-4">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Redact Headers (Permanent)
+                  </label>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+                    Enter header names (one per line) that should be permanently redacted before storage.
+                    The values will be replaced with [REDACTED] and cannot be recovered.
+                  </p>
+                  <textarea
+                    name="redact_headers"
+                    rows="6"
+                    placeholder="Enter one header name per line&#10;authorization&#10;x-api-secret&#10;x-private-key"
+                    class="w-full px-3 py-2 border border-red-300 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 dark:bg-gray-700 dark:border-red-600 dark:text-white font-mono text-sm"
+                  ><%= @form[:redact_headers].value || "" %></textarea>
+                </div>
+                
+    <!-- Redact Query Parameters -->
+                <div class="mt-4">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Redact Query Parameters (Permanent)
+                  </label>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+                    Enter query parameter names (one per line) that should be permanently redacted before storage.
+                    The values will be replaced with [REDACTED] and cannot be recovered.
+                  </p>
+                  <textarea
+                    name="redact_query_params"
+                    rows="6"
+                    placeholder="Enter one parameter name per line&#10;secret_token&#10;private_key&#10;client_secret"
+                    class="w-full px-3 py-2 border border-red-300 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 dark:bg-gray-700 dark:border-red-600 dark:text-white font-mono text-sm"
+                  ><%= @form[:redact_query_params].value || "" %></textarea>
+                </div>
+                
+    <!-- Redact Body Patterns -->
+                <div class="mt-4">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Redact Body Patterns (Permanent)
+                  </label>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+                    Enter regex patterns (one per line) to permanently redact sensitive data from request/response bodies.
+                    Matched content will be replaced with [REDACTED] and cannot be recovered.
+                  </p>
+                  <textarea
+                    name="redact_body_patterns"
+                    rows="6"
+                    placeholder="Enter one regex pattern per line&#10;client_secret=[^&\s]+&#10;&quot;private_key&quot;:\s*&quot;[^&quot;]*&quot;"
+                    class="w-full px-3 py-2 border border-red-300 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 dark:bg-gray-700 dark:border-red-600 dark:text-white font-mono text-sm"
+                  ><%= @form[:redact_body_patterns].value || "" %></textarea>
+                </div>
               </div>
               
     <!-- Ignored Hosts Section -->

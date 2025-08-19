@@ -26,6 +26,9 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
   attr :id, :string, default: "request-pairs-stream"
+  attr :masking_enabled, :boolean, default: true
+  attr :mask_headers, :list, default: []
+  attr :mask_query_params, :list, default: []
 
   def request_response_table(assigns) do
     ~H"""
@@ -125,6 +128,9 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                     pair={pair}
                     timezone={@timezone}
                     show_ignore_buttons={@show_ignore_buttons}
+                    masking_enabled={@masking_enabled}
+                    mask_headers={@mask_headers}
+                    mask_query_params={@mask_query_params}
                   />
                 </div>
               </td>
@@ -146,13 +152,30 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :pair, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
+  attr :masking_enabled, :boolean, default: true
+  attr :mask_headers, :list, default: []
+  attr :mask_query_params, :list, default: []
 
   def row_details(assigns) do
     ~H"""
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- Request Details -->
       <div class="space-y-4">
-        <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
+        <div class="flex items-center justify-between">
+          <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
+          <div :if={@pair.response} class="flex gap-2 pb-2">
+            <button
+              type="button"
+              phx-click="add_to_mocks"
+              phx-value-request-id={@pair.request.id}
+              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+              title="Add this request/response to mocks"
+            >
+              <.icon name="hero-plus-circle" class="w-3.5 h-3.5 mr-1.5" />
+              <span>Add to Mocks</span>
+            </button>
+          </div>
+        </div>
 
         <div class="space-y-3">
           <div>
@@ -213,24 +236,41 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
             <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
-                <div
-                  :for={
-                    {key, value} <- mask_sensitive_data(@pair.request.headers, @show_ignore_buttons)
-                  }
-                  class="flex"
-                >
-                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                    {key}:
-                  </dt>
-                  <dd class={[
-                    "text-gray-600 dark:text-gray-400 break-all",
-                    if(is_masked_value?(value),
-                      do: "font-mono text-red-600 dark:text-red-400"
-                    )
-                  ]}>
-                    {value}
-                  </dd>
-                </div>
+                <%= for {key, value} <- mask_sensitive_data(@pair.request.headers, @masking_enabled, :headers) do %>
+                  <%= if is_list(value) do %>
+                    <%!-- Handle headers with multiple values --%>
+                    <%= for single_value <- value do %>
+                      <div class="flex">
+                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                          {key}:
+                        </dt>
+                        <dd class={[
+                          "text-gray-600 dark:text-gray-400 break-all",
+                          if(is_masked_value?(single_value),
+                            do: "font-mono text-red-600 dark:text-red-400"
+                          )
+                        ]}>
+                          {single_value}
+                        </dd>
+                      </div>
+                    <% end %>
+                  <% else %>
+                    <%!-- Handle single value headers --%>
+                    <div class="flex">
+                      <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                        {key}:
+                      </dt>
+                      <dd class={[
+                        "text-gray-600 dark:text-gray-400 break-all",
+                        if(is_masked_value?(value),
+                          do: "font-mono text-red-600 dark:text-red-400"
+                        )
+                      ]}>
+                        {value}
+                      </dd>
+                    </div>
+                  <% end %>
+                <% end %>
               </dl>
             </div>
           </div>
@@ -244,7 +284,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 <div
                   :for={
                     {key, value} <-
-                      mask_sensitive_data(@pair.request.query_params, @show_ignore_buttons)
+                      mask_sensitive_data(@pair.request.query_params, @masking_enabled, :query_params)
                   }
                   class="flex"
                 >
@@ -308,14 +348,43 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
             <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
               <dl class="text-xs space-y-1">
-                <div :for={{key, value} <- @pair.response.headers} class="flex">
-                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                    {key}:
-                  </dt>
-                  <dd class="text-gray-600 dark:text-gray-400 break-all">
-                    {value}
-                  </dd>
-                </div>
+                <%= for {key, value} <- mask_sensitive_data(@pair.response.headers, @masking_enabled, :headers) do %>
+                  <%= if is_list(value) do %>
+                    <%!-- Handle headers with multiple values (like Set-Cookie) --%>
+                    <%= for single_value <- value do %>
+                      <div class="flex">
+                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                          {key}:
+                        </dt>
+                        <dd class={[
+                          "break-all",
+                          if(is_masked_value?(single_value),
+                            do: "font-mono text-red-600 dark:text-red-400",
+                            else: "text-gray-600 dark:text-gray-400"
+                          )
+                        ]}>
+                          {single_value}
+                        </dd>
+                      </div>
+                    <% end %>
+                  <% else %>
+                    <%!-- Handle single value headers --%>
+                    <div class="flex">
+                      <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                        {key}:
+                      </dt>
+                      <dd class={[
+                        "break-all",
+                        if(is_masked_value?(value),
+                          do: "font-mono text-red-600 dark:text-red-400",
+                          else: "text-gray-600 dark:text-gray-400"
+                        )
+                      ]}>
+                        {value}
+                      </dd>
+                    </div>
+                  <% end %>
+                <% end %>
               </dl>
             </div>
           </div>
@@ -757,17 +826,22 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
     |> String.replace("_", " ")
   end
 
-  defp mask_sensitive_data(data, true) when is_map(data) do
-    # When show_ignore_buttons is true (monitor page), apply masking
+  defp mask_sensitive_data(data, true, :headers) when is_map(data) do
+    # When masking is enabled for headers, use DataMasker
     DataMasker.mask_headers(data)
   end
 
-  defp mask_sensitive_data(data, false) when is_map(data) do
-    # When show_ignore_buttons is false (search page), don't mask
+  defp mask_sensitive_data(data, true, :query_params) when is_map(data) do
+    # When masking is enabled for query params, use DataMasker
+    DataMasker.mask_query_params(data)
+  end
+
+  defp mask_sensitive_data(data, false, _type) when is_map(data) do
+    # When masking is disabled, return data as-is
     data
   end
 
-  defp mask_sensitive_data(data, _), do: data
+  defp mask_sensitive_data(data, _, _), do: data
 
   defp is_masked_value?(value) do
     value == DataMasker.mask_value()

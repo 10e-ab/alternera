@@ -89,7 +89,8 @@ defmodule AliveProxy.MixProject do
       {:jason, "~> 1.2"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
-      {:tzdata, "~> 1.1"}
+      {:tzdata, "~> 1.1"},
+      {:logger_file_backend, "~> 0.0.13"}
     ]
   end
 
