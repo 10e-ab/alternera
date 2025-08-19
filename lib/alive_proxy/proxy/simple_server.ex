@@ -1263,6 +1263,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
+    # Apply redaction to headers and query params before storage
+    redacted_headers = AliveProxy.DataRedactor.redact_headers(request_data.headers)
+    redacted_query_params = AliveProxy.DataRedactor.redact_query_params(query_params)
+
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
 
@@ -1276,10 +1280,18 @@ defmodule AliveProxy.Proxy.SimpleServer do
           create_empty_body_storage_result()
 
         body when is_binary(body) ->
-          content_type =
-            AliveProxy.ContentTypeDetector.detect_content_type(request_data.headers, body)
+          # Apply redaction to body before storage
+          redacted_body = AliveProxy.DataRedactor.redact_body(body)
 
-          AliveProxy.BodyStorage.store_body(body, content_type, record_id, request_data.headers)
+          content_type =
+            AliveProxy.ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+
+          AliveProxy.BodyStorage.store_body(
+            redacted_body,
+            content_type,
+            record_id,
+            redacted_headers
+          )
 
         other ->
           # Convert other types to string
@@ -1295,10 +1307,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
           %{
             method: request_data.method,
             url: clean_url,
-            headers: request_data.headers,
-            query_params: query_params,
+            headers: redacted_headers,
+            query_params: redacted_query_params,
             client_ip: request_data.client_ip,
-            user_agent: Map.get(request_data.headers, "User-Agent"),
+            user_agent: Map.get(redacted_headers, "User-Agent"),
             requested_at: DateTime.utc_now()
           }
           |> Map.merge(storage_attrs)
@@ -1310,8 +1322,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
           %{
             method: request_data.method,
             url: clean_url,
-            headers: request_data.headers,
-            query_params: query_params,
+            headers: redacted_headers,
+            query_params: redacted_query_params,
             text_body: "[Body storage error: #{inspect(reason)}]",
             binary_body: nil,
             body_file_path: nil,
@@ -1398,6 +1410,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
               {key, to_string(value)}
           end)
 
+        # Apply redaction to headers before storage
+        redacted_headers = AliveProxy.DataRedactor.redact_headers(normalized_headers)
+
         # Handle body storage using the new system
         body_storage_result =
           case response.body do
@@ -1408,18 +1423,33 @@ defmodule AliveProxy.Proxy.SimpleServer do
               create_empty_body_storage_result()
 
             body when is_binary(body) ->
-              content_type =
-                AliveProxy.ContentTypeDetector.detect_content_type(normalized_headers, body)
+              # Apply redaction to body before storage
+              redacted_body = AliveProxy.DataRedactor.redact_body(body)
 
-              AliveProxy.BodyStorage.store_body(body, content_type, record_id, normalized_headers)
+              content_type =
+                AliveProxy.ContentTypeDetector.detect_content_type(
+                  redacted_headers,
+                  redacted_body
+                )
+
+              AliveProxy.BodyStorage.store_body(
+                redacted_body,
+                content_type,
+                record_id,
+                redacted_headers
+              )
 
             body when is_map(body) or is_list(body) ->
               json_body = Jason.encode!(body)
-              AliveProxy.BodyStorage.store_body(json_body, "application/json", record_id, %{})
+              # Apply redaction to JSON body
+              redacted_json = AliveProxy.DataRedactor.redact_body(json_body)
+              AliveProxy.BodyStorage.store_body(redacted_json, "application/json", record_id, %{})
 
             body ->
               body_string = to_string(body)
-              AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
+              # Apply redaction to string body
+              redacted_string = AliveProxy.DataRedactor.redact_body(body_string)
+              AliveProxy.BodyStorage.store_body(redacted_string, "text/plain", record_id, %{})
           end
 
         attrs =
@@ -1430,7 +1460,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
               %{
                 request_id: request_id,
                 status_code: response.status,
-                headers: normalized_headers,
+                headers: redacted_headers,
                 response_time_ms: response_time_ms,
                 retry_count: retry_count,
                 responded_at: DateTime.utc_now()
@@ -1444,7 +1474,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
               %{
                 request_id: request_id,
                 status_code: response.status,
-                headers: normalized_headers,
+                headers: redacted_headers,
                 text_body: "[Body storage error: #{inspect(reason)}]",
                 binary_body: nil,
                 body_file_path: nil,
@@ -1811,6 +1841,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
+    # Apply redaction to headers and query params before storage
+    redacted_headers = AliveProxy.DataRedactor.redact_headers(request_data.headers)
+    redacted_query_params = AliveProxy.DataRedactor.redact_query_params(query_params)
+
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
 
@@ -1824,10 +1858,18 @@ defmodule AliveProxy.Proxy.SimpleServer do
           create_empty_body_storage_result()
 
         body when is_binary(body) ->
-          content_type =
-            AliveProxy.ContentTypeDetector.detect_content_type(request_data.headers, body)
+          # Apply redaction to body before storage
+          redacted_body = AliveProxy.DataRedactor.redact_body(body)
 
-          AliveProxy.BodyStorage.store_body(body, content_type, record_id, request_data.headers)
+          content_type =
+            AliveProxy.ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+
+          AliveProxy.BodyStorage.store_body(
+            redacted_body,
+            content_type,
+            record_id,
+            redacted_headers
+          )
 
         other ->
           # Convert other types to string
@@ -1843,8 +1885,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
           %{
             method: request_data.method,
             url: clean_url,
-            headers: request_data.headers,
-            query_params: query_params,
+            headers: redacted_headers,
+            query_params: redacted_query_params,
             # Use real client IP from request_data
             client_ip: request_data.client_ip,
             user_agent: Map.get(request_data.headers, "User-Agent"),
@@ -1859,8 +1901,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
           %{
             method: request_data.method,
             url: clean_url,
-            headers: request_data.headers,
-            query_params: query_params,
+            headers: redacted_headers,
+            query_params: redacted_query_params,
             text_body: "[Body storage error: #{inspect(reason)}]",
             binary_body: nil,
             body_file_path: nil,
@@ -1870,7 +1912,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
             is_truncated: false,
             # Use real client IP from request_data
             client_ip: request_data.client_ip,
-            user_agent: Map.get(request_data.headers, "User-Agent"),
+            user_agent: Map.get(redacted_headers, "User-Agent"),
             requested_at: DateTime.utc_now()
           }
       end

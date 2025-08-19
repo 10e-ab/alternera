@@ -96,7 +96,11 @@ defmodule AliveProxy.SettingsCache do
           mask_body_patterns: settings.mask_body_patterns || [],
           allow_filter_on_masked_data: settings.allow_filter_on_masked_data || false,
           auto_pause_on_expand: settings.auto_pause_on_expand || false,
-          timezone: settings.timezone || "UTC"
+          timezone: settings.timezone || "UTC",
+          redaction_enabled: settings.redaction_enabled || false,
+          redact_headers: settings.redact_headers || [],
+          redact_query_params: settings.redact_query_params || [],
+          redact_body_patterns: settings.redact_body_patterns || []
         }
 
       _ ->
@@ -108,7 +112,11 @@ defmodule AliveProxy.SettingsCache do
           mask_body_patterns: [],
           allow_filter_on_masked_data: false,
           auto_pause_on_expand: false,
-          timezone: "UTC"
+          timezone: "UTC",
+          redaction_enabled: false,
+          redact_headers: [],
+          redact_query_params: [],
+          redact_body_patterns: []
         }
     end
   end

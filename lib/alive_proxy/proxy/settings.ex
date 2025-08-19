@@ -35,7 +35,11 @@ defmodule AliveProxy.Proxy.Settings do
         :allow_filter_on_masked_data,
         :auto_pause_on_expand,
         :timezone,
-        :ignored_hosts
+        :ignored_hosts,
+        :redaction_enabled,
+        :redact_headers,
+        :redact_query_params,
+        :redact_body_patterns
       ]
     end
 
@@ -49,7 +53,11 @@ defmodule AliveProxy.Proxy.Settings do
         :allow_filter_on_masked_data,
         :auto_pause_on_expand,
         :timezone,
-        :ignored_hosts
+        :ignored_hosts,
+        :redaction_enabled,
+        :redact_headers,
+        :redact_query_params,
+        :redact_body_patterns
       ]
     end
 
@@ -104,6 +112,26 @@ defmodule AliveProxy.Proxy.Settings do
 
     attribute :ignored_hosts, {:array, :string} do
       description "List of hostnames that should be passed through without SSL interception or recording"
+      default []
+    end
+
+    attribute :redaction_enabled, :boolean do
+      description "Enable permanent redaction of sensitive data before storage"
+      default false
+    end
+
+    attribute :redact_headers, {:array, :string} do
+      description "List of header names that should be permanently redacted before storage"
+      default []
+    end
+
+    attribute :redact_query_params, {:array, :string} do
+      description "List of query parameter names that should be permanently redacted before storage"
+      default []
+    end
+
+    attribute :redact_body_patterns, {:array, :string} do
+      description "List of regex patterns for permanently redacting data from request/response bodies before storage"
       default []
     end
 

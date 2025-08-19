@@ -17,7 +17,7 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [x] Add json and xml prettify to the UI in expanded view
 - [x] Add or use both Request timestamp and Response timestamp in the UI
 - [x] Add support for searching in all text fields. That is request url, request body, response body, request headers, response headers, method, status code, etc.
-- [ ] Make components for the table view and request/response view
+- [X] Make components for the table view and request/response view
 - [ ] Add some sort of rate limiting to the UI
 - [ ] Add some sort of rate limiting to the Proxy. 
 - [ ] Add fallback to pass through mode if the proxy is receiving to many requests
@@ -27,6 +27,8 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] The logic for searching should be shared between the Search and the MCP tool
 - [ ] Add obfuscation support
 - [ ] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
+- [ ] Check if we have a truncated column in the database, if so we should not display it in the UI
+- [ ] Add support to MCP to get/download large payloads/files(if possible)
   
 
 
