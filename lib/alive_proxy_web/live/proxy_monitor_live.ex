@@ -51,7 +51,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
-      "row_limit" => "100"
+      "row_limit" => "10"
     }
 
     # Load filters from URL params
@@ -158,7 +158,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         "response_time_max" => "",
         "request_body_size" => "",
         "response_body_size" => "",
-        "row_limit" => "100"
+        "row_limit" => "10"
       })
 
     # Check if filters actually changed to avoid infinite loops
@@ -581,7 +581,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
-      "row_limit" => "100"
+      "row_limit" => "10"
     }
 
     # Reload all data without filters
@@ -1782,8 +1782,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp validate_row_limit(""), do: {:ok, 100}
-  defp validate_row_limit(nil), do: {:ok, 100}
+  defp validate_row_limit(""), do: {:ok, 10}
+  defp validate_row_limit(nil), do: {:ok, 10}
 
   # Masking functions for sensitive data
 
@@ -1817,7 +1817,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       "response_time_max" => params["response_time_max"] || "",
       "request_body_size" => params["request_body_size"] || "",
       "response_body_size" => params["response_body_size"] || "",
-      "row_limit" => params["row_limit"] || "100"
+      "row_limit" => params["row_limit"] || "10"
     })
     |> clean_filter_params()
   end
@@ -1828,7 +1828,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       # Skip empty values except for methods array
       {"methods", methods} when is_list(methods) -> length(methods) > 0
       # Skip default row limit
-      {"row_limit", "100"} -> false
+      {"row_limit", "10"} -> false
       {_key, ""} -> false
       {_key, nil} -> false
       {_key, _value} -> true
