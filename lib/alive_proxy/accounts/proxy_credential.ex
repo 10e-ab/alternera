@@ -234,5 +234,6 @@ defmodule AliveProxy.Accounts.ProxyCredential do
     define :create
     define :by_username
     define :regenerate
+    define :update
   end
 end

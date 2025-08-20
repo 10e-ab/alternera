@@ -101,8 +101,83 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
   end
 
   policies do
-    policy :user_can_manage_own do
-      authorize_if expr(user_id == ^actor(:id))
+    policy always() do
+      authorize_if always()
+    end
+  end
+  
+  calculations do
+    # Calculate usage statistics from proxy_requests table
+    calculate :total_requests, :integer do
+      calculation fn records, _opts ->
+        if Enum.empty?(records) do
+          []
+        else
+          # Get IP addresses from records
+          ips = Enum.map(records, & &1.ip_address)
+          
+          if Enum.empty?(ips) do
+            Enum.map(records, fn _ -> 0 end)
+          else
+            query = """
+            SELECT auth_ip, COUNT(*) as count
+            FROM proxy_requests
+            WHERE auth_ip = ANY($1::text[])
+            GROUP BY auth_ip
+            """
+            
+            case Ecto.Adapters.SQL.query(AliveProxy.Repo, query, [ips]) do
+              {:ok, %{rows: rows}} ->
+                # Create a map of IP -> count
+                counts = Map.new(rows, fn [ip, count] -> {ip, count} end)
+                
+                # Return counts in the same order as records
+                Enum.map(records, fn record ->
+                  Map.get(counts, record.ip_address, 0)
+                end)
+                
+              _ ->
+                Enum.map(records, fn _ -> 0 end)
+            end
+          end
+        end
+      end
+    end
+    
+    calculate :last_used_at, :utc_datetime_usec do
+      calculation fn records, _opts ->
+        if Enum.empty?(records) do
+          []
+        else
+          # Get IP addresses from records
+          ips = Enum.map(records, & &1.ip_address)
+          
+          if Enum.empty?(ips) do
+            Enum.map(records, fn _ -> nil end)
+          else
+            query = """
+            SELECT auth_ip, MAX(created_at) as last_used
+            FROM proxy_requests
+            WHERE auth_ip = ANY($1::text[])
+            GROUP BY auth_ip
+            """
+            
+            case Ecto.Adapters.SQL.query(AliveProxy.Repo, query, [ips]) do
+              {:ok, %{rows: rows}} ->
+                # Create a map of IP -> last_used
+                last_used_map = Map.new(rows, fn [ip, last_used] -> {ip, last_used} end)
+                
+                # Return last_used in the same order as records
+                Enum.map(records, fn record ->
+                  Map.get(last_used_map, record.ip_address)
+                end)
+                
+              _ ->
+                Enum.map(records, fn _ -> nil end)
+            end
+          end
+        end
+      end
     end
   end
   

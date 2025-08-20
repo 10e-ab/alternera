@@ -34,6 +34,8 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
 - [ ] Rename simple_server to something more descriptive
 - [ ] Use module attributes for the common settings
+- [ ] Investigate select queries on receiving requests/responses
+
 
   
 

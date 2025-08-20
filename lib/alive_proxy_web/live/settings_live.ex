@@ -33,6 +33,12 @@ defmodule AliveProxyWeb.SettingsLive do
     
     # Load proxy credentials for the current user
     proxy_credential = if current_user, do: load_user_proxy_credential(current_user.id), else: nil
+    
+    # Load IP addresses for the current user
+    proxy_ip_addresses = if current_user, do: load_user_ip_addresses(current_user.id), else: []
+    
+    # Get client's current IP from socket
+    client_ip = get_client_ip(socket)
 
     socket =
       socket
@@ -50,6 +56,10 @@ defmodule AliveProxyWeb.SettingsLive do
       |> assign(:proxy_credential, proxy_credential)
       |> assign(:new_proxy_password, nil)
       |> assign(:show_proxy_password, false)
+      |> assign(:proxy_ip_addresses, proxy_ip_addresses)
+      |> assign(:client_ip, client_ip)
+      |> assign(:new_ip_address, "")
+      |> assign(:new_ip_description, "")
 
     {:ok, socket}
   end
@@ -361,6 +371,182 @@ defmodule AliveProxyWeb.SettingsLive do
       end
     else
       {:noreply, put_flash(socket, :error, "No proxy credentials to regenerate")}
+    end
+  end
+  
+  @impl true
+  def handle_event("update_auth_mode", params, socket) do
+    credential = socket.assigns[:proxy_credential]
+    
+    # Handle different param structures - now wrapped in form
+    auth_mode = case params do
+      %{"auth_form" => %{"auth_mode" => mode}} -> mode
+      %{"auth_mode" => mode} -> mode
+      %{"value" => mode} -> mode
+      %{"_target" => ["auth_mode"], "auth_mode" => mode} -> mode
+      _ -> nil
+    end
+    
+    if credential && auth_mode do
+      alias AliveProxy.Accounts.ProxyCredential
+      
+      # Convert string to atom safely
+      auth_mode_atom = case auth_mode do
+        "ip" -> :ip
+        "basic" -> :basic
+        "both" -> :both
+        _ -> nil
+      end
+      
+      if auth_mode_atom do
+        case ProxyCredential.update(credential, %{auth_mode: auth_mode_atom}) do
+          {:ok, updated_credential} ->
+            # Load calculations for the updated credential
+            credential_with_calcs = Ash.load!(updated_credential, [:total_requests, :last_used_at], authorize?: false)
+            
+            # Clear auth cache to reflect changes
+            AliveProxy.Proxy.Authenticator.clear_user_cache(credential.user_id)
+            
+            {:noreply,
+             socket
+             |> assign(:proxy_credential, credential_with_calcs)
+             |> put_flash(:info, "Authentication mode updated to #{auth_mode}")}
+             
+          {:error, error} ->
+            Logger.error("Failed to update auth_mode: #{inspect(error)}")
+            {:noreply, put_flash(socket, :error, "Failed to update authentication mode")}
+        end
+      else
+        {:noreply, put_flash(socket, :error, "Invalid authentication mode")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "No proxy credentials found")}
+    end
+  end
+  
+  @impl true
+  def handle_event("add_ip_address", %{"ip_address" => ip, "description" => desc}, socket) do
+    current_user = socket.assigns[:current_user]
+    
+    if current_user do
+      alias AliveProxy.Accounts.ProxyIpAddress
+      
+      ip_trimmed = String.trim(ip)
+      
+      if ip_trimmed != "" do
+        case ProxyIpAddress.create(%{
+          user_id: current_user.id,
+          ip_address: ip_trimmed,
+          description: desc,
+          active: true
+        }) do
+          {:ok, _ip_address} ->
+            # Refresh IP cache
+            AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
+            
+            # Reload IP addresses
+            addresses = load_user_ip_addresses(current_user.id)
+            
+            {:noreply,
+             socket
+             |> assign(:proxy_ip_addresses, addresses)
+             |> assign(:new_ip_address, "")
+             |> assign(:new_ip_description, "")
+             |> put_flash(:info, "IP address #{ip_trimmed} added successfully")}
+             
+          {:error, error} ->
+            message = case error do
+              %{errors: [%{message: msg}]} -> msg
+              %{errors: errors} when is_list(errors) ->
+                errors |> Enum.map(& &1.message) |> Enum.join(", ")
+              _ -> 
+                "Failed to add IP address"
+            end
+            {:noreply, put_flash(socket, :error, message)}
+        end
+      else
+        {:noreply, put_flash(socket, :error, "Please enter an IP address")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You must be logged in to add IP addresses")}
+    end
+  end
+  
+  @impl true
+  def handle_event("remove_ip_address", %{"id" => ip_id}, socket) do
+    current_user = socket.assigns[:current_user]
+    
+    if current_user do
+      alias AliveProxy.Accounts.ProxyIpAddress
+      
+      case Ash.get(ProxyIpAddress, ip_id, authorize?: false) do
+        {:ok, ip_address} ->
+          if ip_address.user_id == current_user.id do
+            case Ash.destroy(ip_address, authorize?: false) do
+              :ok ->
+                # Refresh IP cache
+                AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
+                
+                # Reload IP addresses
+                addresses = load_user_ip_addresses(current_user.id)
+                
+                {:noreply,
+                 socket
+                 |> assign(:proxy_ip_addresses, addresses)
+                 |> put_flash(:info, "IP address removed successfully")}
+                 
+              {:error, _} ->
+                {:noreply, put_flash(socket, :error, "Failed to remove IP address")}
+            end
+          else
+            {:noreply, put_flash(socket, :error, "You can only remove your own IP addresses")}
+          end
+          
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "IP address not found")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You must be logged in to remove IP addresses")}
+    end
+  end
+  
+  @impl true
+  def handle_event("toggle_ip_active", %{"id" => ip_id}, socket) do
+    current_user = socket.assigns[:current_user]
+    
+    if current_user do
+      alias AliveProxy.Accounts.ProxyIpAddress
+      
+      case Ash.get(ProxyIpAddress, ip_id, authorize?: false) do
+        {:ok, ip_address} ->
+          if ip_address.user_id == current_user.id do
+            case ProxyIpAddress.toggle_active(ip_address) do
+              {:ok, _updated} ->
+                # Refresh IP cache
+                AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
+                
+                # Reload IP addresses
+                addresses = load_user_ip_addresses(current_user.id)
+                
+                status = if ip_address.active, do: "deactivated", else: "activated"
+                
+                {:noreply,
+                 socket
+                 |> assign(:proxy_ip_addresses, addresses)
+                 |> put_flash(:info, "IP address #{status}")}
+                 
+              {:error, _} ->
+                {:noreply, put_flash(socket, :error, "Failed to toggle IP address status")}
+            end
+          else
+            {:noreply, put_flash(socket, :error, "You can only modify your own IP addresses")}
+          end
+          
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "IP address not found")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You must be logged in to modify IP addresses")}
     end
   end
   
@@ -998,6 +1184,184 @@ defmodule AliveProxyWeb.SettingsLive do
               </div>
             </div>
             
+    <!-- IP Address Authentication Section -->
+            <%= if @proxy_credential do %>
+              <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
+                <div class="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 rounded-lg p-6">
+                  <h3 class="text-lg font-semibold text-indigo-800 dark:text-indigo-200 mb-3">
+                    Authentication Settings
+                  </h3>
+                  
+                  <!-- Authentication Mode Selector -->
+                  <div class="mb-6">
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Authentication Mode
+                    </label>
+                    <.form for={%{}} as={:auth_form} phx-change="update_auth_mode">
+                      <select
+                        name="auth_form[auth_mode]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option value="ip" selected={@proxy_credential.auth_mode == :ip}>IP Address Only</option>
+                        <option value="basic" selected={@proxy_credential.auth_mode == :basic}>Password Only</option>
+                        <option value="both" selected={@proxy_credential.auth_mode == :both}>Both IP and Password</option>
+                      </select>
+                    </.form>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      <%= case @proxy_credential.auth_mode do %>
+                        <% :ip -> %>
+                          Only IP addresses in your list can access the proxy (no password required)
+                        <% :basic -> %>
+                          Only password authentication is required (any IP can connect)
+                        <% :both -> %>
+                          Either IP address OR password is accepted for authentication
+                      <% end %>
+                    </p>
+                  </div>
+                  
+                  <!-- IP Address Management -->
+                  <div class="mt-6">
+                    <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                      Authorized IP Addresses (<%= length(@proxy_ip_addresses) %>/10)
+                    </h4>
+                    
+                    <%= if @client_ip do %>
+                      <div class="mb-4 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+                        <p class="text-sm text-blue-800 dark:text-blue-200">
+                          Your current IP: <span class="font-mono font-semibold"><%= @client_ip %></span>
+                        </p>
+                      </div>
+                    <% end %>
+                    
+                    <!-- Add IP Form -->
+                    <div class="mb-4 p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+                      <form phx-submit="add_ip_address" class="space-y-3">
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            IP Address
+                          </label>
+                          <input
+                            type="text"
+                            name="ip_address"
+                            value={@new_ip_address}
+                            placeholder="192.168.1.1 or 10.0.0.1"
+                            required
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                            Enter the IP address you want to authorize for proxy access
+                          </p>
+                        </div>
+                        
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Description (optional)
+                          </label>
+                          <input
+                            type="text"
+                            name="description"
+                            value={@new_ip_description}
+                            placeholder="Home office, VPN, etc."
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        
+                        <button
+                          type="submit"
+                          disabled={length(@proxy_ip_addresses) >= 10}
+                          class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-md text-sm font-medium"
+                        >
+                          <.icon name="hero-plus" class="w-4 h-4 mr-1 inline" />
+                          Add IP Address
+                        </button>
+                      </form>
+                    </div>
+                    
+                    <!-- IP Address List -->
+                    <%= if @proxy_ip_addresses != [] do %>
+                      <div class="space-y-2">
+                        <%= for ip <- @proxy_ip_addresses do %>
+                          <div class="flex items-center justify-between p-3 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+                            <div class="flex-1">
+                              <div class="flex items-center space-x-3">
+                                <span class="font-mono text-sm font-medium text-gray-900 dark:text-white">
+                                  <%= ip.ip_address %>
+                                </span>
+                                <%= if ip.active do %>
+                                  <span class="px-2 py-1 text-xs font-medium text-green-700 bg-green-100 dark:text-green-200 dark:bg-green-900/30 rounded">
+                                    Active
+                                  </span>
+                                <% else %>
+                                  <span class="px-2 py-1 text-xs font-medium text-gray-700 bg-gray-100 dark:text-gray-300 dark:bg-gray-700 rounded">
+                                    Inactive
+                                  </span>
+                                <% end %>
+                              </div>
+                              <%= if ip.description && ip.description != "" do %>
+                                <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                                  <%= ip.description %>
+                                </p>
+                              <% end %>
+                              
+                              <!-- Statistics -->
+                              <div class="mt-2 flex items-center space-x-4 text-xs text-gray-500 dark:text-gray-400">
+                                <span class="flex items-center">
+                                  <.icon name="hero-server" class="w-3 h-3 mr-1" />
+                                  <%= ip.total_requests || 0 %> requests
+                                </span>
+                                <%= if ip.last_used_at do %>
+                                  <span class="flex items-center">
+                                    <.icon name="hero-clock" class="w-3 h-3 mr-1" />
+                                    Last used: <%= format_date(ip.last_used_at) %>
+                                  </span>
+                                <% else %>
+                                  <span class="flex items-center">
+                                    <.icon name="hero-clock" class="w-3 h-3 mr-1" />
+                                    Never used
+                                  </span>
+                                <% end %>
+                              </div>
+                            </div>
+                            
+                            <div class="flex items-center space-x-2 ml-4">
+                              <button
+                                type="button"
+                                phx-click="toggle_ip_active"
+                                phx-value-id={ip.id}
+                                class="p-1.5 text-gray-600 hover:text-indigo-600 dark:text-gray-400 dark:hover:text-indigo-400"
+                                title={if ip.active, do: "Deactivate", else: "Activate"}
+                              >
+                                <%= if ip.active do %>
+                                  <.icon name="hero-pause-circle" class="w-5 h-5" />
+                                <% else %>
+                                  <.icon name="hero-play-circle" class="w-5 h-5" />
+                                <% end %>
+                              </button>
+                              
+                              <button
+                                type="button"
+                                phx-click="remove_ip_address"
+                                phx-value-id={ip.id}
+                                data-confirm="Are you sure you want to remove this IP address?"
+                                class="p-1.5 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
+                                title="Remove"
+                              >
+                                <.icon name="hero-trash" class="w-5 h-5" />
+                              </button>
+                            </div>
+                          </div>
+                        <% end %>
+                      </div>
+                    <% else %>
+                      <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+                        No IP addresses configured. Add your current IP to get started.
+                      </p>
+                    <% end %>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+            
     <!-- Database Reset Section -->
             <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
               <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6">
@@ -1161,6 +1525,28 @@ defmodule AliveProxyWeb.SettingsLive do
       _ -> nil
     end
   end
+  
+  defp load_user_ip_addresses(user_id) do
+    alias AliveProxy.Accounts.ProxyIpAddress
+    require Ash.Query
+    
+    case ProxyIpAddress
+         |> Ash.Query.filter(user_id == ^user_id)
+         |> Ash.Query.sort(inserted_at: :desc)
+         |> Ash.read(authorize?: false) do
+      {:ok, addresses} -> 
+        # Load calculations for statistics
+        Ash.load!(addresses, [:total_requests, :last_used_at], authorize?: false)
+      _ -> []
+    end
+  end
+  
+  defp get_client_ip(_socket) do
+    # LiveView sockets don't have direct access to peer IP information
+    # This would need to be passed through the session or connect params
+    # For now, return nil to prevent crashes
+    nil
+  end
 
   defp generate_user_api_key(user_id, name) do
     alias AliveProxy.Accounts.ApiKey
@@ -1216,6 +1602,33 @@ defmodule AliveProxyWeb.SettingsLive do
 
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
+  end
+  
+  defp format_date(nil), do: "Never"
+  
+  defp format_date(%NaiveDateTime{} = naive_datetime) do
+    # Convert NaiveDateTime to DateTime (assuming UTC)
+    datetime = DateTime.from_naive!(naive_datetime, "Etc/UTC")
+    format_date(datetime)
+  end
+  
+  defp format_date(datetime) do
+    # Format as relative time if recent, otherwise as date
+    now = DateTime.utc_now()
+    diff_seconds = DateTime.diff(now, datetime)
+    
+    cond do
+      diff_seconds < 60 ->
+        "Just now"
+      diff_seconds < 3600 ->
+        "#{div(diff_seconds, 60)}m ago"
+      diff_seconds < 86400 ->
+        "#{div(diff_seconds, 3600)}h ago"
+      diff_seconds < 604800 ->
+        "#{div(diff_seconds, 86400)}d ago"
+      true ->
+        Calendar.strftime(datetime, "%b %d, %Y")
+    end
   end
 
   defp get_timezone_options do

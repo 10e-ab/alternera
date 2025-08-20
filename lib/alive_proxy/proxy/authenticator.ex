@@ -25,8 +25,8 @@ defmodule AliveProxy.Proxy.Authenticator do
       :ets.new(@ip_cache_table, [:set, :public, :named_table, {:read_concurrency, true}])
     end
     
-    # Pre-load IP addresses into cache
-    refresh_ip_cache()
+    # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
+    # This avoids trying to access the Repo before it's started
     
     :ok
   end
@@ -44,43 +44,126 @@ defmodule AliveProxy.Proxy.Authenticator do
   
   @doc """
   Authenticate a request using either IP address or Proxy-Authorization header.
-  Returns {:ok, user_id} if authenticated, {:error, reason} otherwise.
+  Returns {:ok, user_id, auth_info} if authenticated, {:error, reason} otherwise.
+  auth_info is a map with :method ("ip", "basic", or "both") and :ip (if IP auth was used).
   """
   def authenticate(headers, client_ip \\ nil) do
     # First try IP-based authentication if client IP is provided
     ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
     
-    # Then try Basic authentication
-    basic_auth_result = case get_proxy_authorization(headers) do
-      nil -> {:error, :no_auth_header}
-      auth_header -> authenticate_with_header(auth_header)
+    # Check if IP auth succeeded and if the user needs Basic auth
+    case ip_auth_result do
+      {:ok, user_id, ip, auth_mode} ->
+        # IP auth succeeded and we have the auth_mode from cache
+        case auth_mode do
+          :ip ->
+            # IP-only mode - skip Basic auth entirely
+            {:ok, user_id, %{method: "ip", ip: ip}}
+            
+          _auth_mode ->
+            # User needs Basic auth (either :basic or :both mode)
+            basic_auth_result = case get_proxy_authorization(headers) do
+              nil -> {:error, :no_auth_header}
+              auth_header -> authenticate_with_header(auth_header)
+            end
+            
+            # Convert new format to old format for check_auth_mode_for_user
+            ip_auth_result_old = {:ok, user_id, ip}
+            check_auth_mode_for_user(user_id, ip_auth_result_old, basic_auth_result)
+        end
+        
+      _ ->
+        # IP auth failed - try Basic authentication
+        basic_auth_result = case get_proxy_authorization(headers) do
+          nil -> {:error, :no_auth_header}
+          auth_header -> authenticate_with_header(auth_header)
+        end
+        
+        # Determine which user is trying to authenticate and their auth mode
+        case {ip_auth_result, basic_auth_result} do
+          # Basic auth succeeded
+          {_, {:ok, user_id}} ->
+            check_auth_mode_for_user(user_id, ip_auth_result, basic_auth_result)
+            
+          # Both failed
+          _ ->
+            Logger.warning("Authentication failed - no valid credentials found (IP auth: #{inspect(ip_auth_result)}, Basic auth: #{inspect(basic_auth_result)})")
+            {:error, :authentication_failed}
+        end
+    end
+  end
+  
+  defp get_user_auth_mode(user_id) do
+    require Ash.Query
+    
+    case ProxyCredential
+         |> Ash.Query.filter(user_id == ^user_id and active == true)
+         |> Ash.read(authorize?: false) do
+      {:ok, [credential]} ->
+        credential.auth_mode
+      _ ->
+        nil
+    end
+  end
+  
+  defp get_auth_modes_for_users(user_ids) do
+    require Ash.Query
+    
+    case ProxyCredential
+         |> Ash.Query.filter(user_id in ^user_ids and active == true)
+         |> Ash.read(authorize?: false) do
+      {:ok, credentials} ->
+        Map.new(credentials, fn cred -> {cred.user_id, cred.auth_mode} end)
+      _ ->
+        %{}
+    end
+  end
+  
+  defp check_auth_mode_for_user(user_id, ip_auth_result, basic_auth_result) do
+    require Ash.Query
+    
+    # Extract the IP address if IP auth succeeded
+    auth_ip = case ip_auth_result do
+      {:ok, _, ip} -> ip
+      _ -> nil
     end
     
-    # Check which authentication methods should be used based on user settings
-    case {ip_auth_result, basic_auth_result} do
-      # IP auth succeeded
-      {{:ok, user_id}, _} ->
-        # Check if this user allows IP auth
-        if user_allows_ip_auth?(user_id) do
-          {:ok, user_id}
-        else
-          # User doesn't allow IP auth, check basic auth
-          basic_auth_result
+    case ProxyCredential
+         |> Ash.Query.filter(user_id == ^user_id and active == true)
+         |> Ash.read(authorize?: false) do
+      {:ok, [credential]} ->
+        case credential.auth_mode do
+          :ip ->
+            # Only IP auth required
+            if match?({:ok, _, _}, ip_auth_result) do
+              {:ok, user_id, %{method: "ip", ip: auth_ip}}
+            else
+              {:error, :ip_auth_required}
+            end
+            
+          :basic ->
+            # Only password auth required
+            if match?({:ok, _}, basic_auth_result) do
+              {:ok, user_id, %{method: "basic", ip: nil}}
+            else
+              {:error, :password_auth_required}
+            end
+            
+          :both ->
+            # Both IP AND password required
+            if match?({:ok, _, _}, ip_auth_result) && match?({:ok, _}, basic_auth_result) do
+              {:ok, user_id, %{method: "both", ip: auth_ip}}
+            else
+              cond do
+                !match?({:ok, _, _}, ip_auth_result) -> {:error, :ip_auth_required}
+                !match?({:ok, _}, basic_auth_result) -> {:error, :password_auth_required}
+                true -> {:error, :authentication_failed}
+              end
+            end
         end
         
-      # Basic auth succeeded
-      {_, {:ok, user_id}} ->
-        # Check if this user allows basic auth
-        if user_allows_basic_auth?(user_id) do
-          {:ok, user_id}
-        else
-          # User doesn't allow basic auth, IP auth already failed
-          {:error, :auth_mode_not_allowed}
-        end
-        
-      # Both failed
       _ ->
-        {:error, :authentication_failed}
+        {:error, :no_credentials}
     end
   end
   
@@ -140,15 +223,17 @@ defmodule AliveProxy.Proxy.Authenticator do
     
     case check_cache(cache_key) do
       {:ok, user_id} ->
-        Logger.debug("Auth cache hit for username: #{username}")
+        Logger.debug("✓ Auth cache HIT for username: #{username}")
         {:ok, user_id}
         
       :miss ->
+        Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
         # Cache miss, verify against database
         case verify_from_database(username, password) do
           {:ok, user_id} ->
             # Update cache
             update_cache(cache_key, user_id)
+            Logger.debug("✓ Cached credentials for username: #{username}")
             {:ok, user_id}
             
           error ->
@@ -173,11 +258,11 @@ defmodule AliveProxy.Proxy.Authenticator do
         end
         
       {:ok, []} ->
-        Logger.warning("Unknown proxy user: #{username}")
+        Logger.warning("Authentication failed - unknown proxy user: #{username}")
         {:error, :invalid_credentials}
         
       {:error, error} ->
-        Logger.error("Database error during proxy auth: #{inspect(error)}")
+        Logger.error("Database error during proxy auth for user #{username}: #{inspect(error)}")
         {:error, :database_error}
     end
   end
@@ -241,24 +326,40 @@ defmodule AliveProxy.Proxy.Authenticator do
   # IP-based authentication functions
   
   defp authenticate_by_ip(client_ip) do
+    # Ensure table exists
+    ensure_ip_cache_table_exists()
+    
     # Check IP cache first
     case :ets.lookup(@ip_cache_table, client_ip) do
-      [{^client_ip, user_id, expiry}] ->
+      [{^client_ip, user_id, auth_mode, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
-          {:ok, user_id}
+          Logger.debug("✓ IP cache HIT for #{client_ip} -> user #{user_id} (auth_mode: #{auth_mode})")
+          {:ok, user_id, client_ip, auth_mode}
         else
           # Expired, refresh cache
+          Logger.debug("✗ IP cache EXPIRED for #{client_ip} - refreshing cache")
           refresh_ip_cache()
           authenticate_by_ip(client_ip)
         end
+      # Handle old cache format (3 elements) for backward compatibility
+      [{^client_ip, _user_id, expiry}] when is_integer(expiry) ->
+        # Old format detected, refresh cache to get auth_mode
+        Logger.debug("✗ IP cache old format for #{client_ip} - refreshing cache")
+        refresh_ip_cache()
+        authenticate_by_ip(client_ip)
       [] ->
+        Logger.debug("✗ IP cache MISS for #{client_ip} - checking if refresh needed")
         # Not in cache, check if we need to refresh
         maybe_refresh_ip_cache()
         
         # Check again after potential refresh
         case :ets.lookup(@ip_cache_table, client_ip) do
-          [{^client_ip, user_id, _}] -> {:ok, user_id}
-          [] -> {:error, :ip_not_authorized}
+          [{^client_ip, user_id, auth_mode, _}] -> 
+            Logger.debug("✓ IP #{client_ip} found after refresh -> user #{user_id} (auth_mode: #{auth_mode})")
+            {:ok, user_id, client_ip, auth_mode}
+          [] -> 
+            Logger.debug("✗ IP #{client_ip} not found in authorized IP list after refresh")
+            {:error, :ip_not_authorized}
         end
     end
   end
@@ -266,7 +367,12 @@ defmodule AliveProxy.Proxy.Authenticator do
   defp refresh_ip_cache do
     require Ash.Query
     
-    # Load all active IP addresses
+    # Ensure table exists
+    ensure_ip_cache_table_exists()
+    
+    Logger.info("Refreshing IP cache from database...")
+    
+    # Load all active IP addresses with their user's auth_mode
     case ProxyIpAddress
          |> Ash.Query.filter(active == true)
          |> Ash.read(authorize?: false) do
@@ -276,13 +382,20 @@ defmodule AliveProxy.Proxy.Authenticator do
         # Clear old entries
         :ets.delete_all_objects(@ip_cache_table)
         
-        # Insert new entries
+        # Get auth modes for all unique user IDs
+        user_ids = ip_addresses |> Enum.map(& &1.user_id) |> Enum.uniq()
+        auth_modes = get_auth_modes_for_users(user_ids)
+        
+        # Insert new entries with auth_mode
         Enum.each(ip_addresses, fn ip ->
-          :ets.insert(@ip_cache_table, {ip.ip_address, ip.user_id, expiry})
+          auth_mode = Map.get(auth_modes, ip.user_id, :ip)
+          :ets.insert(@ip_cache_table, {ip.ip_address, ip.user_id, auth_mode, expiry})
         end)
         
         # Store refresh timestamp
         :ets.insert(@ip_cache_table, {:last_refresh, System.monotonic_time(:millisecond), expiry})
+        
+        Logger.info("✓ IP cache refreshed with #{length(ip_addresses)} IP addresses (TTL: #{div(@cache_ttl_ms, 1000)}s)")
         
         :ok
         
@@ -292,7 +405,15 @@ defmodule AliveProxy.Proxy.Authenticator do
     end
   end
   
+  defp ensure_ip_cache_table_exists do
+    if :ets.whereis(@ip_cache_table) == :undefined do
+      :ets.new(@ip_cache_table, [:set, :public, :named_table, {:read_concurrency, true}])
+    end
+  end
+  
   defp maybe_refresh_ip_cache do
+    ensure_ip_cache_table_exists()
+    
     case :ets.lookup(@ip_cache_table, :last_refresh) do
       [{:last_refresh, last_refresh, _}] ->
         # Refresh if more than 1 minute since last refresh
@@ -302,32 +423,6 @@ defmodule AliveProxy.Proxy.Authenticator do
       [] ->
         # No refresh timestamp, do refresh
         refresh_ip_cache()
-    end
-  end
-  
-  defp user_allows_ip_auth?(user_id) do
-    require Ash.Query
-    
-    case ProxyCredential
-         |> Ash.Query.filter(user_id == ^user_id and active == true)
-         |> Ash.read(authorize?: false) do
-      {:ok, [credential]} ->
-        credential.auth_mode in [:ip, :both]
-      _ ->
-        false
-    end
-  end
-  
-  defp user_allows_basic_auth?(user_id) do
-    require Ash.Query
-    
-    case ProxyCredential
-         |> Ash.Query.filter(user_id == ^user_id and active == true)
-         |> Ash.read(authorize?: false) do
-      {:ok, [credential]} ->
-        credential.auth_mode in [:basic, :both]
-      _ ->
-        false
     end
   end
 end

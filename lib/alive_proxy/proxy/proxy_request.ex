@@ -41,7 +41,9 @@ defmodule AliveProxy.Proxy.ProxyRequest do
         :client_ip,
         :user_agent,
         :requested_at,
-        :user_id
+        :user_id,
+        :auth_method,
+        :auth_ip
       ]
     end
 
@@ -137,6 +139,16 @@ defmodule AliveProxy.Proxy.ProxyRequest do
       allow_nil? false
       default &DateTime.utc_now/0
       description "Timestamp when the request was made"
+    end
+
+    attribute :auth_method, :string do
+      allow_nil? true
+      description "Authentication method used (ip, basic, both)"
+    end
+
+    attribute :auth_ip, :string do
+      allow_nil? true
+      description "IP address used for authentication if IP auth was used"
     end
 
     create_timestamp :created_at
