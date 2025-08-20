@@ -140,7 +140,7 @@ defmodule AliveProxy.Proxy.ProxyResponse do
       primary_key? false
       allow_nil? false
     end
-    
+
     belongs_to :user, AliveProxy.Accounts.User do
       allow_nil? true
       description "The user who made the request through the proxy"

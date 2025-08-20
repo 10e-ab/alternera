@@ -160,7 +160,7 @@ defmodule AliveProxy.Proxy.ProxyRequest do
       destination_attribute :request_id
       sort created_at: :desc
     end
-    
+
     belongs_to :user, AliveProxy.Accounts.User do
       allow_nil? true
       description "The user who made the request through the proxy"

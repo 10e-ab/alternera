@@ -22,7 +22,7 @@ defmodule AliveProxy.Application do
 
     # Initialize SSL certificate manager
     AliveProxy.SSL.CertificateManager.init()
-    
+
     # Initialize proxy authentication cache
     AliveProxy.Proxy.Authenticator.init_cache()
 

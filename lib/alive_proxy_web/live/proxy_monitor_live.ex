@@ -222,7 +222,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     else
       # Process if not paused - let Phoenix streams handle size limits
       # Load user relationship if not already loaded
-      request_with_user = 
+      request_with_user =
         if Ash.Resource.loaded?(request, :user) do
           request
         else
@@ -231,7 +231,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             _ -> request
           end
         end
-      
+
       new_pair = %{
         id: request.id,
         request: request_with_user,
@@ -261,7 +261,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  def handle_info({:new_response, request, response}, socket) do
+  # Handle new format (optimized - no database query in the broadcast)
+  def handle_info({:new_response, request_id, response, _user_id}, socket)
+      when is_binary(request_id) do
     # Update message counter for rate calculation
     socket = update(socket, :message_count, &(&1 + 1))
 
@@ -271,37 +273,64 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:noreply, socket}
     else
       try do
-        updated_pair = %{
-          id: request.id,
-          request: request,
-          response: response,
-          timestamp: request.requested_at
-        }
+        # We always need to fetch the request from the database
+        # since Phoenix LiveView doesn't expose stream contents directly
+        request =
+          case Ash.get(ProxyRequest, request_id,
+                 actor: :system,
+                 authorize?: false,
+                 load: [:user]
+               ) do
+            {:ok, req} ->
+              req
 
-        if passes_all_filters(updated_pair, socket.assigns.filters) do
-          socket =
-            socket
-            |> stream_delete(:request_pairs, %{id: request.id})
-            |> stream_insert(:request_pairs, updated_pair,
-              at: 0,
-              limit: get_stream_limit(socket.assigns.filters)
-            )
+            _ ->
+              nil
+          end
 
-          {:noreply, socket}
+        if request do
+          updated_pair = %{
+            id: request.id,
+            request: request,
+            response: response,
+            timestamp: request.requested_at
+          }
+
+          if passes_all_filters(updated_pair, socket.assigns.filters) do
+            socket =
+              socket
+              |> stream_delete(:request_pairs, %{id: request.id})
+              |> stream_insert(:request_pairs, updated_pair,
+                at: 0,
+                limit: get_stream_limit(socket.assigns.filters)
+              )
+
+            {:noreply, socket}
+          else
+            socket =
+              socket
+              |> stream_delete(:request_pairs, %{id: request.id})
+              |> update(:displayed_count, &max(0, &1 - 1))
+
+            {:noreply, socket}
+          end
         else
-          socket =
-            socket
-            |> stream_delete(:request_pairs, %{id: request.id})
-            |> update(:displayed_count, &max(0, &1 - 1))
-
+          # Request not found, just ignore
           {:noreply, socket}
         end
       rescue
-        _error ->
-          # If stream operation fails, just drop the message
+        error ->
+          # If stream operation fails, log it and drop the message
+          Logger.error("[ProxyMonitor] Error handling new_response: #{inspect(error)}")
           {:noreply, socket}
       end
     end
+  end
+
+  # Handle old format (for backward compatibility - if any old messages are still in flight)
+  def handle_info({:new_response, %{id: _} = request, response}, socket) do
+    # Convert to new format and re-send
+    handle_info({:new_response, request.id, response, request.user_id}, socket)
   end
 
   @impl true

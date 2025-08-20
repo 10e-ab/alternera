@@ -8,16 +8,16 @@ defmodule AliveProxy.Repo.Migrations.CreateProxyIpAddresses do
       add :ip_address, :string, null: false
       add :description, :string
       add :active, :boolean, default: true, null: false
-      
+
       timestamps(type: :utc_datetime_usec)
     end
 
     # Ensure IP addresses are globally unique
     create unique_index(:proxy_ip_addresses, [:ip_address])
-    
+
     # Index for fast lookup by user
     create index(:proxy_ip_addresses, [:user_id])
-    
+
     # Index for fast authentication lookup
     create index(:proxy_ip_addresses, [:ip_address, :active])
   end

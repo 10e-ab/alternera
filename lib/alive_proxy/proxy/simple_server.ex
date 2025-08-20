@@ -357,16 +357,22 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   defp process_request(socket, request_data, connection_id) do
     # Check authentication (pass client IP for IP-based auth)
-    Logger.info("[Conn #{connection_id}] Client IP: #{request_data.client_ip}, checking authentication...")
+    Logger.info(
+      "[Conn #{connection_id}] Client IP: #{request_data.client_ip}, checking authentication..."
+    )
+
     case AliveProxy.Proxy.Authenticator.authenticate(request_data.headers, request_data.client_ip) do
       {:ok, user_id, auth_info} ->
-        Logger.info("[Conn #{connection_id}] ✓ Authenticated user: #{user_id} (Method: #{auth_info.method}, IP: #{auth_info.ip || request_data.client_ip})")
-        
+        Logger.info(
+          "[Conn #{connection_id}] ✓ Authenticated user: #{user_id} (Method: #{auth_info.method}, IP: #{auth_info.ip || request_data.client_ip})"
+        )
+
         # Add user_id and auth_info to request_data for downstream processing
-        request_data_with_user = request_data
+        request_data_with_user =
+          request_data
           |> Map.put(:user_id, user_id)
           |> Map.put(:auth_info, auth_info)
-        
+
         case request_data.method do
           "CONNECT" ->
             handle_connect_request(socket, request_data_with_user)
@@ -374,10 +380,16 @@ defmodule AliveProxy.Proxy.SimpleServer do
           _ ->
             handle_http_request(socket, request_data_with_user)
         end
-        
+
       {:error, reason} ->
-        Logger.warning("[Conn #{connection_id}] Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}")
-        Logger.warning("[Conn #{connection_id}] Headers provided: #{inspect(Map.keys(request_data.headers))}")
+        Logger.warning(
+          "[Conn #{connection_id}] Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
+        )
+
+        Logger.warning(
+          "[Conn #{connection_id}] Headers provided: #{inspect(Map.keys(request_data.headers))}"
+        )
+
         # Send 407 Proxy Authentication Required
         response = AliveProxy.Proxy.Authenticator.build_auth_required_response()
         :gen_tcp.send(socket, response)
@@ -387,7 +399,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   defp handle_connect_request(socket, request_data) do
     request_start_time = System.monotonic_time(:millisecond)
-    
+
     # Extract user_id and auth_info if present
     user_id = Map.get(request_data, :user_id)
     auth_info = Map.get(request_data, :auth_info, %{})
@@ -442,10 +454,28 @@ defmodule AliveProxy.Proxy.SimpleServer do
       case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
         {:mock, mock_id} ->
           Logger.info("🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
-          handle_mocked_connect(socket, request_data, host, port, mock_id, request_start_time, user_id, auth_info)
+
+          handle_mocked_connect(
+            socket,
+            request_data,
+            host,
+            port,
+            mock_id,
+            request_start_time,
+            user_id,
+            auth_info
+          )
 
         :no_mock ->
-          handle_intercepted_connect(socket, request_data, host, port, request_start_time, user_id, auth_info)
+          handle_intercepted_connect(
+            socket,
+            request_data,
+            host,
+            port,
+            request_start_time,
+            user_id,
+            auth_info
+          )
       end
     end
   end
@@ -482,7 +512,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp handle_intercepted_connect(socket, _request_data, host, port, _request_start_time, user_id, auth_info) do
+  defp handle_intercepted_connect(
+         socket,
+         _request_data,
+         host,
+         port,
+         _request_start_time,
+         user_id,
+         auth_info
+       ) do
     # Don't record CONNECT requests - they're just tunnel setup
     Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
 
@@ -654,7 +692,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
         fallback_to_tunnel(client_socket, host, port)
     catch
       :exit, reason ->
-        Logger.error("CATCH EXIT: Process exit during SSL termination for #{host}: #{inspect(reason)}")
+        Logger.error(
+          "CATCH EXIT: Process exit during SSL termination for #{host}: #{inspect(reason)}"
+        )
+
         :gen_tcp.close(client_socket)
         :error
     after
@@ -744,7 +785,16 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
           {:mock, mock_id} ->
             Logger.info("🎭 MOCK HTTPS request for mock ID: #{mock_id}")
-            handle_mocked_ssl_request(ssl_socket, mock_id, host, port, client_ip, user_id, auth_info)
+
+            handle_mocked_ssl_request(
+              ssl_socket,
+              mock_id,
+              host,
+              port,
+              client_ip,
+              user_id,
+              auth_info
+            )
 
           :no_mock ->
             # Continue with normal HTTPS request processing
@@ -753,7 +803,8 @@ defmodule AliveProxy.Proxy.SimpleServer do
             )
 
             # Record the decrypted request (now has real client IP, user_id, and auth_info)
-            {:ok, proxy_request} = record_decrypted_request(request_data, host, port, user_id, auth_info)
+            {:ok, proxy_request} =
+              record_decrypted_request(request_data, host, port, user_id, auth_info)
 
             # Start timing the upstream request
             request_start_time = System.monotonic_time(:millisecond)
@@ -762,7 +813,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
             Logger.debug("About to make upstream HTTPS request for #{host}")
             upstream_result = make_upstream_https_request(request_data, host, port)
             Logger.debug("Upstream request result: #{inspect(upstream_result)}")
-            
+
             case upstream_result do
               {:ok, {response, retry_count}} ->
                 response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -782,7 +833,13 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 end
 
                 # Record the response with user_id from the request
-                record_response_async(proxy_request.id, response, response_time, retry_count, user_id)
+                record_response_async(
+                  proxy_request.id,
+                  response,
+                  response_time,
+                  retry_count,
+                  user_id
+                )
 
                 # Send the response back to client through SSL
                 send_ssl_response_to_client(ssl_socket, response)
@@ -1387,15 +1444,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} ->
         # Load user relationship if user_id is present
-        request_with_user = 
+        request_with_user =
           if user_id do
             Ash.load!(request, [:user], authorize?: false)
           else
             request
           end
-        
+
         # Send to message buffer GenServer instead of PubSub
-        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request_with_user})
+        Phoenix.PubSub.broadcast(
+          AliveProxy.PubSub,
+          "proxy:requests",
+          {:new_request, request_with_user}
+        )
 
         {:ok, request}
 
@@ -1548,25 +1609,14 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Response recorded successfully: #{response.id}")
-            # Fetch the request to include in broadcast
-            request =
-              case Ash.get(AliveProxy.Proxy.ProxyRequest, request_id,
-                     actor: :system,
-                     authorize?: false,
-                     load: [:user]
-                   ) do
-                {:ok, req} -> req
-                _ -> nil
-              end
 
-            # Send to message buffer GenServer
-            if request do
-              Phoenix.PubSub.broadcast(
-                AliveProxy.PubSub,
-                "proxy:responses",
-                {:new_response, request, response}
-              )
-            end
+            # Broadcast the response with just the request_id
+            # The LiveView can fetch the full request if needed
+            Phoenix.PubSub.broadcast(
+              AliveProxy.PubSub,
+              "proxy:responses",
+              {:new_response, request_id, response, user_id}
+            )
 
           {:error, reason} ->
             Logger.error("Failed to record response: #{inspect(reason)}")
@@ -1984,15 +2034,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} ->
         # Load user relationship if user_id is present
-        request_with_user = 
+        request_with_user =
           if user_id do
             Ash.load!(request, [:user], authorize?: false)
           else
             request
           end
-        
+
         # Send to message buffer GenServer instead of PubSub
-        Phoenix.PubSub.broadcast(AliveProxy.PubSub, "proxy:requests", {:new_request, request_with_user})
+        Phoenix.PubSub.broadcast(
+          AliveProxy.PubSub,
+          "proxy:requests",
+          {:new_request, request_with_user}
+        )
 
         {:ok, request}
 

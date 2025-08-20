@@ -30,13 +30,13 @@ defmodule AliveProxyWeb.SettingsLive do
     # Load existing API keys for the current user
     current_user = socket.assigns[:current_user]
     api_keys = if current_user, do: load_user_api_keys(current_user.id), else: []
-    
+
     # Load proxy credentials for the current user
     proxy_credential = if current_user, do: load_user_proxy_credential(current_user.id), else: nil
-    
+
     # Load IP addresses for the current user
     proxy_ip_addresses = if current_user, do: load_user_ip_addresses(current_user.id), else: []
-    
+
     # Get client's current IP from socket
     client_ip = get_client_ip(socket)
 
@@ -308,31 +308,34 @@ defmodule AliveProxyWeb.SettingsLive do
   def handle_event("toggle_api_keys", _params, socket) do
     {:noreply, assign(socket, :show_api_keys, !socket.assigns.show_api_keys)}
   end
-  
+
   @impl true
   def handle_event("generate_proxy_credential", _params, socket) do
     current_user = socket.assigns[:current_user]
-    
+
     if current_user do
       alias AliveProxy.Accounts.ProxyCredential
-      
-      case Ash.create(ProxyCredential, %{user_id: current_user.id, active: true}, authorize?: false) do
+
+      case Ash.create(ProxyCredential, %{user_id: current_user.id, active: true},
+             authorize?: false
+           ) do
         {:ok, credential} ->
           plaintext_password = credential.__metadata__.plaintext_password
-          
+
           # Load calculations for the new credential
-          credential_with_calcs = Ash.load!(credential, [:total_requests, :last_used_at], authorize?: false)
-          
+          credential_with_calcs =
+            Ash.load!(credential, [:total_requests, :last_used_at], authorize?: false)
+
           # Clear auth cache for the user
           AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
-          
+
           {:noreply,
            socket
            |> assign(:proxy_credential, credential_with_calcs)
            |> assign(:new_proxy_password, plaintext_password)
            |> assign(:show_proxy_password, true)
            |> put_flash(:info, "Proxy credentials generated successfully!")}
-           
+
         {:error, _error} ->
           {:noreply, put_flash(socket, :error, "Failed to generate proxy credentials")}
       end
@@ -340,32 +343,33 @@ defmodule AliveProxyWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "You must be logged in to generate proxy credentials")}
     end
   end
-  
+
   @impl true
   def handle_event("regenerate_proxy_password", _params, socket) do
     current_user = socket.assigns[:current_user]
     credential = socket.assigns[:proxy_credential]
-    
+
     if current_user && credential do
       alias AliveProxy.Accounts.ProxyCredential
-      
+
       case Ash.update(credential, %{}, action: :regenerate, authorize?: false) do
         {:ok, updated_credential} ->
           plaintext_password = updated_credential.__metadata__.plaintext_password
-          
+
           # Load calculations for the updated credential
-          credential_with_calcs = Ash.load!(updated_credential, [:total_requests, :last_used_at], authorize?: false)
-          
+          credential_with_calcs =
+            Ash.load!(updated_credential, [:total_requests, :last_used_at], authorize?: false)
+
           # Clear auth cache for the user
           AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
-          
+
           {:noreply,
            socket
            |> assign(:proxy_credential, credential_with_calcs)
            |> assign(:new_proxy_password, plaintext_password)
            |> assign(:show_proxy_password, true)
            |> put_flash(:info, "Proxy password regenerated successfully!")}
-           
+
         {:error, _error} ->
           {:noreply, put_flash(socket, :error, "Failed to regenerate proxy password")}
       end
@@ -373,45 +377,48 @@ defmodule AliveProxyWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "No proxy credentials to regenerate")}
     end
   end
-  
+
   @impl true
   def handle_event("update_auth_mode", params, socket) do
     credential = socket.assigns[:proxy_credential]
-    
+
     # Handle different param structures - now wrapped in form
-    auth_mode = case params do
-      %{"auth_form" => %{"auth_mode" => mode}} -> mode
-      %{"auth_mode" => mode} -> mode
-      %{"value" => mode} -> mode
-      %{"_target" => ["auth_mode"], "auth_mode" => mode} -> mode
-      _ -> nil
-    end
-    
-    if credential && auth_mode do
-      alias AliveProxy.Accounts.ProxyCredential
-      
-      # Convert string to atom safely
-      auth_mode_atom = case auth_mode do
-        "ip" -> :ip
-        "basic" -> :basic
-        "both" -> :both
+    auth_mode =
+      case params do
+        %{"auth_form" => %{"auth_mode" => mode}} -> mode
+        %{"auth_mode" => mode} -> mode
+        %{"value" => mode} -> mode
+        %{"_target" => ["auth_mode"], "auth_mode" => mode} -> mode
         _ -> nil
       end
-      
+
+    if credential && auth_mode do
+      alias AliveProxy.Accounts.ProxyCredential
+
+      # Convert string to atom safely
+      auth_mode_atom =
+        case auth_mode do
+          "ip" -> :ip
+          "basic" -> :basic
+          "both" -> :both
+          _ -> nil
+        end
+
       if auth_mode_atom do
         case ProxyCredential.update(credential, %{auth_mode: auth_mode_atom}) do
           {:ok, updated_credential} ->
             # Load calculations for the updated credential
-            credential_with_calcs = Ash.load!(updated_credential, [:total_requests, :last_used_at], authorize?: false)
-            
+            credential_with_calcs =
+              Ash.load!(updated_credential, [:total_requests, :last_used_at], authorize?: false)
+
             # Clear auth cache to reflect changes
             AliveProxy.Proxy.Authenticator.clear_user_cache(credential.user_id)
-            
+
             {:noreply,
              socket
              |> assign(:proxy_credential, credential_with_calcs)
              |> put_flash(:info, "Authentication mode updated to #{auth_mode}")}
-             
+
           {:error, error} ->
             Logger.error("Failed to update auth_mode: #{inspect(error)}")
             {:noreply, put_flash(socket, :error, "Failed to update authentication mode")}
@@ -423,45 +430,50 @@ defmodule AliveProxyWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "No proxy credentials found")}
     end
   end
-  
+
   @impl true
   def handle_event("add_ip_address", %{"ip_address" => ip, "description" => desc}, socket) do
     current_user = socket.assigns[:current_user]
-    
+
     if current_user do
       alias AliveProxy.Accounts.ProxyIpAddress
-      
+
       ip_trimmed = String.trim(ip)
-      
+
       if ip_trimmed != "" do
         case ProxyIpAddress.create(%{
-          user_id: current_user.id,
-          ip_address: ip_trimmed,
-          description: desc,
-          active: true
-        }) do
+               user_id: current_user.id,
+               ip_address: ip_trimmed,
+               description: desc,
+               active: true
+             }) do
           {:ok, _ip_address} ->
             # Refresh IP cache
             AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
-            
+
             # Reload IP addresses
             addresses = load_user_ip_addresses(current_user.id)
-            
+
             {:noreply,
              socket
              |> assign(:proxy_ip_addresses, addresses)
              |> assign(:new_ip_address, "")
              |> assign(:new_ip_description, "")
              |> put_flash(:info, "IP address #{ip_trimmed} added successfully")}
-             
+
           {:error, error} ->
-            message = case error do
-              %{errors: [%{message: msg}]} -> msg
-              %{errors: errors} when is_list(errors) ->
-                errors |> Enum.map(& &1.message) |> Enum.join(", ")
-              _ -> 
-                "Failed to add IP address"
-            end
+            message =
+              case error do
+                %{errors: [%{message: msg}]} ->
+                  msg
+
+                %{errors: errors} when is_list(errors) ->
+                  errors |> Enum.map(& &1.message) |> Enum.join(", ")
+
+                _ ->
+                  "Failed to add IP address"
+              end
+
             {:noreply, put_flash(socket, :error, message)}
         end
       else
@@ -471,14 +483,14 @@ defmodule AliveProxyWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "You must be logged in to add IP addresses")}
     end
   end
-  
+
   @impl true
   def handle_event("remove_ip_address", %{"id" => ip_id}, socket) do
     current_user = socket.assigns[:current_user]
-    
+
     if current_user do
       alias AliveProxy.Accounts.ProxyIpAddress
-      
+
       case Ash.get(ProxyIpAddress, ip_id, authorize?: false) do
         {:ok, ip_address} ->
           if ip_address.user_id == current_user.id do
@@ -486,22 +498,22 @@ defmodule AliveProxyWeb.SettingsLive do
               :ok ->
                 # Refresh IP cache
                 AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
-                
+
                 # Reload IP addresses
                 addresses = load_user_ip_addresses(current_user.id)
-                
+
                 {:noreply,
                  socket
                  |> assign(:proxy_ip_addresses, addresses)
                  |> put_flash(:info, "IP address removed successfully")}
-                 
+
               {:error, _} ->
                 {:noreply, put_flash(socket, :error, "Failed to remove IP address")}
             end
           else
             {:noreply, put_flash(socket, :error, "You can only remove your own IP addresses")}
           end
-          
+
         {:error, _} ->
           {:noreply, put_flash(socket, :error, "IP address not found")}
       end
@@ -509,14 +521,14 @@ defmodule AliveProxyWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "You must be logged in to remove IP addresses")}
     end
   end
-  
+
   @impl true
   def handle_event("toggle_ip_active", %{"id" => ip_id}, socket) do
     current_user = socket.assigns[:current_user]
-    
+
     if current_user do
       alias AliveProxy.Accounts.ProxyIpAddress
-      
+
       case Ash.get(ProxyIpAddress, ip_id, authorize?: false) do
         {:ok, ip_address} ->
           if ip_address.user_id == current_user.id do
@@ -524,24 +536,24 @@ defmodule AliveProxyWeb.SettingsLive do
               {:ok, _updated} ->
                 # Refresh IP cache
                 AliveProxy.Proxy.Authenticator.clear_user_cache(current_user.id)
-                
+
                 # Reload IP addresses
                 addresses = load_user_ip_addresses(current_user.id)
-                
+
                 status = if ip_address.active, do: "deactivated", else: "activated"
-                
+
                 {:noreply,
                  socket
                  |> assign(:proxy_ip_addresses, addresses)
                  |> put_flash(:info, "IP address #{status}")}
-                 
+
               {:error, _} ->
                 {:noreply, put_flash(socket, :error, "Failed to toggle IP address status")}
             end
           else
             {:noreply, put_flash(socket, :error, "You can only modify your own IP addresses")}
           end
-          
+
         {:error, _} ->
           {:noreply, put_flash(socket, :error, "IP address not found")}
       end
@@ -549,7 +561,7 @@ defmodule AliveProxyWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "You must be logged in to modify IP addresses")}
     end
   end
-  
+
   @impl true
   def handle_event("toggle_proxy_password", _params, socket) do
     {:noreply, assign(socket, :show_proxy_password, !socket.assigns.show_proxy_password)}
@@ -921,8 +933,7 @@ defmodule AliveProxyWeb.SettingsLive do
                               data-clipboard-text={@new_api_key}
                               class="ml-3 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs rounded flex items-center"
                             >
-                              <.icon name="hero-clipboard-document" class="w-4 h-4 mr-1" />
-                              Copy
+                              <.icon name="hero-clipboard-document" class="w-4 h-4 mr-1" /> Copy
                             </button>
                           </div>
                         </div>
@@ -1083,7 +1094,7 @@ defmodule AliveProxyWeb.SettingsLive do
                 <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
                   These credentials are used to authenticate with the HTTP proxy (port 8080). Configure your browser or application to use these credentials with the proxy.
                 </p>
-                
+
                 <%= if @proxy_credential do %>
                   <!-- Existing Credentials -->
                   <div class="bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
@@ -1098,7 +1109,7 @@ defmodule AliveProxyWeb.SettingsLive do
                           </code>
                         </div>
                       </div>
-                      
+
                       <div>
                         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                           Password
@@ -1133,21 +1144,23 @@ defmodule AliveProxyWeb.SettingsLive do
                         <% end %>
                       </div>
                       
-                      <!-- Usage Statistics -->
+    <!-- Usage Statistics -->
                       <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Usage Statistics</h4>
+                        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                          Usage Statistics
+                        </h4>
                         <div class="grid grid-cols-2 gap-4 text-sm">
                           <div>
                             <span class="text-gray-500 dark:text-gray-400">Total Requests:</span>
                             <span class="ml-2 font-medium text-gray-900 dark:text-white">
-                              <%= @proxy_credential.total_requests || 0 %>
+                              {@proxy_credential.total_requests || 0}
                             </span>
                           </div>
                           <div>
                             <span class="text-gray-500 dark:text-gray-400">Last Used:</span>
                             <span class="ml-2 font-medium text-gray-900 dark:text-white">
                               <%= if @proxy_credential.last_used_at do %>
-                                <%= format_datetime(@proxy_credential.last_used_at) %>
+                                {format_datetime(@proxy_credential.last_used_at)}
                               <% else %>
                                 Never
                               <% end %>
@@ -1158,9 +1171,11 @@ defmodule AliveProxyWeb.SettingsLive do
                     </div>
                   </div>
                   
-                  <!-- Proxy Configuration Help -->
+    <!-- Proxy Configuration Help -->
                   <div class="mt-4 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-                    <p class="text-xs font-medium text-blue-800 dark:text-blue-200 mb-1">Configure your proxy:</p>
+                    <p class="text-xs font-medium text-blue-800 dark:text-blue-200 mb-1">
+                      Configure your proxy:
+                    </p>
                     <code class="text-xs text-gray-700 dark:text-gray-300">
                       HTTP Proxy: localhost:8080 | Username: {@proxy_credential.username}
                     </code>
@@ -1176,8 +1191,7 @@ defmodule AliveProxyWeb.SettingsLive do
                       phx-click="generate_proxy_credential"
                       class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-md text-sm font-medium"
                     >
-                      <.icon name="hero-key" class="w-4 h-4 mr-1 inline" />
-                      Generate Proxy Credentials
+                      <.icon name="hero-key" class="w-4 h-4 mr-1 inline" /> Generate Proxy Credentials
                     </button>
                   </div>
                 <% end %>
@@ -1192,7 +1206,7 @@ defmodule AliveProxyWeb.SettingsLive do
                     Authentication Settings
                   </h3>
                   
-                  <!-- Authentication Mode Selector -->
+    <!-- Authentication Mode Selector -->
                   <div class="mb-6">
                     <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                       Authentication Mode
@@ -1202,9 +1216,15 @@ defmodule AliveProxyWeb.SettingsLive do
                         name="auth_form[auth_mode]"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       >
-                        <option value="ip" selected={@proxy_credential.auth_mode == :ip}>IP Address Only</option>
-                        <option value="basic" selected={@proxy_credential.auth_mode == :basic}>Password Only</option>
-                        <option value="both" selected={@proxy_credential.auth_mode == :both}>Both IP and Password</option>
+                        <option value="ip" selected={@proxy_credential.auth_mode == :ip}>
+                          IP Address Only
+                        </option>
+                        <option value="basic" selected={@proxy_credential.auth_mode == :basic}>
+                          Password Only
+                        </option>
+                        <option value="both" selected={@proxy_credential.auth_mode == :both}>
+                          Both IP and Password
+                        </option>
                       </select>
                     </.form>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -1219,21 +1239,21 @@ defmodule AliveProxyWeb.SettingsLive do
                     </p>
                   </div>
                   
-                  <!-- IP Address Management -->
+    <!-- IP Address Management -->
                   <div class="mt-6">
                     <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
-                      Authorized IP Addresses (<%= length(@proxy_ip_addresses) %>/10)
+                      Authorized IP Addresses ({length(@proxy_ip_addresses)}/10)
                     </h4>
-                    
+
                     <%= if @client_ip do %>
                       <div class="mb-4 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                         <p class="text-sm text-blue-800 dark:text-blue-200">
-                          Your current IP: <span class="font-mono font-semibold"><%= @client_ip %></span>
+                          Your current IP: <span class="font-mono font-semibold">{@client_ip}</span>
                         </p>
                       </div>
                     <% end %>
                     
-                    <!-- Add IP Form -->
+    <!-- Add IP Form -->
                     <div class="mb-4 p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
                       <form phx-submit="add_ip_address" class="space-y-3">
                         <div>
@@ -1252,7 +1272,7 @@ defmodule AliveProxyWeb.SettingsLive do
                             Enter the IP address you want to authorize for proxy access
                           </p>
                         </div>
-                        
+
                         <div>
                           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                             Description (optional)
@@ -1265,19 +1285,18 @@ defmodule AliveProxyWeb.SettingsLive do
                             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                           />
                         </div>
-                        
+
                         <button
                           type="submit"
                           disabled={length(@proxy_ip_addresses) >= 10}
                           class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-md text-sm font-medium"
                         >
-                          <.icon name="hero-plus" class="w-4 h-4 mr-1 inline" />
-                          Add IP Address
+                          <.icon name="hero-plus" class="w-4 h-4 mr-1 inline" /> Add IP Address
                         </button>
                       </form>
                     </div>
                     
-                    <!-- IP Address List -->
+    <!-- IP Address List -->
                     <%= if @proxy_ip_addresses != [] do %>
                       <div class="space-y-2">
                         <%= for ip <- @proxy_ip_addresses do %>
@@ -1285,7 +1304,7 @@ defmodule AliveProxyWeb.SettingsLive do
                             <div class="flex-1">
                               <div class="flex items-center space-x-3">
                                 <span class="font-mono text-sm font-medium text-gray-900 dark:text-white">
-                                  <%= ip.ip_address %>
+                                  {ip.ip_address}
                                 </span>
                                 <%= if ip.active do %>
                                   <span class="px-2 py-1 text-xs font-medium text-green-700 bg-green-100 dark:text-green-200 dark:bg-green-900/30 rounded">
@@ -1299,30 +1318,29 @@ defmodule AliveProxyWeb.SettingsLive do
                               </div>
                               <%= if ip.description && ip.description != "" do %>
                                 <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                                  <%= ip.description %>
+                                  {ip.description}
                                 </p>
                               <% end %>
                               
-                              <!-- Statistics -->
+    <!-- Statistics -->
                               <div class="mt-2 flex items-center space-x-4 text-xs text-gray-500 dark:text-gray-400">
                                 <span class="flex items-center">
                                   <.icon name="hero-server" class="w-3 h-3 mr-1" />
-                                  <%= ip.total_requests || 0 %> requests
+                                  {ip.total_requests || 0} requests
                                 </span>
                                 <%= if ip.last_used_at do %>
                                   <span class="flex items-center">
                                     <.icon name="hero-clock" class="w-3 h-3 mr-1" />
-                                    Last used: <%= format_date(ip.last_used_at) %>
+                                    Last used: {format_date(ip.last_used_at)}
                                   </span>
                                 <% else %>
                                   <span class="flex items-center">
-                                    <.icon name="hero-clock" class="w-3 h-3 mr-1" />
-                                    Never used
+                                    <.icon name="hero-clock" class="w-3 h-3 mr-1" /> Never used
                                   </span>
                                 <% end %>
                               </div>
                             </div>
-                            
+
                             <div class="flex items-center space-x-2 ml-4">
                               <button
                                 type="button"
@@ -1337,7 +1355,7 @@ defmodule AliveProxyWeb.SettingsLive do
                                   <.icon name="hero-play-circle" class="w-5 h-5" />
                                 <% end %>
                               </button>
-                              
+
                               <button
                                 type="button"
                                 phx-click="remove_ip_address"
@@ -1511,11 +1529,11 @@ defmodule AliveProxyWeb.SettingsLive do
       _ -> []
     end
   end
-  
+
   defp load_user_proxy_credential(user_id) do
     alias AliveProxy.Accounts.ProxyCredential
     require Ash.Query
-    
+
     case ProxyCredential
          |> Ash.Query.new()
          |> Ash.Query.filter(user_id: user_id, active: true)
@@ -1525,22 +1543,24 @@ defmodule AliveProxyWeb.SettingsLive do
       _ -> nil
     end
   end
-  
+
   defp load_user_ip_addresses(user_id) do
     alias AliveProxy.Accounts.ProxyIpAddress
     require Ash.Query
-    
+
     case ProxyIpAddress
          |> Ash.Query.filter(user_id == ^user_id)
          |> Ash.Query.sort(inserted_at: :desc)
          |> Ash.read(authorize?: false) do
-      {:ok, addresses} -> 
+      {:ok, addresses} ->
         # Load calculations for statistics
         Ash.load!(addresses, [:total_requests, :last_used_at], authorize?: false)
-      _ -> []
+
+      _ ->
+        []
     end
   end
-  
+
   defp get_client_ip(_socket) do
     # LiveView sockets don't have direct access to peer IP information
     # This would need to be passed through the session or connect params
@@ -1603,29 +1623,33 @@ defmodule AliveProxyWeb.SettingsLive do
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
   end
-  
+
   defp format_date(nil), do: "Never"
-  
+
   defp format_date(%NaiveDateTime{} = naive_datetime) do
     # Convert NaiveDateTime to DateTime (assuming UTC)
     datetime = DateTime.from_naive!(naive_datetime, "Etc/UTC")
     format_date(datetime)
   end
-  
+
   defp format_date(datetime) do
     # Format as relative time if recent, otherwise as date
     now = DateTime.utc_now()
     diff_seconds = DateTime.diff(now, datetime)
-    
+
     cond do
       diff_seconds < 60 ->
         "Just now"
+
       diff_seconds < 3600 ->
         "#{div(diff_seconds, 60)}m ago"
+
       diff_seconds < 86400 ->
         "#{div(diff_seconds, 3600)}h ago"
-      diff_seconds < 604800 ->
+
+      diff_seconds < 604_800 ->
         "#{div(diff_seconds, 86400)}d ago"
+
       true ->
         Calendar.strftime(datetime, "%b %d, %Y")
     end
