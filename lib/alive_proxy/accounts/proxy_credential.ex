@@ -20,7 +20,7 @@ defmodule AliveProxy.Accounts.ProxyCredential do
 
     create :create do
       primary? true
-      accept [:user_id, :active]
+      accept [:user_id, :active, :auth_mode]
       
       change fn changeset, _context ->
         # Generate unique username
@@ -50,7 +50,7 @@ defmodule AliveProxy.Accounts.ProxyCredential do
 
     update :update do
       primary? true
-      accept [:active]
+      accept [:active, :auth_mode]
     end
     
     update :regenerate do
@@ -117,6 +117,14 @@ defmodule AliveProxy.Accounts.ProxyCredential do
       default true
       public? true
       description "Whether these credentials are active"
+    end
+    
+    attribute :auth_mode, :atom do
+      allow_nil? false
+      default :ip
+      public? true
+      constraints one_of: [:basic, :ip, :both]
+      description "Authentication mode: basic (password), ip (IP address), or both"
     end
 
     timestamps()

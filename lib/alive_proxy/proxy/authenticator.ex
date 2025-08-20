@@ -1,24 +1,33 @@
 defmodule AliveProxy.Proxy.Authenticator do
   @moduledoc """
   Handles proxy authentication with caching for performance.
-  Uses HTTP Basic Authentication (RFC 7617) with the Proxy-Authorization header.
+  Supports both HTTP Basic Authentication (RFC 7617) and IP-based authentication.
   """
   
   require Logger
-  alias AliveProxy.Accounts.ProxyCredential
+  alias AliveProxy.Accounts.{ProxyCredential, ProxyIpAddress}
   
   # Cache TTL: 5 minutes
   @cache_ttl_ms 5 * 60 * 1000
   @ets_table :proxy_auth_cache
+  @ip_cache_table :proxy_ip_cache
   
   @doc """
-  Initialize the ETS cache table for authentication.
+  Initialize the ETS cache tables for authentication.
   Should be called during application startup.
   """
   def init_cache do
     if :ets.whereis(@ets_table) == :undefined do
       :ets.new(@ets_table, [:set, :public, :named_table, {:read_concurrency, true}])
     end
+    
+    if :ets.whereis(@ip_cache_table) == :undefined do
+      :ets.new(@ip_cache_table, [:set, :public, :named_table, {:read_concurrency, true}])
+    end
+    
+    # Pre-load IP addresses into cache
+    refresh_ip_cache()
+    
     :ok
   end
   
@@ -34,16 +43,44 @@ defmodule AliveProxy.Proxy.Authenticator do
   end
   
   @doc """
-  Authenticate a request using the Proxy-Authorization header.
+  Authenticate a request using either IP address or Proxy-Authorization header.
   Returns {:ok, user_id} if authenticated, {:error, reason} otherwise.
   """
-  def authenticate(headers) do
-    case get_proxy_authorization(headers) do
-      nil ->
-        {:error, :no_auth_header}
+  def authenticate(headers, client_ip \\ nil) do
+    # First try IP-based authentication if client IP is provided
+    ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
+    
+    # Then try Basic authentication
+    basic_auth_result = case get_proxy_authorization(headers) do
+      nil -> {:error, :no_auth_header}
+      auth_header -> authenticate_with_header(auth_header)
+    end
+    
+    # Check which authentication methods should be used based on user settings
+    case {ip_auth_result, basic_auth_result} do
+      # IP auth succeeded
+      {{:ok, user_id}, _} ->
+        # Check if this user allows IP auth
+        if user_allows_ip_auth?(user_id) do
+          {:ok, user_id}
+        else
+          # User doesn't allow IP auth, check basic auth
+          basic_auth_result
+        end
         
-      auth_header ->
-        authenticate_with_header(auth_header)
+      # Basic auth succeeded
+      {_, {:ok, user_id}} ->
+        # Check if this user allows basic auth
+        if user_allows_basic_auth?(user_id) do
+          {:ok, user_id}
+        else
+          # User doesn't allow basic auth, IP auth already failed
+          {:error, :auth_mode_not_allowed}
+        end
+        
+      # Both failed
+      _ ->
+        {:error, :authentication_failed}
     end
   end
   
@@ -183,7 +220,7 @@ defmodule AliveProxy.Proxy.Authenticator do
   Clear cache entries for a specific user.
   """
   def clear_user_cache(user_id) do
-    # We need to scan the entire cache since we key by username/password
+    # Clear basic auth cache
     all_entries = :ets.tab2list(@ets_table)
     
     entries_to_delete = 
@@ -194,6 +231,103 @@ defmodule AliveProxy.Proxy.Authenticator do
       |> Enum.map(fn {key, _user_id, _expiry} -> key end)
     
     Enum.each(entries_to_delete, &:ets.delete(@ets_table, &1))
+    
+    # Also refresh IP cache to reflect any changes
+    refresh_ip_cache()
+    
     :ok
+  end
+  
+  # IP-based authentication functions
+  
+  defp authenticate_by_ip(client_ip) do
+    # Check IP cache first
+    case :ets.lookup(@ip_cache_table, client_ip) do
+      [{^client_ip, user_id, expiry}] ->
+        if System.monotonic_time(:millisecond) < expiry do
+          {:ok, user_id}
+        else
+          # Expired, refresh cache
+          refresh_ip_cache()
+          authenticate_by_ip(client_ip)
+        end
+      [] ->
+        # Not in cache, check if we need to refresh
+        maybe_refresh_ip_cache()
+        
+        # Check again after potential refresh
+        case :ets.lookup(@ip_cache_table, client_ip) do
+          [{^client_ip, user_id, _}] -> {:ok, user_id}
+          [] -> {:error, :ip_not_authorized}
+        end
+    end
+  end
+  
+  defp refresh_ip_cache do
+    require Ash.Query
+    
+    # Load all active IP addresses
+    case ProxyIpAddress
+         |> Ash.Query.filter(active == true)
+         |> Ash.read(authorize?: false) do
+      {:ok, ip_addresses} ->
+        expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
+        
+        # Clear old entries
+        :ets.delete_all_objects(@ip_cache_table)
+        
+        # Insert new entries
+        Enum.each(ip_addresses, fn ip ->
+          :ets.insert(@ip_cache_table, {ip.ip_address, ip.user_id, expiry})
+        end)
+        
+        # Store refresh timestamp
+        :ets.insert(@ip_cache_table, {:last_refresh, System.monotonic_time(:millisecond), expiry})
+        
+        :ok
+        
+      {:error, error} ->
+        Logger.error("Failed to refresh IP cache: #{inspect(error)}")
+        :error
+    end
+  end
+  
+  defp maybe_refresh_ip_cache do
+    case :ets.lookup(@ip_cache_table, :last_refresh) do
+      [{:last_refresh, last_refresh, _}] ->
+        # Refresh if more than 1 minute since last refresh
+        if System.monotonic_time(:millisecond) - last_refresh > 60_000 do
+          refresh_ip_cache()
+        end
+      [] ->
+        # No refresh timestamp, do refresh
+        refresh_ip_cache()
+    end
+  end
+  
+  defp user_allows_ip_auth?(user_id) do
+    require Ash.Query
+    
+    case ProxyCredential
+         |> Ash.Query.filter(user_id == ^user_id and active == true)
+         |> Ash.read(authorize?: false) do
+      {:ok, [credential]} ->
+        credential.auth_mode in [:ip, :both]
+      _ ->
+        false
+    end
+  end
+  
+  defp user_allows_basic_auth?(user_id) do
+    require Ash.Query
+    
+    case ProxyCredential
+         |> Ash.Query.filter(user_id == ^user_id and active == true)
+         |> Ash.read(authorize?: false) do
+      {:ok, [credential]} ->
+        credential.auth_mode in [:basic, :both]
+      _ ->
+        false
+    end
   end
 end

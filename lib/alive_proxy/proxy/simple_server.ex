@@ -356,10 +356,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   defp process_request(socket, request_data, connection_id) do
-    # Check authentication
-    case AliveProxy.Proxy.Authenticator.authenticate(request_data.headers) do
+    # Check authentication (pass client IP for IP-based auth)
+    case AliveProxy.Proxy.Authenticator.authenticate(request_data.headers, request_data.client_ip) do
       {:ok, user_id} ->
-        Logger.debug("[Conn #{connection_id}] Authenticated user: #{user_id}")
+        Logger.debug("[Conn #{connection_id}] Authenticated user: #{user_id} (IP: #{request_data.client_ip})")
         
         # Add user_id to request_data for downstream processing
         request_data_with_user = Map.put(request_data, :user_id, user_id)
