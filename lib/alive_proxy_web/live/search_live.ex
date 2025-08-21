@@ -148,7 +148,15 @@ defmodule AliveProxyWeb.SearchLive do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.put(expanded_rows, row_id)
 
-    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+    # Extract the actual request ID from the row ID (format: "pair-<request_id>")
+    request_id = String.replace_prefix(row_id, "pair-", "")
+
+    socket =
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> maybe_fetch_row_details(request_id)
+
+    {:noreply, socket}
   end
 
   def handle_event("time_range_changed", %{"filters" => filters}, socket) do
@@ -212,6 +220,21 @@ defmodule AliveProxyWeb.SearchLive do
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.delete(expanded_rows, row_id)
+
+    # Extract request ID from row_id (format: "pair-<request_id>")
+    request_id = String.replace_prefix(row_id, "pair-", "")
+
+    # Update the stream item with collapsed state
+    socket =
+      case get_pair_from_db(request_id) do
+        {:ok, pair} ->
+          # Add the pair- prefix back and mark as collapsed
+          socket
+          |> stream_insert(:request_pairs, Map.merge(pair, %{id: row_id, expanded: false}))
+
+        _ ->
+          socket
+      end
 
     {:noreply, assign(socket, :expanded_rows, updated_rows)}
   end
@@ -329,11 +352,11 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
-    # Load the request with its response
+    # Load the request with its response (full data needed for mock creation)
     case AliveProxy.Proxy.ProxyRequest |> Ash.get(request_id) do
       {:ok, request} ->
         # Load the response
-        request = Ash.load!(request, [:response, :user])
+        request = Ash.load!(request, [:response])
 
         if request.response do
           # Create mock from request/response
@@ -531,7 +554,28 @@ defmodule AliveProxyWeb.SearchLive do
       AliveProxy.Proxy.ProxyRequest
       |> apply_date_filter(date_range)
       |> sort(requested_at: :desc)
-      |> load([:response, :user])
+      # Only load fields needed for table display
+      |> select([
+        :id,
+        :method,
+        :url,
+        :requested_at,
+        :body_size,
+        :storage_type,
+        :is_truncated
+      ])
+      |> load(
+        response:
+          select(AliveProxy.Proxy.ProxyResponse, [
+            :id,
+            :status_code,
+            :response_time_ms,
+            :responded_at,
+            :body_size,
+            :storage_type,
+            :is_truncated
+          ])
+      )
 
     # Apply database-level filters where possible
     query =
@@ -1042,5 +1086,61 @@ defmodule AliveProxyWeb.SearchLive do
   defp generate_download_filename(record, type) do
     timestamp = DateTime.utc_now() |> DateTime.to_unix()
     "#{type}_#{record.id}_#{timestamp}.dat"
+  end
+
+  # Helper to get a pair from the database
+  defp get_pair_from_db(request_id) do
+    case AliveProxy.Proxy.ProxyRequest
+         |> Ash.get(request_id, actor: :system, authorize?: false) do
+      {:ok, request} ->
+        case Ash.load(request, [:response], actor: :system, authorize?: false) do
+          {:ok, loaded_request} ->
+            {:ok,
+             %{
+               id: "pair-#{loaded_request.id}",
+               request: loaded_request,
+               response: loaded_request.response
+             }}
+
+          _ ->
+            {:error, :load_failed}
+        end
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  # Helper function to fetch full details for an expanded row
+  defp maybe_fetch_row_details(socket, request_id) do
+    row_id = "pair-#{request_id}"
+
+    # Fetch full details for the request - don't use select so we get ALL fields
+    case AliveProxy.Proxy.ProxyRequest
+         |> Ash.get(request_id, actor: :system, authorize?: false) do
+      {:ok, detailed_request} ->
+        # Load the relationships
+        case Ash.load(detailed_request, [:user, :response], actor: :system, authorize?: false) do
+          {:ok, loaded_request} ->
+            # Store the detailed data with expanded state
+            detailed_pair = %{
+              id: row_id,
+              request: loaded_request,
+              response: loaded_request.response,
+              # Mark as expanded
+              expanded: true
+            }
+
+            # Update the stream item with the detailed data
+            socket
+            |> stream_insert(:request_pairs, detailed_pair)
+
+          {:error, _} ->
+            socket
+        end
+
+      {:error, _} ->
+        socket
+    end
   end
 end

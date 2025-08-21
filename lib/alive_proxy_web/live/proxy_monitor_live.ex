@@ -221,21 +221,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:noreply, socket}
     else
       # Process if not paused - let Phoenix streams handle size limits
-      # Load user relationship if not already loaded
-      request_with_user =
-        if Ash.Resource.loaded?(request, :user) do
-          request
-        else
-          case Ash.load(request, :user, authorize?: false) do
-            {:ok, loaded} -> loaded
-            _ -> request
-          end
-        end
-
+      # Don't load user relationship here - it will be loaded on demand when row is expanded
       new_pair = %{
         id: request.id,
-        request: request_with_user,
-        response: nil
+        request: request,
+        response: nil,
+        # Default to collapsed
+        expanded: false
       }
 
       if passes_all_filters(new_pair, socket.assigns.filters) do
@@ -264,6 +256,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Handle new format (optimized - no database query in the broadcast)
   def handle_info({:new_response, request_id, response, _user_id}, socket)
       when is_binary(request_id) do
+    Logger.debug("[ProxyMonitor] Received response for request #{request_id}")
+
     # Update message counter for rate calculation
     socket = update(socket, :message_count, &(&1 + 1))
 
@@ -278,35 +272,80 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         request =
           case Ash.get(ProxyRequest, request_id,
                  actor: :system,
-                 authorize?: false,
-                 load: [:user]
+                 authorize?: false
                ) do
             {:ok, req} ->
               req
 
-            _ ->
+            {:error, reason} ->
+              Logger.error(
+                "[ProxyMonitor] Failed to fetch request #{request_id}: #{inspect(reason)}"
+              )
+
+              nil
+
+            other ->
+              Logger.error(
+                "[ProxyMonitor] Unexpected Ash.get result for request #{request_id}: #{inspect(other)}"
+              )
+
               nil
           end
 
         if request do
+          # Preserve expanded state if the row was expanded
+          is_expanded = MapSet.member?(socket.assigns.expanded_rows, request.id)
+
+          # Ensure response has the minimal fields we need for display
+          # The response comes from broadcast as a full struct, extract what we need
+          display_response =
+            if response do
+              try do
+                %{
+                  id: response.id,
+                  status_code: response.status_code,
+                  response_time_ms: response.response_time_ms,
+                  responded_at: response.responded_at,
+                  body_size: response.body_size,
+                  storage_type: response.storage_type,
+                  is_truncated: response.is_truncated,
+                  retry_count: Map.get(response, :retry_count, 0)
+                }
+              rescue
+                e ->
+                  Logger.error("[ProxyMonitor] Error extracting response fields: #{inspect(e)}")
+                  # Just use the whole response if field extraction fails
+                  response
+              end
+            else
+              nil
+            end
+
           updated_pair = %{
             id: request.id,
             request: request,
-            response: response,
-            timestamp: request.requested_at
+            response: display_response,
+            timestamp: request.requested_at,
+            # Preserve the expanded state
+            expanded: is_expanded
           }
 
           if passes_all_filters(updated_pair, socket.assigns.filters) do
+            Logger.debug(
+              "[ProxyMonitor] Response passed filters, updating stream for request #{request.id}"
+            )
+
+            # Use stream_insert with the same ID to update the existing item
             socket =
               socket
-              |> stream_delete(:request_pairs, %{id: request.id})
-              |> stream_insert(:request_pairs, updated_pair,
-                at: 0,
-                limit: get_stream_limit(socket.assigns.filters)
-              )
+              |> stream_insert(:request_pairs, updated_pair)
 
             {:noreply, socket}
           else
+            Logger.debug(
+              "[ProxyMonitor] Response did not pass filters, removing from stream for request #{request.id}"
+            )
+
             socket =
               socket
               |> stream_delete(:request_pairs, %{id: request.id})
@@ -315,7 +354,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             {:noreply, socket}
           end
         else
-          # Request not found, just ignore
+          # Request not found in database - just ignore this response
+          # This can happen if the request was filtered out or if there's a race condition
+          Logger.debug(
+            "[ProxyMonitor] Request #{request_id} not found in database, ignoring response"
+          )
+
           {:noreply, socket}
         end
       rescue
@@ -626,6 +670,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:expanded_rows, updated_rows)
       |> handle_auto_pause_resume(updated_rows)
+      |> maybe_fetch_row_details(row_id)
 
     {:noreply, socket}
   end
@@ -633,6 +678,19 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.delete(expanded_rows, row_id)
+
+    # Find the current pair from the stream and update it with collapsed state
+    # We need to fetch it from the database since we can't access stream contents directly
+    socket =
+      case get_pair_from_db(row_id) do
+        {:ok, pair} ->
+          # Update the stream item with expanded: false
+          socket
+          |> stream_insert(:request_pairs, Map.put(pair, :expanded, false))
+
+        _ ->
+          socket
+      end
 
     socket =
       socket
@@ -1108,12 +1166,32 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp load_request_response_pairs(limit) do
     # Load recent requests with their responses, ordered by newest first
-    # IMPORTANT: Apply sorting and limiting at the database level to avoid memory issues
+    # IMPORTANT: Only load fields needed for table display to optimize performance
     query =
       ProxyRequest
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(limit)
-      |> Ash.Query.load([:response, :user])
+      |> Ash.Query.select([
+        :id,
+        :method,
+        :url,
+        :requested_at,
+        :body_size,
+        :storage_type,
+        :is_truncated
+      ])
+      |> Ash.Query.load(
+        response:
+          Ash.Query.select(ProxyResponse, [
+            :id,
+            :status_code,
+            :response_time_ms,
+            :responded_at,
+            :body_size,
+            :storage_type,
+            :is_truncated
+          ])
+      )
 
     case Ash.read(query, actor: :system, authorize?: false) do
       {:ok, requests} ->
@@ -1144,7 +1222,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         id: request.id,
         request: request,
         response: response,
-        timestamp: request.requested_at
+        timestamp: request.requested_at,
+        # Default to collapsed
+        expanded: false
       }
     end)
   end
@@ -1952,5 +2032,61 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       end
 
     "#{type}_body_#{timestamp}#{extension}"
+  end
+
+  # Helper to get a pair from the database
+  defp get_pair_from_db(row_id) do
+    case Ash.get(ProxyRequest, row_id, actor: :system, authorize?: false) do
+      {:ok, request} ->
+        case Ash.load(request, [:response], actor: :system, authorize?: false) do
+          {:ok, loaded_request} ->
+            {:ok,
+             %{
+               id: loaded_request.id,
+               request: loaded_request,
+               response: loaded_request.response,
+               timestamp: loaded_request.requested_at
+             }}
+
+          _ ->
+            {:error, :load_failed}
+        end
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  # Helper function to fetch full details for an expanded row
+  defp maybe_fetch_row_details(socket, row_id) do
+    # Fetch full details for the request - don't use select so we get ALL fields
+    case Ash.get(ProxyRequest, row_id,
+           actor: :system,
+           authorize?: false
+         ) do
+      {:ok, detailed_request} ->
+        # Load the relationships
+        case Ash.load(detailed_request, [:user, :response], actor: :system, authorize?: false) do
+          {:ok, loaded_request} ->
+            # Store the detailed data with expanded state
+            detailed_pair = %{
+              id: loaded_request.id,
+              request: loaded_request,
+              response: loaded_request.response,
+              # Mark as expanded so the template renders it correctly
+              expanded: true
+            }
+
+            # Update the stream item with the detailed data
+            socket
+            |> stream_insert(:request_pairs, detailed_pair)
+
+          {:error, _} ->
+            socket
+        end
+
+      {:error, _} ->
+        socket
+    end
   end
 end
