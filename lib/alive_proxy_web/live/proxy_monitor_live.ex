@@ -1848,22 +1848,22 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp get_row_limit(filters) do
     case filters["row_limit"] do
       nil ->
-        100
+        50
 
       "" ->
-        100
+        50
 
       limit_str when is_binary(limit_str) ->
         case Integer.parse(limit_str) do
-          {limit, ""} when limit > 0 and limit <= 100 -> limit
-          _ -> 100
+          {limit, ""} when limit > 0 and limit <= 50 -> limit
+          _ -> 50
         end
 
-      limit when is_integer(limit) and limit > 0 and limit <= 100 ->
+      limit when is_integer(limit) and limit > 0 and limit <= 50 ->
         limit
 
       _ ->
-        100
+        50
     end
   end
 
@@ -1876,11 +1876,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Validate row limit is within acceptable range
   defp validate_row_limit(row_limit_str) when is_binary(row_limit_str) do
     case Integer.parse(row_limit_str) do
-      {limit, ""} when limit > 0 and limit <= 100 ->
+      {limit, ""} when limit > 0 and limit <= 50 ->
         {:ok, limit}
 
-      {limit, ""} when limit > 100 ->
-        {:error, "Row limit cannot exceed 100"}
+      {limit, ""} when limit > 50 ->
+        {:error, "Row limit cannot exceed 50"}
 
       {_limit, ""} ->
         {:error, "Row limit must be at least 1"}
