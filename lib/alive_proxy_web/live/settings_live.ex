@@ -847,6 +847,9 @@ defmodule AliveProxyWeb.SettingsLive do
                     <p class="text-gray-500 dark:text-gray-400">
                       When enabled, the monitor will automatically pause updates when you expand rows to view details, and resume when all rows are collapsed. This prevents data from shifting while you're reading.
                     </p>
+                    <p class="text-amber-600 dark:text-amber-400 text-xs mt-1">
+                      Note: This feature may not work well under high load conditions, especially with higher row limits. Consider reducing the row limit or manually pausing if experiencing issues.
+                    </p>
                   </div>
                 </div>
               </div>
