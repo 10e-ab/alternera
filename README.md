@@ -35,6 +35,8 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Rename simple_server to something more descriptive
 - [ ] Use module attributes for the common settings
 - [ ] Investigate select queries on receiving requests/responses
+- [ ] When LiveView is rendering the table in /monitor it should not load the details of the request/response. Only the content of the table. The details should be loaded when the user clicks on a row.
+- [ ] Can we use the table component when creating our custom request/response view?
 
 
   

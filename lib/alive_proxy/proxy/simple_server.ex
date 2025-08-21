@@ -448,7 +448,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     # Check if this host should be ignored (passthrough)
     if should_ignore_host?(host) do
-      handle_passthrough_connect(socket, host, port, user_id)
+      handle_passthrough_connect(socket, host, port, user_id, request_data)
     else
       # Check for mock header in CONNECT request
       case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
@@ -480,7 +480,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp handle_passthrough_connect(socket, host, port, _user_id) do
+  defp handle_passthrough_connect(socket, host, port, _user_id, request_data \\ %{}) do
     Logger.info("🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
 
     # Connect to upstream server first
@@ -505,16 +505,16 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
       {:error, reason} ->
         Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}")
-        # Send error response to client
-        error_response = "HTTP/1.1 502 Bad Gateway\r\n\r\n"
-        :gen_tcp.send(socket, error_response)
+        # Send error response to client with details
+        headers = Map.get(request_data, :headers, %{})
+        send_error_response(socket, 502, "Bad Gateway", headers, reason)
         :gen_tcp.close(socket)
     end
   end
 
   defp handle_intercepted_connect(
          socket,
-         _request_data,
+         request_data,
          host,
          port,
          _request_start_time,
@@ -564,13 +564,13 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {:error, reason} ->
         Logger.error("Failed to get certificate for #{host}: #{reason}")
         # Fall back to passthrough mode
-        handle_passthrough_connect(socket, host, port, user_id)
+        handle_passthrough_connect(socket, host, port, user_id, request_data)
     end
   end
 
   defp handle_mocked_connect(
          socket,
-         _request_data,
+         request_data,
          host,
          port,
          mock_id,
@@ -626,9 +626,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {:error, reason} ->
         Logger.error("Failed to get certificate for mocked #{host}: #{reason}")
 
-        # Send error to client
-        error_response = "HTTP/1.1 502 Bad Gateway\r\n\r\n"
-        :gen_tcp.send(socket, error_response)
+        # Send error to client with details
+        headers = Map.get(request_data, :headers, %{})
+        send_error_response(socket, 502, "Bad Gateway", headers, reason)
     end
   end
 
@@ -852,9 +852,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
                 # Record the failed response (502 since we're sending that to the client)
-                record_failed_response_async(proxy_request.id, reason, response_time)
+                record_failed_response_async(proxy_request.id, reason, response_time, user_id)
 
-                send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
+                send_ssl_error_response(ssl_socket, 502, "Bad Gateway", request_data.headers, reason)
                 :ssl.close(ssl_socket)
             end
         end
@@ -1129,9 +1129,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
           Logger.error("Failed to make upstream request: #{inspect(reason)}")
 
           # Record the failed response (502 with error details)
-          record_failed_response_async(request.id, reason, response_time)
+          record_failed_response_async(request.id, reason, response_time, user_id)
 
-          send_error_response(socket, 502, "Bad Gateway")
+          send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
       end
     end
   end
@@ -1147,7 +1147,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
       {:error, reason} ->
         Logger.error("Failed to make passthrough request: #{inspect(reason)}")
-        send_error_response(socket, 502, "Bad Gateway")
+        send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
     end
   end
 
@@ -1300,13 +1300,41 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
+  # Legacy function for backward compatibility
   defp send_error_response(socket, status_code, status_text) do
-    response =
-      "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
+    send_error_response(socket, status_code, status_text, %{})
+  end
+
+  # New function with headers support
+  defp send_error_response(socket, status_code, status_text, headers) do
+    send_error_response(socket, status_code, status_text, headers, nil)
+  end
+
+  # Full function with error details
+  defp send_error_response(socket, status_code, status_text, headers, error_reason) do
+    if error_reason && status_code == 502 do
+      # Format error body based on Accept header
+      {content_type, format} = determine_error_content_type(headers)
+      body = format_error_body(status_code, status_text, error_reason, format)
+      body_size = byte_size(body)
+      
+      response =
+        "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
+        "Content-Type: #{content_type}; charset=utf-8\r\n" <>
+        "Content-Length: #{body_size}\r\n" <>
+        "\r\n" <>
+        body
+      
+      :gen_tcp.send(socket, response)
+    else
+      # No error details or not a 502, send empty response
+      response =
+        "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
         "Content-Length: 0\r\n" <>
         "\r\n"
-
-    :gen_tcp.send(socket, response)
+      
+      :gen_tcp.send(socket, response)
+    end
   end
 
   defp tunnel_data(client_socket, upstream_socket) do
@@ -1465,12 +1493,20 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp record_failed_response_async(request_id, error_reason, response_time_ms) do
+  defp record_failed_response_async(request_id, error_reason, response_time_ms, user_id \\ nil) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
         record_id = Ecto.UUID.generate()
-        error_message = "Upstream request failed: #{inspect(error_reason)}"
+        # Use the same formatted error message that we send to the client
+        formatted_reason = format_error_reason(error_reason)
+        error_message = """
+        Bad Gateway
+        
+        The proxy server encountered an error while processing your request.
+        
+        #{formatted_reason}
+        """
 
         # Store error message using new body storage system
         {:ok, storage_result} =
@@ -1494,6 +1530,13 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Failed response recorded successfully: #{response.id}")
+            
+            # Broadcast the failed response to update the UI
+            Phoenix.PubSub.broadcast(
+              AliveProxy.PubSub,
+              "proxy:responses",
+              {:new_response, request_id, response, user_id}
+            )
 
           {:error, reason} ->
             Logger.error("Failed to record failed response: #{inspect(reason)}")
@@ -2123,13 +2166,41 @@ defmodule AliveProxy.Proxy.SimpleServer do
     :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
   end
 
+  # Legacy function for backward compatibility
   defp send_ssl_error_response(ssl_socket, status_code, status_text) do
-    response =
-      "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
+    send_ssl_error_response(ssl_socket, status_code, status_text, %{})
+  end
+
+  # New function with headers support
+  defp send_ssl_error_response(ssl_socket, status_code, status_text, headers) do
+    send_ssl_error_response(ssl_socket, status_code, status_text, headers, nil)
+  end
+
+  # Full function with error details
+  defp send_ssl_error_response(ssl_socket, status_code, status_text, headers, error_reason) do
+    if error_reason && status_code == 502 do
+      # Format error body based on Accept header
+      {content_type, format} = determine_error_content_type(headers)
+      body = format_error_body(status_code, status_text, error_reason, format)
+      body_size = byte_size(body)
+      
+      response =
+        "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
+        "Content-Type: #{content_type}; charset=utf-8\r\n" <>
+        "Content-Length: #{body_size}\r\n" <>
+        "\r\n" <>
+        body
+      
+      :ssl.send(ssl_socket, response)
+    else
+      # No error details or not a 502, send empty response
+      response =
+        "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
         "Content-Length: 0\r\n" <>
         "\r\n"
-
-    :ssl.send(ssl_socket, response)
+      
+      :ssl.send(ssl_socket, response)
+    end
   end
 
   defp get_status_text(200), do: "OK"
@@ -2259,6 +2330,102 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {_key, value} -> value
       nil -> nil
     end
+  end
+
+  # Error formatting helpers - specific structs first, then atoms
+  defp format_error_reason(%Req.TransportError{reason: :nxdomain}), do: "DNS resolution failed - Could not resolve the upstream server hostname"
+  defp format_error_reason(%Req.TransportError{reason: :econnrefused}), do: "Connection refused - The upstream server is not accepting connections"
+  defp format_error_reason(%Req.TransportError{reason: :timeout}), do: "Request timeout - The upstream server took too long to respond"
+  defp format_error_reason(%Req.TransportError{reason: :ehostunreach}), do: "Host unreachable - Cannot reach the upstream server"
+  defp format_error_reason(%Req.TransportError{reason: :enotconn}), do: "Not connected - The connection to the upstream server was lost"
+  defp format_error_reason(%Req.TransportError{reason: :closed}), do: "Connection closed - The upstream server closed the connection unexpectedly"
+  defp format_error_reason(%Req.TransportError{reason: reason}), do: format_error_reason(reason)
+  defp format_error_reason(%RuntimeError{message: message}) when is_binary(message) do
+    cond do
+      String.contains?(message, "Finch was unable to provide a connection") ->
+        "Connection pool exhausted - Too many concurrent requests"
+      String.contains?(message, "timeout") ->
+        "Request timeout - The upstream server took too long to respond"
+      true ->
+        "Server error - #{String.slice(message, 0, 100)}"
+    end
+  end
+  defp format_error_reason(:econnrefused), do: "Connection refused - The upstream server is not accepting connections"
+  defp format_error_reason(:timeout), do: "Request timeout - The upstream server took too long to respond"
+  defp format_error_reason(:nxdomain), do: "DNS resolution failed - Could not resolve the upstream server hostname"
+  defp format_error_reason(:ehostunreach), do: "Host unreachable - Cannot reach the upstream server"
+  defp format_error_reason(:closed), do: "Connection closed - The upstream server closed the connection unexpectedly"
+  defp format_error_reason(:enotconn), do: "Not connected - The connection to the upstream server was lost"
+  defp format_error_reason({:timeout, _}), do: "Request timeout - The upstream server took too long to respond"
+  defp format_error_reason(reason) when is_atom(reason), do: "Network error - #{reason}"
+  defp format_error_reason(reason) when is_binary(reason), do: "Error - #{reason}"
+  defp format_error_reason(_reason), do: "An unexpected error occurred while connecting to the upstream server"
+
+  defp determine_error_content_type(headers) when is_map(headers) do
+    accept_header = Map.get(headers, "Accept") || Map.get(headers, "accept") || "text/plain"
+    determine_error_content_type_from_string(accept_header)
+  end
+
+  defp determine_error_content_type(headers) when is_list(headers) do
+    accept_header = get_header_value(headers, "Accept") || "text/plain"
+    determine_error_content_type_from_string(accept_header)
+  end
+
+  defp determine_error_content_type(_), do: {"text/plain", :text}
+
+  defp determine_error_content_type_from_string(accept_header) do
+    cond do
+      String.contains?(accept_header, "application/json") -> {"application/json", :json}
+      String.contains?(accept_header, "application/xml") -> {"application/xml", :xml}
+      String.contains?(accept_header, "text/xml") -> {"text/xml", :xml}
+      String.contains?(accept_header, "text/plain") -> {"text/plain", :text}
+      true -> {"text/plain", :text}
+    end
+  end
+
+  defp format_error_body(status_code, status_text, error_reason, format) do
+    timestamp = DateTime.utc_now() |> DateTime.to_iso8601()
+    formatted_reason = format_error_reason(error_reason)
+    
+    case format do
+      :json ->
+        Jason.encode!(%{
+          error: status_text,
+          status: status_code,
+          reason: formatted_reason,
+          timestamp: timestamp
+        })
+      
+      :xml ->
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <error>
+          <title>#{status_text}</title>
+          <status>#{status_code}</status>
+          <reason>#{escape_xml(formatted_reason)}</reason>
+          <timestamp>#{timestamp}</timestamp>
+        </error>
+        """
+      
+      _ ->
+        """
+        #{status_text}
+        
+        The proxy server encountered an error while processing your request.
+        
+        #{formatted_reason}
+        Time: #{timestamp}
+        """
+    end
+  end
+
+  defp escape_xml(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace("\"", "&quot;")
+    |> String.replace("'", "&apos;")
   end
 
   # Redirect loop detection using ETS for tracking
