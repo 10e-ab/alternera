@@ -27,17 +27,18 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] The logic for searching should be shared between the Search and the MCP tool
 - [x] Add Redact support
 - [ ] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
-- [ ] Check if we have a truncated column in the database, if so we should not display it in the UI and expose it in the MCP tool
+- [x] Check if we have a truncated column in the database, if so we should not display it in the UI and expose it in the MCP tool
 - [ ] Add support to MCP to get/download large payloads/files(if possible)
 - [ ] Make app multitenant
-- [ ] Support for proxy authentication
+- [X] Support for proxy authentication
 - [ ] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
 - [ ] Rename simple_server to something more descriptive
 - [ ] Use module attributes for the common settings
-- [ ] Investigate select queries on receiving requests/responses
-- [ ] When LiveView is rendering the table in /monitor it should not load the details of the request/response. Only the content of the table. The details should be loaded when the user clicks on a row.
+- [x] Investigate select queries on receiving requests/responses
+- [x] When LiveView is rendering the table in /monitor it should not load the details of the request/response. Only the content of the table. The details should be loaded when the user clicks on a row.
 - [ ] Can we use the table component when creating our custom request/response view?
 - [ ] We should support chunked responses from the proxy
+- [ ] Investigate live view memory usage
 
 
   
