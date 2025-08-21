@@ -97,6 +97,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:dropped_messages, 0)
       |> assign(:message_queue_len, 0)
       |> assign(:memory_usage, "0 KB")
+      |> assign(:expanded_rows, MapSet.new())
 
     socket =
       if connected?(socket) do
@@ -193,7 +194,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
-  def handle_info({:new_request, request}, socket) do
+  def handle_info({:new_request, request_or_id}, socket) do
     # Update message counter for rate calculation
     socket =
       socket
@@ -221,40 +222,65 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:noreply, socket}
     else
       # Process if not paused - let Phoenix streams handle size limits
-      # Don't load user relationship here - it will be loaded on demand when row is expanded
-      new_pair = %{
-        id: request.id,
-        request: request,
-        response: nil,
-        # Default to collapsed
-        expanded: false
-      }
+      # Check if we received just an ID or a full request
+      request =
+        case request_or_id do
+          %{id: id, method: _} ->
+            # Full request object, use as-is
+            request_or_id
 
-      if passes_all_filters(new_pair, socket.assigns.filters) do
-        socket =
-          socket
-          |> stream_insert(:request_pairs, new_pair,
-            at: 0,
-            limit: get_stream_limit(socket.assigns.filters)
-          )
-          |> update(:displayed_count, &min(&1 + 1, get_stream_limit(socket.assigns.filters)))
-          |> update(:total_count, &(&1 + 1))
-          |> assign(:last_request_id, request.id)
+          %{id: id} ->
+            # Just ID, fetch minimal fields for table display
+            case Ash.get(ProxyRequest, id,
+                   actor: :system,
+                   authorize?: false
+                 ) do
+              {:ok, req} -> req
+              _ -> nil
+            end
 
-        {:noreply, socket}
+          _ ->
+            nil
+        end
+
+      if request do
+        new_pair = %{
+          id: request.id,
+          request: request,
+          response: nil,
+          # Default to collapsed
+          expanded: false
+        }
+
+        if passes_all_filters(new_pair, socket.assigns.filters) do
+          socket =
+            socket
+            |> stream_insert(:request_pairs, new_pair,
+              at: 0,
+              limit: get_stream_limit(socket.assigns.filters)
+            )
+            |> update(:displayed_count, &min(&1 + 1, get_stream_limit(socket.assigns.filters)))
+            |> update(:total_count, &(&1 + 1))
+            |> assign(:last_request_id, request.id)
+
+          {:noreply, socket}
+        else
+          socket =
+            socket
+            |> update(:total_count, &(&1 + 1))
+            |> assign(:last_request_id, request.id)
+
+          {:noreply, socket}
+        end
       else
-        socket =
-          socket
-          |> update(:total_count, &(&1 + 1))
-          |> assign(:last_request_id, request.id)
-
+        # Request couldn't be fetched or was nil
         {:noreply, socket}
       end
     end
   end
 
-  # Handle new format (optimized - no database query in the broadcast)
-  def handle_info({:new_response, request_id, response, _user_id}, socket)
+  # Handle new format with request data included in broadcast
+  def handle_info({:new_response, request_id, request_data, response, _user_id}, socket)
       when is_binary(request_id) do
     Logger.debug("[ProxyMonitor] Received response for request #{request_id}")
 
@@ -267,30 +293,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       {:noreply, socket}
     else
       try do
-        # We always need to fetch the request from the database
-        # since Phoenix LiveView doesn't expose stream contents directly
-        request =
-          case Ash.get(ProxyRequest, request_id,
-                 actor: :system,
-                 authorize?: false
-               ) do
-            {:ok, req} ->
-              req
-
-            {:error, reason} ->
-              Logger.error(
-                "[ProxyMonitor] Failed to fetch request #{request_id}: #{inspect(reason)}"
-              )
-
-              nil
-
-            other ->
-              Logger.error(
-                "[ProxyMonitor] Unexpected Ash.get result for request #{request_id}: #{inspect(other)}"
-              )
-
-              nil
-          end
+        # Use the request data from the broadcast - no database query needed!
+        request = request_data
 
         if request do
           # Preserve expanded state if the row was expanded
@@ -372,9 +376,33 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   # Handle old format (for backward compatibility - if any old messages are still in flight)
-  def handle_info({:new_response, %{id: _} = request, response}, socket) do
-    # Convert to new format and re-send
-    handle_info({:new_response, request.id, response, request.user_id}, socket)
+  def handle_info({:new_response, request_id, response, user_id}, socket)
+      when is_binary(request_id) do
+    # Old format without request data - need to fetch from DB
+    Logger.debug("[ProxyMonitor] Received old format response, fetching request from DB")
+
+    request =
+      case Ash.get(ProxyRequest, request_id, actor: :system, authorize?: false) do
+        {:ok, req} -> req
+        _ -> nil
+      end
+
+    if request do
+      # Convert to new format with request data
+      request_data = %{
+        id: request.id,
+        method: request.method,
+        url: request.url,
+        requested_at: request.requested_at,
+        body_size: Map.get(request, :body_size, 0),
+        headers: Map.get(request, :headers, %{}),
+        query_params: Map.get(request, :query_params, %{})
+      }
+
+      handle_info({:new_response, request_id, request_data, response, user_id}, socket)
+    else
+      {:noreply, socket}
+    end
   end
 
   @impl true

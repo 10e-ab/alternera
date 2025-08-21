@@ -832,9 +832,25 @@ defmodule AliveProxy.Proxy.SimpleServer do
                   Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
                 end
 
+                # Prepare minimal request data for broadcast
+                request_data_for_broadcast = %{
+                  id: proxy_request.id,
+                  method: proxy_request.method,
+                  url: proxy_request.url,
+                  requested_at: proxy_request.requested_at,
+                  body_size: Map.get(proxy_request, :body_size, 0),
+                  headers: Map.get(proxy_request, :headers, %{}),
+                  query_params: Map.get(proxy_request, :query_params, %{}),
+                  client_ip: Map.get(proxy_request, :client_ip),
+                  user_agent: Map.get(proxy_request, :user_agent),
+                  storage_type: Map.get(proxy_request, :storage_type),
+                  is_truncated: Map.get(proxy_request, :is_truncated, false)
+                }
+
                 # Record the response with user_id from the request
                 record_response_async(
                   proxy_request.id,
+                  request_data_for_broadcast,
                   response,
                   response_time,
                   retry_count,
@@ -851,8 +867,29 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 response_time = System.monotonic_time(:millisecond) - request_start_time
                 Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
+                # Prepare minimal request data for broadcast
+                request_data_for_broadcast = %{
+                  id: proxy_request.id,
+                  method: proxy_request.method,
+                  url: proxy_request.url,
+                  requested_at: proxy_request.requested_at,
+                  body_size: Map.get(proxy_request, :body_size, 0),
+                  headers: Map.get(proxy_request, :headers, %{}),
+                  query_params: Map.get(proxy_request, :query_params, %{}),
+                  client_ip: Map.get(proxy_request, :client_ip),
+                  user_agent: Map.get(proxy_request, :user_agent),
+                  storage_type: Map.get(proxy_request, :storage_type),
+                  is_truncated: Map.get(proxy_request, :is_truncated, false)
+                }
+
                 # Record the failed response (502 since we're sending that to the client)
-                record_failed_response_async(proxy_request.id, reason, response_time, user_id)
+                record_failed_response_async(
+                  proxy_request.id,
+                  request_data_for_broadcast,
+                  reason,
+                  response_time,
+                  user_id
+                )
 
                 send_ssl_error_response(
                   ssl_socket,
@@ -1125,8 +1162,30 @@ defmodule AliveProxy.Proxy.SimpleServer do
             check_redirect_loop(request_data, host, location)
           end
 
+          # Prepare minimal request data for broadcast
+          request_data_for_broadcast = %{
+            id: request.id,
+            method: request.method,
+            url: request.url,
+            requested_at: request.requested_at,
+            body_size: Map.get(request, :body_size, 0),
+            headers: Map.get(request, :headers, %{}),
+            query_params: Map.get(request, :query_params, %{}),
+            client_ip: Map.get(request, :client_ip),
+            user_agent: Map.get(request, :user_agent),
+            storage_type: Map.get(request, :storage_type),
+            is_truncated: Map.get(request, :is_truncated, false)
+          }
+
           # Record the response with user_id
-          record_response_async(request.id, response, response_time, retry_count, user_id)
+          record_response_async(
+            request.id,
+            request_data_for_broadcast,
+            response,
+            response_time,
+            retry_count,
+            user_id
+          )
 
           # Send response back to client
           send_response_to_client(socket, response)
@@ -1135,8 +1194,29 @@ defmodule AliveProxy.Proxy.SimpleServer do
           response_time = System.monotonic_time(:millisecond) - request_start_time
           Logger.error("Failed to make upstream request: #{inspect(reason)}")
 
+          # Prepare minimal request data for broadcast
+          request_data_for_broadcast = %{
+            id: request.id,
+            method: request.method,
+            url: request.url,
+            requested_at: request.requested_at,
+            body_size: Map.get(request, :body_size, 0),
+            headers: Map.get(request, :headers, %{}),
+            query_params: Map.get(request, :query_params, %{}),
+            client_ip: Map.get(request, :client_ip),
+            user_agent: Map.get(request, :user_agent),
+            storage_type: Map.get(request, :storage_type),
+            is_truncated: Map.get(request, :is_truncated, false)
+          }
+
           # Record the failed response (502 with error details)
-          record_failed_response_async(request.id, reason, response_time, user_id)
+          record_failed_response_async(
+            request.id,
+            request_data_for_broadcast,
+            reason,
+            response_time,
+            user_id
+          )
 
           send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
       end
@@ -1478,19 +1558,22 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} ->
-        # Load user relationship if user_id is present
-        request_with_user =
-          if user_id do
-            Ash.load!(request, [:user], authorize?: false)
-          else
-            request
-          end
+        # Broadcast only the fields needed for table display
+        # Avoid broadcasting the full request to prevent association loading
+        request_for_broadcast = %{
+          id: request.id,
+          method: request.method,
+          url: request.url,
+          requested_at: request.requested_at,
+          body_size: Map.get(request, :body_size, 0),
+          storage_type: Map.get(request, :storage_type),
+          is_truncated: Map.get(request, :is_truncated, false)
+        }
 
-        # Send to message buffer GenServer instead of PubSub
         Phoenix.PubSub.broadcast(
           AliveProxy.PubSub,
           "proxy:requests",
-          {:new_request, request_with_user}
+          {:new_request, request_for_broadcast}
         )
 
         {:ok, request}
@@ -1500,7 +1583,13 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp record_failed_response_async(request_id, error_reason, response_time_ms, user_id \\ nil) do
+  defp record_failed_response_async(
+         request_id,
+         request_data,
+         error_reason,
+         response_time_ms,
+         user_id \\ nil
+       ) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
@@ -1539,11 +1628,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
           {:ok, response} ->
             Logger.debug("Failed response recorded successfully: #{response.id}")
 
-            # Broadcast the failed response to update the UI
+            # Broadcast the failed response with request data to update the UI
             Phoenix.PubSub.broadcast(
               AliveProxy.PubSub,
               "proxy:responses",
-              {:new_response, request_id, response, user_id}
+              {:new_response, request_id, request_data, response, user_id}
             )
 
           {:error, reason} ->
@@ -1556,7 +1645,14 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end)
   end
 
-  defp record_response_async(request_id, response, response_time_ms, retry_count, user_id \\ nil) do
+  defp record_response_async(
+         request_id,
+         request_data,
+         response,
+         response_time_ms,
+         retry_count,
+         user_id \\ nil
+       ) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
@@ -1661,12 +1757,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
           {:ok, response} ->
             Logger.debug("Response recorded successfully: #{response.id}")
 
-            # Broadcast the response with just the request_id
-            # The LiveView can fetch the full request if needed
+            # Broadcast the response with request data to avoid database queries
             Phoenix.PubSub.broadcast(
               AliveProxy.PubSub,
               "proxy:responses",
-              {:new_response, request_id, response, user_id}
+              {:new_response, request_id, request_data, response, user_id}
             )
 
           {:error, reason} ->
@@ -2084,19 +2179,22 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
       {:ok, request} ->
-        # Load user relationship if user_id is present
-        request_with_user =
-          if user_id do
-            Ash.load!(request, [:user], authorize?: false)
-          else
-            request
-          end
+        # Broadcast only the fields needed for table display
+        # Avoid broadcasting the full request to prevent association loading
+        request_for_broadcast = %{
+          id: request.id,
+          method: request.method,
+          url: request.url,
+          requested_at: request.requested_at,
+          body_size: Map.get(request, :body_size, 0),
+          storage_type: Map.get(request, :storage_type),
+          is_truncated: Map.get(request, :is_truncated, false)
+        }
 
-        # Send to message buffer GenServer instead of PubSub
         Phoenix.PubSub.broadcast(
           AliveProxy.PubSub,
           "proxy:requests",
-          {:new_request, request_with_user}
+          {:new_request, request_for_broadcast}
         )
 
         {:ok, request}
