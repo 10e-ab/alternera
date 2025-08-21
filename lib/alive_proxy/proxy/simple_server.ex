@@ -854,7 +854,14 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 # Record the failed response (502 since we're sending that to the client)
                 record_failed_response_async(proxy_request.id, reason, response_time, user_id)
 
-                send_ssl_error_response(ssl_socket, 502, "Bad Gateway", request_data.headers, reason)
+                send_ssl_error_response(
+                  ssl_socket,
+                  502,
+                  "Bad Gateway",
+                  request_data.headers,
+                  reason
+                )
+
                 :ssl.close(ssl_socket)
             end
         end
@@ -1317,22 +1324,22 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {content_type, format} = determine_error_content_type(headers)
       body = format_error_body(status_code, status_text, error_reason, format)
       body_size = byte_size(body)
-      
+
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
-        "Content-Type: #{content_type}; charset=utf-8\r\n" <>
-        "Content-Length: #{body_size}\r\n" <>
-        "\r\n" <>
-        body
-      
+          "Content-Type: #{content_type}; charset=utf-8\r\n" <>
+          "Content-Length: #{body_size}\r\n" <>
+          "\r\n" <>
+          body
+
       :gen_tcp.send(socket, response)
     else
       # No error details or not a 502, send empty response
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
-        "Content-Length: 0\r\n" <>
-        "\r\n"
-      
+          "Content-Length: 0\r\n" <>
+          "\r\n"
+
       :gen_tcp.send(socket, response)
     end
   end
@@ -1500,11 +1507,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
         record_id = Ecto.UUID.generate()
         # Use the same formatted error message that we send to the client
         formatted_reason = format_error_reason(error_reason)
+
         error_message = """
         Bad Gateway
-        
+
         The proxy server encountered an error while processing your request.
-        
+
         #{formatted_reason}
         """
 
@@ -1530,7 +1538,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
           {:ok, response} ->
             Logger.debug("Failed response recorded successfully: #{response.id}")
-            
+
             # Broadcast the failed response to update the UI
             Phoenix.PubSub.broadcast(
               AliveProxy.PubSub,
@@ -2183,22 +2191,22 @@ defmodule AliveProxy.Proxy.SimpleServer do
       {content_type, format} = determine_error_content_type(headers)
       body = format_error_body(status_code, status_text, error_reason, format)
       body_size = byte_size(body)
-      
+
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
-        "Content-Type: #{content_type}; charset=utf-8\r\n" <>
-        "Content-Length: #{body_size}\r\n" <>
-        "\r\n" <>
-        body
-      
+          "Content-Type: #{content_type}; charset=utf-8\r\n" <>
+          "Content-Length: #{body_size}\r\n" <>
+          "\r\n" <>
+          body
+
       :ssl.send(ssl_socket, response)
     else
       # No error details or not a 502, send empty response
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
-        "Content-Length: 0\r\n" <>
-        "\r\n"
-      
+          "Content-Length: 0\r\n" <>
+          "\r\n"
+
       :ssl.send(ssl_socket, response)
     end
   end
@@ -2333,33 +2341,65 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   # Error formatting helpers - specific structs first, then atoms
-  defp format_error_reason(%Req.TransportError{reason: :nxdomain}), do: "DNS resolution failed - Could not resolve the upstream server hostname"
-  defp format_error_reason(%Req.TransportError{reason: :econnrefused}), do: "Connection refused - The upstream server is not accepting connections"
-  defp format_error_reason(%Req.TransportError{reason: :timeout}), do: "Request timeout - The upstream server took too long to respond"
-  defp format_error_reason(%Req.TransportError{reason: :ehostunreach}), do: "Host unreachable - Cannot reach the upstream server"
-  defp format_error_reason(%Req.TransportError{reason: :enotconn}), do: "Not connected - The connection to the upstream server was lost"
-  defp format_error_reason(%Req.TransportError{reason: :closed}), do: "Connection closed - The upstream server closed the connection unexpectedly"
+  defp format_error_reason(%Req.TransportError{reason: :nxdomain}),
+    do: "DNS resolution failed - Could not resolve the upstream server hostname"
+
+  defp format_error_reason(%Req.TransportError{reason: :econnrefused}),
+    do: "Connection refused - The upstream server is not accepting connections"
+
+  defp format_error_reason(%Req.TransportError{reason: :timeout}),
+    do: "Request timeout - The upstream server took too long to respond"
+
+  defp format_error_reason(%Req.TransportError{reason: :ehostunreach}),
+    do: "Host unreachable - Cannot reach the upstream server"
+
+  defp format_error_reason(%Req.TransportError{reason: :enotconn}),
+    do: "Not connected - The connection to the upstream server was lost"
+
+  defp format_error_reason(%Req.TransportError{reason: :closed}),
+    do: "Connection closed - The upstream server closed the connection unexpectedly"
+
   defp format_error_reason(%Req.TransportError{reason: reason}), do: format_error_reason(reason)
+
   defp format_error_reason(%RuntimeError{message: message}) when is_binary(message) do
     cond do
       String.contains?(message, "Finch was unable to provide a connection") ->
         "Connection pool exhausted - Too many concurrent requests"
+
       String.contains?(message, "timeout") ->
         "Request timeout - The upstream server took too long to respond"
+
       true ->
         "Server error - #{String.slice(message, 0, 100)}"
     end
   end
-  defp format_error_reason(:econnrefused), do: "Connection refused - The upstream server is not accepting connections"
-  defp format_error_reason(:timeout), do: "Request timeout - The upstream server took too long to respond"
-  defp format_error_reason(:nxdomain), do: "DNS resolution failed - Could not resolve the upstream server hostname"
-  defp format_error_reason(:ehostunreach), do: "Host unreachable - Cannot reach the upstream server"
-  defp format_error_reason(:closed), do: "Connection closed - The upstream server closed the connection unexpectedly"
-  defp format_error_reason(:enotconn), do: "Not connected - The connection to the upstream server was lost"
-  defp format_error_reason({:timeout, _}), do: "Request timeout - The upstream server took too long to respond"
+
+  defp format_error_reason(:econnrefused),
+    do: "Connection refused - The upstream server is not accepting connections"
+
+  defp format_error_reason(:timeout),
+    do: "Request timeout - The upstream server took too long to respond"
+
+  defp format_error_reason(:nxdomain),
+    do: "DNS resolution failed - Could not resolve the upstream server hostname"
+
+  defp format_error_reason(:ehostunreach),
+    do: "Host unreachable - Cannot reach the upstream server"
+
+  defp format_error_reason(:closed),
+    do: "Connection closed - The upstream server closed the connection unexpectedly"
+
+  defp format_error_reason(:enotconn),
+    do: "Not connected - The connection to the upstream server was lost"
+
+  defp format_error_reason({:timeout, _}),
+    do: "Request timeout - The upstream server took too long to respond"
+
   defp format_error_reason(reason) when is_atom(reason), do: "Network error - #{reason}"
   defp format_error_reason(reason) when is_binary(reason), do: "Error - #{reason}"
-  defp format_error_reason(_reason), do: "An unexpected error occurred while connecting to the upstream server"
+
+  defp format_error_reason(_reason),
+    do: "An unexpected error occurred while connecting to the upstream server"
 
   defp determine_error_content_type(headers) when is_map(headers) do
     accept_header = Map.get(headers, "Accept") || Map.get(headers, "accept") || "text/plain"
@@ -2386,7 +2426,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
   defp format_error_body(status_code, status_text, error_reason, format) do
     timestamp = DateTime.utc_now() |> DateTime.to_iso8601()
     formatted_reason = format_error_reason(error_reason)
-    
+
     case format do
       :json ->
         Jason.encode!(%{
@@ -2395,7 +2435,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
           reason: formatted_reason,
           timestamp: timestamp
         })
-      
+
       :xml ->
         """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -2406,13 +2446,13 @@ defmodule AliveProxy.Proxy.SimpleServer do
           <timestamp>#{timestamp}</timestamp>
         </error>
         """
-      
+
       _ ->
         """
         #{status_text}
-        
+
         The proxy server encountered an error while processing your request.
-        
+
         #{formatted_reason}
         Time: #{timestamp}
         """
