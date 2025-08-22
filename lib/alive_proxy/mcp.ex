@@ -8,9 +8,9 @@ defmodule AliveProxy.Mcp do
     validate_config_inclusion?: false
 
   tools do
-    tool :get_proxy_requests, AliveProxy.Mcp.ProxyTools, :get_proxy_requests do
+    tool :search_http_proxy_logs, AliveProxy.Mcp.ProxyTools, :search_http_proxy_logs do
       description """
-      Get recent proxy requests and responses with advanced filtering.
+      Search HTTP proxy traffic logs with advanced filtering.
 
       Supports filtering by:
       - HTTP methods (array of strings like ["GET", "POST"])

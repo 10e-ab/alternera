@@ -7,7 +7,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   use AliveProxyWeb, :live_view
   require Logger
 
-  alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse, HttpExchange}
+  alias AliveProxy.Proxy.HttpExchange
   alias AliveProxy.DataMasker
   alias AliveProxyWeb.Components.JsonFormatter
 
@@ -234,7 +234,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
           %{id: id} ->
             # Just ID, fetch minimal fields for table display
-            case Ash.get(ProxyRequest, id,
+            # Old format - try to get from HttpExchange
+            case Ash.get(HttpExchange, id,
                    actor: :system,
                    authorize?: false
                  ) do
@@ -381,10 +382,22 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       when is_binary(request_id) do
     # Old format without request data - need to fetch from DB
 
+    # Old format - try to get from HttpExchange  
     request =
-      case Ash.get(ProxyRequest, request_id, actor: :system, authorize?: false) do
-        {:ok, req} -> req
-        _ -> nil
+      case Ash.get(HttpExchange, request_id, actor: :system, authorize?: false) do
+        {:ok, exchange} ->
+          # Convert to request format
+          %{
+            id: exchange.id,
+            method: exchange.method,
+            url: exchange.url,
+            requested_at: exchange.requested_at,
+            client_ip: exchange.client_ip,
+            user_agent: exchange.user_agent
+          }
+
+        _ ->
+          nil
       end
 
     if request do
@@ -2184,16 +2197,34 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Helper functions for download functionality
 
   defp find_record_by_id_and_type_from_db(record_id, "request") do
-    case Ash.get(ProxyRequest, record_id, actor: :system, authorize?: false) do
-      {:ok, request} -> request
-      _ -> nil
+    # Try to get from HttpExchange table
+    case Ash.get(HttpExchange, record_id, actor: :system, authorize?: false) do
+      {:ok, exchange} ->
+        # Return request portion
+        %{
+          id: exchange.id,
+          text_body: exchange.request_text_body,
+          binary_body: exchange.request_binary_body
+        }
+
+      _ ->
+        nil
     end
   end
 
   defp find_record_by_id_and_type_from_db(record_id, "response") do
-    case Ash.get(ProxyResponse, record_id, actor: :system, authorize?: false) do
-      {:ok, response} -> response
-      _ -> nil
+    # Try to get from HttpExchange table
+    case Ash.get(HttpExchange, record_id, actor: :system, authorize?: false) do
+      {:ok, exchange} ->
+        # Return response portion
+        %{
+          id: exchange.id,
+          text_body: exchange.response_text_body,
+          binary_body: exchange.response_binary_body
+        }
+
+      _ ->
+        nil
     end
   end
 

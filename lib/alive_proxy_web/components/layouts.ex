@@ -39,7 +39,7 @@ defmodule AliveProxyWeb.Layouts do
       <div class="flex-1">
         <.link navigate="/" class="flex-1 flex w-fit items-center gap-2">
           <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
-          <span class="text-lg font-bold text-gray-900 dark:text-white">Tionde Proxy</span>
+          <span class="text-lg font-bold text-gray-900 dark:text-white">Tionde Live Proxy</span>
         </.link>
       </div>
       

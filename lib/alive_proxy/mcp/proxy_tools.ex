@@ -1,18 +1,18 @@
 defmodule AliveProxy.Mcp.ProxyTools do
   @moduledoc """
-  MCP tools for accessing proxy request/response data with filtering capabilities.
+  MCP tools for accessing HTTP log data with filtering capabilities.
   """
 
   use Ash.Resource, domain: AliveProxy.Mcp
 
-  alias AliveProxy.Proxy.ProxyRequest
+  alias AliveProxy.Proxy.HttpExchange
   alias AliveProxy.DataMasker
   require Ash.Query
 
   actions do
-    action :get_proxy_requests, :map do
+    action :search_http_proxy_logs, :map do
       description """
-      Get recent proxy requests and responses with advanced filtering.
+      Search HTTP proxy traffic logs with advanced filtering.
 
       Supports filtering by:
       - Request ID (string - exact match)
@@ -98,13 +98,13 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
           # Execute the query
           case Ash.read(query, actor: :system, authorize?: false) do
-            {:ok, requests} ->
+            {:ok, logs} ->
               # Transform to response format
-              results = format_results(requests)
-              {:ok, %{requests: results, count: length(results)}}
+              results = format_results(logs)
+              {:ok, %{logs: results, count: length(results)}}
 
             {:error, error} ->
-              {:error, "Failed to fetch proxy requests: #{inspect(error)}"}
+              {:error, "Failed to fetch HTTP logs: #{inspect(error)}"}
           end
         rescue
           error ->
@@ -121,12 +121,11 @@ defmodule AliveProxy.Mcp.ProxyTools do
     # Ensure limit is extracted properly
     limit = Map.get(arguments, :limit) || Map.get(arguments, "limit") || 100
 
-    ProxyRequest
+    HttpExchange
     |> apply_request_id_filter(arguments[:request_id])
     |> apply_date_range_filter(arguments[:date_from], arguments[:date_to])
     |> sort(requested_at: :desc)
     |> limit(limit)
-    |> load(:response)
     |> apply_method_filter(arguments[:methods])
     |> apply_url_filter(arguments[:url_contains])
     |> apply_query_params_filter(arguments[:query_params_contain])
@@ -228,7 +227,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
     end)
   end
 
-  # Apply headers filter - search both request and response headers like SearchLive
+  # Apply headers filter - search both request and response headers
   defp apply_headers_filter(query, nil), do: query
   defp apply_headers_filter(query, ""), do: query
 
@@ -238,14 +237,14 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
     Enum.reduce(search_terms, query, fn term, acc_query ->
       pattern = "%#{String.downcase(term)}%"
-      # Search in both request and response headers like SearchLive
+      # Search in both request and response headers
       filter(
         acc_query,
         fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR EXISTS (SELECT 1 FROM proxy_responses pr WHERE pr.request_id = ? AND CAST(pr.headers AS TEXT) ILIKE ?))",
-          headers,
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
           ^pattern,
-          id,
+          response_headers,
           ^pattern
         )
       )
@@ -266,10 +265,10 @@ defmodule AliveProxy.Mcp.ProxyTools do
       filter(
         acc_query,
         fragment(
-          "(? ILIKE ? OR EXISTS (SELECT 1 FROM proxy_responses pr WHERE pr.request_id = ? AND pr.text_body ILIKE ?))",
-          text_body,
+          "(? ILIKE ? OR ? ILIKE ?)",
+          request_text_body,
           ^pattern,
-          id,
+          response_text_body,
           ^pattern
         )
       )
@@ -284,13 +283,13 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
     query =
       if min do
-        filter(query, exists(response, response_time_ms >= ^min))
+        filter(query, response_time_ms >= ^min)
       else
         query
       end
 
     if max do
-      filter(query, exists(response, response_time_ms <= ^max))
+      filter(query, response_time_ms <= ^max)
     else
       query
     end
@@ -306,9 +305,9 @@ defmodule AliveProxy.Mcp.ProxyTools do
         import Ash.Query
 
         case operator do
-          :gt -> filter(query, body_size > ^size)
-          :lt -> filter(query, body_size < ^size)
-          :eq -> filter(query, body_size == ^size)
+          :gt -> filter(query, request_body_size > ^size)
+          :lt -> filter(query, request_body_size < ^size)
+          :eq -> filter(query, request_body_size == ^size)
           _ -> query
         end
 
@@ -317,7 +316,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
     end
   end
 
-  # Apply response body size filter using exists like SearchLive
+  # Apply response body size filter
   defp apply_response_body_size_filter(query, nil), do: query
   defp apply_response_body_size_filter(query, ""), do: query
 
@@ -327,9 +326,9 @@ defmodule AliveProxy.Mcp.ProxyTools do
         import Ash.Query
 
         case operator do
-          :gt -> filter(query, exists(response, body_size > ^size))
-          :lt -> filter(query, exists(response, body_size < ^size))
-          :eq -> filter(query, exists(response, body_size == ^size))
+          :gt -> filter(query, response_body_size > ^size)
+          :lt -> filter(query, response_body_size < ^size)
+          :eq -> filter(query, response_body_size == ^size)
           _ -> query
         end
 
@@ -338,7 +337,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
     end
   end
 
-  # Apply status filter using exists for relationship filtering like SearchLive
+  # Apply status filter
   defp apply_status_filter(query, nil), do: query
   defp apply_status_filter(query, ""), do: query
 
@@ -346,24 +345,24 @@ defmodule AliveProxy.Mcp.ProxyTools do
     import Ash.Query
 
     case Integer.parse(status_filter) do
-      {status_code, ""} ->
-        # Use exists to filter requests that have a response with the specified status code
-        filter(query, exists(response, status_code == ^status_code))
+      {code, ""} ->
+        # Filter by exact status code
+        filter(query, status_code == ^code)
 
       _ ->
         # Handle status ranges like "2xx", "4xx" etc.
         case status_filter do
           "2xx" ->
-            filter(query, exists(response, status_code >= 200 and status_code < 300))
+            filter(query, status_code >= 200 and status_code < 300)
 
           "3xx" ->
-            filter(query, exists(response, status_code >= 300 and status_code < 400))
+            filter(query, status_code >= 300 and status_code < 400)
 
           "4xx" ->
-            filter(query, exists(response, status_code >= 400 and status_code < 500))
+            filter(query, status_code >= 400 and status_code < 500)
 
           "5xx" ->
-            filter(query, exists(response, status_code >= 500 and status_code < 600))
+            filter(query, status_code >= 500 and status_code < 600)
 
           _ ->
             query
@@ -371,44 +370,36 @@ defmodule AliveProxy.Mcp.ProxyTools do
     end
   end
 
-  # Apply all filter using full-text search like SearchLive
+  # Apply all filter - search across multiple fields
   defp apply_all_filter(query, nil), do: query
   defp apply_all_filter(query, ""), do: query
 
   defp apply_all_filter(query, search_str) do
     import Ash.Query
 
-    # Use the full-text search vector for best performance
-    search_query =
-      search_str
-      |> String.split(~r/[|\s]+/)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(&escape_tsquery_term/1)
-      |> Enum.join(" | ")
+    # Since HttpExchange doesn't have search_vector, search across multiple fields
+    search_terms = parse_or_terms(search_str)
 
-    if search_query != "" do
-      # Search in both request and response search vectors
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{term}%"
+      # Search across url, headers, and bodies
       filter(
-        query,
+        acc_query,
         fragment(
-          "(? @@ to_tsquery('simple', ?) OR EXISTS (SELECT 1 FROM proxy_responses pr WHERE pr.request_id = ? AND pr.search_vector @@ to_tsquery('simple', ?)))",
-          search_vector,
-          ^search_query,
-          id,
-          ^search_query
+          "(? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
+          url,
+          ^pattern,
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern,
+          request_text_body,
+          ^pattern,
+          response_text_body,
+          ^pattern
         )
       )
-    else
-      query
-    end
-  end
-
-  # Escape special characters for tsquery
-  defp escape_tsquery_term(term) do
-    term
-    |> String.replace(~r/[\\:*!&|()<>]/, "")
-    |> String.trim()
+    end)
   end
 
   # Parse OR terms from search string
@@ -458,55 +449,54 @@ defmodule AliveProxy.Mcp.ProxyTools do
   end
 
   # Format results for MCP response
-  defp format_results(requests) do
-    Enum.map(requests, fn request ->
+  defp format_results(exchanges) do
+    Enum.map(exchanges, fn exchange ->
       # Get masked data
-      masked_headers = DataMasker.mask_headers(request.headers)
-      masked_query_params = DataMasker.mask_query_params(request.query_params)
+      masked_headers = DataMasker.mask_headers(exchange.request_headers)
+      masked_query_params = DataMasker.mask_query_params(exchange.query_params)
 
       # Build base request data
       result = %{
-        id: request.id,
-        timestamp: request.requested_at,
-        method: request.method,
-        url: request.url,
+        id: exchange.id,
+        timestamp: exchange.requested_at,
+        method: exchange.method,
+        url: exchange.url,
         headers: masked_headers,
         query_params: masked_query_params,
-        client_ip: request.client_ip,
-        user_agent: request.user_agent
+        client_ip: exchange.client_ip,
+        user_agent: exchange.user_agent
       }
 
-      # Add body info if present
+      # Add request body info if present
       result =
-        if DataMasker.record_has_body?(request) do
+        if exchange.request_body_size && exchange.request_body_size > 0 do
           Map.merge(result, %{
-            request_body: get_body_summary(request),
-            request_body_size: request.body_size,
-            request_content_type: request.content_type
+            request_body: get_body_summary_for_exchange(exchange, :request),
+            request_body_size: exchange.request_body_size,
+            request_content_type: exchange.request_content_type
           })
         else
           result
         end
 
-      # Add response if present
-      if request.response do
-        response = request.response
-        masked_response_headers = DataMasker.mask_headers(response.headers)
+      # Add response if present (status_code indicates we have a response)
+      if exchange.status_code do
+        masked_response_headers = DataMasker.mask_headers(exchange.response_headers)
 
         response_data = %{
-          status_code: response.status_code,
+          status_code: exchange.status_code,
           response_headers: masked_response_headers,
-          response_time_ms: response.response_time_ms,
-          retry_count: response.retry_count
+          response_time_ms: exchange.response_time_ms,
+          retry_count: exchange.retry_count || 0
         }
 
         # Add response body info if present
         response_data =
-          if DataMasker.record_has_body?(response) do
+          if exchange.response_body_size && exchange.response_body_size > 0 do
             Map.merge(response_data, %{
-              response_body: get_body_summary(response),
-              response_body_size: response.body_size,
-              response_content_type: response.content_type
+              response_body: get_body_summary_for_exchange(exchange, :response),
+              response_body_size: exchange.response_body_size,
+              response_content_type: exchange.response_content_type
             })
           else
             response_data
@@ -519,21 +509,28 @@ defmodule AliveProxy.Mcp.ProxyTools do
     end)
   end
 
-  # Get a summary of body content (first 500 chars for text, indicator for binary)
-  defp get_body_summary(record) do
-    case DataMasker.get_displayable_body_content(record) do
-      {:ok, :text, content} ->
+  # Get a summary of body content for exchanges
+  defp get_body_summary_for_exchange(exchange, type) do
+    {text_body, binary_body, body_size} =
+      case type do
+        :request ->
+          {exchange.request_text_body, exchange.request_binary_body, exchange.request_body_size}
+
+        :response ->
+          {exchange.response_text_body, exchange.response_binary_body,
+           exchange.response_body_size}
+      end
+
+    cond do
+      text_body && text_body != "" ->
         # Return first 500 characters
-        String.slice(content, 0, 500)
+        String.slice(text_body, 0, 500)
 
-      {:ok, :binary, _hex} ->
-        "[Binary content - #{format_file_size(record.body_size)}]"
+      binary_body ->
+        "[Binary content - #{format_file_size(body_size)}]"
 
-      {:ok, :empty, _} ->
+      true ->
         nil
-
-      {:error, _} ->
-        "[Error loading body]"
     end
   end
 
