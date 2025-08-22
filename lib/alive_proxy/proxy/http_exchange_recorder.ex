@@ -148,8 +148,10 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
          error_body,
          content_type
        ) do
-    Logger.info("Recording failed exchange with status_code: #{status_code}, error_body: #{inspect(error_body)}")
-    
+    Logger.info(
+      "Recording failed exchange with status_code: #{status_code}, error_body: #{inspect(error_body)}"
+    )
+
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
 
@@ -240,10 +242,12 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
 
   defp store_error_body(error_body, record_id, content_type \\ "text/plain") do
     case BodyStorage.store_body(error_body, content_type, record_id, %{}) do
-      {:ok, result} -> 
+      {:ok, result} ->
         Logger.debug("Error body storage result: #{inspect(result)}")
         result
-      {:error, _} -> create_empty_storage_result()
+
+      {:error, _} ->
+        create_empty_storage_result()
     end
   end
 
@@ -318,13 +322,13 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   defp convert_request_storage(storage_result) do
     # Handle both old format (text_body/binary_body) and new format (content field)
     # BodyStorage returns content in :content field for inline storage
-    {text_body, binary_body} = 
+    {text_body, binary_body} =
       case storage_result[:storage_type] do
         :inline_text -> {storage_result[:content], nil}
         :inline_binary -> {nil, storage_result[:content]}
         _ -> {storage_result[:text_body], storage_result[:binary_body]}
       end
-    
+
     %{
       request_text_body: text_body,
       request_binary_body: binary_body,
@@ -339,13 +343,13 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   defp convert_response_storage(storage_result) do
     # Handle both old format (text_body/binary_body) and new format (content field)
     # BodyStorage returns content in :content field for inline storage
-    {text_body, binary_body} = 
+    {text_body, binary_body} =
       case storage_result[:storage_type] do
         :inline_text -> {storage_result[:content], nil}
         :inline_binary -> {nil, storage_result[:content]}
         _ -> {storage_result[:text_body], storage_result[:binary_body]}
       end
-    
+
     %{
       response_text_body: text_body,
       response_binary_body: binary_body,

@@ -584,20 +584,28 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             AliveProxy.Proxy.ProxyResponse -> "response"
             _ -> "unknown"
           end
-        
+
         # For plain maps, infer type from presence of request/response-specific fields
         is_map(assigns.record) ->
           cond do
-            Map.has_key?(assigns.record, :request_text_body) or 
-            Map.has_key?(assigns.record, :request_binary_body) -> "request"
+            Map.has_key?(assigns.record, :request_text_body) or
+                Map.has_key?(assigns.record, :request_binary_body) ->
+              "request"
+
             Map.has_key?(assigns.record, :response_text_body) or
-            Map.has_key?(assigns.record, :response_binary_body) -> "response"
+                Map.has_key?(assigns.record, :response_binary_body) ->
+              "response"
+
             # Check for text_body/binary_body (legacy fields)
-            Map.has_key?(assigns.record, :text_body) -> "response"
-            true -> "unknown"
+            Map.has_key?(assigns.record, :text_body) ->
+              "response"
+
+            true ->
+              "unknown"
           end
-        
-        true -> "unknown"
+
+        true ->
+          "unknown"
       end
 
     assigns = assign(assigns, :record_type, record_type)
@@ -672,7 +680,9 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
 
       {:ok, :binary, hex_preview} ->
         assigns = assign(assigns, :hex_preview, hex_preview)
-        assigns = assign(assigns, :content_type, Map.get(assigns.record, :content_type) || "unknown type")
+
+        assigns =
+          assign(assigns, :content_type, Map.get(assigns.record, :content_type) || "unknown type")
 
         ~H"""
         <div class="mt-1">

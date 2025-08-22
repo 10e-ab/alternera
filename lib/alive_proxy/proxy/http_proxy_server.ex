@@ -856,7 +856,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
                 # Determine appropriate error code based on the error type
                 {status_code, status_text} = determine_error_status(reason)
-                
+
                 # Format error body based on Accept header
                 {content_type, format} = determine_error_content_type(request_data.headers)
                 error_body = format_error_body(status_code, status_text, reason, format)
@@ -1162,7 +1162,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
           # Determine appropriate error code based on the error type
           {status_code, status_text} = determine_error_status(reason)
           Logger.info("Determined status for error: #{status_code} #{status_text}")
-          
+
           # Format error body based on Accept header
           {content_type, format} = determine_error_content_type(request_data.headers)
           error_body = format_error_body(status_code, status_text, reason, format)
