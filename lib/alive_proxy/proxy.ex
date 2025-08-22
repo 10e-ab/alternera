@@ -14,6 +14,7 @@ defmodule AliveProxy.Proxy do
   resources do
     resource AliveProxy.Proxy.ProxyRequest
     resource AliveProxy.Proxy.ProxyResponse
+    resource AliveProxy.Proxy.HttpExchange
     resource AliveProxy.Proxy.Settings
     resource AliveProxy.Proxy.Mock
   end

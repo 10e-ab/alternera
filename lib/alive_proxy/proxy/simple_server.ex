@@ -5,6 +5,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   use GenServer
   require Logger
+  alias AliveProxy.Proxy.HttpExchangeRecorder
 
   @default_port 8080
   @default_backlog 1024
@@ -802,9 +803,11 @@ defmodule AliveProxy.Proxy.SimpleServer do
               "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
             )
 
-            # Record the decrypted request (now has real client IP, user_id, and auth_info)
-            {:ok, proxy_request} =
-              record_decrypted_request(request_data, host, port, user_id, auth_info)
+            # Build URL for the request
+            url = build_url_from_request(request_data, host, port)
+            
+            # Broadcast the request without inserting to database
+            prepared_request = HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
 
             # Start timing the upstream request
             request_start_time = System.monotonic_time(:millisecond)
@@ -832,29 +835,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
                   Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
                 end
 
-                # Prepare minimal request data for broadcast
-                request_data_for_broadcast = %{
-                  id: proxy_request.id,
-                  method: proxy_request.method,
-                  url: proxy_request.url,
-                  requested_at: proxy_request.requested_at,
-                  body_size: Map.get(proxy_request, :body_size, 0),
-                  headers: Map.get(proxy_request, :headers, %{}),
-                  query_params: Map.get(proxy_request, :query_params, %{}),
-                  client_ip: Map.get(proxy_request, :client_ip),
-                  user_agent: Map.get(proxy_request, :user_agent),
-                  storage_type: Map.get(proxy_request, :storage_type),
-                  is_truncated: Map.get(proxy_request, :is_truncated, false)
-                }
-
-                # Record the response with user_id from the request
-                record_response_async(
-                  proxy_request.id,
-                  request_data_for_broadcast,
+                # Record the complete exchange (request + response)
+                HttpExchangeRecorder.record_exchange_async(
+                  prepared_request,
                   response,
                   response_time,
-                  retry_count,
-                  user_id
+                  retry_count
                 )
 
                 # Send the response back to client through SSL
@@ -867,45 +853,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
                 response_time = System.monotonic_time(:millisecond) - request_start_time
                 Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
-                # Prepare minimal request data for broadcast
-                request_data_for_broadcast = %{
-                  id: proxy_request.id,
-                  method: proxy_request.method,
-                  url: proxy_request.url,
-                  requested_at: proxy_request.requested_at,
-                  body_size: Map.get(proxy_request, :body_size, 0),
-                  headers: Map.get(proxy_request, :headers, %{}),
-                  query_params: Map.get(proxy_request, :query_params, %{}),
-                  client_ip: Map.get(proxy_request, :client_ip),
-                  user_agent: Map.get(proxy_request, :user_agent),
-                  storage_type: Map.get(proxy_request, :storage_type),
-                  is_truncated: Map.get(proxy_request, :is_truncated, false)
-                }
+                # Record the failed exchange
+                HttpExchangeRecorder.record_failed_exchange_async(
+                  prepared_request,
+                  reason,
+                  response_time
+                )
 
                 # Determine appropriate error code based on the error type
                 {status_code, status_text} = determine_error_status(reason)
-
-                # Generate the formatted error body that will be sent to the client
-                {formatted_body, content_type} =
-                  if status_code in [400, 413, 414, 431, 408, 502, 504, 507] do
-                    {ct, format} = determine_error_content_type(request_data.headers)
-                    body = format_error_body(status_code, status_text, reason, format)
-                    {body, ct}
-                  else
-                    {nil, nil}
-                  end
-
-                # Record the failed response with the actual formatted body
-                record_failed_response_async(
-                  proxy_request.id,
-                  request_data_for_broadcast,
-                  reason,
-                  response_time,
-                  user_id,
-                  formatted_body,
-                  content_type,
-                  status_code
-                )
 
                 send_ssl_error_response(
                   ssl_socket,
@@ -1158,10 +1114,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
       # Normal processing with recording
       request_start_time = System.monotonic_time(:millisecond)
 
-      # Record the request with user_id and auth info
+      # Broadcast the request without inserting to database
       user_id = Map.get(request_data, :user_id)
       auth_info = Map.get(request_data, :auth_info, %{})
-      {:ok, request} = record_request(request_data, url, user_id, auth_info)
+      prepared_request = HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
 
       # Make upstream request
       case make_upstream_request(request_data, url) do
@@ -1178,29 +1134,12 @@ defmodule AliveProxy.Proxy.SimpleServer do
             check_redirect_loop(request_data, host, location)
           end
 
-          # Prepare minimal request data for broadcast
-          request_data_for_broadcast = %{
-            id: request.id,
-            method: request.method,
-            url: request.url,
-            requested_at: request.requested_at,
-            body_size: Map.get(request, :body_size, 0),
-            headers: Map.get(request, :headers, %{}),
-            query_params: Map.get(request, :query_params, %{}),
-            client_ip: Map.get(request, :client_ip),
-            user_agent: Map.get(request, :user_agent),
-            storage_type: Map.get(request, :storage_type),
-            is_truncated: Map.get(request, :is_truncated, false)
-          }
-
-          # Record the response with user_id
-          record_response_async(
-            request.id,
-            request_data_for_broadcast,
+          # Record the complete exchange (request + response)
+          HttpExchangeRecorder.record_exchange_async(
+            prepared_request,
             response,
             response_time,
-            retry_count,
-            user_id
+            retry_count
           )
 
           # Send response back to client
@@ -1210,45 +1149,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
           response_time = System.monotonic_time(:millisecond) - request_start_time
           Logger.error("Failed to make upstream request: #{inspect(reason)}")
 
-          # Prepare minimal request data for broadcast
-          request_data_for_broadcast = %{
-            id: request.id,
-            method: request.method,
-            url: request.url,
-            requested_at: request.requested_at,
-            body_size: Map.get(request, :body_size, 0),
-            headers: Map.get(request, :headers, %{}),
-            query_params: Map.get(request, :query_params, %{}),
-            client_ip: Map.get(request, :client_ip),
-            user_agent: Map.get(request, :user_agent),
-            storage_type: Map.get(request, :storage_type),
-            is_truncated: Map.get(request, :is_truncated, false)
-          }
+          # Record the failed exchange
+          HttpExchangeRecorder.record_failed_exchange_async(
+            prepared_request,
+            reason,
+            response_time
+          )
 
           # Determine appropriate error code based on the error type
           {status_code, status_text} = determine_error_status(reason)
-
-          # Generate the formatted error body for recording
-          {formatted_body, content_type} =
-            if status_code in [400, 413, 414, 431, 408, 502, 504, 507] do
-              {ct, format} = determine_error_content_type(request_data.headers)
-              body = format_error_body(status_code, status_text, reason, format)
-              {body, ct}
-            else
-              {nil, nil}
-            end
-
-          # Record the failed response with the actual formatted body
-          record_failed_response_async(
-            request.id,
-            request_data_for_broadcast,
-            reason,
-            response_time,
-            user_id,
-            formatted_body,
-            content_type,
-            status_code
-          )
 
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
@@ -2125,6 +2034,19 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
     # Use our existing make_upstream_request function
     make_upstream_request(request_data, url)
+  end
+
+  defp build_url_from_request(request_data, host, port) do
+    # Handle URI tuple properly for URL building
+    path =
+      case request_data.uri do
+        {:abs_path, path} -> path
+        {:absoluteURI, _scheme, _host, _port, path} -> path
+        uri when is_binary(uri) -> uri
+        other -> to_string(other)
+      end
+
+    "https://#{host}:#{port}#{path}"
   end
 
   defp record_decrypted_request(request_data, host, port, user_id \\ nil, auth_info \\ %{}) do

@@ -1,0 +1,346 @@
+defmodule AliveProxy.Proxy.HttpExchangeRecorder do
+  @moduledoc """
+  Handles recording of HTTP exchanges (request + response) to the new combined table.
+  This module broadcasts requests immediately without database INSERT,
+  then INSERTs the complete exchange when the response is received.
+  """
+
+  require Logger
+  alias AliveProxy.Proxy.HttpExchange
+  alias AliveProxy.DataRedactor
+  alias AliveProxy.ContentTypeDetector
+  alias AliveProxy.BodyStorage
+
+  @doc """
+  Broadcast a request without inserting it into the database.
+  Returns request data that will be needed when recording the response.
+  """
+  def broadcast_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
+    # Extract query parameters from URL and get clean URL
+    {query_params, clean_url} = extract_query_params_and_clean_url(url)
+    
+    # Apply redaction to headers and query params
+    redacted_headers = DataRedactor.redact_headers(request_data.headers)
+    redacted_query_params = DataRedactor.redact_query_params(query_params)
+    
+    # Generate a temporary ID for UI tracking
+    temp_request_id = Ecto.UUID.generate()
+    
+    # Prepare request data for broadcast (minimal fields for UI)
+    request_for_broadcast = %{
+      id: temp_request_id,
+      method: request_data.method,
+      url: clean_url,
+      requested_at: DateTime.utc_now(),
+      client_ip: request_data.client_ip
+    }
+    
+    # Broadcast the request for real-time UI updates
+    Phoenix.PubSub.broadcast(
+      AliveProxy.PubSub,
+      "proxy:requests",
+      {:new_request, request_for_broadcast}
+    )
+    
+    # Return the prepared request data for later use when recording the exchange
+    %{
+      temp_request_id: temp_request_id,
+      method: request_data.method,
+      url: clean_url,
+      headers: redacted_headers,
+      query_params: redacted_query_params,
+      body: request_data.body,
+      client_ip: request_data.client_ip,
+      user_agent: Map.get(redacted_headers, "User-Agent"),
+      requested_at: DateTime.utc_now(),
+      user_id: user_id,
+      auth_method: Map.get(auth_info, :method),
+      auth_ip: Map.get(auth_info, :ip)
+    }
+  end
+
+  @doc """
+  Record a complete HTTP exchange (request + response) to the database.
+  This is called when the response is received.
+  """
+  def record_exchange_async(prepared_request, response, response_time_ms, retry_count \\ 0) do
+    Task.start(fn ->
+      try do
+        record_exchange(prepared_request, response, response_time_ms, retry_count)
+      rescue
+        error ->
+          Logger.error("Error recording HTTP exchange: #{inspect(error)}")
+      end
+    end)
+  end
+
+  @doc """
+  Record a failed exchange when the request fails without a proper HTTP response.
+  """
+  def record_failed_exchange_async(prepared_request, error_reason, response_time_ms) do
+    Task.start(fn ->
+      try do
+        record_failed_exchange(prepared_request, error_reason, response_time_ms)
+      rescue
+        error ->
+          Logger.error("Error recording failed HTTP exchange: #{inspect(error)}")
+      end
+    end)
+  end
+
+  # Private functions
+
+  defp record_exchange(prepared_request, response, response_time_ms, retry_count) do
+    # Create a unique record ID for body storage
+    record_id = Ecto.UUID.generate()
+    
+    # Handle request body storage
+    request_storage = store_request_body(prepared_request, record_id)
+    
+    # Handle response body storage
+    response_storage = store_response_body(response, record_id)
+    
+    # Build attributes for the exchange
+    attrs = build_exchange_attrs(
+      prepared_request,
+      request_storage,
+      response,
+      response_storage,
+      response_time_ms,
+      retry_count
+    )
+    
+    # Create the exchange record
+    case HttpExchange.create(attrs) do
+      {:ok, exchange} ->
+        Logger.debug("HTTP exchange recorded successfully: #{exchange.id}")
+        
+        # Broadcast the complete exchange
+        broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
+        
+      {:error, reason} ->
+        Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
+    end
+  end
+
+  defp record_failed_exchange(prepared_request, error_reason, response_time_ms) do
+    # Create a unique record ID for body storage
+    record_id = Ecto.UUID.generate()
+    
+    # Handle request body storage
+    request_storage = store_request_body(prepared_request, record_id)
+    
+    # Build error response attributes
+    error_body = format_error_body(error_reason)
+    error_storage = store_error_body(error_body, record_id)
+    
+    # Build attributes for the failed exchange
+    attrs = build_failed_exchange_attrs(
+      prepared_request,
+      request_storage,
+      error_storage,
+      response_time_ms
+    )
+    
+    # Create the exchange record
+    case HttpExchange.create(attrs) do
+      {:ok, exchange} ->
+        Logger.debug("Failed HTTP exchange recorded successfully: #{exchange.id}")
+        
+        # Broadcast the failed exchange
+        broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
+        
+      {:error, reason} ->
+        Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")
+    end
+  end
+
+  defp store_request_body(prepared_request, record_id) do
+    case prepared_request.body do
+      nil -> create_empty_storage_result()
+      "" -> create_empty_storage_result()
+      body when is_binary(body) ->
+        redacted_body = DataRedactor.redact_body(body)
+        content_type = ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+        
+        case BodyStorage.store_body(redacted_body, content_type, record_id, prepared_request.headers) do
+          {:ok, result} -> result
+          {:error, _} -> create_empty_storage_result()
+        end
+      _ -> create_empty_storage_result()
+    end
+  end
+
+  defp store_response_body(response, record_id) do
+    # Normalize response headers
+    normalized_headers = normalize_response_headers(response.headers)
+    redacted_headers = DataRedactor.redact_headers(normalized_headers)
+    
+    case response.body do
+      nil -> create_empty_storage_result()
+      "" -> create_empty_storage_result()
+      body when is_binary(body) ->
+        redacted_body = DataRedactor.redact_body(body)
+        content_type = ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+        
+        case BodyStorage.store_body(redacted_body, content_type, record_id, redacted_headers) do
+          {:ok, result} -> result
+          {:error, _} -> create_empty_storage_result()
+        end
+      _ -> create_empty_storage_result()
+    end
+  end
+
+  defp store_error_body(error_body, record_id) do
+    case BodyStorage.store_body(error_body, "text/plain", record_id, %{}) do
+      {:ok, result} -> result
+      {:error, _} -> create_empty_storage_result()
+    end
+  end
+
+  defp build_exchange_attrs(prepared_request, request_storage, response, response_storage, response_time_ms, retry_count) do
+    # Normalize and redact response headers
+    normalized_headers = normalize_response_headers(response.headers)
+    redacted_response_headers = DataRedactor.redact_headers(normalized_headers)
+    
+    %{
+      # Request fields
+      method: prepared_request.method,
+      url: prepared_request.url,
+      request_headers: prepared_request.headers,
+      query_params: prepared_request.query_params,
+      client_ip: prepared_request.client_ip,
+      user_agent: prepared_request.user_agent,
+      requested_at: prepared_request.requested_at,
+      auth_method: prepared_request.auth_method,
+      auth_ip: prepared_request.auth_ip,
+      # Response fields
+      status_code: response.status,
+      response_headers: redacted_response_headers,
+      response_time_ms: response_time_ms,
+      retry_count: retry_count,
+      responded_at: DateTime.utc_now(),
+      # Common
+      user_id: prepared_request.user_id
+    }
+    |> Map.merge(convert_request_storage(request_storage))
+    |> Map.merge(convert_response_storage(response_storage))
+  end
+
+  defp build_failed_exchange_attrs(prepared_request, request_storage, error_storage, response_time_ms) do
+    %{
+      # Request fields
+      method: prepared_request.method,
+      url: prepared_request.url,
+      request_headers: prepared_request.headers,
+      query_params: prepared_request.query_params,
+      client_ip: prepared_request.client_ip,
+      user_agent: prepared_request.user_agent,
+      requested_at: prepared_request.requested_at,
+      auth_method: prepared_request.auth_method,
+      auth_ip: prepared_request.auth_ip,
+      # Response fields (error)
+      status_code: 0,  # 0 indicates connection failure
+      response_headers: %{},
+      response_time_ms: response_time_ms,
+      retry_count: 0,
+      responded_at: DateTime.utc_now(),
+      # Common
+      user_id: prepared_request.user_id
+    }
+    |> Map.merge(convert_request_storage(request_storage))
+    |> Map.merge(convert_response_storage(error_storage))
+  end
+
+  defp convert_request_storage(storage_result) do
+    %{
+      request_text_body: storage_result[:text_body],
+      request_binary_body: storage_result[:binary_body],
+      request_body_file_path: storage_result[:file_path],
+      request_content_type: storage_result[:content_type],
+      request_body_size: storage_result[:size] || 0,
+      request_storage_type: storage_result[:storage_type],
+      request_is_truncated: storage_result[:is_truncated] || false
+    }
+  end
+
+  defp convert_response_storage(storage_result) do
+    %{
+      response_text_body: storage_result[:text_body],
+      response_binary_body: storage_result[:binary_body],
+      response_body_file_path: storage_result[:file_path],
+      response_content_type: storage_result[:content_type],
+      response_body_size: storage_result[:size] || 0,
+      response_storage_type: storage_result[:storage_type],
+      response_is_truncated: storage_result[:is_truncated] || false
+    }
+  end
+
+  defp create_empty_storage_result do
+    %{
+      text_body: nil,
+      binary_body: nil,
+      file_path: nil,
+      content_type: nil,
+      size: 0,
+      storage_type: nil,
+      is_truncated: false
+    }
+  end
+
+  defp normalize_response_headers(headers) when is_map(headers) do
+    Map.new(headers, fn
+      {"set-cookie", values} when is_list(values) ->
+        # For Set-Cookie, keep as list - each cookie must be a separate header
+        {"set-cookie", values}
+      {key, value} when is_list(value) ->
+        # For other headers, join with comma (standard HTTP header combining)
+        {key, Enum.join(value, ", ")}
+      {key, value} ->
+        {key, to_string(value)}
+    end)
+  end
+
+  defp normalize_response_headers(headers), do: headers
+
+  defp format_error_body(error_reason) do
+    formatted_reason = format_error_reason(error_reason)
+    
+    """
+    Bad Gateway
+    
+    The proxy server encountered an error while processing your request.
+    
+    #{formatted_reason}
+    """
+  end
+
+  defp format_error_reason(reason) when is_binary(reason), do: reason
+  defp format_error_reason(reason) when is_atom(reason), do: to_string(reason)
+  defp format_error_reason(reason), do: inspect(reason)
+
+  defp extract_query_params_and_clean_url(url) when is_binary(url) do
+    case String.split(url, "?", parts: 2) do
+      [clean_url, query_string] ->
+        query_params = 
+          query_string
+          |> URI.decode_query()
+          |> Map.new(fn {k, v} -> {k, v} end)
+        {query_params, clean_url}
+        
+      [clean_url] ->
+        {%{}, clean_url}
+    end
+  end
+
+  defp extract_query_params_and_clean_url(url), do: {%{}, to_string(url)}
+
+  defp broadcast_complete_exchange(exchange, temp_request_id) do
+    # Broadcast the complete exchange to update the UI
+    Phoenix.PubSub.broadcast(
+      AliveProxy.PubSub,
+      "proxy:responses",
+      {:new_exchange, temp_request_id, exchange}
+    )
+  end
+end
