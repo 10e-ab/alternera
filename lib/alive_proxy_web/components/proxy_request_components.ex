@@ -573,12 +573,31 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :record, :map, required: true
 
   def body_display(assigns) do
-    # Determine if this is a request or response record based on the struct module
+    # Determine if this is a request or response record
+    # Handle both structs and plain maps from database
     record_type =
-      case assigns.record.__struct__ do
-        AliveProxy.Proxy.ProxyRequest -> "request"
-        AliveProxy.Proxy.ProxyResponse -> "response"
-        _ -> "unknown"
+      cond do
+        # Check for struct type first
+        is_struct(assigns.record) ->
+          case assigns.record.__struct__ do
+            AliveProxy.Proxy.ProxyRequest -> "request"
+            AliveProxy.Proxy.ProxyResponse -> "response"
+            _ -> "unknown"
+          end
+        
+        # For plain maps, infer type from presence of request/response-specific fields
+        is_map(assigns.record) ->
+          cond do
+            Map.has_key?(assigns.record, :request_text_body) or 
+            Map.has_key?(assigns.record, :request_binary_body) -> "request"
+            Map.has_key?(assigns.record, :response_text_body) or
+            Map.has_key?(assigns.record, :response_binary_body) -> "response"
+            # Check for text_body/binary_body (legacy fields)
+            Map.has_key?(assigns.record, :text_body) -> "response"
+            true -> "unknown"
+          end
+        
+        true -> "unknown"
       end
 
     assigns = assign(assigns, :record_type, record_type)
@@ -593,7 +612,8 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
         assigns = assign(assigns, :content_type, :text)
 
         # Check if content might be JSON
-        is_json = is_json_content?(assigns.record.content_type, content)
+        content_type = Map.get(assigns.record, :content_type)
+        is_json = is_json_content?(content_type, content)
 
         # Check for nested JSON if this is JSON content
         has_nested =
@@ -627,7 +647,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
         assigns = assign(assigns, :storage_type, Map.get(assigns.record, :storage_type))
         assigns = assign(assigns, :body_size, Map.get(assigns.record, :body_size))
         assigns = assign(assigns, :is_truncated, Map.get(assigns.record, :is_truncated, false))
-        assigns = assign(assigns, :content_type_attr, assigns.record.content_type)
+        assigns = assign(assigns, :content_type_attr, content_type)
         # Track if content is already prettified
         assigns = assign(assigns, :is_prettified, is_prettified)
 
@@ -652,7 +672,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
 
       {:ok, :binary, hex_preview} ->
         assigns = assign(assigns, :hex_preview, hex_preview)
-        assigns = assign(assigns, :content_type, assigns.record.content_type || "unknown type")
+        assigns = assign(assigns, :content_type, Map.get(assigns.record, :content_type) || "unknown type")
 
         ~H"""
         <div class="mt-1">

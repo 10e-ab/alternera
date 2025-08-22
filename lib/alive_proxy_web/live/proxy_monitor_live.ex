@@ -2347,6 +2347,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               user_agent: loaded_exchange.user_agent,
               text_body: loaded_exchange.request_text_body,
               binary_body: loaded_exchange.request_binary_body,
+              content_type: loaded_exchange.request_content_type,
               user: loaded_exchange.user
             }
 
@@ -2363,6 +2364,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                   headers: loaded_exchange.response_headers || %{},
                   text_body: loaded_exchange.response_text_body,
                   binary_body: loaded_exchange.response_binary_body,
+                  content_type: loaded_exchange.response_content_type,
                   retry_count: loaded_exchange.retry_count || 0
                 }
               else
