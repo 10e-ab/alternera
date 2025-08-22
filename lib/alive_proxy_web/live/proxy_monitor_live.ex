@@ -1193,17 +1193,17 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   defp needs_extra_fields_for_filters?(filters) do
     # Check if any filter that needs extra fields is active
     filters["all"] not in [nil, ""] or
-    filters["headers"] not in [nil, ""] or
-    filters["query_params"] not in [nil, ""] or
-    filters["body"] not in [nil, ""]
+      filters["headers"] not in [nil, ""] or
+      filters["query_params"] not in [nil, ""] or
+      filters["body"] not in [nil, ""]
   end
-  
+
   @impl true
 
   defp load_request_response_pairs(limit, filters \\ %{}) do
     # Load recent requests with their responses, ordered by newest first
     # Dynamically load fields based on active filters
-    
+
     # Base fields always needed for table display
     base_request_fields = [
       :id,
@@ -1214,7 +1214,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       :storage_type,
       :is_truncated
     ]
-    
+
     base_response_fields = [
       :id,
       :status_code,
@@ -1224,30 +1224,29 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       :storage_type,
       :is_truncated
     ]
-    
+
     # Add fields needed for filtering if filters are active
-    request_fields = 
+    request_fields =
       if needs_extra_fields_for_filters?(filters) do
-        base_request_fields ++ [:headers, :query_params, :user_agent, :client_ip, :text_body, :binary_body]
+        base_request_fields ++
+          [:headers, :query_params, :user_agent, :client_ip, :text_body, :binary_body]
       else
         base_request_fields
       end
-    
+
     response_fields =
       if needs_extra_fields_for_filters?(filters) do
         base_response_fields ++ [:headers, :text_body, :binary_body]
       else
         base_response_fields
       end
-    
+
     query =
       ProxyRequest
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(limit)
       |> Ash.Query.select(request_fields)
-      |> Ash.Query.load(
-        response: Ash.Query.select(ProxyResponse, response_fields)
-      )
+      |> Ash.Query.load(response: Ash.Query.select(ProxyResponse, response_fields))
 
     case Ash.read(query, actor: :system, authorize?: false) do
       {:ok, requests} ->
@@ -1514,7 +1513,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp search_headers_map_with_terms(nil, _search_terms), do: false
   defp search_headers_map_with_terms(%Ash.NotLoaded{}, _search_terms), do: false
-  
+
   defp search_headers_map_with_terms(headers, search_terms) when is_map(headers) do
     # Skip if it's a struct (like Ash.NotLoaded)
     if is_struct(headers) do
