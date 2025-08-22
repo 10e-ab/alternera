@@ -8,11 +8,11 @@ defmodule AliveProxyWeb.ProxyMonitorLiveTest do
       # Read the source file and verify the at: 0 parameter is present
       {:ok, source} = File.read("lib/alive_proxy_web/live/proxy_monitor_live.ex")
 
-      # Check that new_request handler uses at: 0 (handles multi-line)
-      assert source =~ ~r/stream_insert\(:request_pairs.*\s+at:\s*0/s
+      # Check that new exchange handler uses at: 0 (handles multi-line)
+      assert source =~ ~r/stream_insert\(:http_exchanges.*\s+at:\s*0/s
 
       # Check that response update uses at: 0 (handles multi-line)
-      assert source =~ ~r/stream_insert\(:request_pairs, updated_pair,\s+at:\s*0/s
+      assert source =~ ~r/stream_insert\(:http_exchanges, updated_exchange,\s+at:\s*0/s
     end
 
     test "proxy server does not start in test environment" do

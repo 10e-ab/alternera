@@ -42,6 +42,21 @@ When asked to commit ALWAYS run `mix format` first, then run `mix precommit` to 
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
 
+## Integration Testing
+**IMPORTANT:** Always run integration tests after making changes and before committing your code.
+
+To run integration tests for the proxy:
+1. Ensure the proxy server is running on port 8080: `mix phx.server`
+2. Run the integration test suite: `elixir scripts/run_integration_tests.exs`
+
+The integration tests verify:
+- Basic HTTP methods (GET, POST, PUT, PATCH, DELETE)
+- Error handling (404s, non-existent domains, connection refused)
+- Query parameters and custom headers
+- Invalid URIs and edge cases
+
+All test requests are recorded in the database and visible in the monitor at http://localhost:4000/monitor
+
 <!-- phoenix:elixir-start -->
 ## Elixir guidelines
 
