@@ -38,7 +38,9 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [x] When LiveView is rendering the table in /monitor it should not load the details of the request/response. Only the content of the table. The details should be loaded when the user clicks on a row.
 - [ ] Can we use the table component when creating our custom request/response view?
 - [ ] We should support chunked responses from the proxy
-- [ ] Investigate live view memory usage
+- [ ] Investigate live view memory usage, it seems to high
+- [ ] Don't insert on request, only on response. But keep the broadcast on request.
+- [ ] The top part of the UI should be fixed when scrolling
 
 
   

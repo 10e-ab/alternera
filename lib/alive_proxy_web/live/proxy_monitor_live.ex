@@ -59,7 +59,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Load initial data with filter-based limit
     limit = get_row_limit(filters)
-    all_request_pairs = load_request_response_pairs(limit)
+    all_request_pairs = load_request_response_pairs(limit, filters)
 
     # Apply filters to initial data
     filtered_pairs = apply_filters(all_request_pairs, filters)
@@ -511,7 +511,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         !has_expanded_rows && currently_paused ->
           # Refresh data when resuming
           limit = get_row_limit(socket.assigns.filters)
-          all_request_pairs = load_request_response_pairs(limit)
+          all_request_pairs = load_request_response_pairs(limit, socket.assigns.filters)
           filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
 
           socket
@@ -549,7 +549,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           # Manual resuming - refresh data since messages were ignored
 
           limit = get_row_limit(socket.assigns.filters)
-          all_request_pairs = load_request_response_pairs(limit)
+          all_request_pairs = load_request_response_pairs(limit, socket.assigns.filters)
           filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
 
           socket
@@ -582,7 +582,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def handle_event("refresh", _params, socket) do
     # Reload all data with current row limit
     limit = get_row_limit(socket.assigns.filters)
-    all_request_pairs = load_request_response_pairs(limit)
+    all_request_pairs = load_request_response_pairs(limit, socket.assigns.filters)
     filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
 
     # Limit to prevent memory issues
@@ -658,7 +658,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Reload all data without filters
     limit = get_row_limit(initial_filters)
-    all_request_pairs = load_request_response_pairs(limit)
+    all_request_pairs = load_request_response_pairs(limit, initial_filters)
 
     socket =
       socket
@@ -1145,7 +1145,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Reload data and apply filters
     limit = get_row_limit(filters)
-    all_request_pairs = load_request_response_pairs(limit)
+    all_request_pairs = load_request_response_pairs(limit, filters)
     filtered_pairs = apply_filters(all_request_pairs, filters)
     active_count = count_active_filters(filters)
 
@@ -1190,35 +1190,63 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       old_filters["response_body_size"] != new_filters["response_body_size"]
   end
 
+  defp needs_extra_fields_for_filters?(filters) do
+    # Check if any filter that needs extra fields is active
+    filters["all"] not in [nil, ""] or
+    filters["headers"] not in [nil, ""] or
+    filters["query_params"] not in [nil, ""] or
+    filters["body"] not in [nil, ""]
+  end
+  
   @impl true
 
-  defp load_request_response_pairs(limit) do
+  defp load_request_response_pairs(limit, filters \\ %{}) do
     # Load recent requests with their responses, ordered by newest first
-    # IMPORTANT: Only load fields needed for table display to optimize performance
+    # Dynamically load fields based on active filters
+    
+    # Base fields always needed for table display
+    base_request_fields = [
+      :id,
+      :method,
+      :url,
+      :requested_at,
+      :body_size,
+      :storage_type,
+      :is_truncated
+    ]
+    
+    base_response_fields = [
+      :id,
+      :status_code,
+      :response_time_ms,
+      :responded_at,
+      :body_size,
+      :storage_type,
+      :is_truncated
+    ]
+    
+    # Add fields needed for filtering if filters are active
+    request_fields = 
+      if needs_extra_fields_for_filters?(filters) do
+        base_request_fields ++ [:headers, :query_params, :user_agent, :client_ip, :text_body, :binary_body]
+      else
+        base_request_fields
+      end
+    
+    response_fields =
+      if needs_extra_fields_for_filters?(filters) do
+        base_response_fields ++ [:headers, :text_body, :binary_body]
+      else
+        base_response_fields
+      end
+    
     query =
       ProxyRequest
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(limit)
-      |> Ash.Query.select([
-        :id,
-        :method,
-        :url,
-        :requested_at,
-        :body_size,
-        :storage_type,
-        :is_truncated
-      ])
+      |> Ash.Query.select(request_fields)
       |> Ash.Query.load(
-        response:
-          Ash.Query.select(ProxyResponse, [
-            :id,
-            :status_code,
-            :response_time_ms,
-            :responded_at,
-            :body_size,
-            :storage_type,
-            :is_truncated
-          ])
+        response: Ash.Query.select(ProxyResponse, response_fields)
       )
 
     case Ash.read(query, actor: :system, authorize?: false) do
@@ -1288,17 +1316,17 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           # Request fields
           pair.request.method,
           pair.request.url,
-          headers_to_searchable_string(pair.request.headers),
-          map_to_searchable_string(pair.request.query_params),
+          headers_to_searchable_string(Map.get(pair.request, :headers)),
+          map_to_searchable_string(Map.get(pair.request, :query_params)),
           get_body_content(pair.request),
-          pair.request.user_agent,
-          pair.request.client_ip,
+          value_to_string(Map.get(pair.request, :user_agent)),
+          value_to_string(Map.get(pair.request, :client_ip)),
 
           # Response fields (if present)
           if pair.response do
             [
               to_string(pair.response.status_code),
-              headers_to_searchable_string(pair.response.headers),
+              headers_to_searchable_string(Map.get(pair.response, :headers)),
               get_body_content(pair.response)
             ]
           else
@@ -1317,28 +1345,49 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end)
   end
 
+  defp value_to_string(nil), do: ""
+  defp value_to_string(%Ash.NotLoaded{}), do: ""
+  defp value_to_string(value) when is_binary(value), do: value
+  defp value_to_string(value), do: to_string(value)
+
   defp headers_to_searchable_string(nil), do: ""
+  defp headers_to_searchable_string(%Ash.NotLoaded{}), do: ""
 
   defp headers_to_searchable_string(headers) when is_map(headers) do
-    headers
-    |> Enum.map(fn {key, value} -> "#{key}: #{value}" end)
-    |> Enum.join(" ")
+    # Skip if it's a struct that's not a plain map
+    if is_struct(headers) do
+      ""
+    else
+      headers
+      |> Enum.map(fn {key, value} -> "#{key}: #{value}" end)
+      |> Enum.join(" ")
+    end
   end
 
   defp headers_to_searchable_string(_), do: ""
 
   defp map_to_searchable_string(nil), do: ""
+  defp map_to_searchable_string(%Ash.NotLoaded{}), do: ""
 
   defp map_to_searchable_string(map) when is_map(map) do
-    map
-    |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
-    |> Enum.join(" ")
+    # Skip if it's a struct that's not a plain map
+    if is_struct(map) do
+      ""
+    else
+      map
+      |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
+      |> Enum.join(" ")
+    end
   end
 
   defp map_to_searchable_string(_), do: ""
 
   defp get_body_content(nil), do: ""
+
+  defp get_body_content(%{text_body: %Ash.NotLoaded{}}), do: ""
   defp get_body_content(%{text_body: text}) when is_binary(text), do: text
+
+  defp get_body_content(%{binary_body: %Ash.NotLoaded{}}), do: ""
 
   defp get_body_content(%{binary_body: binary}) when is_binary(binary) do
     # Try to convert binary to string if possible
@@ -1414,26 +1463,32 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(query_filter)
 
     Enum.filter(pairs, fn pair ->
-      search_structured_query_params(pair.request.query_params, search_terms)
+      search_structured_query_params(Map.get(pair.request, :query_params), search_terms)
     end)
   end
 
   defp search_structured_query_params(nil, _search_terms), do: false
+  defp search_structured_query_params(%Ash.NotLoaded{}, _search_terms), do: false
 
   defp search_structured_query_params(query_params, search_terms) when is_map(query_params) do
-    # Conditionally mask query parameters for search based on settings
-    search_query_params = DataMasker.mask_query_params_for_search(query_params)
+    # Skip if it's a struct (like Ash.NotLoaded)
+    if is_struct(query_params) do
+      false
+    else
+      # Conditionally mask query parameters for search based on settings
+      search_query_params = DataMasker.mask_query_params_for_search(query_params)
 
-    # Convert query params map to a searchable string format
-    query_text =
-      search_query_params
-      |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
-      |> Enum.join("&")
-      |> String.downcase()
+      # Convert query params map to a searchable string format
+      query_text =
+        search_query_params
+        |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
+        |> Enum.join("&")
+        |> String.downcase()
 
-    Enum.any?(search_terms, fn search_term ->
-      String.contains?(query_text, search_term)
-    end)
+      Enum.any?(search_terms, fn search_term ->
+        String.contains?(query_text, search_term)
+      end)
+    end
   end
 
   defp search_structured_query_params(_query_params, _search_terms), do: false
@@ -1445,32 +1500,39 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(header_search)
 
     Enum.filter(pairs, fn pair ->
-      request_match = search_headers_map_with_terms(pair.request.headers, search_terms)
+      request_match = search_headers_map_with_terms(Map.get(pair.request, :headers), search_terms)
 
       response_match =
         case pair.response do
           nil -> false
-          response -> search_headers_map_with_terms(response.headers, search_terms)
+          response -> search_headers_map_with_terms(Map.get(response, :headers), search_terms)
         end
 
       request_match or response_match
     end)
   end
 
+  defp search_headers_map_with_terms(nil, _search_terms), do: false
+  defp search_headers_map_with_terms(%Ash.NotLoaded{}, _search_terms), do: false
+  
   defp search_headers_map_with_terms(headers, search_terms) when is_map(headers) do
-    # Conditionally mask headers for search based on settings
-    search_headers = DataMasker.mask_headers_for_search(headers)
+    # Skip if it's a struct (like Ash.NotLoaded)
+    if is_struct(headers) do
+      false
+    else
+      # Conditionally mask headers for search based on settings
+      search_headers = DataMasker.mask_headers_for_search(headers)
 
-    Enum.any?(search_terms, fn search_term ->
-      Enum.any?(search_headers, fn {key, value} ->
-        key_match = String.contains?(String.downcase(to_string(key)), search_term)
-        value_match = String.contains?(String.downcase(to_string(value)), search_term)
-        key_match or value_match
+      Enum.any?(search_terms, fn search_term ->
+        Enum.any?(search_headers, fn {key, value} ->
+          key_match = String.contains?(String.downcase(to_string(key)), search_term)
+          value_match = String.contains?(String.downcase(to_string(value)), search_term)
+          key_match or value_match
+        end)
       end)
-    end)
+    end
   end
 
-  defp search_headers_map_with_terms(nil, _search_terms), do: false
   defp search_headers_map_with_terms(_, _search_terms), do: false
 
   defp filter_by_body(pairs, nil), do: pairs
