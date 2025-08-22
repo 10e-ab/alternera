@@ -38,8 +38,8 @@ case :gen_tcp.connect(~c"localhost", proxy_port, [:binary, active: false, packet
             _ -> :ok
           end
 
-          # Now do SSL handshake with same options as SimpleServer
-          IO.puts("Starting SSL handshake with SimpleServer options...")
+          # Now do SSL handshake with same options as HttpProxyServer
+          IO.puts("Starting SSL handshake with HttpProxyServer options...")
 
           ssl_client_opts = [
             verify: :verify_none,

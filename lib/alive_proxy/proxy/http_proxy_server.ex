@@ -1,6 +1,6 @@
-defmodule AliveProxy.Proxy.SimpleServer do
+defmodule AliveProxy.Proxy.HttpProxyServer do
   @moduledoc """
-  Simple HTTP proxy server using GenServer and :gen_tcp.
+  HTTP/HTTPS proxy server with SSL termination support using GenServer and :gen_tcp.
   """
 
   use GenServer

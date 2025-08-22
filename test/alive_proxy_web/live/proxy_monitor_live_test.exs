@@ -22,7 +22,7 @@ defmodule AliveProxyWeb.ProxyMonitorLiveTest do
 
       # Check that the application conditionally starts the proxy server
       assert source =~ ~r/if Mix\.env\(\) != :test/
-      assert source =~ ~r/AliveProxy\.Proxy\.SimpleServer/
+      assert source =~ ~r/AliveProxy\.Proxy\.HttpProxyServer/
     end
   end
 end

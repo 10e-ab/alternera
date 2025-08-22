@@ -68,7 +68,7 @@ defmodule AliveProxy.Application do
   defp proxy_server_child do
     # Only start the proxy server if not in test environment
     if Mix.env() != :test do
-      [{AliveProxy.Proxy.SimpleServer, [port: 8080]}]
+      [{AliveProxy.Proxy.HttpProxyServer, [port: 8080]}]
     else
       []
     end

@@ -172,7 +172,7 @@ defmodule Mix.Tasks.TestLiveviewLoad do
     end
 
     # Check proxy server status
-    status = AliveProxy.Proxy.SimpleServer.get_status()
+    status = AliveProxy.Proxy.HttpProxyServer.get_status()
     IO.puts("\nProxy Server Status:")
     IO.puts("  #{inspect(status)}")
   end
