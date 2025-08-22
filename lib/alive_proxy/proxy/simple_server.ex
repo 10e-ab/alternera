@@ -882,19 +882,35 @@ defmodule AliveProxy.Proxy.SimpleServer do
                   is_truncated: Map.get(proxy_request, :is_truncated, false)
                 }
 
-                # Record the failed response (502 since we're sending that to the client)
+                # Determine appropriate error code based on the error type
+                {status_code, status_text} = determine_error_status(reason)
+
+                # Generate the formatted error body that will be sent to the client
+                {formatted_body, content_type} =
+                  if status_code in [400, 413, 414, 431, 408, 502, 504, 507] do
+                    {ct, format} = determine_error_content_type(request_data.headers)
+                    body = format_error_body(status_code, status_text, reason, format)
+                    {body, ct}
+                  else
+                    {nil, nil}
+                  end
+
+                # Record the failed response with the actual formatted body
                 record_failed_response_async(
                   proxy_request.id,
                   request_data_for_broadcast,
                   reason,
                   response_time,
-                  user_id
+                  user_id,
+                  formatted_body,
+                  content_type,
+                  status_code
                 )
 
                 send_ssl_error_response(
                   ssl_socket,
-                  502,
-                  "Bad Gateway",
+                  status_code,
+                  status_text,
                   request_data.headers,
                   reason
                 )
@@ -1209,16 +1225,32 @@ defmodule AliveProxy.Proxy.SimpleServer do
             is_truncated: Map.get(request, :is_truncated, false)
           }
 
-          # Record the failed response (502 with error details)
+          # Determine appropriate error code based on the error type
+          {status_code, status_text} = determine_error_status(reason)
+
+          # Generate the formatted error body for recording
+          {formatted_body, content_type} =
+            if status_code in [400, 413, 414, 431, 408, 502, 504, 507] do
+              {ct, format} = determine_error_content_type(request_data.headers)
+              body = format_error_body(status_code, status_text, reason, format)
+              {body, ct}
+            else
+              {nil, nil}
+            end
+
+          # Record the failed response with the actual formatted body
           record_failed_response_async(
             request.id,
             request_data_for_broadcast,
             reason,
             response_time,
-            user_id
+            user_id,
+            formatted_body,
+            content_type,
+            status_code
           )
 
-          send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
+          send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
     end
   end
@@ -1399,7 +1431,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   # Full function with error details
   defp send_error_response(socket, status_code, status_text, headers, error_reason) do
-    if error_reason && status_code == 502 do
+    # Send detailed error body for client and server errors that we handle
+    detailed_error_codes = [400, 413, 414, 431, 408, 502, 504, 507]
+
+    if error_reason && status_code in detailed_error_codes do
       # Format error body based on Accept header
       {content_type, format} = determine_error_content_type(headers)
       body = format_error_body(status_code, status_text, error_reason, format)
@@ -1414,7 +1449,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
       :gen_tcp.send(socket, response)
     else
-      # No error details or not a 502, send empty response
+      # No error details or unsupported code, send empty response
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Length: 0\r\n" <>
@@ -1588,34 +1623,46 @@ defmodule AliveProxy.Proxy.SimpleServer do
          request_data,
          error_reason,
          response_time_ms,
-         user_id \\ nil
+         user_id \\ nil,
+         formatted_body \\ nil,
+         content_type \\ nil,
+         status_code \\ nil
        ) do
     Task.start(fn ->
       try do
         # Create a unique record ID for body storage
         record_id = Ecto.UUID.generate()
-        # Use the same formatted error message that we send to the client
-        formatted_reason = format_error_reason(error_reason)
 
-        error_message = """
-        Bad Gateway
+        # Use the formatted body if provided, otherwise fall back to plain text
+        {body_to_store, content_type_to_store} =
+          if formatted_body && content_type do
+            {formatted_body, content_type}
+          else
+            # Fallback to plain text error message
+            formatted_reason = format_error_reason(error_reason)
 
-        The proxy server encountered an error while processing your request.
+            error_message = """
+            Bad Gateway
 
-        #{formatted_reason}
-        """
+            The proxy server encountered an error while processing your request.
+
+            #{formatted_reason}
+            """
+
+            {error_message, "text/plain"}
+          end
 
         # Store error message using new body storage system
         {:ok, storage_result} =
-          AliveProxy.BodyStorage.store_body(error_message, "text/plain", record_id, %{})
+          AliveProxy.BodyStorage.store_body(body_to_store, content_type_to_store, record_id, %{})
 
         storage_attrs = convert_storage_result_to_db_attrs(storage_result)
 
         attrs =
           %{
             request_id: request_id,
-            # Bad Gateway for upstream failures
-            status_code: 502,
+            # Use provided status code or default to 502 Bad Gateway
+            status_code: status_code || 502,
             headers: %{"x-proxy-error" => "upstream_connection_failed"},
             response_time_ms: response_time_ms,
             # Assume max retries were attempted
@@ -2284,7 +2331,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
   # Full function with error details
   defp send_ssl_error_response(ssl_socket, status_code, status_text, headers, error_reason) do
-    if error_reason && status_code == 502 do
+    # Send detailed error body for client and server errors that we handle
+    detailed_error_codes = [400, 413, 414, 431, 408, 502, 504, 507]
+
+    if error_reason && status_code in detailed_error_codes do
       # Format error body based on Accept header
       {content_type, format} = determine_error_content_type(headers)
       body = format_error_body(status_code, status_text, error_reason, format)
@@ -2299,7 +2349,7 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
       :ssl.send(ssl_socket, response)
     else
-      # No error details or not a 502, send empty response
+      # No error details or unsupported code, send empty response
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Length: 0\r\n" <>
@@ -2316,9 +2366,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
   defp get_status_text(401), do: "Unauthorized"
   defp get_status_text(403), do: "Forbidden"
   defp get_status_text(404), do: "Not Found"
+  defp get_status_text(408), do: "Request Timeout"
+  defp get_status_text(413), do: "Payload Too Large"
+  defp get_status_text(414), do: "URI Too Long"
+  defp get_status_text(431), do: "Request Header Fields Too Large"
   defp get_status_text(500), do: "Internal Server Error"
   defp get_status_text(502), do: "Bad Gateway"
   defp get_status_text(503), do: "Service Unavailable"
+  defp get_status_text(504), do: "Gateway Timeout"
+  defp get_status_text(507), do: "Insufficient Storage"
   defp get_status_text(_), do: "Unknown"
 
   # Helper functions for body storage conversion
@@ -2438,15 +2494,145 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
+  # Determine appropriate HTTP status code based on error type
+  defp determine_error_status(reason) do
+    case reason do
+      # Client errors (4xx)
+      %Req.HTTPError{reason: {:invalid_request_target, _}} ->
+        {400, "Bad Request"}
+
+      %Req.HTTPError{reason: {:request_uri_too_long, _}} ->
+        {414, "URI Too Long"}
+
+      %Req.HTTPError{reason: {:header_too_large, _}} ->
+        {431, "Request Header Fields Too Large"}
+
+      %Req.HTTPError{reason: {:invalid_header, _}} ->
+        {400, "Bad Request"}
+
+      # Our own body size error
+      {:error, :body_too_large} ->
+        {413, "Payload Too Large"}
+
+      # Timeout errors - need to distinguish
+      %Req.TransportError{reason: :timeout} ->
+        {504, "Gateway Timeout"}
+
+      # Connection errors - all 502s
+      %Req.TransportError{reason: :econnrefused} ->
+        {502, "Bad Gateway"}
+
+      %Req.TransportError{reason: :nxdomain} ->
+        {502, "Bad Gateway"}
+
+      %Req.TransportError{reason: :ehostunreach} ->
+        {502, "Bad Gateway"}
+
+      %Req.TransportError{reason: :closed} ->
+        {502, "Bad Gateway"}
+
+      %Req.TransportError{reason: :enotconn} ->
+        {502, "Bad Gateway"}
+
+      # Storage errors
+      {:error, :storage_failed} ->
+        {507, "Insufficient Storage"}
+
+      # Default to 502 for unknown errors
+      _ ->
+        {502, "Bad Gateway"}
+    end
+  end
+
   # Error formatting helpers - specific structs first, then atoms
+  defp format_error_reason(%Req.HTTPError{reason: {:invalid_request_target, uri}}) do
+    """
+    Malformed URI - The request URI contains invalid or unencoded characters.
+
+    URI: #{uri}
+
+    Common issues:
+    - Special characters like ^, [, ], {, }, |, \, `, and spaces must be URL-encoded
+    - Use %5E for ^, %20 for space, etc.
+    - Ensure query parameters are properly encoded
+    """
+  end
+
+  defp format_error_reason(%Req.HTTPError{reason: {:request_uri_too_long, details}}) do
+    """
+    URI Too Long - The request URI exceeds the maximum allowed length.
+
+    Maximum URI length: 8192 characters
+
+    Consider:
+    - Moving parameters to the request body (use POST instead of GET)
+    - Shortening or removing unnecessary query parameters
+    - Breaking the request into multiple smaller requests
+
+    Details: #{inspect(details)}
+    """
+  end
+
+  defp format_error_reason(%Req.HTTPError{reason: {:header_too_large, details}}) do
+    """
+    Request Header Fields Too Large - The request headers exceed the maximum allowed size.
+
+    Maximum header size: 8KB per header, 32KB total
+
+    Common causes:
+    - Too many cookies being sent
+    - Extremely long authorization tokens
+    - Custom headers with excessive data
+
+    Consider:
+    - Reducing the number of headers
+    - Shortening header values
+    - Moving data to the request body
+
+    Details: #{inspect(details)}
+    """
+  end
+
+  defp format_error_reason(%Req.HTTPError{reason: {:invalid_header, details}}) do
+    """
+    Invalid Header Format - The request contains malformed header fields.
+
+    Common issues:
+    - Header names containing invalid characters
+    - Missing colon separator
+    - Control characters in header values
+
+    Details: #{inspect(details)}
+    """
+  end
+
+  defp format_error_reason(%Req.HTTPError{reason: reason}),
+    do: "HTTP protocol error - #{inspect(reason)}"
+
   defp format_error_reason(%Req.TransportError{reason: :nxdomain}),
     do: "DNS resolution failed - Could not resolve the upstream server hostname"
 
   defp format_error_reason(%Req.TransportError{reason: :econnrefused}),
     do: "Connection refused - The upstream server is not accepting connections"
 
-  defp format_error_reason(%Req.TransportError{reason: :timeout}),
-    do: "Request timeout - The upstream server took too long to respond"
+  defp format_error_reason(%Req.TransportError{reason: :timeout}) do
+    """
+    Gateway Timeout - The upstream server did not respond within the timeout period.
+
+    Timeout: 600 seconds (10 minutes)
+
+    Possible causes:
+    - Upstream server is overloaded or unresponsive
+    - Network issues between proxy and upstream server
+    - Long-running operation on upstream server
+    - Deadlock or infinite loop in upstream application
+
+    Consider:
+    - Retrying the request
+    - Checking upstream server health
+    - Breaking down long operations into smaller chunks
+    """
+  end
 
   defp format_error_reason(%Req.TransportError{reason: :ehostunreach}),
     do: "Host unreachable - Cannot reach the upstream server"
@@ -2470,6 +2656,33 @@ defmodule AliveProxy.Proxy.SimpleServer do
       true ->
         "Server error - #{String.slice(message, 0, 100)}"
     end
+  end
+
+  defp format_error_reason({:error, :body_too_large}) do
+    """
+    Payload Too Large - The request body exceeds the maximum allowed size.
+
+    Maximum body size: 100MB
+
+    Consider:
+    - Compressing the request data
+    - Splitting into multiple smaller requests
+    - Using chunked transfer encoding
+    - Uploading large files separately
+    """
+  end
+
+  defp format_error_reason({:error, :storage_failed}) do
+    """
+    Insufficient Storage - The proxy server cannot store the request/response data.
+
+    This may be due to:
+    - Disk space limitations
+    - File system permissions
+    - Storage quota exceeded
+
+    Please contact the proxy administrator if this persists.
+    """
   end
 
   defp format_error_reason(:econnrefused),
@@ -2525,36 +2738,138 @@ defmodule AliveProxy.Proxy.SimpleServer do
     timestamp = DateTime.utc_now() |> DateTime.to_iso8601()
     formatted_reason = format_error_reason(error_reason)
 
+    # Build canonical JSON structure first
+    base_error = %{
+      error: status_text,
+      message: "The proxy server encountered an error while processing your request",
+      status: status_code,
+      timestamp: timestamp
+    }
+
+    # Add structured details for specific error types
+    error_data =
+      case error_reason do
+        %Req.HTTPError{reason: {:invalid_request_target, uri}} ->
+          Map.merge(base_error, %{
+            reason: "Malformed URI - The request URI contains invalid or unencoded characters",
+            details: %{
+              uri: uri,
+              hint: "Special characters must be URL-encoded (e.g., ^ as %5E, space as %20)"
+            }
+          })
+
+        %Req.HTTPError{reason: {:request_uri_too_long, _}} ->
+          Map.merge(base_error, %{
+            reason: "URI Too Long",
+            details: %{
+              max_length: 8192,
+              hint: "Move parameters to request body or shorten the URI"
+            }
+          })
+
+        %Req.HTTPError{reason: {:header_too_large, _}} ->
+          Map.merge(base_error, %{
+            reason: "Request Header Fields Too Large",
+            details: %{
+              max_header_size: "8KB per header, 32KB total",
+              hint: "Reduce header size or number of headers"
+            }
+          })
+
+        {:error, :body_too_large} ->
+          Map.merge(base_error, %{
+            reason: "Payload Too Large",
+            details: %{
+              max_size: "100MB",
+              hint: "Compress or split the request into smaller chunks"
+            }
+          })
+
+        %Req.TransportError{reason: :timeout} ->
+          Map.merge(base_error, %{
+            reason: "Gateway Timeout",
+            details: %{
+              timeout: "600 seconds",
+              hint: "The upstream server took too long to respond"
+            }
+          })
+
+        _ ->
+          Map.put(base_error, :reason, formatted_reason)
+      end
+
+    # Transform canonical structure to requested format
     case format do
       :json ->
-        Jason.encode!(%{
-          error: status_text,
-          status: status_code,
-          reason: formatted_reason,
-          timestamp: timestamp
-        })
+        Jason.encode!(error_data)
 
       :xml ->
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <error>
-          <title>#{status_text}</title>
-          <status>#{status_code}</status>
-          <reason>#{escape_xml(formatted_reason)}</reason>
-          <timestamp>#{timestamp}</timestamp>
-        </error>
-        """
+        error_to_xml(error_data)
 
       _ ->
-        """
-        #{status_text}
-
-        The proxy server encountered an error while processing your request.
-
-        #{formatted_reason}
-        Time: #{timestamp}
-        """
+        error_to_text(error_data)
     end
+  end
+
+  defp error_to_xml(error_data) do
+    details_xml =
+      case Map.get(error_data, :details) do
+        nil ->
+          ""
+
+        details ->
+          details_items =
+            Enum.map(details, fn {k, v} ->
+              "    <#{k}>#{escape_xml(to_string(v))}</#{k}>"
+            end)
+
+          if Enum.any?(details_items) do
+            "\n  <details>\n#{Enum.join(details_items, "\n")}\n  </details>"
+          else
+            ""
+          end
+      end
+
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <error>
+      <title>#{escape_xml(error_data.error)}</title>
+      <message>#{escape_xml(error_data.message)}</message>
+      <status>#{error_data.status}</status>
+      <reason>#{escape_xml(error_data.reason)}</reason>
+      <timestamp>#{error_data.timestamp}</timestamp>#{details_xml}
+    </error>
+    """
+  end
+
+  defp error_to_text(error_data) do
+    # Build text representation with optional details
+    details_text =
+      case Map.get(error_data, :details) do
+        nil ->
+          ""
+
+        details when details == %{} ->
+          ""
+
+        details ->
+          hint = Map.get(details, :hint)
+
+          if hint do
+            "\nHint: #{hint}"
+          else
+            ""
+          end
+      end
+
+    """
+    #{error_data.error}
+
+    #{error_data.message}
+
+    #{error_data.reason}#{details_text}
+    Time: #{error_data.timestamp}
+    """
   end
 
   defp escape_xml(text) do
