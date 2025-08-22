@@ -77,10 +77,24 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   @doc """
   Record a failed exchange when the request fails without a proper HTTP response.
   """
-  def record_failed_exchange_async(prepared_request, error_reason, response_time_ms) do
+  def record_failed_exchange_async(
+        prepared_request,
+        error_reason,
+        response_time_ms,
+        status_code \\ 0,
+        error_body \\ nil,
+        content_type \\ "text/plain"
+      ) do
     Task.start(fn ->
       try do
-        record_failed_exchange(prepared_request, error_reason, response_time_ms)
+        record_failed_exchange(
+          prepared_request,
+          error_reason,
+          response_time_ms,
+          status_code,
+          error_body,
+          content_type
+        )
       rescue
         error ->
           Logger.error("Error recording failed HTTP exchange: #{inspect(error)}")
@@ -126,16 +140,25 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp record_failed_exchange(prepared_request, error_reason, response_time_ms) do
+  defp record_failed_exchange(
+         prepared_request,
+         error_reason,
+         response_time_ms,
+         status_code,
+         error_body,
+         content_type
+       ) do
+    Logger.info("Recording failed exchange with status_code: #{status_code}, error_body: #{inspect(error_body)}")
+    
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
 
     # Handle request body storage
     request_storage = store_request_body(prepared_request, record_id)
 
-    # Build error response attributes
-    error_body = format_error_body(error_reason)
-    error_storage = store_error_body(error_body, record_id)
+    # Use provided error body or generate default one
+    final_error_body = error_body || format_error_body(error_reason)
+    error_storage = store_error_body(final_error_body, record_id, content_type)
 
     # Build attributes for the failed exchange
     attrs =
@@ -143,7 +166,8 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
         prepared_request,
         request_storage,
         error_storage,
-        response_time_ms
+        response_time_ms,
+        status_code
       )
 
     # Create the exchange record
@@ -214,9 +238,11 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_error_body(error_body, record_id) do
-    case BodyStorage.store_body(error_body, "text/plain", record_id, %{}) do
-      {:ok, result} -> result
+  defp store_error_body(error_body, record_id, content_type \\ "text/plain") do
+    case BodyStorage.store_body(error_body, content_type, record_id, %{}) do
+      {:ok, result} -> 
+        Logger.debug("Error body storage result: #{inspect(result)}")
+        result
       {:error, _} -> create_empty_storage_result()
     end
   end
@@ -261,7 +287,8 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
          prepared_request,
          request_storage,
          error_storage,
-         response_time_ms
+         response_time_ms,
+         status_code
        ) do
     %{
       # Request fields
@@ -275,9 +302,9 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       auth_method: prepared_request.auth_method,
       auth_ip: prepared_request.auth_ip,
       # Response fields (error)
-      # 0 indicates connection failure
-      status_code: 0,
-      response_headers: %{},
+      # Use provided status code (e.g., 502 for Bad Gateway)
+      status_code: status_code,
+      response_headers: %{"content-type" => error_storage[:content_type] || "text/plain"},
       response_time_ms: response_time_ms,
       retry_count: 0,
       responded_at: DateTime.utc_now(),
@@ -289,9 +316,18 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp convert_request_storage(storage_result) do
+    # Handle both old format (text_body/binary_body) and new format (content field)
+    # BodyStorage returns content in :content field for inline storage
+    {text_body, binary_body} = 
+      case storage_result[:storage_type] do
+        :inline_text -> {storage_result[:content], nil}
+        :inline_binary -> {nil, storage_result[:content]}
+        _ -> {storage_result[:text_body], storage_result[:binary_body]}
+      end
+    
     %{
-      request_text_body: storage_result[:text_body],
-      request_binary_body: storage_result[:binary_body],
+      request_text_body: text_body,
+      request_binary_body: binary_body,
       request_body_file_path: storage_result[:file_path],
       request_content_type: storage_result[:content_type],
       request_body_size: storage_result[:size] || 0,
@@ -301,9 +337,18 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp convert_response_storage(storage_result) do
+    # Handle both old format (text_body/binary_body) and new format (content field)
+    # BodyStorage returns content in :content field for inline storage
+    {text_body, binary_body} = 
+      case storage_result[:storage_type] do
+        :inline_text -> {storage_result[:content], nil}
+        :inline_binary -> {nil, storage_result[:content]}
+        _ -> {storage_result[:text_body], storage_result[:binary_body]}
+      end
+    
     %{
-      response_text_body: storage_result[:text_body],
-      response_binary_body: storage_result[:binary_body],
+      response_text_body: text_body,
+      response_binary_body: binary_body,
       response_body_file_path: storage_result[:file_path],
       response_content_type: storage_result[:content_type],
       response_body_size: storage_result[:size] || 0,

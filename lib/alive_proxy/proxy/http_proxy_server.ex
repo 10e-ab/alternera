@@ -854,15 +854,22 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
                 response_time = System.monotonic_time(:millisecond) - request_start_time
                 Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
-                # Record the failed exchange
+                # Determine appropriate error code based on the error type
+                {status_code, status_text} = determine_error_status(reason)
+                
+                # Format error body based on Accept header
+                {content_type, format} = determine_error_content_type(request_data.headers)
+                error_body = format_error_body(status_code, status_text, reason, format)
+
+                # Record the failed exchange with actual status code and error body
                 HttpExchangeRecorder.record_failed_exchange_async(
                   prepared_request,
                   reason,
-                  response_time
+                  response_time,
+                  status_code,
+                  error_body,
+                  content_type
                 )
-
-                # Determine appropriate error code based on the error type
-                {status_code, status_text} = determine_error_status(reason)
 
                 send_ssl_error_response(
                   ssl_socket,
@@ -1152,15 +1159,23 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
           response_time = System.monotonic_time(:millisecond) - request_start_time
           Logger.error("Failed to make upstream request: #{inspect(reason)}")
 
-          # Record the failed exchange
+          # Determine appropriate error code based on the error type
+          {status_code, status_text} = determine_error_status(reason)
+          Logger.info("Determined status for error: #{status_code} #{status_text}")
+          
+          # Format error body based on Accept header
+          {content_type, format} = determine_error_content_type(request_data.headers)
+          error_body = format_error_body(status_code, status_text, reason, format)
+
+          # Record the failed exchange with actual status code and error body
           HttpExchangeRecorder.record_failed_exchange_async(
             prepared_request,
             reason,
-            response_time
+            response_time,
+            status_code,
+            error_body,
+            content_type
           )
-
-          # Determine appropriate error code based on the error type
-          {status_code, status_text} = determine_error_status(reason)
 
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
