@@ -11,8 +11,6 @@ defmodule AliveProxyWeb.SearchLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    Logger.info("[Search] Mounting SearchLive")
-
     # Load settings for timezone and masking
     settings = get_settings()
     timezone = get_timezone(settings)
@@ -56,7 +54,7 @@ defmodule AliveProxyWeb.SearchLive do
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
-      |> stream(:request_pairs, [], reset: true)
+      |> stream(:http_exchanges, [], reset: true)
 
     # Don't auto-load data, wait for user to click Search
     {:ok, socket}
@@ -64,8 +62,6 @@ defmodule AliveProxyWeb.SearchLive do
 
   @impl true
   def handle_event("search", _params, socket) do
-    Logger.info("[Search] Performing search with filters: #{inspect(socket.assigns.filters)}")
-
     try do
       socket =
         socket
@@ -89,8 +85,6 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   def handle_event("update_filters", %{"filters" => filters}, socket) do
-    Logger.info("[Search] Updating filters")
-
     # Update filter count
     active_count = count_active_filters(filters)
 
@@ -148,13 +142,10 @@ defmodule AliveProxyWeb.SearchLive do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.put(expanded_rows, row_id)
 
-    # Extract the actual request ID from the row ID (format: "pair-<request_id>")
-    request_id = String.replace_prefix(row_id, "pair-", "")
-
     socket =
       socket
       |> assign(:expanded_rows, updated_rows)
-      |> maybe_fetch_row_details(request_id)
+      |> maybe_fetch_row_details(row_id)
 
     {:noreply, socket}
   end
@@ -221,16 +212,13 @@ defmodule AliveProxyWeb.SearchLive do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.delete(expanded_rows, row_id)
 
-    # Extract request ID from row_id (format: "pair-<request_id>")
-    request_id = String.replace_prefix(row_id, "pair-", "")
-
     # Update the stream item with collapsed state
     socket =
-      case get_pair_from_db(request_id) do
-        {:ok, pair} ->
-          # Add the pair- prefix back and mark as collapsed
+      case get_pair_from_db(row_id) do
+        {:ok, exchange} ->
+          # Mark as collapsed
           socket
-          |> stream_insert(:request_pairs, Map.merge(pair, %{id: row_id, expanded: false}))
+          |> stream_insert(:http_exchanges, Map.merge(exchange, %{id: row_id, expanded: false}))
 
         _ ->
           socket
@@ -475,11 +463,9 @@ defmodule AliveProxyWeb.SearchLive do
   defp load_and_filter_data(socket) do
     # Get page size from row_limit filter
     per_page = get_row_limit(socket.assigns.filters)
-    Logger.info("[Search] Page size: #{per_page}")
 
     # Calculate date range from filters
     date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
-    Logger.info("[Search] Date range: #{inspect(date_range)}")
 
     # Get current page offset
     current_page = socket.assigns.current_page
@@ -488,15 +474,10 @@ defmodule AliveProxyWeb.SearchLive do
     # Build query with all filters applied at database level
     query = build_filtered_query(socket.assigns.filters, date_range)
 
-    Logger.info(
-      "[Search] Built query with filters: status=#{inspect(socket.assigns.filters["status"])}, methods=#{inspect(socket.assigns.filters["methods"])}, url=#{inspect(socket.assigns.filters["url"])}"
-    )
-
     # Get total count (without pagination)
     total_count =
       case Ash.count(query, actor: :system, authorize?: false, timeout: 30_000) do
         {:ok, count} ->
-          Logger.info("[Search] Total count from database: #{count}")
           count
 
         {:error, error} ->
@@ -510,15 +491,42 @@ defmodule AliveProxyWeb.SearchLive do
       |> Ash.Query.limit(per_page)
       |> Ash.Query.offset(offset)
 
-    pairs =
+    exchanges =
       case Ash.read(paginated_query, actor: :system, authorize?: false, timeout: 60_000) do
-        {:ok, requests} ->
-          requests
-          |> Enum.map(fn request ->
+        {:ok, results} ->
+          results
+          |> Enum.map(fn exchange ->
+            # Convert HttpExchange to the format expected by the UI
+            request = %{
+              id: exchange.id,
+              method: exchange.method,
+              url: exchange.url,
+              requested_at: exchange.requested_at,
+              body_size: exchange.request_body_size || 0,
+              storage_type: exchange.request_storage_type,
+              is_truncated: exchange.request_is_truncated || false
+            }
+
+            response =
+              if exchange.status_code do
+                %{
+                  id: exchange.id,
+                  status_code: exchange.status_code,
+                  response_time_ms: exchange.response_time_ms,
+                  responded_at: exchange.responded_at,
+                  body_size: exchange.response_body_size || 0,
+                  storage_type: exchange.response_storage_type,
+                  is_truncated: exchange.response_is_truncated || false,
+                  retry_count: exchange.retry_count || 0
+                }
+              else
+                nil
+              end
+
             %{
-              id: "pair-#{request.id}",
+              id: exchange.id,
               request: request,
-              response: request.response
+              response: response
             }
           end)
           # Apply filters that can't be done in database
@@ -530,7 +538,7 @@ defmodule AliveProxyWeb.SearchLive do
       end
 
     Logger.info(
-      "[Search] Loaded #{length(pairs)} pairs for page #{current_page} (total: #{total_count})"
+      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count})"
     )
 
     # Calculate pagination
@@ -538,9 +546,9 @@ defmodule AliveProxyWeb.SearchLive do
     current_page = min(current_page, total_pages)
 
     socket
-    |> stream(:request_pairs, pairs, reset: true)
+    |> stream(:http_exchanges, exchanges, reset: true)
     |> assign(:total_count, total_count)
-    |> assign(:displayed_count, length(pairs))
+    |> assign(:displayed_count, length(exchanges))
     |> assign(:current_page, current_page)
     |> assign(:total_pages, total_pages)
     |> assign(:per_page, per_page)
@@ -550,32 +558,44 @@ defmodule AliveProxyWeb.SearchLive do
   defp build_filtered_query(filters, date_range) do
     import Ash.Query
 
+    # Base fields always needed for display
+    base_fields = [
+      :id,
+      :method,
+      :url,
+      :requested_at,
+      :request_body_size,
+      :request_storage_type,
+      :request_is_truncated,
+      :status_code,
+      :response_time_ms,
+      :responded_at,
+      :response_body_size,
+      :response_storage_type,
+      :response_is_truncated,
+      :retry_count
+    ]
+
+    # Add fields needed for filtering
+    fields =
+      if needs_extra_fields_for_filters?(filters) do
+        base_fields ++
+          [
+            :request_headers,
+            :response_headers,
+            :query_params,
+            :request_text_body,
+            :response_text_body
+          ]
+      else
+        base_fields
+      end
+
     query =
-      AliveProxy.Proxy.ProxyRequest
+      AliveProxy.Proxy.HttpExchange
       |> apply_date_filter(date_range)
       |> sort(requested_at: :desc)
-      # Only load fields needed for table display
-      |> select([
-        :id,
-        :method,
-        :url,
-        :requested_at,
-        :body_size,
-        :storage_type,
-        :is_truncated
-      ])
-      |> load(
-        response:
-          select(AliveProxy.Proxy.ProxyResponse, [
-            :id,
-            :status_code,
-            :response_time_ms,
-            :responded_at,
-            :body_size,
-            :storage_type,
-            :is_truncated
-          ])
-      )
+      |> select(fields)
 
     # Apply database-level filters where possible
     query =
@@ -598,14 +618,14 @@ defmodule AliveProxyWeb.SearchLive do
           query
       end
 
-    # Apply status filter using exists for relationship filtering
+    # Apply status filter directly on the status_code field
     query =
       case filters["status"] do
         status when is_binary(status) and status != "" ->
           case Integer.parse(status) do
             {status_code, ""} ->
-              # Use exists to filter requests that have a response with the specified status code
-              filter(query, exists(response, status_code == ^status_code))
+              # Filter directly on the status_code field
+              filter(query, status_code == ^status_code)
 
             _ ->
               # Skip non-integer status filters
@@ -625,7 +645,7 @@ defmodule AliveProxyWeb.SearchLive do
     query =
       case parse_body_size(filters["request_body_size"]) do
         {:ok, operator, size} ->
-          apply_size_filter(query, :body_size, operator, size)
+          apply_size_filter(query, :request_body_size, operator, size)
 
         _ ->
           query
@@ -635,11 +655,11 @@ defmodule AliveProxyWeb.SearchLive do
     query =
       case parse_body_size(filters["response_body_size"]) do
         {:ok, operator, size} ->
-          # For response body size, we need to use exists
+          # Filter directly on response_body_size field
           case operator do
-            :gt -> filter(query, exists(response, body_size > ^size))
-            :lt -> filter(query, exists(response, body_size < ^size))
-            :eq -> filter(query, exists(response, body_size == ^size))
+            :gt -> filter(query, response_body_size > ^size)
+            :lt -> filter(query, response_body_size < ^size)
+            :eq -> filter(query, response_body_size == ^size)
             _ -> query
           end
 
@@ -697,13 +717,13 @@ defmodule AliveProxyWeb.SearchLive do
 
     query =
       if min_ms do
-        filter(query, exists(response, response_time_ms >= ^min_ms))
+        filter(query, response_time_ms >= ^min_ms)
       else
         query
       end
 
     if max_ms do
-      filter(query, exists(response, response_time_ms <= ^max_ms))
+      filter(query, response_time_ms <= ^max_ms)
     else
       query
     end
@@ -772,15 +792,14 @@ defmodule AliveProxyWeb.SearchLive do
     Enum.reduce(search_terms, query, fn term, acc_query ->
       pattern = "%#{String.downcase(term)}%"
       import Ash.Query
-      # Search in both request and response headers
-      # Use Ash field references which will be properly aliased
+      # Search in both request_headers and response_headers fields
       filter(
         acc_query,
         fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR EXISTS (SELECT 1 FROM proxy_responses pr WHERE pr.request_id = ? AND CAST(pr.headers AS TEXT) ILIKE ?))",
-          headers,
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
           ^pattern,
-          id,
+          response_headers,
           ^pattern
         )
       )
@@ -813,14 +832,13 @@ defmodule AliveProxyWeb.SearchLive do
       pattern = "%#{term}%"
       import Ash.Query
       # Search in both request and response bodies
-      # Using EXISTS for response body search
       filter(
         acc_query,
         fragment(
-          "(? ILIKE ? OR EXISTS (SELECT 1 FROM proxy_responses pr WHERE pr.request_id = ? AND pr.text_body ILIKE ?))",
-          text_body,
+          "(? ILIKE ? OR ? ILIKE ?)",
+          request_text_body,
           ^pattern,
-          id,
+          response_text_body,
           ^pattern
         )
       )
@@ -832,48 +850,51 @@ defmodule AliveProxyWeb.SearchLive do
   defp apply_all_filter(query, ""), do: query
 
   defp apply_all_filter(query, search_str) do
-    # Use the full-text search vector for best performance
-    # Convert search terms to tsquery format
-    search_query =
-      search_str
-      # Split on | or whitespace
-      |> String.split(~r/[|\s]+/)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(&escape_tsquery_term/1)
-      # OR logic for multiple terms
-      |> Enum.join(" | ")
+    # Parse search terms for OR logic
+    search_terms = parse_or_terms(search_str)
 
-    if search_query != "" do
+    if search_terms != [] do
       import Ash.Query
-      # Search in both request and response search vectors
-      filter(
-        query,
-        fragment(
-          "(? @@ to_tsquery('simple', ?) OR EXISTS (SELECT 1 FROM proxy_responses pr WHERE pr.request_id = ? AND pr.search_vector @@ to_tsquery('simple', ?)))",
-          search_vector,
-          ^search_query,
-          id,
-          ^search_query
+      # Build a combined OR filter for all search terms
+      Enum.reduce(search_terms, query, fn term, acc_query ->
+        pattern = "%#{term}%"
+        # Search across multiple fields
+        filter(
+          acc_query,
+          fragment(
+            "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
+            method,
+            ^pattern,
+            url,
+            ^pattern,
+            request_headers,
+            ^pattern,
+            response_headers,
+            ^pattern,
+            request_text_body,
+            ^pattern,
+            response_text_body,
+            ^pattern
+          )
         )
-      )
+      end)
     else
       query
     end
   end
 
-  # Escape special characters for tsquery
-  defp escape_tsquery_term(term) do
-    term
-    # Remove special tsquery characters
-    |> String.replace(~r/[\\:*!&|()<>]/, "")
-    |> String.trim()
+  # Now we only need minimal in-memory filtering for edge cases
+  defp apply_complex_filters(exchanges, _filters) do
+    # All filters are now handled at database level
+    exchanges
   end
 
-  # Now we only need minimal in-memory filtering for edge cases
-  defp apply_complex_filters(pairs, _filters) do
-    # All filters are now handled at database level
-    pairs
+  # Check if any filter needs extra fields to be loaded
+  defp needs_extra_fields_for_filters?(filters) do
+    filters["headers"] not in [nil, ""] or
+      filters["query_params"] not in [nil, ""] or
+      filters["body"] not in [nil, ""] or
+      filters["all"] not in [nil, ""]
   end
 
   defp get_settings do
@@ -1089,22 +1110,43 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   # Helper to get a pair from the database
-  defp get_pair_from_db(request_id) do
-    case AliveProxy.Proxy.ProxyRequest
-         |> Ash.get(request_id, actor: :system, authorize?: false) do
-      {:ok, request} ->
-        case Ash.load(request, [:response], actor: :system, authorize?: false) do
-          {:ok, loaded_request} ->
-            {:ok,
-             %{
-               id: "pair-#{loaded_request.id}",
-               request: loaded_request,
-               response: loaded_request.response
-             }}
+  defp get_pair_from_db(exchange_id) do
+    case AliveProxy.Proxy.HttpExchange
+         |> Ash.get(exchange_id, actor: :system, authorize?: false) do
+      {:ok, exchange} ->
+        # Convert HttpExchange to the format expected by the UI
+        request = %{
+          id: exchange.id,
+          method: exchange.method,
+          url: exchange.url,
+          requested_at: exchange.requested_at,
+          body_size: exchange.request_body_size || 0,
+          storage_type: exchange.request_storage_type,
+          is_truncated: exchange.request_is_truncated || false
+        }
 
-          _ ->
-            {:error, :load_failed}
-        end
+        response =
+          if exchange.status_code do
+            %{
+              id: exchange.id,
+              status_code: exchange.status_code,
+              response_time_ms: exchange.response_time_ms,
+              responded_at: exchange.responded_at,
+              body_size: exchange.response_body_size || 0,
+              storage_type: exchange.response_storage_type,
+              is_truncated: exchange.response_is_truncated || false,
+              retry_count: exchange.retry_count || 0
+            }
+          else
+            nil
+          end
+
+        {:ok,
+         %{
+           id: exchange.id,
+           request: request,
+           response: response
+         }}
 
       _ ->
         {:error, :not_found}
@@ -1112,28 +1154,63 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   # Helper function to fetch full details for an expanded row
-  defp maybe_fetch_row_details(socket, request_id) do
-    row_id = "pair-#{request_id}"
-
-    # Fetch full details for the request - don't use select so we get ALL fields
-    case AliveProxy.Proxy.ProxyRequest
-         |> Ash.get(request_id, actor: :system, authorize?: false) do
-      {:ok, detailed_request} ->
+  defp maybe_fetch_row_details(socket, exchange_id) do
+    # Fetch full details for the exchange - don't use select so we get ALL fields
+    case AliveProxy.Proxy.HttpExchange
+         |> Ash.get(exchange_id, actor: :system, authorize?: false) do
+      {:ok, exchange} ->
         # Load the relationships
-        case Ash.load(detailed_request, [:user, :response], actor: :system, authorize?: false) do
-          {:ok, loaded_request} ->
+        case Ash.load(exchange, [:user], actor: :system, authorize?: false) do
+          {:ok, loaded_exchange} ->
+            # Convert HttpExchange to the format expected by the UI
+            request = %{
+              id: loaded_exchange.id,
+              method: loaded_exchange.method,
+              url: loaded_exchange.url,
+              requested_at: loaded_exchange.requested_at,
+              body_size: loaded_exchange.request_body_size || 0,
+              storage_type: loaded_exchange.request_storage_type,
+              is_truncated: loaded_exchange.request_is_truncated || false,
+              headers: loaded_exchange.request_headers || %{},
+              query_params: loaded_exchange.query_params || %{},
+              client_ip: loaded_exchange.client_ip,
+              user_agent: loaded_exchange.user_agent,
+              text_body: loaded_exchange.request_text_body,
+              binary_body: loaded_exchange.request_binary_body,
+              user: loaded_exchange.user
+            }
+
+            response =
+              if loaded_exchange.status_code do
+                %{
+                  id: loaded_exchange.id,
+                  status_code: loaded_exchange.status_code,
+                  response_time_ms: loaded_exchange.response_time_ms,
+                  responded_at: loaded_exchange.responded_at,
+                  body_size: loaded_exchange.response_body_size || 0,
+                  storage_type: loaded_exchange.response_storage_type,
+                  is_truncated: loaded_exchange.response_is_truncated || false,
+                  headers: loaded_exchange.response_headers || %{},
+                  text_body: loaded_exchange.response_text_body,
+                  binary_body: loaded_exchange.response_binary_body,
+                  retry_count: loaded_exchange.retry_count || 0
+                }
+              else
+                nil
+              end
+
             # Store the detailed data with expanded state
-            detailed_pair = %{
-              id: row_id,
-              request: loaded_request,
-              response: loaded_request.response,
+            detailed_exchange = %{
+              id: loaded_exchange.id,
+              request: request,
+              response: response,
               # Mark as expanded
               expanded: true
             }
 
             # Update the stream item with the detailed data
             socket
-            |> stream_insert(:request_pairs, detailed_pair)
+            |> stream_insert(:http_exchanges, detailed_exchange)
 
           {:error, _} ->
             socket

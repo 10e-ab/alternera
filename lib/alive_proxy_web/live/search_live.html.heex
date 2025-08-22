@@ -312,8 +312,8 @@
       </div>
       
 <!-- Use shared table component -->
-      <.request_response_table
-        stream={@streams.request_pairs}
+      <.http_exchange_table
+        stream={@streams.http_exchanges}
         timezone={@timezone}
         displayed_count={@displayed_count}
         show_ignore_buttons={false}

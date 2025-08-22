@@ -7,7 +7,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   use AliveProxyWeb, :live_view
   require Logger
 
-  alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse}
+  alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse, HttpExchange}
   alias AliveProxy.DataMasker
   alias AliveProxyWeb.Components.JsonFormatter
 
@@ -24,7 +24,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def mount(params, _session, socket) do
     # Log mount event with connection status
     mount_type = if connected?(socket), do: "connected", else: "static"
-    Logger.info("[ProxyMonitor] Mounting LiveView - Type: #{mount_type}, PID: #{inspect(self())}")
 
     # Emit telemetry event for mount
     :telemetry.execute(
@@ -59,25 +58,25 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Load initial data with filter-based limit
     limit = get_row_limit(filters)
-    all_request_pairs = load_request_response_pairs(limit, filters)
+    all_exchanges = load_http_exchanges(limit, filters)
 
     # Apply filters to initial data
-    filtered_pairs = apply_filters(all_request_pairs, filters)
+    filtered_exchanges = apply_filters(all_exchanges, filters)
     active_count = count_active_filters(filters)
 
     # Limit initial load to prevent memory issues
     stream_limit = get_stream_limit(filters)
-    limited_pairs = Enum.take(filtered_pairs, stream_limit)
+    limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
 
     socket =
       socket
       |> assign(:page_title, "Proxy Monitor")
       |> assign(:current_scope, socket.assigns[:current_user])
-      |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+      |> assign(:last_request_id, get_last_request_id(all_exchanges))
       |> assign(:expanded_rows, MapSet.new())
-      |> stream(:request_pairs, limited_pairs, reset: true, limit: stream_limit)
-      |> assign(:displayed_count, length(limited_pairs))
-      |> assign(:total_count, length(all_request_pairs))
+      |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
+      |> assign(:displayed_count, length(limited_exchanges))
+      |> assign(:total_count, length(all_exchanges))
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
@@ -101,6 +100,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     socket =
       if connected?(socket) do
+        # Subscribe to PubSub channels for real-time updates
+        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:requests")
+        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:responses")
+
         # Check if this is a reconnect by looking for a mount_count in session
         reconnect =
           if socket.assigns[:mount_count] && socket.assigns.mount_count > 0 do
@@ -169,8 +172,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       # Apply the new filters - reload and restream
       limit = get_row_limit(filters)
-      all_request_pairs = load_request_response_pairs(limit)
-      filtered_pairs = apply_filters(all_request_pairs, filters)
+      all_exchanges = load_http_exchanges(limit)
+      filtered_exchanges = apply_filters(all_exchanges, filters)
       active_count = count_active_filters(filters)
 
       socket =
@@ -178,12 +181,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
         |> assign(:expanded_rows, MapSet.new())
-        |> stream(:request_pairs, filtered_pairs,
+        |> stream(:http_exchanges, filtered_exchanges,
           reset: true,
           limit: get_stream_limit(socket.assigns.filters)
         )
-        |> assign(:displayed_count, length(filtered_pairs))
-        |> assign(:total_count, length(all_request_pairs))
+        |> assign(:displayed_count, length(filtered_exchanges))
+        |> assign(:total_count, length(all_exchanges))
         |> assign(:active_filter_count, active_count)
         |> assign(:filter_errors, filter_errors)
 
@@ -244,7 +247,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         end
 
       if request do
-        new_pair = %{
+        new_exchange = %{
           id: request.id,
           request: request,
           response: nil,
@@ -252,10 +255,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           expanded: false
         }
 
-        if passes_all_filters(new_pair, socket.assigns.filters) do
+        if passes_all_filters(new_exchange, socket.assigns.filters) do
           socket =
             socket
-            |> stream_insert(:request_pairs, new_pair,
+            |> stream_insert(:http_exchanges, new_exchange,
               at: 0,
               limit: get_stream_limit(socket.assigns.filters)
             )
@@ -282,8 +285,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Handle new format with request data included in broadcast
   def handle_info({:new_response, request_id, request_data, response, _user_id}, socket)
       when is_binary(request_id) do
-    Logger.debug("[ProxyMonitor] Received response for request #{request_id}")
-
     # Update message counter for rate calculation
     socket = update(socket, :message_count, &(&1 + 1))
 
@@ -325,7 +326,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               nil
             end
 
-          updated_pair = %{
+          updated_exchange = %{
             id: request.id,
             request: request,
             response: display_response,
@@ -334,7 +335,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             expanded: is_expanded
           }
 
-          if passes_all_filters(updated_pair, socket.assigns.filters) do
+          if passes_all_filters(updated_exchange, socket.assigns.filters) do
             Logger.debug(
               "[ProxyMonitor] Response passed filters, updating stream for request #{request.id}"
             )
@@ -342,7 +343,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             # Use stream_insert with the same ID to update the existing item
             socket =
               socket
-              |> stream_insert(:request_pairs, updated_pair)
+              |> stream_insert(:http_exchanges, updated_exchange)
 
             {:noreply, socket}
           else
@@ -352,7 +353,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
             socket =
               socket
-              |> stream_delete(:request_pairs, %{id: request.id})
+              |> stream_delete(:http_exchanges, %{id: request.id})
               |> update(:displayed_count, &max(0, &1 - 1))
 
             {:noreply, socket}
@@ -379,7 +380,6 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def handle_info({:new_response, request_id, response, user_id}, socket)
       when is_binary(request_id) do
     # Old format without request data - need to fetch from DB
-    Logger.debug("[ProxyMonitor] Received old format response, fetching request from DB")
 
     request =
       case Ash.get(ProxyRequest, request_id, actor: :system, authorize?: false) do
@@ -406,6 +406,76 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  # Handler for the new combined exchange message from HttpExchangeRecorder
+  def handle_info({:new_exchange, temp_request_id, exchange}, socket) do
+    # Update message counter
+    socket = update(socket, :message_count, &(&1 + 1))
+
+    if socket.assigns.paused do
+      {:noreply, socket}
+    else
+      # Convert the exchange to the format expected by the UI
+      request_data = %{
+        id: exchange.id,
+        method: exchange.method,
+        url: exchange.url,
+        requested_at: exchange.requested_at,
+        body_size: exchange.request_body_size || 0,
+        storage_type: exchange.request_storage_type,
+        is_truncated: exchange.request_is_truncated || false,
+        headers: exchange.request_headers || %{},
+        query_params: exchange.query_params || %{},
+        client_ip: exchange.client_ip,
+        user_agent: exchange.user_agent
+      }
+
+      response_data =
+        if exchange.status_code do
+          %{
+            # Use same ID as exchange
+            id: exchange.id,
+            status_code: exchange.status_code,
+            response_time_ms: exchange.response_time_ms,
+            responded_at: exchange.responded_at,
+            body_size: exchange.response_body_size || 0,
+            storage_type: exchange.response_storage_type,
+            is_truncated: exchange.response_is_truncated || false,
+            retry_count: exchange.retry_count || 0
+          }
+        else
+          nil
+        end
+
+      # Find and update the existing exchange or create new one
+      updated_exchange = %{
+        # Use the real exchange ID
+        id: exchange.id,
+        request: request_data,
+        response: response_data,
+        timestamp: exchange.requested_at,
+        expanded: MapSet.member?(socket.assigns.expanded_rows, temp_request_id)
+      }
+
+      if passes_all_filters(updated_exchange, socket.assigns.filters) do
+        # First, remove the temporary request if it exists
+        socket =
+          socket
+          |> stream_delete(:http_exchanges, %{id: temp_request_id})
+          |> stream_insert(:http_exchanges, updated_exchange, at: 0)
+
+        {:noreply, socket}
+      else
+        # Remove the temporary request since the complete exchange doesn't pass filters
+        socket =
+          socket
+          |> stream_delete(:http_exchanges, %{id: temp_request_id})
+          |> update(:displayed_count, &max(0, &1 - 1))
+
+        {:noreply, socket}
+      end
+    end
+  end
+
   def handle_info(:monitor_health, socket) do
     # Schedule next health check
     Process.send_after(self(), :monitor_health, @health_check_interval)
@@ -511,20 +581,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         !has_expanded_rows && currently_paused ->
           # Refresh data when resuming
           limit = get_row_limit(socket.assigns.filters)
-          all_request_pairs = load_request_response_pairs(limit, socket.assigns.filters)
-          filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+          all_exchanges = load_http_exchanges(limit, socket.assigns.filters)
+          filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
 
           socket
           |> assign(:paused, false)
           |> assign(:pending_updates, 0)
           |> assign(:dropped_messages, 0)
-          |> stream(:request_pairs, filtered_pairs,
+          |> stream(:http_exchanges, filtered_exchanges,
             reset: true,
             limit: get_stream_limit(socket.assigns.filters)
           )
-          |> assign(:displayed_count, length(filtered_pairs))
-          |> assign(:total_count, length(all_request_pairs))
-          |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+          |> assign(:displayed_count, length(filtered_exchanges))
+          |> assign(:total_count, length(all_exchanges))
+          |> assign(:last_request_id, get_last_request_id(all_exchanges))
 
         # No change needed
         true ->
@@ -549,21 +619,21 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           # Manual resuming - refresh data since messages were ignored
 
           limit = get_row_limit(socket.assigns.filters)
-          all_request_pairs = load_request_response_pairs(limit, socket.assigns.filters)
-          filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+          all_exchanges = load_http_exchanges(limit, socket.assigns.filters)
+          filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
 
           socket
           |> assign(:paused, false)
           |> assign(:manually_paused, false)
           |> assign(:pending_updates, 0)
           |> assign(:dropped_messages, 0)
-          |> stream(:request_pairs, filtered_pairs,
+          |> stream(:http_exchanges, filtered_exchanges,
             reset: true,
             limit: get_stream_limit(socket.assigns.filters)
           )
-          |> assign(:displayed_count, length(filtered_pairs))
-          |> assign(:total_count, length(all_request_pairs))
-          |> assign(:last_request_id, get_last_request_id(all_request_pairs))
+          |> assign(:displayed_count, length(filtered_exchanges))
+          |> assign(:total_count, length(all_exchanges))
+          |> assign(:last_request_id, get_last_request_id(all_exchanges))
         end
       rescue
         error ->
@@ -582,19 +652,19 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def handle_event("refresh", _params, socket) do
     # Reload all data with current row limit
     limit = get_row_limit(socket.assigns.filters)
-    all_request_pairs = load_request_response_pairs(limit, socket.assigns.filters)
-    filtered_pairs = apply_filters(all_request_pairs, socket.assigns.filters)
+    all_exchanges = load_http_exchanges(limit, socket.assigns.filters)
+    filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
 
     # Limit to prevent memory issues
     stream_limit = get_stream_limit(socket.assigns.filters)
-    limited_pairs = Enum.take(filtered_pairs, stream_limit)
+    limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
 
     socket =
       socket
-      |> assign(:last_request_id, get_last_request_id(all_request_pairs))
-      |> stream(:request_pairs, limited_pairs, reset: true, limit: stream_limit)
-      |> assign(:displayed_count, length(limited_pairs))
-      |> assign(:total_count, length(all_request_pairs))
+      |> assign(:last_request_id, get_last_request_id(all_exchanges))
+      |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
+      |> assign(:displayed_count, length(limited_exchanges))
+      |> assign(:total_count, length(all_exchanges))
 
     {:noreply, socket}
   end
@@ -603,7 +673,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # Clear the display without deleting from database
     socket =
       socket
-      |> stream(:request_pairs, [], reset: true, limit: get_stream_limit(socket.assigns.filters))
+      |> stream(:http_exchanges, [], reset: true, limit: get_stream_limit(socket.assigns.filters))
       |> assign(:displayed_count, 0)
       |> assign(:total_count, 0)
       |> assign(:expanded_rows, MapSet.new())
@@ -658,18 +728,18 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Reload all data without filters
     limit = get_row_limit(initial_filters)
-    all_request_pairs = load_request_response_pairs(limit, initial_filters)
+    all_exchanges = load_http_exchanges(limit, initial_filters)
 
     socket =
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> stream(:request_pairs, all_request_pairs,
+      |> stream(:http_exchanges, all_exchanges,
         reset: true,
         limit: get_stream_limit(initial_filters)
       )
-      |> assign(:displayed_count, length(all_request_pairs))
-      |> assign(:total_count, length(all_request_pairs))
+      |> assign(:displayed_count, length(all_exchanges))
+      |> assign(:total_count, length(all_exchanges))
       |> assign(:active_filter_count, 0)
       |> assign(:filter_errors, %{})
       |> push_patch(to: ~p"/monitor")
@@ -707,14 +777,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.delete(expanded_rows, row_id)
 
-    # Find the current pair from the stream and update it with collapsed state
+    # Find the current exchange from the stream and update it with collapsed state
     # We need to fetch it from the database since we can't access stream contents directly
     socket =
-      case get_pair_from_db(row_id) do
-        {:ok, pair} ->
+      case get_exchange_from_db(row_id) do
+        {:ok, exchange} ->
           # Update the stream item with expanded: false
           socket
-          |> stream_insert(:request_pairs, Map.put(pair, :expanded, false))
+          |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false))
 
         _ ->
           socket
@@ -1145,13 +1215,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Reload data and apply filters
     limit = get_row_limit(filters)
-    all_request_pairs = load_request_response_pairs(limit, filters)
-    filtered_pairs = apply_filters(all_request_pairs, filters)
+    all_exchanges = load_http_exchanges(limit, filters)
+    filtered_exchanges = apply_filters(all_exchanges, filters)
     active_count = count_active_filters(filters)
 
     # Limit to prevent memory issues
     stream_limit = get_stream_limit(filters)
-    limited_pairs = Enum.take(filtered_pairs, stream_limit)
+    limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
 
     # Clear expanded rows when filters change to avoid confusion
     socket =
@@ -1159,9 +1229,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:expanded_rows, MapSet.new())
-      |> stream(:request_pairs, limited_pairs, reset: true, limit: stream_limit)
-      |> assign(:displayed_count, length(limited_pairs))
-      |> assign(:total_count, length(all_request_pairs))
+      |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
+      |> assign(:displayed_count, length(limited_exchanges))
+      |> assign(:total_count, length(all_exchanges))
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
       |> assign(:filter_errors, filter_errors)
@@ -1200,61 +1270,60 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   @impl true
 
-  defp load_request_response_pairs(limit, filters \\ %{}) do
-    # Load recent requests with their responses, ordered by newest first
+  defp load_http_exchanges(limit, filters \\ %{}) do
+    # Load recent HTTP exchanges from the new combined table
     # Dynamically load fields based on active filters
 
     # Base fields always needed for table display
-    base_request_fields = [
+    base_fields = [
       :id,
       :method,
       :url,
       :requested_at,
-      :body_size,
-      :storage_type,
-      :is_truncated
-    ]
-
-    base_response_fields = [
-      :id,
+      :request_body_size,
+      :request_storage_type,
+      :request_is_truncated,
       :status_code,
       :response_time_ms,
       :responded_at,
-      :body_size,
-      :storage_type,
-      :is_truncated
+      :response_body_size,
+      :response_storage_type,
+      :response_is_truncated
     ]
 
     # Add fields needed for filtering if filters are active
-    request_fields =
+    fields =
       if needs_extra_fields_for_filters?(filters) do
-        base_request_fields ++
-          [:headers, :query_params, :user_agent, :client_ip, :text_body, :binary_body]
+        base_fields ++
+          [
+            :request_headers,
+            :query_params,
+            :user_agent,
+            :client_ip,
+            :request_text_body,
+            :request_binary_body,
+            :response_headers,
+            :response_text_body,
+            :response_binary_body
+          ]
       else
-        base_request_fields
-      end
-
-    response_fields =
-      if needs_extra_fields_for_filters?(filters) do
-        base_response_fields ++ [:headers, :text_body, :binary_body]
-      else
-        base_response_fields
+        base_fields
       end
 
     query =
-      ProxyRequest
+      HttpExchange
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(limit)
-      |> Ash.Query.select(request_fields)
-      |> Ash.Query.load(response: Ash.Query.select(ProxyResponse, response_fields))
+      |> Ash.Query.select(fields)
 
     case Ash.read(query, actor: :system, authorize?: false) do
-      {:ok, requests} ->
-        build_pairs(requests)
+      {:ok, exchanges} ->
+        Logger.info("Loaded #{length(exchanges)} exchanges from http_exchanges table")
+        build_exchanges_from_table(exchanges)
 
       {:error, reason} ->
         require Logger
-        Logger.error("Failed to load initial requests: #{inspect(reason)}")
+        Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
         []
     end
   end
@@ -1264,29 +1333,77 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   # Removed unused batch_stream_operations function
 
-  defp build_pairs(requests) do
-    Enum.map(requests, fn request ->
-      # Response is already loaded from the initial query
+  # UNUSED:   defp build_exchanges(requests) do
+  # UNUSED:     Enum.map(requests, fn request ->
+  # UNUSED:       # Response is already loaded from the initial query
+  # UNUSED:       response =
+  # UNUSED:         case request.response do
+  # UNUSED:           %ProxyResponse{} = resp -> resp
+  # UNUSED:           _ -> nil
+  # UNUSED:         end
+  # UNUSED: 
+  # UNUSED:       %{
+  # UNUSED:         id: request.id,
+  # UNUSED:         request: request,
+  # UNUSED:         response: response,
+  # UNUSED:         timestamp: request.requested_at,
+  # UNUSED:         # Default to collapsed
+  # UNUSED:         expanded: false
+  # UNUSED:       }
+  # UNUSED:     end)
+  # UNUSED:   end
+
+  defp build_exchanges_from_table(exchanges) do
+    Enum.map(exchanges, fn exchange ->
+      # Convert HttpExchange to the format expected by the UI
+      request = %{
+        id: exchange.id,
+        method: exchange.method,
+        url: exchange.url,
+        requested_at: exchange.requested_at,
+        body_size: exchange.request_body_size || 0,
+        storage_type: exchange.request_storage_type,
+        is_truncated: exchange.request_is_truncated || false,
+        headers: exchange.request_headers || %{},
+        query_params: exchange.query_params || %{},
+        client_ip: exchange.client_ip,
+        user_agent: exchange.user_agent,
+        text_body: Map.get(exchange, :request_text_body),
+        binary_body: Map.get(exchange, :request_binary_body)
+      }
+
       response =
-        case request.response do
-          %ProxyResponse{} = resp -> resp
-          _ -> nil
+        if exchange.status_code do
+          %{
+            id: exchange.id,
+            status_code: exchange.status_code,
+            response_time_ms: exchange.response_time_ms,
+            responded_at: exchange.responded_at,
+            body_size: exchange.response_body_size || 0,
+            storage_type: exchange.response_storage_type,
+            is_truncated: exchange.response_is_truncated || false,
+            headers: Map.get(exchange, :response_headers, %{}),
+            text_body: Map.get(exchange, :response_text_body),
+            binary_body: Map.get(exchange, :response_binary_body),
+            retry_count: exchange.retry_count || 0
+          }
+        else
+          nil
         end
 
       %{
-        id: request.id,
+        id: exchange.id,
         request: request,
         response: response,
-        timestamp: request.requested_at,
-        # Default to collapsed
+        timestamp: exchange.requested_at,
         expanded: false
       }
     end)
   end
 
-  defp apply_filters(pairs, filters) do
+  defp apply_filters(exchanges, filters) do
     result =
-      pairs
+      exchanges
       |> filter_by_all(filters["all"])
       |> filter_by_methods(filters["methods"])
       |> filter_by_status(filters["status"])
@@ -1301,32 +1418,32 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     result
   end
 
-  defp filter_by_all(pairs, nil), do: pairs
-  defp filter_by_all(pairs, ""), do: pairs
+  defp filter_by_all(exchanges, nil), do: exchanges
+  defp filter_by_all(exchanges, ""), do: exchanges
 
-  defp filter_by_all(pairs, search_query) do
+  defp filter_by_all(exchanges, search_query) do
     search_terms = parse_or_terms(search_query)
 
-    pairs
-    |> Enum.filter(fn pair ->
+    exchanges
+    |> Enum.filter(fn exchange ->
       # Create a single searchable string from all relevant fields
       searchable_content =
         [
           # Request fields
-          pair.request.method,
-          pair.request.url,
-          headers_to_searchable_string(Map.get(pair.request, :headers)),
-          map_to_searchable_string(Map.get(pair.request, :query_params)),
-          get_body_content(pair.request),
-          value_to_string(Map.get(pair.request, :user_agent)),
-          value_to_string(Map.get(pair.request, :client_ip)),
+          exchange.request.method,
+          exchange.request.url,
+          headers_to_searchable_string(Map.get(exchange.request, :headers)),
+          map_to_searchable_string(Map.get(exchange.request, :query_params)),
+          get_body_content(exchange.request),
+          value_to_string(Map.get(exchange.request, :user_agent)),
+          value_to_string(Map.get(exchange.request, :client_ip)),
 
           # Response fields (if present)
-          if pair.response do
+          if exchange.response do
             [
-              to_string(pair.response.status_code),
-              headers_to_searchable_string(Map.get(pair.response, :headers)),
-              get_body_content(pair.response)
+              to_string(exchange.response.status_code),
+              headers_to_searchable_string(Map.get(exchange.response, :headers)),
+              get_body_content(exchange.response)
             ]
           else
             []
@@ -1398,21 +1515,21 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp get_body_content(_), do: ""
 
-  defp filter_by_methods(pairs, nil), do: pairs
-  defp filter_by_methods(pairs, []), do: pairs
+  defp filter_by_methods(exchanges, nil), do: exchanges
+  defp filter_by_methods(exchanges, []), do: exchanges
 
-  defp filter_by_methods(pairs, methods) when is_list(methods) do
-    Enum.filter(pairs, fn pair ->
-      pair.request.method in methods
+  defp filter_by_methods(exchanges, methods) when is_list(methods) do
+    Enum.filter(exchanges, fn exchange ->
+      exchange.request.method in methods
     end)
   end
 
-  defp filter_by_status(pairs, nil), do: pairs
-  defp filter_by_status(pairs, ""), do: pairs
+  defp filter_by_status(exchanges, nil), do: exchanges
+  defp filter_by_status(exchanges, ""), do: exchanges
 
-  defp filter_by_status(pairs, status_filter) do
-    Enum.filter(pairs, fn pair ->
-      case {status_filter, pair.response} do
+  defp filter_by_status(exchanges, status_filter) do
+    Enum.filter(exchanges, fn exchange ->
+      case {status_filter, exchange.response} do
         {_, nil} ->
           false
 
@@ -1440,14 +1557,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end)
   end
 
-  defp filter_by_url(pairs, nil), do: pairs
-  defp filter_by_url(pairs, ""), do: pairs
+  defp filter_by_url(exchanges, nil), do: exchanges
+  defp filter_by_url(exchanges, ""), do: exchanges
 
-  defp filter_by_url(pairs, url_filter) do
+  defp filter_by_url(exchanges, url_filter) do
     search_terms = parse_or_terms(url_filter)
 
-    Enum.filter(pairs, fn pair ->
-      lowercase_url = String.downcase(pair.request.url)
+    Enum.filter(exchanges, fn exchange ->
+      lowercase_url = String.downcase(exchange.request.url)
 
       Enum.any?(search_terms, fn term ->
         String.contains?(lowercase_url, term)
@@ -1455,14 +1572,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end)
   end
 
-  defp filter_by_query_params(pairs, nil), do: pairs
-  defp filter_by_query_params(pairs, ""), do: pairs
+  defp filter_by_query_params(exchanges, nil), do: exchanges
+  defp filter_by_query_params(exchanges, ""), do: exchanges
 
-  defp filter_by_query_params(pairs, query_filter) do
+  defp filter_by_query_params(exchanges, query_filter) do
     search_terms = parse_or_terms(query_filter)
 
-    Enum.filter(pairs, fn pair ->
-      search_structured_query_params(Map.get(pair.request, :query_params), search_terms)
+    Enum.filter(exchanges, fn exchange ->
+      search_structured_query_params(Map.get(exchange.request, :query_params), search_terms)
     end)
   end
 
@@ -1492,17 +1609,18 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp search_structured_query_params(_query_params, _search_terms), do: false
 
-  defp filter_by_headers(pairs, nil), do: pairs
-  defp filter_by_headers(pairs, ""), do: pairs
+  defp filter_by_headers(exchanges, nil), do: exchanges
+  defp filter_by_headers(exchanges, ""), do: exchanges
 
-  defp filter_by_headers(pairs, header_search) do
+  defp filter_by_headers(exchanges, header_search) do
     search_terms = parse_or_terms(header_search)
 
-    Enum.filter(pairs, fn pair ->
-      request_match = search_headers_map_with_terms(Map.get(pair.request, :headers), search_terms)
+    Enum.filter(exchanges, fn exchange ->
+      request_match =
+        search_headers_map_with_terms(Map.get(exchange.request, :headers), search_terms)
 
       response_match =
-        case pair.response do
+        case exchange.response do
           nil -> false
           response -> search_headers_map_with_terms(Map.get(response, :headers), search_terms)
         end
@@ -1534,17 +1652,17 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp search_headers_map_with_terms(_, _search_terms), do: false
 
-  defp filter_by_body(pairs, nil), do: pairs
-  defp filter_by_body(pairs, ""), do: pairs
+  defp filter_by_body(exchanges, nil), do: exchanges
+  defp filter_by_body(exchanges, ""), do: exchanges
 
-  defp filter_by_body(pairs, body_search) do
+  defp filter_by_body(exchanges, body_search) do
     search_terms = parse_or_terms(body_search)
 
-    Enum.filter(pairs, fn pair ->
-      request_match = search_body_content_new(pair.request, search_terms)
+    Enum.filter(exchanges, fn exchange ->
+      request_match = search_body_content_new(exchange.request, search_terms)
 
       response_match =
-        case pair.response do
+        case exchange.response do
           nil -> false
           response -> search_body_content_new(response, search_terms)
         end
@@ -1580,20 +1698,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     |> Enum.map(&String.downcase/1)
   end
 
-  defp filter_by_response_time(pairs, min, max) do
-    pairs
+  defp filter_by_response_time(exchanges, min, max) do
+    exchanges
     |> filter_by_response_time_min(min)
     |> filter_by_response_time_max(max)
   end
 
-  defp filter_by_response_time_min(pairs, nil), do: pairs
-  defp filter_by_response_time_min(pairs, ""), do: pairs
+  defp filter_by_response_time_min(exchanges, nil), do: exchanges
+  defp filter_by_response_time_min(exchanges, ""), do: exchanges
 
-  defp filter_by_response_time_min(pairs, min_str) do
+  defp filter_by_response_time_min(exchanges, min_str) do
     case Integer.parse(min_str) do
       {min, ""} ->
-        Enum.filter(pairs, fn pair ->
-          case pair.response do
+        Enum.filter(exchanges, fn exchange ->
+          case exchange.response do
             nil -> false
             %{response_time_ms: nil} -> false
             %{response_time_ms: time} -> time >= min
@@ -1601,18 +1719,18 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         end)
 
       _ ->
-        pairs
+        exchanges
     end
   end
 
-  defp filter_by_response_time_max(pairs, nil), do: pairs
-  defp filter_by_response_time_max(pairs, ""), do: pairs
+  defp filter_by_response_time_max(exchanges, nil), do: exchanges
+  defp filter_by_response_time_max(exchanges, ""), do: exchanges
 
-  defp filter_by_response_time_max(pairs, max_str) do
+  defp filter_by_response_time_max(exchanges, max_str) do
     case Integer.parse(max_str) do
       {max, ""} ->
-        Enum.filter(pairs, fn pair ->
-          case pair.response do
+        Enum.filter(exchanges, fn exchange ->
+          case exchange.response do
             nil -> false
             %{response_time_ms: nil} -> false
             %{response_time_ms: time} -> time <= max
@@ -1620,36 +1738,36 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         end)
 
       _ ->
-        pairs
+        exchanges
     end
   end
 
   # Body size filtering functions
 
-  defp filter_by_request_body_size(pairs, nil), do: pairs
-  defp filter_by_request_body_size(pairs, ""), do: pairs
+  defp filter_by_request_body_size(exchanges, nil), do: exchanges
+  defp filter_by_request_body_size(exchanges, ""), do: exchanges
 
-  defp filter_by_request_body_size(pairs, size_filter) do
+  defp filter_by_request_body_size(exchanges, size_filter) do
     case parse_size_filter(size_filter) do
       {:ok, operator, size_bytes, unit} ->
-        Enum.filter(pairs, fn pair ->
-          request_size = get_body_size(pair.request)
+        Enum.filter(exchanges, fn exchange ->
+          request_size = get_body_size(exchange.request)
           apply_size_filter(request_size, operator, size_bytes, unit)
         end)
 
       :error ->
-        pairs
+        exchanges
     end
   end
 
-  defp filter_by_response_body_size(pairs, nil), do: pairs
-  defp filter_by_response_body_size(pairs, ""), do: pairs
+  defp filter_by_response_body_size(exchanges, nil), do: exchanges
+  defp filter_by_response_body_size(exchanges, ""), do: exchanges
 
-  defp filter_by_response_body_size(pairs, size_filter) do
+  defp filter_by_response_body_size(exchanges, size_filter) do
     case parse_size_filter(size_filter) do
       {:ok, operator, size_bytes, unit} ->
-        Enum.filter(pairs, fn pair ->
-          case pair.response do
+        Enum.filter(exchanges, fn exchange ->
+          case exchange.response do
             nil ->
               false
 
@@ -1660,7 +1778,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         end)
 
       :error ->
-        pairs
+        exchanges
     end
   end
 
@@ -2083,9 +2201,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   # Helper to find a request by ID for response updates
 
-  # Check if a pair passes all current filters
-  defp passes_all_filters(pair, filters) do
-    [pair]
+  # Check if an exchange passes all current filters
+  defp passes_all_filters(exchange, filters) do
+    [exchange]
     |> filter_by_all(filters["all"])
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
@@ -2123,23 +2241,49 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     "#{type}_body_#{timestamp}#{extension}"
   end
 
-  # Helper to get a pair from the database
-  defp get_pair_from_db(row_id) do
-    case Ash.get(ProxyRequest, row_id, actor: :system, authorize?: false) do
-      {:ok, request} ->
-        case Ash.load(request, [:response], actor: :system, authorize?: false) do
-          {:ok, loaded_request} ->
-            {:ok,
-             %{
-               id: loaded_request.id,
-               request: loaded_request,
-               response: loaded_request.response,
-               timestamp: loaded_request.requested_at
-             }}
+  # Helper to get an exchange from the database
+  defp get_exchange_from_db(row_id) do
+    case Ash.get(HttpExchange, row_id, actor: :system, authorize?: false) do
+      {:ok, exchange} ->
+        # Convert exchange to expected format
+        request_data = %{
+          id: exchange.id,
+          method: exchange.method,
+          url: exchange.url,
+          requested_at: exchange.requested_at,
+          body_size: exchange.request_body_size || 0,
+          storage_type: exchange.request_storage_type,
+          is_truncated: exchange.request_is_truncated || false,
+          headers: exchange.request_headers || %{},
+          query_params: exchange.query_params || %{},
+          client_ip: exchange.client_ip,
+          user_agent: exchange.user_agent
+        }
 
-          _ ->
-            {:error, :load_failed}
-        end
+        response_data =
+          if exchange.status_code do
+            %{
+              id: exchange.id,
+              status_code: exchange.status_code,
+              response_time_ms: exchange.response_time_ms,
+              responded_at: exchange.responded_at,
+              body_size: exchange.response_body_size || 0,
+              storage_type: exchange.response_storage_type,
+              is_truncated: exchange.response_is_truncated || false,
+              headers: exchange.response_headers || %{},
+              retry_count: exchange.retry_count || 0
+            }
+          else
+            nil
+          end
+
+        {:ok,
+         %{
+           id: exchange.id,
+           request: request_data,
+           response: response_data,
+           timestamp: exchange.requested_at
+         }}
 
       _ ->
         {:error, :not_found}
@@ -2148,27 +2292,64 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   # Helper function to fetch full details for an expanded row
   defp maybe_fetch_row_details(socket, row_id) do
-    # Fetch full details for the request - don't use select so we get ALL fields
-    case Ash.get(ProxyRequest, row_id,
+    # Fetch full details for the HTTP exchange - don't use select so we get ALL fields
+    case Ash.get(HttpExchange, row_id,
            actor: :system,
            authorize?: false
          ) do
-      {:ok, detailed_request} ->
-        # Load the relationships
-        case Ash.load(detailed_request, [:user, :response], actor: :system, authorize?: false) do
-          {:ok, loaded_request} ->
+      {:ok, exchange} ->
+        # Load the user relationship if needed
+        case Ash.load(exchange, [:user], actor: :system, authorize?: false) do
+          {:ok, loaded_exchange} ->
+            # Convert exchange to the format expected by the UI
+            request_data = %{
+              id: loaded_exchange.id,
+              method: loaded_exchange.method,
+              url: loaded_exchange.url,
+              requested_at: loaded_exchange.requested_at,
+              body_size: loaded_exchange.request_body_size || 0,
+              storage_type: loaded_exchange.request_storage_type,
+              is_truncated: loaded_exchange.request_is_truncated || false,
+              headers: loaded_exchange.request_headers || %{},
+              query_params: loaded_exchange.query_params || %{},
+              client_ip: loaded_exchange.client_ip,
+              user_agent: loaded_exchange.user_agent,
+              text_body: loaded_exchange.request_text_body,
+              binary_body: loaded_exchange.request_binary_body,
+              user: loaded_exchange.user
+            }
+
+            response_data =
+              if loaded_exchange.status_code do
+                %{
+                  id: loaded_exchange.id,
+                  status_code: loaded_exchange.status_code,
+                  response_time_ms: loaded_exchange.response_time_ms,
+                  responded_at: loaded_exchange.responded_at,
+                  body_size: loaded_exchange.response_body_size || 0,
+                  storage_type: loaded_exchange.response_storage_type,
+                  is_truncated: loaded_exchange.response_is_truncated || false,
+                  headers: loaded_exchange.response_headers || %{},
+                  text_body: loaded_exchange.response_text_body,
+                  binary_body: loaded_exchange.response_binary_body,
+                  retry_count: loaded_exchange.retry_count || 0
+                }
+              else
+                nil
+              end
+
             # Store the detailed data with expanded state
-            detailed_pair = %{
-              id: loaded_request.id,
-              request: loaded_request,
-              response: loaded_request.response,
+            detailed_exchange = %{
+              id: loaded_exchange.id,
+              request: request_data,
+              response: response_data,
               # Mark as expanded so the template renders it correctly
               expanded: true
             }
 
             # Update the stream item with the detailed data
             socket
-            |> stream_insert(:request_pairs, detailed_pair)
+            |> stream_insert(:http_exchanges, detailed_exchange)
 
           {:error, _} ->
             socket

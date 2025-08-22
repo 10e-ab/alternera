@@ -18,14 +18,14 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   def broadcast_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
-    
+
     # Apply redaction to headers and query params
     redacted_headers = DataRedactor.redact_headers(request_data.headers)
     redacted_query_params = DataRedactor.redact_query_params(query_params)
-    
+
     # Generate a temporary ID for UI tracking
     temp_request_id = Ecto.UUID.generate()
-    
+
     # Prepare request data for broadcast (minimal fields for UI)
     request_for_broadcast = %{
       id: temp_request_id,
@@ -34,14 +34,14 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       requested_at: DateTime.utc_now(),
       client_ip: request_data.client_ip
     }
-    
+
     # Broadcast the request for real-time UI updates
     Phoenix.PubSub.broadcast(
       AliveProxy.PubSub,
       "proxy:requests",
       {:new_request, request_for_broadcast}
     )
-    
+
     # Return the prepared request data for later use when recording the exchange
     %{
       temp_request_id: temp_request_id,
@@ -93,31 +93,34 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   defp record_exchange(prepared_request, response, response_time_ms, retry_count) do
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
-    
+
     # Handle request body storage
     request_storage = store_request_body(prepared_request, record_id)
-    
+
     # Handle response body storage
     response_storage = store_response_body(response, record_id)
-    
+
     # Build attributes for the exchange
-    attrs = build_exchange_attrs(
-      prepared_request,
-      request_storage,
-      response,
-      response_storage,
-      response_time_ms,
-      retry_count
-    )
-    
+    attrs =
+      build_exchange_attrs(
+        prepared_request,
+        request_storage,
+        response,
+        response_storage,
+        response_time_ms,
+        retry_count
+      )
+
     # Create the exchange record
+    Logger.info("Attempting to create HttpExchange with attrs: #{inspect(attrs)}")
+
     case HttpExchange.create(attrs) do
       {:ok, exchange} ->
-        Logger.debug("HTTP exchange recorded successfully: #{exchange.id}")
-        
+        Logger.info("HTTP exchange recorded successfully: #{exchange.id}")
+
         # Broadcast the complete exchange
         broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
-        
+
       {:error, reason} ->
         Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
     end
@@ -126,30 +129,31 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   defp record_failed_exchange(prepared_request, error_reason, response_time_ms) do
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
-    
+
     # Handle request body storage
     request_storage = store_request_body(prepared_request, record_id)
-    
+
     # Build error response attributes
     error_body = format_error_body(error_reason)
     error_storage = store_error_body(error_body, record_id)
-    
+
     # Build attributes for the failed exchange
-    attrs = build_failed_exchange_attrs(
-      prepared_request,
-      request_storage,
-      error_storage,
-      response_time_ms
-    )
-    
+    attrs =
+      build_failed_exchange_attrs(
+        prepared_request,
+        request_storage,
+        error_storage,
+        response_time_ms
+      )
+
     # Create the exchange record
     case HttpExchange.create(attrs) do
       {:ok, exchange} ->
         Logger.debug("Failed HTTP exchange recorded successfully: #{exchange.id}")
-        
+
         # Broadcast the failed exchange
         broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
-        
+
       {:error, reason} ->
         Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")
     end
@@ -157,17 +161,30 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
 
   defp store_request_body(prepared_request, record_id) do
     case prepared_request.body do
-      nil -> create_empty_storage_result()
-      "" -> create_empty_storage_result()
+      nil ->
+        create_empty_storage_result()
+
+      "" ->
+        create_empty_storage_result()
+
       body when is_binary(body) ->
         redacted_body = DataRedactor.redact_body(body)
-        content_type = ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
-        
-        case BodyStorage.store_body(redacted_body, content_type, record_id, prepared_request.headers) do
+
+        content_type =
+          ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+
+        case BodyStorage.store_body(
+               redacted_body,
+               content_type,
+               record_id,
+               prepared_request.headers
+             ) do
           {:ok, result} -> result
           {:error, _} -> create_empty_storage_result()
         end
-      _ -> create_empty_storage_result()
+
+      _ ->
+        create_empty_storage_result()
     end
   end
 
@@ -175,19 +192,25 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     # Normalize response headers
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers)
-    
+
     case response.body do
-      nil -> create_empty_storage_result()
-      "" -> create_empty_storage_result()
+      nil ->
+        create_empty_storage_result()
+
+      "" ->
+        create_empty_storage_result()
+
       body when is_binary(body) ->
         redacted_body = DataRedactor.redact_body(body)
         content_type = ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
-        
+
         case BodyStorage.store_body(redacted_body, content_type, record_id, redacted_headers) do
           {:ok, result} -> result
           {:error, _} -> create_empty_storage_result()
         end
-      _ -> create_empty_storage_result()
+
+      _ ->
+        create_empty_storage_result()
     end
   end
 
@@ -198,11 +221,18 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp build_exchange_attrs(prepared_request, request_storage, response, response_storage, response_time_ms, retry_count) do
+  defp build_exchange_attrs(
+         prepared_request,
+         request_storage,
+         response,
+         response_storage,
+         response_time_ms,
+         retry_count
+       ) do
     # Normalize and redact response headers
     normalized_headers = normalize_response_headers(response.headers)
     redacted_response_headers = DataRedactor.redact_headers(normalized_headers)
-    
+
     %{
       # Request fields
       method: prepared_request.method,
@@ -227,7 +257,12 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     |> Map.merge(convert_response_storage(response_storage))
   end
 
-  defp build_failed_exchange_attrs(prepared_request, request_storage, error_storage, response_time_ms) do
+  defp build_failed_exchange_attrs(
+         prepared_request,
+         request_storage,
+         error_storage,
+         response_time_ms
+       ) do
     %{
       # Request fields
       method: prepared_request.method,
@@ -240,7 +275,8 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       auth_method: prepared_request.auth_method,
       auth_ip: prepared_request.auth_ip,
       # Response fields (error)
-      status_code: 0,  # 0 indicates connection failure
+      # 0 indicates connection failure
+      status_code: 0,
       response_headers: %{},
       response_time_ms: response_time_ms,
       retry_count: 0,
@@ -293,9 +329,11 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       {"set-cookie", values} when is_list(values) ->
         # For Set-Cookie, keep as list - each cookie must be a separate header
         {"set-cookie", values}
+
       {key, value} when is_list(value) ->
         # For other headers, join with comma (standard HTTP header combining)
         {key, Enum.join(value, ", ")}
+
       {key, value} ->
         {key, to_string(value)}
     end)
@@ -305,12 +343,12 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
 
   defp format_error_body(error_reason) do
     formatted_reason = format_error_reason(error_reason)
-    
+
     """
     Bad Gateway
-    
+
     The proxy server encountered an error while processing your request.
-    
+
     #{formatted_reason}
     """
   end
@@ -322,12 +360,13 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   defp extract_query_params_and_clean_url(url) when is_binary(url) do
     case String.split(url, "?", parts: 2) do
       [clean_url, query_string] ->
-        query_params = 
+        query_params =
           query_string
           |> URI.decode_query()
           |> Map.new(fn {k, v} -> {k, v} end)
+
         {query_params, clean_url}
-        
+
       [clean_url] ->
         {%{}, clean_url}
     end

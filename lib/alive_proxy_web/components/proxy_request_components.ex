@@ -25,12 +25,12 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
-  attr :id, :string, default: "request-pairs-stream"
+  attr :id, :string, default: "http-exchanges-stream"
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
 
-  def request_response_table(assigns) do
+  def http_exchange_table(assigns) do
     ~H"""
     <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
       <div class="overflow-x-auto">

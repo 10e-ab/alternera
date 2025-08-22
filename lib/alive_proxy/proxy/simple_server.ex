@@ -170,15 +170,15 @@ defmodule AliveProxy.Proxy.SimpleServer do
   end
 
   # Check if any LiveViews are actively listening (not paused)
-  defp should_broadcast?() do
-    case Registry.lookup(AliveProxy.LiveViewRegistry, "proxy_monitor") do
-      [] ->
-        false
-
-      listeners ->
-        Enum.any?(listeners, fn {_pid, %{paused: paused}} -> !paused end)
-    end
-  end
+  # UNUSED:   defp should_broadcast?() do
+  # UNUSED:     case Registry.lookup(AliveProxy.LiveViewRegistry, "proxy_monitor") do
+  # UNUSED:       [] ->
+  # UNUSED:         false
+  # UNUSED: 
+  # UNUSED:       listeners ->
+  # UNUSED:         Enum.any?(listeners, fn {_pid, %{paused: paused}} -> !paused end)
+  # UNUSED:     end
+  # UNUSED:   end
 
   defp accept_loop(listen_socket, max_connections, worker_id) do
     # Check connection limit before accepting
@@ -805,9 +805,10 @@ defmodule AliveProxy.Proxy.SimpleServer do
 
             # Build URL for the request
             url = build_url_from_request(request_data, host, port)
-            
+
             # Broadcast the request without inserting to database
-            prepared_request = HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+            prepared_request =
+              HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
 
             # Start timing the upstream request
             request_start_time = System.monotonic_time(:millisecond)
@@ -1117,7 +1118,9 @@ defmodule AliveProxy.Proxy.SimpleServer do
       # Broadcast the request without inserting to database
       user_id = Map.get(request_data, :user_id)
       auth_info = Map.get(request_data, :auth_info, %{})
-      prepared_request = HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+
+      prepared_request =
+        HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
 
       # Make upstream request
       case make_upstream_request(request_data, url) do
@@ -1416,319 +1419,319 @@ defmodule AliveProxy.Proxy.SimpleServer do
     end
   end
 
-  defp record_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
-    # Extract query parameters from URL and get clean URL
-    {query_params, clean_url} = extract_query_params_and_clean_url(url)
+  # UNUSED:   defp record_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
+  # UNUSED:     # Extract query parameters from URL and get clean URL
+  # UNUSED:     {query_params, clean_url} = extract_query_params_and_clean_url(url)
+  # UNUSED: 
+  # UNUSED:     # Apply redaction to headers and query params before storage
+  # UNUSED:     redacted_headers = AliveProxy.DataRedactor.redact_headers(request_data.headers)
+  # UNUSED:     redacted_query_params = AliveProxy.DataRedactor.redact_query_params(query_params)
+  # UNUSED: 
+  # UNUSED:     # Create a unique record ID for body storage
+  # UNUSED:     record_id = Ecto.UUID.generate()
+  # UNUSED: 
+  # UNUSED:     # Handle body storage using the new system
+  # UNUSED:     body_storage_result =
+  # UNUSED:       case request_data.body do
+  # UNUSED:         nil ->
+  # UNUSED:           create_empty_body_storage_result()
+  # UNUSED: 
+  # UNUSED:         "" ->
+  # UNUSED:           create_empty_body_storage_result()
+  # UNUSED: 
+  # UNUSED:         body when is_binary(body) ->
+  # UNUSED:           # Apply redaction to body before storage
+  # UNUSED:           redacted_body = AliveProxy.DataRedactor.redact_body(body)
+  # UNUSED: 
+  # UNUSED:           content_type =
+  # UNUSED:             AliveProxy.ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+  # UNUSED: 
+  # UNUSED:           AliveProxy.BodyStorage.store_body(
+  # UNUSED:             redacted_body,
+  # UNUSED:             content_type,
+  # UNUSED:             record_id,
+  # UNUSED:             redacted_headers
+  # UNUSED:           )
+  # UNUSED: 
+  # UNUSED:         other ->
+  # UNUSED:           # Convert other types to string
+  # UNUSED:           body_string = inspect(other)
+  # UNUSED:           AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
+  # UNUSED:       end
+  # UNUSED: 
+  # UNUSED:     attrs =
+  # UNUSED:       case body_storage_result do
+  # UNUSED:         {:ok, storage_result} ->
+  # UNUSED:           storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+  # UNUSED: 
+  # UNUSED:           %{
+  # UNUSED:             method: request_data.method,
+  # UNUSED:             url: clean_url,
+  # UNUSED:             headers: redacted_headers,
+  # UNUSED:             query_params: redacted_query_params,
+  # UNUSED:             client_ip: request_data.client_ip,
+  # UNUSED:             user_agent: Map.get(redacted_headers, "User-Agent"),
+  # UNUSED:             requested_at: DateTime.utc_now(),
+  # UNUSED:             user_id: user_id,
+  # UNUSED:             auth_method: Map.get(auth_info, :method),
+  # UNUSED:             auth_ip: Map.get(auth_info, :ip)
+  # UNUSED:           }
+  # UNUSED:           |> Map.merge(storage_attrs)
+  # UNUSED: 
+  # UNUSED:         {:error, reason} ->
+  # UNUSED:           # Fallback to empty body if storage fails
+  # UNUSED:           Logger.error("Body storage failed for request: #{inspect(reason)}")
+  # UNUSED: 
+  # UNUSED:           %{
+  # UNUSED:             method: request_data.method,
+  # UNUSED:             url: clean_url,
+  # UNUSED:             headers: redacted_headers,
+  # UNUSED:             query_params: redacted_query_params,
+  # UNUSED:             text_body: "[Body storage error: #{inspect(reason)}]",
+  # UNUSED:             binary_body: nil,
+  # UNUSED:             body_file_path: nil,
+  # UNUSED:             content_type: "text/plain",
+  # UNUSED:             body_size: 0,
+  # UNUSED:             storage_type: :inline_text,
+  # UNUSED:             is_truncated: false,
+  # UNUSED:             client_ip: request_data.client_ip,
+  # UNUSED:             user_agent: Map.get(request_data.headers, "User-Agent"),
+  # UNUSED:             requested_at: DateTime.utc_now(),
+  # UNUSED:             user_id: user_id,
+  # UNUSED:             auth_method: Map.get(auth_info, :method),
+  # UNUSED:             auth_ip: Map.get(auth_info, :ip)
+  # UNUSED:           }
+  # UNUSED:       end
+  # UNUSED: 
+  # UNUSED:     case AliveProxy.Proxy.ProxyRequest.create(attrs) do
+  # UNUSED:       {:ok, request} ->
+  # UNUSED:         # Broadcast only the fields needed for table display
+  # UNUSED:         # Avoid broadcasting the full request to prevent association loading
+  # UNUSED:         request_for_broadcast = %{
+  # UNUSED:           id: request.id,
+  # UNUSED:           method: request.method,
+  # UNUSED:           url: request.url,
+  # UNUSED:           requested_at: request.requested_at,
+  # UNUSED:           body_size: Map.get(request, :body_size, 0),
+  # UNUSED:           storage_type: Map.get(request, :storage_type),
+  # UNUSED:           is_truncated: Map.get(request, :is_truncated, false)
+  # UNUSED:         }
+  # UNUSED: 
+  # UNUSED:         Phoenix.PubSub.broadcast(
+  # UNUSED:           AliveProxy.PubSub,
+  # UNUSED:           "proxy:requests",
+  # UNUSED:           {:new_request, request_for_broadcast}
+  # UNUSED:         )
+  # UNUSED: 
+  # UNUSED:         {:ok, request}
+  # UNUSED: 
+  # UNUSED:       error ->
+  # UNUSED:         error
+  # UNUSED:     end
+  # UNUSED:   end
 
-    # Apply redaction to headers and query params before storage
-    redacted_headers = AliveProxy.DataRedactor.redact_headers(request_data.headers)
-    redacted_query_params = AliveProxy.DataRedactor.redact_query_params(query_params)
+  # UNUSED:   defp record_failed_response_async(
+  # UNUSED:          request_id,
+  # UNUSED:          request_data,
+  # UNUSED:          error_reason,
+  # UNUSED:          response_time_ms,
+  # UNUSED:          user_id \\ nil,
+  # UNUSED:          formatted_body \\ nil,
+  # UNUSED:          content_type \\ nil,
+  # UNUSED:          status_code \\ nil
+  # UNUSED:        ) do
+  # UNUSED:     Task.start(fn ->
+  # UNUSED:       try do
+  # UNUSED:         # Create a unique record ID for body storage
+  # UNUSED:         record_id = Ecto.UUID.generate()
+  # UNUSED: 
+  # UNUSED:         # Use the formatted body if provided, otherwise fall back to plain text
+  # UNUSED:         {body_to_store, content_type_to_store} =
+  # UNUSED:           if formatted_body && content_type do
+  # UNUSED:             {formatted_body, content_type}
+  # UNUSED:           else
+  # UNUSED:             # Fallback to plain text error message
+  # UNUSED:             formatted_reason = format_error_reason(error_reason)
+  # UNUSED: 
+  # UNUSED:             error_message = """
+  # UNUSED:             Bad Gateway
+  # UNUSED: 
+  # UNUSED:             The proxy server encountered an error while processing your request.
+  # UNUSED: 
+  # UNUSED:             #{formatted_reason}
+  # UNUSED:             """
+  # UNUSED: 
+  # UNUSED:             {error_message, "text/plain"}
+  # UNUSED:           end
+  # UNUSED: 
+  # UNUSED:         # Store error message using new body storage system
+  # UNUSED:         {:ok, storage_result} =
+  # UNUSED:           AliveProxy.BodyStorage.store_body(body_to_store, content_type_to_store, record_id, %{})
+  # UNUSED: 
+  # UNUSED:         storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+  # UNUSED: 
+  # UNUSED:         attrs =
+  # UNUSED:           %{
+  # UNUSED:             request_id: request_id,
+  # UNUSED:             # Use provided status code or default to 502 Bad Gateway
+  # UNUSED:             status_code: status_code || 502,
+  # UNUSED:             headers: %{"x-proxy-error" => "upstream_connection_failed"},
+  # UNUSED:             response_time_ms: response_time_ms,
+  # UNUSED:             # Assume max retries were attempted
+  # UNUSED:             retry_count: 0,
+  # UNUSED:             responded_at: DateTime.utc_now()
+  # UNUSED:           }
+  # UNUSED:           |> Map.merge(storage_attrs)
+  # UNUSED: 
+  # UNUSED:         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
+  # UNUSED:           {:ok, response} ->
+  # UNUSED:             Logger.debug("Failed response recorded successfully: #{response.id}")
+  # UNUSED: 
+  # UNUSED:             # Broadcast the failed response with request data to update the UI
+  # UNUSED:             Phoenix.PubSub.broadcast(
+  # UNUSED:               AliveProxy.PubSub,
+  # UNUSED:               "proxy:responses",
+  # UNUSED:               {:new_response, request_id, request_data, response, user_id}
+  # UNUSED:             )
+  # UNUSED: 
+  # UNUSED:           {:error, reason} ->
+  # UNUSED:             Logger.error("Failed to record failed response: #{inspect(reason)}")
+  # UNUSED:         end
+  # UNUSED:       rescue
+  # UNUSED:         error ->
+  # UNUSED:           Logger.error("Error in record_failed_response_async: #{inspect(error)}")
+  # UNUSED:       end
+  # UNUSED:     end)
+  # UNUSED:   end
 
-    # Create a unique record ID for body storage
-    record_id = Ecto.UUID.generate()
-
-    # Handle body storage using the new system
-    body_storage_result =
-      case request_data.body do
-        nil ->
-          create_empty_body_storage_result()
-
-        "" ->
-          create_empty_body_storage_result()
-
-        body when is_binary(body) ->
-          # Apply redaction to body before storage
-          redacted_body = AliveProxy.DataRedactor.redact_body(body)
-
-          content_type =
-            AliveProxy.ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
-
-          AliveProxy.BodyStorage.store_body(
-            redacted_body,
-            content_type,
-            record_id,
-            redacted_headers
-          )
-
-        other ->
-          # Convert other types to string
-          body_string = inspect(other)
-          AliveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
-      end
-
-    attrs =
-      case body_storage_result do
-        {:ok, storage_result} ->
-          storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-
-          %{
-            method: request_data.method,
-            url: clean_url,
-            headers: redacted_headers,
-            query_params: redacted_query_params,
-            client_ip: request_data.client_ip,
-            user_agent: Map.get(redacted_headers, "User-Agent"),
-            requested_at: DateTime.utc_now(),
-            user_id: user_id,
-            auth_method: Map.get(auth_info, :method),
-            auth_ip: Map.get(auth_info, :ip)
-          }
-          |> Map.merge(storage_attrs)
-
-        {:error, reason} ->
-          # Fallback to empty body if storage fails
-          Logger.error("Body storage failed for request: #{inspect(reason)}")
-
-          %{
-            method: request_data.method,
-            url: clean_url,
-            headers: redacted_headers,
-            query_params: redacted_query_params,
-            text_body: "[Body storage error: #{inspect(reason)}]",
-            binary_body: nil,
-            body_file_path: nil,
-            content_type: "text/plain",
-            body_size: 0,
-            storage_type: :inline_text,
-            is_truncated: false,
-            client_ip: request_data.client_ip,
-            user_agent: Map.get(request_data.headers, "User-Agent"),
-            requested_at: DateTime.utc_now(),
-            user_id: user_id,
-            auth_method: Map.get(auth_info, :method),
-            auth_ip: Map.get(auth_info, :ip)
-          }
-      end
-
-    case AliveProxy.Proxy.ProxyRequest.create(attrs) do
-      {:ok, request} ->
-        # Broadcast only the fields needed for table display
-        # Avoid broadcasting the full request to prevent association loading
-        request_for_broadcast = %{
-          id: request.id,
-          method: request.method,
-          url: request.url,
-          requested_at: request.requested_at,
-          body_size: Map.get(request, :body_size, 0),
-          storage_type: Map.get(request, :storage_type),
-          is_truncated: Map.get(request, :is_truncated, false)
-        }
-
-        Phoenix.PubSub.broadcast(
-          AliveProxy.PubSub,
-          "proxy:requests",
-          {:new_request, request_for_broadcast}
-        )
-
-        {:ok, request}
-
-      error ->
-        error
-    end
-  end
-
-  defp record_failed_response_async(
-         request_id,
-         request_data,
-         error_reason,
-         response_time_ms,
-         user_id \\ nil,
-         formatted_body \\ nil,
-         content_type \\ nil,
-         status_code \\ nil
-       ) do
-    Task.start(fn ->
-      try do
-        # Create a unique record ID for body storage
-        record_id = Ecto.UUID.generate()
-
-        # Use the formatted body if provided, otherwise fall back to plain text
-        {body_to_store, content_type_to_store} =
-          if formatted_body && content_type do
-            {formatted_body, content_type}
-          else
-            # Fallback to plain text error message
-            formatted_reason = format_error_reason(error_reason)
-
-            error_message = """
-            Bad Gateway
-
-            The proxy server encountered an error while processing your request.
-
-            #{formatted_reason}
-            """
-
-            {error_message, "text/plain"}
-          end
-
-        # Store error message using new body storage system
-        {:ok, storage_result} =
-          AliveProxy.BodyStorage.store_body(body_to_store, content_type_to_store, record_id, %{})
-
-        storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-
-        attrs =
-          %{
-            request_id: request_id,
-            # Use provided status code or default to 502 Bad Gateway
-            status_code: status_code || 502,
-            headers: %{"x-proxy-error" => "upstream_connection_failed"},
-            response_time_ms: response_time_ms,
-            # Assume max retries were attempted
-            retry_count: 0,
-            responded_at: DateTime.utc_now()
-          }
-          |> Map.merge(storage_attrs)
-
-        case AliveProxy.Proxy.ProxyResponse.create(attrs) do
-          {:ok, response} ->
-            Logger.debug("Failed response recorded successfully: #{response.id}")
-
-            # Broadcast the failed response with request data to update the UI
-            Phoenix.PubSub.broadcast(
-              AliveProxy.PubSub,
-              "proxy:responses",
-              {:new_response, request_id, request_data, response, user_id}
-            )
-
-          {:error, reason} ->
-            Logger.error("Failed to record failed response: #{inspect(reason)}")
-        end
-      rescue
-        error ->
-          Logger.error("Error in record_failed_response_async: #{inspect(error)}")
-      end
-    end)
-  end
-
-  defp record_response_async(
-         request_id,
-         request_data,
-         response,
-         response_time_ms,
-         retry_count,
-         user_id \\ nil
-       ) do
-    Task.start(fn ->
-      try do
-        # Create a unique record ID for body storage
-        record_id = Ecto.UUID.generate()
-
-        # Normalize headers - keep Set-Cookie headers as separate entries
-        normalized_headers =
-          Map.new(response.headers, fn
-            {"set-cookie", values} when is_list(values) ->
-              # For Set-Cookie, keep as list - each cookie must be a separate header
-              {"set-cookie", values}
-
-            {key, value} when is_list(value) ->
-              # For other headers, join with comma (standard HTTP header combining)
-              {key, Enum.join(value, ", ")}
-
-            {key, value} ->
-              {key, to_string(value)}
-          end)
-
-        # Apply redaction to headers before storage
-        redacted_headers = AliveProxy.DataRedactor.redact_headers(normalized_headers)
-
-        # Handle body storage using the new system
-        body_storage_result =
-          case response.body do
-            nil ->
-              create_empty_body_storage_result()
-
-            "" ->
-              create_empty_body_storage_result()
-
-            body when is_binary(body) ->
-              # Apply redaction to body before storage
-              redacted_body = AliveProxy.DataRedactor.redact_body(body)
-
-              content_type =
-                AliveProxy.ContentTypeDetector.detect_content_type(
-                  redacted_headers,
-                  redacted_body
-                )
-
-              AliveProxy.BodyStorage.store_body(
-                redacted_body,
-                content_type,
-                record_id,
-                redacted_headers
-              )
-
-            body when is_map(body) or is_list(body) ->
-              json_body = Jason.encode!(body)
-              # Apply redaction to JSON body
-              redacted_json = AliveProxy.DataRedactor.redact_body(json_body)
-              AliveProxy.BodyStorage.store_body(redacted_json, "application/json", record_id, %{})
-
-            body ->
-              body_string = to_string(body)
-              # Apply redaction to string body
-              redacted_string = AliveProxy.DataRedactor.redact_body(body_string)
-              AliveProxy.BodyStorage.store_body(redacted_string, "text/plain", record_id, %{})
-          end
-
-        attrs =
-          case body_storage_result do
-            {:ok, storage_result} ->
-              storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-
-              %{
-                request_id: request_id,
-                status_code: response.status,
-                headers: redacted_headers,
-                response_time_ms: response_time_ms,
-                retry_count: retry_count,
-                responded_at: DateTime.utc_now(),
-                user_id: user_id
-              }
-              |> Map.merge(storage_attrs)
-
-            {:error, reason} ->
-              # Fallback to empty body if storage fails
-              Logger.error("Body storage failed for response: #{inspect(reason)}")
-
-              %{
-                request_id: request_id,
-                status_code: response.status,
-                headers: redacted_headers,
-                text_body: "[Body storage error: #{inspect(reason)}]",
-                binary_body: nil,
-                body_file_path: nil,
-                content_type: "text/plain",
-                body_size: 0,
-                storage_type: :inline_text,
-                is_truncated: false,
-                response_time_ms: response_time_ms,
-                retry_count: retry_count,
-                responded_at: DateTime.utc_now(),
-                user_id: user_id
-              }
-          end
-
-        case AliveProxy.Proxy.ProxyResponse.create(attrs) do
-          {:ok, response} ->
-            Logger.debug("Response recorded successfully: #{response.id}")
-
-            # Broadcast the response with request data to avoid database queries
-            Phoenix.PubSub.broadcast(
-              AliveProxy.PubSub,
-              "proxy:responses",
-              {:new_response, request_id, request_data, response, user_id}
-            )
-
-          {:error, reason} ->
-            Logger.error("Failed to record response: #{inspect(reason)}")
-        end
-      rescue
-        error ->
-          Logger.error("Error in record_response_async: #{inspect(error)}")
-      end
-    end)
-  end
+  # UNUSED:   defp record_response_async(
+  # UNUSED:          request_id,
+  # UNUSED:          request_data,
+  # UNUSED:          response,
+  # UNUSED:          response_time_ms,
+  # UNUSED:          retry_count,
+  # UNUSED:          user_id \\ nil
+  # UNUSED:        ) do
+  # UNUSED:     Task.start(fn ->
+  # UNUSED:       try do
+  # UNUSED:         # Create a unique record ID for body storage
+  # UNUSED:         record_id = Ecto.UUID.generate()
+  # UNUSED: 
+  # UNUSED:         # Normalize headers - keep Set-Cookie headers as separate entries
+  # UNUSED:         normalized_headers =
+  # UNUSED:           Map.new(response.headers, fn
+  # UNUSED:             {"set-cookie", values} when is_list(values) ->
+  # UNUSED:               # For Set-Cookie, keep as list - each cookie must be a separate header
+  # UNUSED:               {"set-cookie", values}
+  # UNUSED: 
+  # UNUSED:             {key, value} when is_list(value) ->
+  # UNUSED:               # For other headers, join with comma (standard HTTP header combining)
+  # UNUSED:               {key, Enum.join(value, ", ")}
+  # UNUSED: 
+  # UNUSED:             {key, value} ->
+  # UNUSED:               {key, to_string(value)}
+  # UNUSED:           end)
+  # UNUSED: 
+  # UNUSED:         # Apply redaction to headers before storage
+  # UNUSED:         redacted_headers = AliveProxy.DataRedactor.redact_headers(normalized_headers)
+  # UNUSED: 
+  # UNUSED:         # Handle body storage using the new system
+  # UNUSED:         body_storage_result =
+  # UNUSED:           case response.body do
+  # UNUSED:             nil ->
+  # UNUSED:               create_empty_body_storage_result()
+  # UNUSED: 
+  # UNUSED:             "" ->
+  # UNUSED:               create_empty_body_storage_result()
+  # UNUSED: 
+  # UNUSED:             body when is_binary(body) ->
+  # UNUSED:               # Apply redaction to body before storage
+  # UNUSED:               redacted_body = AliveProxy.DataRedactor.redact_body(body)
+  # UNUSED: 
+  # UNUSED:               content_type =
+  # UNUSED:                 AliveProxy.ContentTypeDetector.detect_content_type(
+  # UNUSED:                   redacted_headers,
+  # UNUSED:                   redacted_body
+  # UNUSED:                 )
+  # UNUSED: 
+  # UNUSED:               AliveProxy.BodyStorage.store_body(
+  # UNUSED:                 redacted_body,
+  # UNUSED:                 content_type,
+  # UNUSED:                 record_id,
+  # UNUSED:                 redacted_headers
+  # UNUSED:               )
+  # UNUSED: 
+  # UNUSED:             body when is_map(body) or is_list(body) ->
+  # UNUSED:               json_body = Jason.encode!(body)
+  # UNUSED:               # Apply redaction to JSON body
+  # UNUSED:               redacted_json = AliveProxy.DataRedactor.redact_body(json_body)
+  # UNUSED:               AliveProxy.BodyStorage.store_body(redacted_json, "application/json", record_id, %{})
+  # UNUSED: 
+  # UNUSED:             body ->
+  # UNUSED:               body_string = to_string(body)
+  # UNUSED:               # Apply redaction to string body
+  # UNUSED:               redacted_string = AliveProxy.DataRedactor.redact_body(body_string)
+  # UNUSED:               AliveProxy.BodyStorage.store_body(redacted_string, "text/plain", record_id, %{})
+  # UNUSED:           end
+  # UNUSED: 
+  # UNUSED:         attrs =
+  # UNUSED:           case body_storage_result do
+  # UNUSED:             {:ok, storage_result} ->
+  # UNUSED:               storage_attrs = convert_storage_result_to_db_attrs(storage_result)
+  # UNUSED: 
+  # UNUSED:               %{
+  # UNUSED:                 request_id: request_id,
+  # UNUSED:                 status_code: response.status,
+  # UNUSED:                 headers: redacted_headers,
+  # UNUSED:                 response_time_ms: response_time_ms,
+  # UNUSED:                 retry_count: retry_count,
+  # UNUSED:                 responded_at: DateTime.utc_now(),
+  # UNUSED:                 user_id: user_id
+  # UNUSED:               }
+  # UNUSED:               |> Map.merge(storage_attrs)
+  # UNUSED: 
+  # UNUSED:             {:error, reason} ->
+  # UNUSED:               # Fallback to empty body if storage fails
+  # UNUSED:               Logger.error("Body storage failed for response: #{inspect(reason)}")
+  # UNUSED: 
+  # UNUSED:               %{
+  # UNUSED:                 request_id: request_id,
+  # UNUSED:                 status_code: response.status,
+  # UNUSED:                 headers: redacted_headers,
+  # UNUSED:                 text_body: "[Body storage error: #{inspect(reason)}]",
+  # UNUSED:                 binary_body: nil,
+  # UNUSED:                 body_file_path: nil,
+  # UNUSED:                 content_type: "text/plain",
+  # UNUSED:                 body_size: 0,
+  # UNUSED:                 storage_type: :inline_text,
+  # UNUSED:                 is_truncated: false,
+  # UNUSED:                 response_time_ms: response_time_ms,
+  # UNUSED:                 retry_count: retry_count,
+  # UNUSED:                 responded_at: DateTime.utc_now(),
+  # UNUSED:                 user_id: user_id
+  # UNUSED:               }
+  # UNUSED:           end
+  # UNUSED: 
+  # UNUSED:         case AliveProxy.Proxy.ProxyResponse.create(attrs) do
+  # UNUSED:           {:ok, response} ->
+  # UNUSED:             Logger.debug("Response recorded successfully: #{response.id}")
+  # UNUSED: 
+  # UNUSED:             # Broadcast the response with request data to avoid database queries
+  # UNUSED:             Phoenix.PubSub.broadcast(
+  # UNUSED:               AliveProxy.PubSub,
+  # UNUSED:               "proxy:responses",
+  # UNUSED:               {:new_response, request_id, request_data, response, user_id}
+  # UNUSED:             )
+  # UNUSED: 
+  # UNUSED:           {:error, reason} ->
+  # UNUSED:             Logger.error("Failed to record response: #{inspect(reason)}")
+  # UNUSED:         end
+  # UNUSED:       rescue
+  # UNUSED:         error ->
+  # UNUSED:           Logger.error("Error in record_response_async: #{inspect(error)}")
+  # UNUSED:       end
+  # UNUSED:     end)
+  # UNUSED:   end
 
   # Removed record_connect_response_async and record_connection_failure_async
   # We don't record CONNECT requests/responses anymore since they're just tunnel setup
