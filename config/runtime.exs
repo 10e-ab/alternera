@@ -42,6 +42,12 @@ storage_paths = [
 
 config :alive_proxy, storage_paths: storage_paths
 
+# PROXY protocol configuration
+# Set PROXY_PROTOCOL_ENABLED=true to enable PROXY protocol v1 header parsing
+# This is typically needed when running behind a load balancer like Fly.io's proxy
+config :alive_proxy,
+  proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

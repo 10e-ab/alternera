@@ -41,7 +41,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
     case :gen_tcp.listen(port, [
            :binary,
-           {:ip, {0, 0, 0, 0}},  # Explicitly bind to all interfaces
+           # Explicitly bind to all interfaces
+           {:ip, {0, 0, 0, 0}},
            active: false,
            reuseaddr: true,
            packet: :http_bin,
@@ -198,17 +199,21 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
         {:ok, client_socket} ->
           # Track the connection
           connection_id = :erlang.unique_integer([:positive])
-          
+
           # Log immediately upon accept
-          Logger.info("[Worker #{worker_id}] TCP connection accepted! Connection ID: #{connection_id}")
+          Logger.info(
+            "[Worker #{worker_id}] TCP connection accepted! Connection ID: #{connection_id}"
+          )
 
           # Handle connection in separate process with proper socket ownership transfer
           handler_pid =
             spawn(fn ->
               # Register this connection
               :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
-              
-              Logger.info("[Worker #{worker_id}] Handler process started for connection #{connection_id}")
+
+              Logger.info(
+                "[Worker #{worker_id}] Handler process started for connection #{connection_id}"
+              )
 
               try do
                 handle_connection(client_socket, connection_id)
@@ -265,15 +270,41 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   defp handle_connection(socket, connection_id) do
     # Reset socket options after accept to ensure clean state
     # The listen socket has packet: :http_bin, but we need to reset it
-    with :ok <- :inet.setopts(socket, packet: :raw, active: false, mode: :binary),
-         :ok <- :inet.setopts(socket, packet: :http_bin, active: false) do
-      Logger.debug("[Conn #{connection_id}] New connection accepted")
+    with :ok <- :inet.setopts(socket, packet: :raw, active: false, mode: :binary) do
+      # Check if PROXY protocol is enabled via configuration
+      real_client_ip =
+        if Application.get_env(:alive_proxy, :proxy_protocol_enabled, false) do
+          case read_proxy_protocol_header(socket) do
+            {:ok, client_ip} ->
+              Logger.info(
+                "[Conn #{connection_id}] PROXY protocol: Real client IP is #{client_ip}"
+              )
+
+              client_ip
+
+            {:error, reason} ->
+              Logger.warning(
+                "[Conn #{connection_id}] PROXY protocol error: #{inspect(reason)}, using socket IP"
+              )
+
+              # Fall back to socket IP
+              get_client_ip(socket)
+          end
+        else
+          # PROXY protocol not enabled, use socket IP directly
+          get_client_ip(socket)
+        end
+
+      # Now set to http_bin for HTTP parsing
+      :ok = :inet.setopts(socket, packet: :http_bin, active: false)
+
+      Logger.debug("[Conn #{connection_id}] New connection accepted from #{real_client_ip}")
 
       # Set socket timeouts
       :inet.setopts(socket, [{:send_timeout, @connection_timeout}])
 
       try do
-        case parse_request(socket, connection_id) do
+        case parse_request_with_client_ip(socket, connection_id, real_client_ip) do
           {:ok, request_data} ->
             Logger.debug(
               "[Conn #{connection_id}] Parsed request: #{inspect(request_data, pretty: true)}"
@@ -300,6 +331,10 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp parse_request(socket, connection_id) do
+    parse_request_with_client_ip(socket, connection_id, get_client_ip(socket))
+  end
+
+  defp parse_request_with_client_ip(socket, connection_id, client_ip) do
     with {:ok, request_line} <- read_request_line(socket, connection_id),
          {:ok, headers} <- read_headers(socket, connection_id),
          {:ok, body} <- read_body(socket, headers) do
@@ -311,7 +346,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
         version: version,
         headers: headers,
         body: body,
-        client_ip: get_client_ip(socket)
+        client_ip: client_ip
       }
 
       {:ok, request_data}
@@ -355,6 +390,12 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
       {:ok, :http_eoh} ->
         {:ok, headers}
+
+      {:ok, {:http_error, data}} ->
+        # This can happen if the client sends malformed headers or 
+        # if we're trying to read HTTP headers from a PROXY protocol stream
+        Logger.warning("[Conn #{connection_id}] HTTP parsing error: #{inspect(data)}")
+        {:error, {:http_error, data}}
 
       {:error, reason} ->
         {:error, reason}
@@ -421,9 +462,19 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   defp handle_connect_request(socket, request_data) do
     request_start_time = System.monotonic_time(:millisecond)
 
+    # Log the entire CONNECT request
+    Logger.info("[CONNECT] Received CONNECT request:")
+    Logger.info("[CONNECT]   Method: #{request_data.method}")
+    Logger.info("[CONNECT]   URI: #{inspect(request_data.uri)}")
+    Logger.info("[CONNECT]   Client IP: #{request_data.client_ip}")
+    Logger.info("[CONNECT]   Headers: #{inspect(request_data.headers)}")
+
     # Extract user_id and auth_info if present
     user_id = Map.get(request_data, :user_id)
     auth_info = Map.get(request_data, :auth_info, %{})
+
+    Logger.info("[CONNECT]   User ID: #{inspect(user_id)}")
+    Logger.info("[CONNECT]   Auth Info: #{inspect(auth_info)}")
 
     {host, port} =
       case request_data.uri do
@@ -467,14 +518,17 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
           end
       end
 
+    Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
+
     # Check if this host should be ignored (passthrough)
     if should_ignore_host?(host) do
+      Logger.info("[CONNECT] Passthrough mode for #{host} (in ignore list)")
       handle_passthrough_connect(socket, host, port, user_id, request_data)
     else
       # Check for mock header in CONNECT request
       case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
         {:mock, mock_id} ->
-          Logger.info("🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
+          Logger.info("[CONNECT] 🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
 
           handle_mocked_connect(
             socket,
@@ -488,6 +542,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
           )
 
         :no_mock ->
+          Logger.info("[CONNECT] Intercepted mode for #{host} (SSL termination)")
+
           handle_intercepted_connect(
             socket,
             request_data,
@@ -502,32 +558,41 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_passthrough_connect(socket, host, port, _user_id, request_data \\ %{}) do
-    Logger.info("🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
+    Logger.info("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
 
     # Connect to upstream server first
+    Logger.info("[CONNECT] Connecting to upstream #{host}:#{port}...")
+
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
       {:ok, upstream_socket} ->
+        Logger.info("[CONNECT] Connected to upstream #{host}:#{port}")
+
         # Send 200 Connection established to client
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
+        Logger.info("[CONNECT] Sending response: 200 Connection established")
 
         case :gen_tcp.send(socket, response) do
           :ok ->
-            Logger.debug("Connected to upstream #{host}:#{port} for passthrough")
+            Logger.info("[CONNECT] Response sent successfully, starting tunnel")
             # Set client socket to raw mode for tunneling
             :inet.setopts(socket, packet: :raw, active: false)
             # Simple tunnel without recording or decryption
             tunnel_data(socket, upstream_socket)
 
           {:error, reason} ->
-            Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
+            Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
             :gen_tcp.close(upstream_socket)
             :gen_tcp.close(socket)
         end
 
       {:error, reason} ->
-        Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}")
+        Logger.error(
+          "[CONNECT] Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
+        )
+
         # Send error response to client with details
         headers = Map.get(request_data, :headers, %{})
+        Logger.info("[CONNECT] Sending error response: 502 Bad Gateway")
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
         :gen_tcp.close(socket)
     end
@@ -543,19 +608,22 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
          auth_info
        ) do
     # Don't record CONNECT requests - they're just tunnel setup
-    Logger.debug("MITM CONNECT to #{host}:#{port} - will terminate SSL")
+    Logger.info("[CONNECT] 🔐 MITM mode for #{host}:#{port} - will terminate SSL")
 
     # Generate certificate for this domain
+    Logger.info("[CONNECT] Getting certificate for #{host}...")
+
     case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
       {:ok, {_private_key, _certificate}} ->
-        Logger.debug("Got certificate for #{host}, setting up SSL termination")
+        Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
 
         # Send 200 Connection established
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
+        Logger.info("[CONNECT] Sending response: 200 Connection established")
 
         case :gen_tcp.send(socket, response) do
           :ok ->
-            Logger.debug("Sent 200 Connection established, starting SSL termination")
+            Logger.info("[CONNECT] Response sent successfully, starting SSL termination")
 
             # Set socket to raw mode for SSL and ensure we control it
             :inet.setopts(socket, packet: :raw, active: false)
@@ -579,16 +647,18 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
               key_file,
               cert_file,
               user_id,
-              auth_info
+              auth_info,
+              request_data.client_ip
             )
 
           {:error, reason} ->
-            Logger.error("Failed to send CONNECT response: #{inspect(reason)}")
+            Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
             # Don't record CONNECT failures
         end
 
       {:error, reason} ->
-        Logger.error("Failed to get certificate for #{host}: #{reason}")
+        Logger.error("[CONNECT] Failed to get certificate for #{host}: #{reason}")
+        Logger.info("[CONNECT] Falling back to passthrough mode")
         # Fall back to passthrough mode
         handle_passthrough_connect(socket, host, port, user_id, request_data)
     end
@@ -606,22 +676,25 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
        ) do
     # Don't record CONNECT requests - they're just tunnel setup
     Logger.info(
-      "🎭 MOCK CONNECT to #{host}:#{port} - will terminate SSL without upstream connection"
+      "[CONNECT] 🎭 MOCK mode for #{host}:#{port} (mock_id: #{mock_id}) - will terminate SSL without upstream"
     )
 
     # Generate certificate for this domain
+    Logger.info("[CONNECT] Getting certificate for mocked #{host}...")
+
     case AliveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
       {:ok, {_private_key, _certificate}} ->
-        Logger.debug(
-          "Got certificate for #{host}, setting up SSL termination for mocked requests"
+        Logger.info(
+          "[CONNECT] Got certificate for #{host}, setting up SSL termination for mocked requests"
         )
 
         # Send 200 Connection established
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
+        Logger.info("[CONNECT] Sending response: 200 Connection established (mock)")
 
         case :gen_tcp.send(socket, response) do
           :ok ->
-            Logger.debug("Sent 200 Connection established for mocked connection")
+            Logger.info("[CONNECT] Response sent successfully for mocked connection")
 
             # Set socket to raw mode for SSL
             :inet.setopts(socket, packet: :raw, active: false)
@@ -646,7 +719,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
               cert_file,
               mock_id,
               user_id,
-              auth_info
+              auth_info,
+              request_data.client_ip
             )
 
           {:error, reason} ->
@@ -670,12 +744,14 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
          key_file,
          cert_file,
          user_id,
-         auth_info \\ %{}
+         auth_info \\ %{},
+         real_client_ip \\ nil
        ) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
-    # Get the real client IP before SSL conversion
-    client_ip = get_client_ip(client_socket)
+    # Use the real client IP from PROXY protocol if available, otherwise get from socket
+    client_ip = real_client_ip || get_client_ip(client_socket)
+    Logger.info("Using client IP for SSL requests: #{client_ip}")
 
     # REVERTED: Use file paths for SSL options
     ssl_opts = [
@@ -751,14 +827,16 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
          cert_file,
          mock_mock_id,
          _user_id,
-         _auth_info \\ %{}
+         _auth_info \\ %{},
+         real_client_ip \\ nil
        ) do
     Logger.info(
       "🎭 Starting SSL termination for MOCKED connection to #{host} - NO upstream connection"
     )
 
-    # Get the real client IP before SSL conversion
-    client_ip = get_client_ip(client_socket)
+    # Use the real client IP from PROXY protocol if available, otherwise get from socket
+    client_ip = real_client_ip || get_client_ip(client_socket)
+    Logger.info("Using client IP for mocked SSL requests: #{client_ip}")
 
     # SSL options with certificate files
     ssl_opts = [
@@ -1788,6 +1866,77 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
       {:error, _reason} ->
         "unknown"
+    end
+  end
+
+  # Parse PROXY protocol v1 header
+  # Format: PROXY TCP4 <src_ip> <dst_ip> <src_port> <dst_port>\r\n
+  defp read_proxy_protocol_header(socket) do
+    # Read just enough to check for "PROXY " (6 bytes)
+    case :gen_tcp.recv(socket, 6, 100) do
+      {:ok, <<"PROXY ">>} ->
+        # It's a PROXY header, read the rest of the line
+        case read_proxy_line(socket) do
+          {:ok, line} ->
+            parse_proxy_v1_header(line)
+
+          {:error, _} ->
+            {:error, :invalid_proxy_header}
+        end
+
+      {:ok, _other} ->
+        # Not a PROXY header - this is a problem because we consumed data
+        # In production with proxy_proto handler, ALL connections should have it
+        Logger.warning("Expected PROXY protocol header but got regular data")
+        {:error, :no_proxy_header}
+
+      {:error, :timeout} ->
+        # No data available quickly, assume no PROXY header
+        {:error, :no_proxy_header}
+
+      {:error, _reason} ->
+        {:error, :no_proxy_header}
+    end
+  end
+
+  defp read_proxy_line(socket) do
+    # Read until we find \r\n
+    read_proxy_line_acc(socket, <<>>)
+  end
+
+  defp read_proxy_line_acc(socket, acc) do
+    case :gen_tcp.recv(socket, 1, 1000) do
+      {:ok, <<"\r">>} ->
+        case :gen_tcp.recv(socket, 1, 1000) do
+          {:ok, <<"\n">>} ->
+            {:ok, acc}
+
+          _ ->
+            {:error, :invalid_line_ending}
+        end
+
+      {:ok, byte} ->
+        read_proxy_line_acc(socket, <<acc::binary, byte::binary>>)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp parse_proxy_v1_header(data) do
+    # Parse: TCP4 <src_ip> <dst_ip> <src_port> <dst_port>\r\n
+    case String.split(data, [" ", "\r\n"], parts: 6) do
+      ["TCP4", src_ip, _dst_ip, _src_port, _dst_port | _] ->
+        Logger.debug("PROXY protocol v1: Client IP #{src_ip}")
+        {:ok, src_ip}
+
+      ["TCP6", src_ip, _dst_ip, _src_port, _dst_port | _] ->
+        Logger.debug("PROXY protocol v1 (IPv6): Client IP #{src_ip}")
+        {:ok, src_ip}
+
+      _ ->
+        Logger.warning("Invalid PROXY protocol header format")
+        {:error, :invalid_proxy_header}
     end
   end
 
