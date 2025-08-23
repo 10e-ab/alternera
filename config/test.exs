@@ -3,6 +3,9 @@ config :alive_proxy, token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR"
 config :bcrypt_elixir, log_rounds: 1
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 
+# Disable proxy server in test environment
+System.put_env("DISABLE_PROXY_SERVER", "true")
+
 # Configure your database
 #
 # The MIX_TEST_PARTITION environment variable can be used

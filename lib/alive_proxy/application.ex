@@ -7,16 +7,10 @@ defmodule AliveProxy.Application do
 
   @impl true
   def start(_type, _args) do
-    # Enable low-level SSL debugging in development
-    if Mix.env() == :dev do
-      # Enable SSL application debug logging
+    # SSL debugging can be enabled via environment variable if needed
+    if System.get_env("ENABLE_SSL_DEBUG") == "true" do
       :application.set_env(:ssl, :debug, true)
       :application.set_env(:ssl, :log_level, :debug)
-
-      # Enable kernel inet debugging for socket operations
-      # :application.set_env(:kernel, :inet_default_connect_options, [{:debug, true}])
-      # :application.set_env(:kernel, :inet_default_listen_options, [{:debug, true}])
-
       IO.puts("SSL low-level debugging enabled")
     end
 
@@ -66,9 +60,11 @@ defmodule AliveProxy.Application do
   end
 
   defp proxy_server_child do
-    # Only start the proxy server if not in test environment
-    if Mix.env() != :test do
-      [{AliveProxy.Proxy.HttpProxyServer, [port: 8080]}]
+    # Start proxy server unless explicitly disabled
+    # In test environment, set DISABLE_PROXY_SERVER=true
+    if System.get_env("DISABLE_PROXY_SERVER") != "true" do
+      proxy_port = System.get_env("PROXY_PORT", "8888") |> String.to_integer()
+      [{AliveProxy.Proxy.HttpProxyServer, [port: proxy_port]}]
     else
       []
     end
