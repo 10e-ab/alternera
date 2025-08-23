@@ -82,6 +82,18 @@ defmodule AliveProxyWeb.Layouts do
               <.keyboard class="ml-2 text-xs opacity-70">S</.keyboard>
             </.link>
           </li>
+          <%= if @current_scope do %>
+            <li>
+              <.link
+                navigate="/sign-out"
+                method="delete"
+                class="px-3 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20"
+              >
+                <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4 inline-block mr-1" />
+                Sign Out
+              </.link>
+            </li>
+          <% end %>
           <li>
             <.theme_toggle />
           </li>

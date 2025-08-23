@@ -26,6 +26,13 @@ defmodule AliveProxyWeb.SettingsLive do
       "redact_body_patterns" => Enum.join(Map.get(settings, :redact_body_patterns, []), "\n")
     }
 
+    # Initialize password change form data
+    password_form_data = %{
+      "current_password" => "",
+      "password" => "",
+      "password_confirmation" => ""
+    }
+
     # Get list of common timezones
     timezone_options = get_timezone_options()
 
@@ -48,6 +55,7 @@ defmodule AliveProxyWeb.SettingsLive do
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:settings, settings)
       |> assign(:form, to_form(form_data))
+      |> assign(:password_form, to_form(password_form_data))
       |> assign(:saved, false)
       |> assign(:database_reset, false)
       |> assign(:api_keys, api_keys)
@@ -575,6 +583,53 @@ defmodule AliveProxyWeb.SettingsLive do
   end
 
   @impl true
+  def handle_event("change_password", %{"password_form" => params}, socket) do
+    current_user = socket.assigns.current_user
+
+    # Reload the user to ensure we have the hashed_password field
+    case Ash.get(AliveProxy.Accounts.User, current_user.id, authorize?: false) do
+      {:ok, user_with_password} ->
+        case Ash.update(user_with_password, params, action: :change_password, authorize?: false) do
+          {:ok, _updated_user} ->
+            # Clear the password form
+            password_form_data = %{
+              "current_password" => "",
+              "password" => "",
+              "password_confirmation" => ""
+            }
+
+            {:noreply,
+             socket
+             |> put_flash(:info, "Password changed successfully")
+             |> assign(:password_form, to_form(password_form_data))}
+
+          {:error, %Ash.Error.Invalid{errors: errors}} ->
+            error_messages =
+              errors
+              |> Enum.map(fn error ->
+                field = Map.get(error, :field) || "password"
+                message = Map.get(error, :message) || "Invalid input"
+                "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
+              end)
+              |> Enum.join(", ")
+
+            {:noreply, put_flash(socket, :error, error_messages)}
+
+          {:error,
+           %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
+            {:noreply, put_flash(socket, :error, "Current password is incorrect")}
+
+          {:error, error} ->
+            Logger.error("Password change error: #{inspect(error)}")
+            {:noreply, put_flash(socket, :error, "Failed to change password. Please try again.")}
+        end
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Failed to load user data")}
+    end
+  end
+
+  @impl true
   def handle_event("delete_api_key", %{"id" => key_id}, socket) do
     current_user = socket.assigns.current_user
 
@@ -1092,6 +1147,79 @@ defmodule AliveProxyWeb.SettingsLive do
                     <p>• Use the generated key with Bearer authentication</p>
                   </div>
                 </div>
+              </div>
+            </div>
+            
+    <!-- Account Security Section -->
+            <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
+              <div class="bg-gray-50 dark:bg-gray-900/20 border border-gray-200 dark:border-gray-800 rounded-lg p-6">
+                <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-200 mb-3">
+                  Account Security
+                </h3>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
+                  Change your account password
+                </p>
+
+                <.form for={@password_form} phx-submit="change_password" class="space-y-4 max-w-md">
+                  <div>
+                    <label
+                      for="current_password"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Current Password
+                    </label>
+                    <input
+                      type="password"
+                      name="password_form[current_password]"
+                      id="current_password"
+                      value={@password_form[:current_password].value || ""}
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      for="new_password"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      New Password
+                    </label>
+                    <input
+                      type="password"
+                      name="password_form[password]"
+                      id="new_password"
+                      value={@password_form[:password].value || ""}
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="Minimum 8 characters"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      for="password_confirmation"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      name="password_form[password_confirmation]"
+                      id="password_confirmation"
+                      value={@password_form[:password_confirmation].value || ""}
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium"
+                  >
+                    <.icon name="hero-key" class="w-4 h-4 mr-2" /> Change Password
+                  </button>
+                </.form>
               </div>
             </div>
             
