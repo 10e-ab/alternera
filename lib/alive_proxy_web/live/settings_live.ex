@@ -11,17 +11,17 @@ defmodule AliveProxyWeb.SettingsLive do
 
     # Pre-populate form fields with current values from database
     form_data = %{
-      "mask_headers" => Enum.join(settings.mask_headers || [], "\n"),
-      "mask_query_params" => Enum.join(settings.mask_query_params || [], "\n"),
-      "mask_body_patterns" => Enum.join(settings.mask_body_patterns || [], "\n"),
-      "allow_filter_on_masked_data" => settings.allow_filter_on_masked_data || false,
-      "auto_pause_on_expand" => settings.auto_pause_on_expand,
-      "timezone" => settings.timezone || "UTC",
-      "ignored_hosts" => Enum.join(settings.ignored_hosts || [], "\n"),
-      "redaction_enabled" => settings.redaction_enabled || false,
-      "redact_headers" => Enum.join(settings.redact_headers || [], "\n"),
-      "redact_query_params" => Enum.join(settings.redact_query_params || [], "\n"),
-      "redact_body_patterns" => Enum.join(settings.redact_body_patterns || [], "\n")
+      "mask_headers" => Enum.join(Map.get(settings, :mask_headers, []), "\n"),
+      "mask_query_params" => Enum.join(Map.get(settings, :mask_query_params, []), "\n"),
+      "mask_body_patterns" => Enum.join(Map.get(settings, :mask_body_patterns, []), "\n"),
+      "allow_filter_on_masked_data" => Map.get(settings, :allow_filter_on_masked_data, false),
+      "auto_pause_on_expand" => Map.get(settings, :auto_pause_on_expand, false),
+      "timezone" => Map.get(settings, :timezone, "UTC"),
+      "ignored_hosts" => Enum.join(Map.get(settings, :ignored_hosts, []), "\n"),
+      "redaction_enabled" => Map.get(settings, :redaction_enabled, false),
+      "redact_headers" => Enum.join(Map.get(settings, :redact_headers, []), "\n"),
+      "redact_query_params" => Enum.join(Map.get(settings, :redact_query_params, []), "\n"),
+      "redact_body_patterns" => Enum.join(Map.get(settings, :redact_body_patterns, []), "\n")
     }
 
     # Get list of common timezones
@@ -167,17 +167,17 @@ defmodule AliveProxyWeb.SettingsLive do
         AliveProxy.SettingsCache.refresh()
 
         form_data = %{
-          "mask_headers" => Enum.join(updated_settings.mask_headers || [], "\n"),
-          "mask_query_params" => Enum.join(updated_settings.mask_query_params || [], "\n"),
-          "mask_body_patterns" => Enum.join(updated_settings.mask_body_patterns || [], "\n"),
-          "allow_filter_on_masked_data" => updated_settings.allow_filter_on_masked_data || false,
-          "auto_pause_on_expand" => updated_settings.auto_pause_on_expand,
-          "timezone" => updated_settings.timezone || "UTC",
-          "ignored_hosts" => Enum.join(updated_settings.ignored_hosts || [], "\n"),
-          "redaction_enabled" => updated_settings.redaction_enabled || false,
-          "redact_headers" => Enum.join(updated_settings.redact_headers || [], "\n"),
-          "redact_query_params" => Enum.join(updated_settings.redact_query_params || [], "\n"),
-          "redact_body_patterns" => Enum.join(updated_settings.redact_body_patterns || [], "\n")
+          "mask_headers" => Enum.join(Map.get(updated_settings, :mask_headers, []), "\n"),
+          "mask_query_params" => Enum.join(Map.get(updated_settings, :mask_query_params, []), "\n"),
+          "mask_body_patterns" => Enum.join(Map.get(updated_settings, :mask_body_patterns, []), "\n"),
+          "allow_filter_on_masked_data" => Map.get(updated_settings, :allow_filter_on_masked_data, false),
+          "auto_pause_on_expand" => Map.get(updated_settings, :auto_pause_on_expand, false),
+          "timezone" => Map.get(updated_settings, :timezone, "UTC"),
+          "ignored_hosts" => Enum.join(Map.get(updated_settings, :ignored_hosts, []), "\n"),
+          "redaction_enabled" => Map.get(updated_settings, :redaction_enabled, false),
+          "redact_headers" => Enum.join(Map.get(updated_settings, :redact_headers, []), "\n"),
+          "redact_query_params" => Enum.join(Map.get(updated_settings, :redact_query_params, []), "\n"),
+          "redact_body_patterns" => Enum.join(Map.get(updated_settings, :redact_body_patterns, []), "\n")
         }
 
         socket =
@@ -1486,40 +1486,52 @@ defmodule AliveProxyWeb.SettingsLive do
   end
 
   defp get_or_create_settings do
+    # Default values for all fields
+    defaults = %{
+      mask_headers: [],
+      mask_query_params: [],
+      mask_body_patterns: [],
+      allow_filter_on_masked_data: false,
+      auto_pause_on_expand: false,
+      timezone: "UTC",
+      ignored_hosts: [],
+      redaction_enabled: false,
+      redact_headers: [],
+      redact_query_params: [],
+      redact_body_patterns: [],
+      id: nil
+    }
+    
     case AliveProxy.Proxy.Settings.read() do
       {:ok, [settings]} ->
-        settings
+        # Convert to map and merge with defaults to ensure all fields exist
+        settings_map = settings_to_map(settings)
+        Map.merge(defaults, settings_map)
 
       {:ok, [settings | _rest]} ->
         # If multiple settings exist, use the first one (oldest)
-        settings
+        settings_map = settings_to_map(settings)
+        Map.merge(defaults, settings_map)
 
       {:ok, []} ->
-        # Return a struct-like map that will work with form population
-        %{
-          mask_headers: [],
-          mask_query_params: [],
-          mask_body_patterns: [],
-          allow_filter_on_masked_data: false,
-          auto_pause_on_expand: false,
-          timezone: "UTC",
-          ignored_hosts: [],
-          id: nil
-        }
+        # Return defaults
+        defaults
 
       {:error, _} ->
-        %{
-          mask_headers: [],
-          mask_query_params: [],
-          mask_body_patterns: [],
-          allow_filter_on_masked_data: false,
-          auto_pause_on_expand: false,
-          timezone: "UTC",
-          ignored_hosts: [],
-          id: nil
-        }
+        # Return defaults on error
+        defaults
     end
   end
+  
+  defp settings_to_map(settings) when is_struct(settings) do
+    Map.from_struct(settings)
+  end
+  
+  defp settings_to_map(settings) when is_map(settings) do
+    settings
+  end
+  
+  defp settings_to_map(_), do: %{}
 
   defp save_settings(attrs) do
     case AliveProxy.Proxy.Settings.read() do
