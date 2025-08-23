@@ -41,6 +41,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
     case :gen_tcp.listen(port, [
            :binary,
+           {:ip, {0, 0, 0, 0}},  # Explicitly bind to all interfaces
            active: false,
            reuseaddr: true,
            packet: :http_bin,
@@ -54,7 +55,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
            nodelay: true
          ]) do
       {:ok, listen_socket} ->
-        Logger.info("HTTP Proxy server started on port #{port}")
+        Logger.info("🚀 HTTP Proxy server started on port #{port}")
 
         Logger.info(
           "Configuration: backlog=#{backlog}, max_connections=#{max_connections}, workers=#{accept_workers}"
@@ -69,7 +70,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
         # Start multiple accept workers for better concurrency
         for i <- 1..accept_workers do
           spawn_link(fn ->
-            Logger.debug("Starting accept worker #{i}")
+            Logger.info("Starting accept worker #{i}")
             accept_loop(listen_socket, max_connections, i)
           end)
         end
@@ -197,15 +198,25 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
         {:ok, client_socket} ->
           # Track the connection
           connection_id = :erlang.unique_integer([:positive])
+          
+          # Log immediately upon accept
+          Logger.info("[Worker #{worker_id}] TCP connection accepted! Connection ID: #{connection_id}")
 
           # Handle connection in separate process with proper socket ownership transfer
           handler_pid =
             spawn(fn ->
               # Register this connection
               :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
+              
+              Logger.info("[Worker #{worker_id}] Handler process started for connection #{connection_id}")
 
               try do
                 handle_connection(client_socket, connection_id)
+              rescue
+                e ->
+                  Logger.error("[Worker #{worker_id}] Handler crashed: #{inspect(e)}")
+                  Logger.error(Exception.format_stacktrace())
+                  reraise e, __STACKTRACE__
               after
                 # Always cleanup on exit
                 :ets.delete(:proxy_connections, connection_id)
@@ -252,30 +263,39 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_connection(socket, connection_id) do
-    Logger.debug("[Conn #{connection_id}] New connection accepted")
+    # Reset socket options after accept to ensure clean state
+    # The listen socket has packet: :http_bin, but we need to reset it
+    with :ok <- :inet.setopts(socket, packet: :raw, active: false, mode: :binary),
+         :ok <- :inet.setopts(socket, packet: :http_bin, active: false) do
+      Logger.debug("[Conn #{connection_id}] New connection accepted")
 
-    # Set socket timeouts
-    :inet.setopts(socket, [{:send_timeout, @connection_timeout}])
+      # Set socket timeouts
+      :inet.setopts(socket, [{:send_timeout, @connection_timeout}])
 
-    try do
-      case parse_request(socket, connection_id) do
-        {:ok, request_data} ->
-          Logger.debug(
-            "[Conn #{connection_id}] Parsed request: #{inspect(request_data, pretty: true)}"
-          )
+      try do
+        case parse_request(socket, connection_id) do
+          {:ok, request_data} ->
+            Logger.debug(
+              "[Conn #{connection_id}] Parsed request: #{inspect(request_data, pretty: true)}"
+            )
 
-          process_request(socket, request_data, connection_id)
+            process_request(socket, request_data, connection_id)
 
-        {:error, :timeout} ->
-          Logger.warning("[Conn #{connection_id}] Request timeout")
-          send_error_response(socket, 408, "Request Timeout")
+          {:error, :timeout} ->
+            Logger.warning("[Conn #{connection_id}] Request timeout")
+            send_error_response(socket, 408, "Request Timeout")
 
-        {:error, reason} ->
-          Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
-          send_error_response(socket, 400, "Bad Request")
+          {:error, reason} ->
+            Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
+            send_error_response(socket, 400, "Bad Request")
+        end
+      after
+        :gen_tcp.close(socket)
       end
-    after
-      :gen_tcp.close(socket)
+    else
+      {:error, reason} ->
+        Logger.error("[Conn #{connection_id}] Failed to configure socket: #{inspect(reason)}")
+        :gen_tcp.close(socket)
     end
   end
 

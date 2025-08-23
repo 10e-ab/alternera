@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+
+# Ensure storage directories exist on the persistent volume
+echo "Ensuring storage directories exist..."
+
+# Check if /proxy_data exists (should be mounted by Fly.io)
+if [ -d "/proxy_data" ]; then
+    echo "✓ /proxy_data volume is mounted"
+    
+    # Create subdirectories
+    mkdir -p /proxy_data/ssl/certs
+    echo "✓ Ensured /proxy_data/ssl/certs exists"
+    
+    mkdir -p /proxy_data/body_storage
+    echo "✓ Ensured /proxy_data/body_storage exists"
+    
+    # List contents for verification
+    echo "Volume contents:"
+    ls -la /proxy_data/
+else
+    echo "WARNING: /proxy_data not found - volume may not be mounted"
+    echo "Using fallback directories in /tmp for this session"
+    
+    # Fallback for local testing or if volume isn't mounted
+    mkdir -p /tmp/proxy_data/ssl/certs
+    mkdir -p /tmp/proxy_data/body_storage
+    
+    # You might want to set environment variables to use /tmp/proxy_data instead
+    export SSL_CERTS_DIR="/tmp/proxy_data/ssl/certs"
+    export CA_CERT_FILE="/tmp/proxy_data/ssl/ca-cert.pem"
+    export CA_SERIAL_FILE="/tmp/proxy_data/ssl/ca-cert.srl"
+    export CA_SERIAL_BACKUP_FILE="/tmp/proxy_data/ssl/ca-cert.srl.backup"
+    export BODY_STORAGE_DIR="/tmp/proxy_data/body_storage"
+fi
+
+echo "Storage directories ready!"
