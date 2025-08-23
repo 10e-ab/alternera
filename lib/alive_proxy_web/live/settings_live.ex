@@ -4,7 +4,7 @@ defmodule AliveProxyWeb.SettingsLive do
   """
   use AliveProxyWeb, :live_view
   require Logger
-  
+
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
