@@ -48,7 +48,7 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Investigate live view memory usage, it seems to high
 - [ ] Don't insert on request, only on response. But keep the broadcast on request.
 - [ ] The top part of the UI should be fixed when scrolling
-
+- [ ]  The proxy authentication it not showing up in the UI if there is proxy authentication created
 
   
 
