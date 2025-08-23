@@ -10,37 +10,34 @@ existing_users =
   |> Ash.read!(authorize?: false)
 
 if Enum.empty?(existing_users) do
-  # Create initial admin user
-  result =
-    AliveProxy.Accounts.User
-    |> Ash.Changeset.for_create(
-      :register_with_password,
-      %{
-        email: "admin@example.com",
-        password: "changeme123",
-        password_confirmation: "changeme123"
-      },
-      authorize?: false
-    )
-    |> AliveProxy.Accounts.create(authorize?: false)
+  IO.puts("No users found. Creating initial admin user...")
 
-  case result do
-    {:ok, user} ->
-      IO.puts("""
+  email = "admin@example.com"
+  password = "changeme123"
 
-      =====================================
-      Initial admin user created!
+  # Hash the password using AshAuthentication's BcryptProvider
+  {:ok, hashed_password} = AshAuthentication.BcryptProvider.hash(password)
 
-      Email: admin@example.com
-      Password: changeme123
+  # Seed the user using Ash.Seed - this bypasses actions and validations
+  # including email sending, while still working within the Ash framework
+  user =
+    Ash.Seed.seed!(AliveProxy.Accounts.User, %{
+      email: email,
+      hashed_password: hashed_password,
+      confirmed_at: DateTime.utc_now()
+    })
 
-      IMPORTANT: Please change this password immediately after logging in!
-      =====================================
-      """)
+  IO.puts("""
 
-    {:error, error} ->
-      IO.puts("Failed to create admin user: #{inspect(error)}")
-  end
+  =====================================
+  Initial admin user created and confirmed!
+
+  Email: #{email}
+  Password: #{password}
+
+  IMPORTANT: Please change this password immediately after logging in!
+  =====================================
+  """)
 else
-  IO.puts("Users already exist. Skipping admin user creation.")
+  IO.puts("Users already exist (#{length(existing_users)} found). Skipping admin user creation.")
 end
