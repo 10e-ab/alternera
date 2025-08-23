@@ -44,4 +44,3 @@ if Enum.empty?(existing_users) do
 else
   IO.puts("Users already exist. Skipping admin user creation.")
 end
-

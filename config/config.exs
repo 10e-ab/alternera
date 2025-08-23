@@ -74,7 +74,19 @@ config :alive_proxy,
   generators: [timestamp_type: :utc_datetime],
   ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy, AliveProxy.Mcp],
   # Hosts that should be passed through without SSL interception or recording
-  ignored_hosts: []
+  ignored_hosts: [],
+  # Storage paths - can be overridden in runtime.exs or environment variables
+  storage_paths: [
+    # Directory for storing SSL certificates
+    ssl_certs_dir: "priv/ssl/certs",
+    # CA certificate file
+    ca_cert_file: "priv/ssl/ca-cert.pem",
+    # CA serial number file
+    ca_serial_file: "priv/ssl/ca-cert.srl",
+    ca_serial_backup_file: "priv/ssl/ca-cert.srl.backup",
+    # Directory for storing large request/response bodies
+    body_storage_dir: "priv/body_storage"
+  ]
 
 # Configures the endpoint
 config :alive_proxy, AliveProxyWeb.Endpoint,

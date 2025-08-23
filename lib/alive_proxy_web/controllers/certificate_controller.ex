@@ -2,8 +2,18 @@ defmodule AliveProxyWeb.CertificateController do
   use AliveProxyWeb, :controller
 
   def download(conn, _params) do
-    # Path to the CA certificate
-    cert_path = Path.join(:code.priv_dir(:alive_proxy), "ssl/ca-cert.pem")
+    # Path to the CA certificate from configuration
+    ca_cert_file =
+      Application.get_env(:alive_proxy, :storage_paths, [])[:ca_cert_file] ||
+        "priv/ssl/ca-cert.pem"
+
+    # Convert relative path to absolute if needed
+    cert_path =
+      if Path.type(ca_cert_file) == :relative do
+        Path.join(:code.priv_dir(:alive_proxy), Path.relative_to(ca_cert_file, "priv"))
+      else
+        ca_cert_file
+      end
 
     # Check if the certificate file exists
     if File.exists?(cert_path) do

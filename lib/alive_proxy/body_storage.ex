@@ -12,7 +12,11 @@ defmodule AliveProxy.BodyStorage do
   @inline_threshold 64 * 1024
   # 100MB max
   @max_body_size 100 * 1024 * 1024
-  @storage_dir "priv/body_storage"
+  # Get storage directory from configuration
+  defp storage_dir do
+    Application.get_env(:alive_proxy, :storage_paths, [])[:body_storage_dir] ||
+      "priv/body_storage"
+  end
 
   @type storage_type :: :inline_text | :inline_binary | :file
   @type storage_result :: %{
@@ -136,7 +140,7 @@ defmodule AliveProxy.BodyStorage do
   """
   @spec ensure_storage_dir() :: :ok | {:error, term()}
   def ensure_storage_dir do
-    File.mkdir_p(@storage_dir)
+    File.mkdir_p(storage_dir())
   end
 
   @doc """
@@ -145,14 +149,14 @@ defmodule AliveProxy.BodyStorage do
   """
   @spec cleanup_orphaned_files([String.t()]) :: {:ok, non_neg_integer()} | {:error, term()}
   def cleanup_orphaned_files(valid_file_paths) when is_list(valid_file_paths) do
-    case File.ls(@storage_dir) do
+    case File.ls(storage_dir()) do
       {:ok, files} ->
         valid_files = MapSet.new(valid_file_paths, &Path.basename/1)
 
         orphaned_count =
           files
           |> Enum.reject(&MapSet.member?(valid_files, &1))
-          |> Enum.map(&Path.join(@storage_dir, &1))
+          |> Enum.map(&Path.join(storage_dir(), &1))
           |> Enum.map(&File.rm/1)
           |> Enum.count(&match?(:ok, &1))
 
@@ -238,7 +242,7 @@ defmodule AliveProxy.BodyStorage do
     month = date.month |> to_string() |> String.pad_leading(2, "0")
     day = date.day |> to_string() |> String.pad_leading(2, "0")
 
-    dir = Path.join([@storage_dir, year, month, day])
+    dir = Path.join([storage_dir(), year, month, day])
     File.mkdir_p!(dir)
 
     filename = "#{record_id}.bin"

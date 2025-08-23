@@ -544,8 +544,13 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
             # Use file paths with wildcard cert names
             # We need to get the cert_name that was used to generate the certificate
             cert_name = AliveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
-            cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
-            key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
+
+            certs_dir =
+              Application.get_env(:alive_proxy, :storage_paths, [])[:ssl_certs_dir] ||
+                "priv/ssl/certs"
+
+            cert_file = Path.join(certs_dir, "#{cert_name}.pem")
+            key_file = Path.join(certs_dir, "#{cert_name}-key.pem")
 
             handle_ssl_termination(
               socket,
@@ -604,8 +609,13 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
             # Get certificate files
             cert_name = AliveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
-            cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
-            key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
+
+            certs_dir =
+              Application.get_env(:alive_proxy, :storage_paths, [])[:ssl_certs_dir] ||
+                "priv/ssl/certs"
+
+            cert_file = Path.join(certs_dir, "#{cert_name}.pem")
+            key_file = Path.join(certs_dir, "#{cert_name}-key.pem")
 
             # Handle SSL termination with mock-only mode
             handle_mocked_ssl_termination(

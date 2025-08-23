@@ -8,11 +8,33 @@ defmodule AliveProxy.SSL.CertificateManager do
   require Logger
   use GenServer
 
-  @ca_key_file "priv/ssl/ca-key.pem"
-  @ca_cert_file "priv/ssl/ca-cert.pem"
-  @certs_dir "priv/ssl/certs"
-  @serial_file "priv/ssl/ca-cert.srl"
-  @serial_backup_file "priv/ssl/ca-cert.srl.backup"
+  # Storage path helper functions
+  defp storage_paths do
+    Application.get_env(:alive_proxy, :storage_paths, [])
+  end
+
+  defp ca_key_file do
+    Path.join(
+      Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem"),
+      "ca-key.pem"
+    )
+  end
+
+  defp ca_cert_file do
+    storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem"
+  end
+
+  defp certs_dir do
+    storage_paths()[:ssl_certs_dir] || "priv/ssl/certs"
+  end
+
+  defp serial_file do
+    storage_paths()[:ca_serial_file] || "priv/ssl/ca-cert.srl"
+  end
+
+  defp serial_backup_file do
+    storage_paths()[:ca_serial_backup_file] || "priv/ssl/ca-cert.srl.backup"
+  end
 
   # ETS table for certificate caching
   @cert_cache_table :certificate_cache
@@ -46,14 +68,15 @@ defmodule AliveProxy.SSL.CertificateManager do
     Logger.info("Certificate cache initialized")
 
     # Ensure SSL directories exist
-    File.mkdir_p!("priv/ssl")
-    File.mkdir_p!(@certs_dir)
+    ssl_dir = Path.dirname(ca_cert_file())
+    File.mkdir_p!(ssl_dir)
+    File.mkdir_p!(certs_dir())
 
     # Validate and repair serial file if needed
     validate_and_repair_serial_file()
 
     # Generate CA certificate if it doesn't exist
-    if not File.exists?(@ca_cert_file) or not File.exists?(@ca_key_file) do
+    if not File.exists?(ca_cert_file()) or not File.exists?(ca_key_file()) do
       Logger.info("Generating new proxy CA certificate...")
       generate_ca_certificate()
     else
@@ -107,8 +130,8 @@ defmodule AliveProxy.SSL.CertificateManager do
 
       :not_found ->
         Logger.debug("Certificate cache MISS for cert: #{cert_name}")
-        cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
-        key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+        cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
+        key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
 
         result =
           if File.exists?(cert_file) and File.exists?(key_file) do
@@ -161,8 +184,8 @@ defmodule AliveProxy.SSL.CertificateManager do
 
   # Helper function to load and cache certificate
   defp load_and_cache_certificate(cert_name) do
-    cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
-    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+    cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
+    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
 
     try do
       if File.exists?(cert_file) and File.exists?(key_file) do
@@ -219,7 +242,7 @@ defmodule AliveProxy.SSL.CertificateManager do
   Get the CA certificate content for client installation
   """
   def get_ca_certificate do
-    case File.read(@ca_cert_file) do
+    case File.read(ca_cert_file()) do
       {:ok, content} -> {:ok, content}
       {:error, reason} -> {:error, "Failed to read CA certificate: #{reason}"}
     end
@@ -237,7 +260,7 @@ defmodule AliveProxy.SSL.CertificateManager do
 
     # Check all domain certificates
     cert_files =
-      Path.wildcard(Path.join(@certs_dir, "*.pem"))
+      Path.wildcard(Path.join(certs_dir(), "*.pem"))
       |> Enum.reject(&String.contains?(&1, "-key.pem"))
 
     cert_issues = Enum.flat_map(cert_files, &validate_domain_certificate/1)
@@ -259,7 +282,7 @@ defmodule AliveProxy.SSL.CertificateManager do
   """
   def recover_serial_file do
     cert_files =
-      Path.wildcard(Path.join(@certs_dir, "*.pem"))
+      Path.wildcard(Path.join(certs_dir(), "*.pem"))
       |> Enum.reject(&String.contains?(&1, "-key.pem"))
 
     max_serial =
@@ -274,12 +297,12 @@ defmodule AliveProxy.SSL.CertificateManager do
     next_serial_hex = Integer.to_string(next_serial, 16) |> String.upcase()
 
     # Backup current serial file if it exists
-    if File.exists?(@serial_file) do
-      File.copy!(@serial_file, @serial_backup_file)
+    if File.exists?(serial_file()) do
+      File.copy!(serial_file(), serial_backup_file())
     end
 
     # Write new serial file
-    File.write!(@serial_file, next_serial_hex <> "\n")
+    File.write!(serial_file(), next_serial_hex <> "\n")
     Logger.info("Recovered serial file with next serial: #{next_serial_hex}")
 
     {:ok, next_serial_hex}
@@ -306,19 +329,19 @@ defmodule AliveProxy.SSL.CertificateManager do
 
   defp validate_and_repair_serial_file do
     cond do
-      not File.exists?(@serial_file) ->
+      not File.exists?(serial_file()) ->
         Logger.warning("Serial file missing, recovering from certificates...")
         recover_serial_file()
 
       true ->
-        case File.read(@serial_file) do
+        case File.read(serial_file()) do
           {:ok, content} ->
             # Validate format (should be hex string)
             serial = String.trim(content)
 
             if Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) do
               # Backup the valid serial file
-              File.copy!(@serial_file, @serial_backup_file)
+              File.copy!(serial_file(), serial_backup_file())
               :ok
             else
               Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
@@ -337,22 +360,22 @@ defmodule AliveProxy.SSL.CertificateManager do
 
     # Check if CA files exist
     issues =
-      if not File.exists?(@ca_cert_file) do
+      if not File.exists?(ca_cert_file()) do
         ["CA certificate file missing" | issues]
       else
         issues
       end
 
     issues =
-      if not File.exists?(@ca_key_file) do
+      if not File.exists?(ca_key_file()) do
         ["CA key file missing" | issues]
       else
         issues
       end
 
     # Try to load and validate CA certificate
-    if File.exists?(@ca_cert_file) do
-      case validate_certificate_file(@ca_cert_file) do
+    if File.exists?(ca_cert_file()) do
+      case validate_certificate_file(ca_cert_file()) do
         {:error, msg} -> ["CA cert: #{msg}" | issues]
         _ -> issues
       end
@@ -363,7 +386,7 @@ defmodule AliveProxy.SSL.CertificateManager do
 
   defp validate_domain_certificate(cert_file) do
     cert_name = Path.basename(cert_file, ".pem")
-    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
     issues = []
 
     # Check if key file exists
@@ -435,12 +458,12 @@ defmodule AliveProxy.SSL.CertificateManager do
   end
 
   defp backup_serial_file do
-    if File.exists?(@serial_file) do
+    if File.exists?(serial_file()) do
       timestamp = :os.system_time(:second)
-      backup_file = "#{@serial_file}.#{timestamp}"
-      File.copy!(@serial_file, backup_file)
+      backup_file = "#{serial_file()}.#{timestamp}"
+      File.copy!(serial_file(), backup_file)
       # Keep only the latest backup
-      File.copy!(backup_file, @serial_backup_file)
+      File.copy!(backup_file, serial_backup_file())
       File.rm!(backup_file)
     end
   end
@@ -566,9 +589,9 @@ defmodule AliveProxy.SSL.CertificateManager do
       "-newkey",
       "rsa:2048",
       "-keyout",
-      @ca_key_file,
+      ca_key_file(),
       "-out",
-      @ca_cert_file,
+      ca_cert_file(),
       "-days",
       to_string(@ca_validity_days),
       "-nodes",
@@ -581,8 +604,8 @@ defmodule AliveProxy.SSL.CertificateManager do
     # Clean up config file
     File.rm(config_file)
 
-    Logger.info("Generated new CA certificate at #{@ca_cert_file}")
-    Logger.info("Install #{@ca_cert_file} as a trusted root certificate on client devices")
+    Logger.info("Generated new CA certificate at #{ca_cert_file()}")
+    Logger.info("Install #{ca_cert_file()} as a trusted root certificate on client devices")
 
     load_ca_certificate()
   end
@@ -590,10 +613,10 @@ defmodule AliveProxy.SSL.CertificateManager do
   defp generate_domain_certificate_for_name(hostname, cert_name) do
     Logger.debug("Generating certificate '#{cert_name}' for domain: #{hostname}")
 
-    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
-    cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
-    csr_file = Path.join(@certs_dir, "#{cert_name}.csr")
-    config_file = Path.join(@certs_dir, "#{cert_name}.conf")
+    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
+    cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
+    csr_file = Path.join(certs_dir(), "#{cert_name}.csr")
+    config_file = Path.join(certs_dir(), "#{cert_name}.conf")
 
     # Determine the SAN entries based on cert_name
     san_entries =
@@ -662,7 +685,7 @@ defmodule AliveProxy.SSL.CertificateManager do
     backup_serial_file()
 
     # Always use serial file (it's validated/created in init)
-    serial_args = ["-CAserial", @serial_file]
+    serial_args = ["-CAserial", serial_file()]
 
     {output, exit_code} =
       System.cmd(
@@ -673,9 +696,9 @@ defmodule AliveProxy.SSL.CertificateManager do
           "-in",
           csr_file,
           "-CA",
-          @ca_cert_file,
+          ca_cert_file(),
           "-CAkey",
-          @ca_key_file
+          ca_key_file()
         ] ++
           serial_args ++
           [
@@ -705,9 +728,9 @@ defmodule AliveProxy.SSL.CertificateManager do
             "-in",
             csr_file,
             "-CA",
-            @ca_cert_file,
+            ca_cert_file(),
             "-CAkey",
-            @ca_key_file
+            ca_key_file()
           ] ++
             serial_args ++
             [
@@ -739,7 +762,7 @@ defmodule AliveProxy.SSL.CertificateManager do
 
   defp load_ca_certificate do
     # Load CA private key (handle both RSA and PKCS#8 formats)
-    {:ok, ca_key_pem} = File.read(@ca_key_file)
+    {:ok, ca_key_pem} = File.read(ca_key_file())
 
     # Improved error handling for PEM decoding
     ca_key =
@@ -758,7 +781,7 @@ defmodule AliveProxy.SSL.CertificateManager do
       end
 
     # Load CA certificate
-    {:ok, ca_cert_pem} = File.read(@ca_cert_file)
+    {:ok, ca_cert_pem} = File.read(ca_cert_file())
 
     ca_cert_der =
       case :public_key.pem_decode(ca_cert_pem) do
@@ -780,8 +803,8 @@ defmodule AliveProxy.SSL.CertificateManager do
   # Removed unused generate_domain_certificate backward compatibility wrapper
 
   defp load_domain_certificate(cert_name) do
-    cert_file = Path.join(@certs_dir, "#{cert_name}.pem")
-    key_file = Path.join(@certs_dir, "#{cert_name}-key.pem")
+    cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
+    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
 
     # Load private key (handle both RSA and PKCS#8 formats)
     {:ok, key_pem} = File.read(key_file)

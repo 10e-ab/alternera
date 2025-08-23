@@ -20,6 +20,28 @@ if System.get_env("PHX_SERVER") do
   config :alive_proxy, AliveProxyWeb.Endpoint, server: true
 end
 
+# Storage path configuration from environment variables
+# These override the defaults set in config.exs
+storage_paths = [
+  ssl_certs_dir:
+    System.get_env("SSL_CERTS_DIR") ||
+      Application.get_env(:alive_proxy, :storage_paths)[:ssl_certs_dir],
+  ca_cert_file:
+    System.get_env("CA_CERT_FILE") ||
+      Application.get_env(:alive_proxy, :storage_paths)[:ca_cert_file],
+  ca_serial_file:
+    System.get_env("CA_SERIAL_FILE") ||
+      Application.get_env(:alive_proxy, :storage_paths)[:ca_serial_file],
+  ca_serial_backup_file:
+    System.get_env("CA_SERIAL_BACKUP_FILE") ||
+      Application.get_env(:alive_proxy, :storage_paths)[:ca_serial_backup_file],
+  body_storage_dir:
+    System.get_env("BODY_STORAGE_DIR") ||
+      Application.get_env(:alive_proxy, :storage_paths)[:body_storage_dir]
+]
+
+config :alive_proxy, storage_paths: storage_paths
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

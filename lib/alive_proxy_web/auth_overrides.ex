@@ -4,4 +4,3 @@ defmodule AliveProxyWeb.AuthOverrides do
   # You can configure UI overrides here if needed
   # For example, to customize the banner or other components
 end
-
