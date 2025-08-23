@@ -26,7 +26,7 @@ defmodule AliveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
             mask_headers, mask_query_params, mask_body_patterns,
             allow_filter_on_masked_data, ignored_hosts,
             redaction_enabled, redact_headers, redact_query_params, redact_body_patterns,
-            created_at, updated_at
+            inserted_at, updated_at
           )
           VALUES (
             gen_random_uuid(), 'Default Organization',
@@ -44,14 +44,14 @@ defmodule AliveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
           RETURNING id INTO default_tenant_id;
         ELSE
           -- Create default tenant with empty settings
-          INSERT INTO tenants (id, name, created_at, updated_at)
+          INSERT INTO tenants (id, name, inserted_at, updated_at)
           VALUES (gen_random_uuid(), 'Default Organization', NOW(), NOW())
           RETURNING id INTO default_tenant_id;
         END IF;
       END IF;
       
       -- Assign all existing users to default tenant as tenant_admin
-      INSERT INTO user_tenant_memberships (id, user_id, tenant_id, role, joined_at, created_at, updated_at)
+      INSERT INTO user_tenant_memberships (id, user_id, tenant_id, role, joined_at, inserted_at, updated_at)
       SELECT gen_random_uuid(), id, default_tenant_id, 'tenant_admin', NOW(), NOW(), NOW()
       FROM users
       WHERE NOT EXISTS (
@@ -66,7 +66,7 @@ defmodule AliveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
       -- Migrate proxy_credentials to proxy_users
       INSERT INTO proxy_users (
         id, tenant_id, username, display_name, 
-        password_hash, active, auth_mode, created_at, updated_at
+        password_hash, active, auth_mode, inserted_at, updated_at
       )
       SELECT 
         pc.id, 
@@ -76,7 +76,7 @@ defmodule AliveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
         pc.password_hash,
         pc.active,
         pc.auth_mode::text,
-        pc.created_at,
+        pc.inserted_at,
         pc.updated_at
       FROM proxy_credentials pc
       LEFT JOIN users u ON pc.user_id = u.id
