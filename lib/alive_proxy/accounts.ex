@@ -12,7 +12,8 @@ defmodule AliveProxy.Accounts do
     resource AliveProxy.Accounts.UserTenantMembership
     resource AliveProxy.Accounts.ApiKey
     resource AliveProxy.Accounts.ProxyUser
-    resource AliveProxy.Accounts.ProxyCredential  # Keep for migration
+    # Keep for migration
+    resource AliveProxy.Accounts.ProxyCredential
     resource AliveProxy.Accounts.ProxyIpAddress
   end
 end

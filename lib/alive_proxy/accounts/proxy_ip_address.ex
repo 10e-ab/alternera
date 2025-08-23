@@ -26,11 +26,6 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
     define :toggle_active
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   actions do
     defaults [:read, :destroy]
 
@@ -97,11 +92,17 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
     # Tenant admins can manage IP addresses in their tenant
     policy always() do
       authorize_if expr(
-        exists(tenant.memberships, 
-          user_id == ^actor(:id) and role in [:tenant_admin, :mock_admin]
-        )
-      )
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:tenant_admin, :mock_admin]
+                     )
+                   )
     end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do

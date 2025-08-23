@@ -6,22 +6,22 @@ defmodule AliveProxy.Repo.Migrations.AddMultitenancySupport do
     create table(:tenants, primary_key: false) do
       add :id, :binary_id, primary_key: true, default: fragment("gen_random_uuid()")
       add :name, :string, null: false
-      
+
       # Masking settings (UI display only)
       add :mask_headers, {:array, :string}, default: []
       add :mask_query_params, {:array, :string}, default: []
       add :mask_body_patterns, {:array, :string}, default: []
       add :allow_filter_on_masked_data, :boolean, default: false
-      
+
       # Other settings
       add :ignored_hosts, {:array, :string}, default: []
-      
+
       # Redaction settings (permanent data removal)
       add :redaction_enabled, :boolean, default: false
       add :redact_headers, {:array, :string}, default: []
       add :redact_query_params, {:array, :string}, default: []
       add :redact_body_patterns, {:array, :string}, default: []
-      
+
       timestamps()
     end
 
@@ -32,9 +32,10 @@ defmodule AliveProxy.Repo.Migrations.AddMultitenancySupport do
       add :id, :binary_id, primary_key: true, default: fragment("gen_random_uuid()")
       add :user_id, references(:users, type: :binary_id, on_delete: :delete_all), null: false
       add :tenant_id, references(:tenants, type: :binary_id, on_delete: :delete_all), null: false
-      add :role, :string, null: false  # Will be validated at app level: tenant_admin, mock_admin, log_viewer, proxy_user
+      # Will be validated at app level: tenant_admin, mock_admin, log_viewer, proxy_user
+      add :role, :string, null: false
       add :joined_at, :utc_datetime_usec, default: fragment("now()")
-      
+
       timestamps()
     end
 
@@ -60,8 +61,9 @@ defmodule AliveProxy.Repo.Migrations.AddMultitenancySupport do
       add :display_name, :string, null: false
       add :password_hash, :string, null: false
       add :active, :boolean, default: true, null: false
-      add :auth_mode, :string, default: "ip", null: false  # basic, ip, or both
-      
+      # basic, ip, or both
+      add :auth_mode, :string, default: "ip", null: false
+
       timestamps()
     end
 

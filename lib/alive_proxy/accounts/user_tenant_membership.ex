@@ -57,8 +57,8 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
     # Tenant admins can manage memberships for their tenant
     policy action_type([:create, :update, :destroy]) do
       authorize_if expr(
-        exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
-      )
+                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                   )
     end
 
     # Users can read their own memberships
@@ -66,8 +66,8 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
       authorize_if expr(user_id == ^actor(:id))
       # Or if they're a tenant admin for the same tenant
       authorize_if expr(
-        exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
-      )
+                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                   )
     end
   end
 
@@ -97,21 +97,19 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
     end
   end
 
-  identities do
-    identity :unique_user_tenant, [:user_id, :tenant_id]
-  end
-
   calculations do
     calculate :user_email, :string do
       calculation fn records, _opts ->
         user_ids = Enum.map(records, & &1.user_id) |> Enum.uniq()
-        
+
         case AliveProxy.Accounts.User.read(filter: [id: user_ids], authorize?: false) do
           {:ok, users} ->
             user_map = Map.new(users, fn user -> {user.id, user.email} end)
+
             Enum.map(records, fn record ->
               Map.get(user_map, record.user_id)
             end)
+
           _ ->
             Enum.map(records, fn _ -> nil end)
         end
@@ -121,17 +119,23 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
     calculate :tenant_name, :string do
       calculation fn records, _opts ->
         tenant_ids = Enum.map(records, & &1.tenant_id) |> Enum.uniq()
-        
+
         case AliveProxy.Accounts.Tenant.read(filter: [id: tenant_ids], authorize?: false) do
           {:ok, tenants} ->
             tenant_map = Map.new(tenants, fn tenant -> {tenant.id, tenant.name} end)
+
             Enum.map(records, fn record ->
               Map.get(tenant_map, record.tenant_id)
             end)
+
           _ ->
             Enum.map(records, fn _ -> nil end)
         end
       end
     end
+  end
+
+  identities do
+    identity :unique_user_tenant, [:user_id, :tenant_id]
   end
 end

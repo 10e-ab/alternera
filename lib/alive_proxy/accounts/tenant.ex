@@ -84,9 +84,7 @@ defmodule AliveProxy.Accounts.Tenant do
     end
 
     policy action_type(:update) do
-      authorize_if expr(
-        exists(memberships, user_id == ^actor(:id) and role == :tenant_admin)
-      )
+      authorize_if expr(exists(memberships, user_id == ^actor(:id) and role == :tenant_admin))
     end
 
     # Only super admins can create or destroy tenants

@@ -15,11 +15,6 @@ defmodule AliveProxy.Proxy.HttpExchange do
     repo AliveProxy.Repo
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   code_interface do
     domain AliveProxy.Proxy
     define :create
@@ -86,15 +81,18 @@ defmodule AliveProxy.Proxy.HttpExchange do
 
     # Users with any role in the tenant can read exchanges
     policy action_type(:read) do
-      authorize_if expr(
-        exists(tenant.memberships, user_id == ^actor(:id))
-      )
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
     end
 
     # Only system can create exchanges (from proxy server)
     policy action_type(:create) do
       authorize_if always()
     end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do

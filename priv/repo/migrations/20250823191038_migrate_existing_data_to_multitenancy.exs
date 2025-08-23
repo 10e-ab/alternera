@@ -5,7 +5,7 @@ defmodule AliveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
   def up do
     # This migration should run after the structure migration
     # It migrates existing data to the new multitenancy structure
-    
+
     execute """
     DO $$
     DECLARE

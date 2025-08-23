@@ -23,6 +23,36 @@ defmodule AliveProxyWeb.LiveUserAuth do
 
   def on_mount(:live_user_required, _params, _session, socket) do
     if socket.assigns[:current_user] do
+      # Ensure user has a current tenant set
+      user = socket.assigns.current_user
+
+      socket =
+        if user.current_tenant_id do
+          socket
+        else
+          # Set the first available tenant as current if not set
+          case AliveProxy.Accounts.UserTenantMembership.list_by_user(
+                 user_id: user.id,
+                 actor: user
+               ) do
+            {:ok, [membership | _]} ->
+              case Ash.update(user, %{current_tenant_id: membership.tenant_id},
+                     action: :set_current_tenant,
+                     actor: user
+                   ) do
+                {:ok, updated_user} ->
+                  assign(socket, :current_user, updated_user)
+
+                _ ->
+                  socket
+              end
+
+            _ ->
+              # User has no tenants, they need to be added to one
+              socket
+          end
+        end
+
       {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}

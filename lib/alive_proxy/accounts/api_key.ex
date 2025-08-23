@@ -10,11 +10,6 @@ defmodule AliveProxy.Accounts.ApiKey do
     repo AliveProxy.Repo
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   actions do
     defaults [:read, :destroy]
 
@@ -48,6 +43,11 @@ defmodule AliveProxy.Accounts.ApiKey do
     end
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     uuid_primary_key :id
 
@@ -70,7 +70,7 @@ defmodule AliveProxy.Accounts.ApiKey do
 
   relationships do
     belongs_to :user, AliveProxy.Accounts.User
-    
+
     belongs_to :tenant, AliveProxy.Accounts.Tenant do
       allow_nil? false
       public? true

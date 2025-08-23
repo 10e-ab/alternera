@@ -97,15 +97,20 @@ defmodule AliveProxy.Accounts.User do
     update :set_current_tenant do
       accept [:current_tenant_id]
       require_atomic? false
-      
+
       validate fn changeset, _context ->
         tenant_id = Ash.Changeset.get_attribute(changeset, :current_tenant_id)
         user_id = changeset.data.id
-        
+
         # Check if user has membership in this tenant
-        case AliveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user_id, tenant_id, authorize?: false) do
-          {:ok, [_membership | _]} -> :ok
-          _ -> {:error, field: :current_tenant_id, message: "You don't have access to this tenant"}
+        case AliveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user_id, tenant_id,
+               authorize?: false
+             ) do
+          {:ok, [_membership | _]} ->
+            :ok
+
+          _ ->
+            {:error, field: :current_tenant_id, message: "You don't have access to this tenant"}
         end
       end
     end
@@ -315,7 +320,7 @@ defmodule AliveProxy.Accounts.User do
     end
 
     has_many :tenant_memberships, AliveProxy.Accounts.UserTenantMembership
-    
+
     belongs_to :current_tenant, AliveProxy.Accounts.Tenant do
       define_attribute? false
       source_attribute :current_tenant_id

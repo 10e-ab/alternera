@@ -10,11 +10,6 @@ defmodule AliveProxy.Proxy.Mock do
     repo AliveProxy.Repo
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   code_interface do
     domain AliveProxy.Proxy
     define :create
@@ -99,6 +94,37 @@ defmodule AliveProxy.Proxy.Mock do
     update :increment_mock_count do
       change atomic_update(:mock_count, expr(mock_count + 1))
     end
+  end
+
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can manage all mocks
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Tenant admins and mock admins can manage mocks in their tenant
+    policy action_type([:create, :update, :destroy]) do
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:tenant_admin, :mock_admin]
+                     )
+                   )
+    end
+
+    # Log viewers can read mocks in their tenant
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do
@@ -271,33 +297,6 @@ defmodule AliveProxy.Proxy.Mock do
     belongs_to :tenant, AliveProxy.Accounts.Tenant do
       allow_nil? false
       public? true
-    end
-  end
-
-  policies do
-    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
-      authorize_if always()
-    end
-
-    # Super admins can manage all mocks
-    bypass actor_attribute_equals(:is_super_admin, true) do
-      authorize_if always()
-    end
-
-    # Tenant admins and mock admins can manage mocks in their tenant
-    policy action_type([:create, :update, :destroy]) do
-      authorize_if expr(
-        exists(tenant.memberships, 
-          user_id == ^actor(:id) and role in [:tenant_admin, :mock_admin]
-        )
-      )
-    end
-
-    # Log viewers can read mocks in their tenant
-    policy action_type(:read) do
-      authorize_if expr(
-        exists(tenant.memberships, user_id == ^actor(:id))
-      )
     end
   end
 end

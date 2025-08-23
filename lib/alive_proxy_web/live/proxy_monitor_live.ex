@@ -23,7 +23,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   @impl true
   def mount(params, _session, socket) do
     # Log mount event with connection status
-    mount_type = if connected?(socket), do: "connected", else: "static"
+    _mount_type = if connected?(socket), do: "connected", else: "static"
 
     # Emit telemetry event for mount
     :telemetry.execute(
@@ -33,7 +33,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     )
 
     # Load settings for auto-pause configuration and timezone
-    settings = get_settings()
+    settings = get_settings(socket.assigns[:current_user])
     auto_pause_enabled = Map.get(settings, :auto_pause_on_expand, false)
     timezone = Map.get(settings, :timezone, "UTC")
 
@@ -58,7 +58,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Load initial data with filter-based limit
     limit = get_row_limit(filters)
-    all_exchanges = load_http_exchanges(limit, filters)
+    all_exchanges = load_http_exchanges(limit, filters, socket.assigns[:current_user])
 
     # Apply filters to initial data
     filtered_exchanges = apply_filters(all_exchanges, filters)
@@ -172,7 +172,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       # Apply the new filters - reload and restream
       limit = get_row_limit(filters)
-      all_exchanges = load_http_exchanges(limit)
+      all_exchanges = load_http_exchanges(limit, filters, socket.assigns[:current_user])
       filtered_exchanges = apply_filters(all_exchanges, filters)
       active_count = count_active_filters(filters)
 
@@ -228,17 +228,26 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       # Check if we received just an ID or a full request
       request =
         case request_or_id do
-          %{id: id, method: _} ->
+          %{id: _id, method: _} ->
             # Full request object, use as-is
             request_or_id
 
           %{id: id} ->
             # Just ID, fetch minimal fields for table display
             # Old format - try to get from HttpExchange
-            case Ash.get(HttpExchange, id,
-                   actor: :system,
-                   authorize?: false
-                 ) do
+            tenant_id =
+              socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
+
+            actor = socket.assigns[:current_user] || :system
+
+            opts = [
+              actor: actor,
+              authorize?: socket.assigns[:current_user] != nil
+            ]
+
+            opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+            case Ash.get(HttpExchange, id, opts) do
               {:ok, req} -> req
               _ -> nil
             end
@@ -382,9 +391,19 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       when is_binary(request_id) do
     # Old format without request data - need to fetch from DB
 
-    # Old format - try to get from HttpExchange  
+    # Old format - try to get from HttpExchange
+    tenant_id = socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
+    actor = socket.assigns[:current_user] || :system
+
+    opts = [
+      actor: actor,
+      authorize?: socket.assigns[:current_user] != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
     request =
-      case Ash.get(HttpExchange, request_id, actor: :system, authorize?: false) do
+      case Ash.get(HttpExchange, request_id, opts) do
         {:ok, exchange} ->
           # Convert to request format
           %{
@@ -552,7 +571,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Removed unused batch processing functions (process_batch_update, process_requests, process_responses)
 
   @impl true
-  def handle_info({:apply_filters, filters_from_message}, socket) do
+  def handle_info({:apply_filters, _filters_from_message}, socket) do
     # Use the filters from the socket assigns, not the ones from the message
     # because the socket may have been updated multiple times during the debounce period
     apply_filters_immediately(socket, socket.assigns.filters)
@@ -594,7 +613,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         !has_expanded_rows && currently_paused ->
           # Refresh data when resuming
           limit = get_row_limit(socket.assigns.filters)
-          all_exchanges = load_http_exchanges(limit, socket.assigns.filters)
+
+          all_exchanges =
+            load_http_exchanges(limit, socket.assigns.filters, socket.assigns[:current_user])
+
           filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
 
           socket
@@ -632,7 +654,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           # Manual resuming - refresh data since messages were ignored
 
           limit = get_row_limit(socket.assigns.filters)
-          all_exchanges = load_http_exchanges(limit, socket.assigns.filters)
+
+          all_exchanges =
+            load_http_exchanges(limit, socket.assigns.filters, socket.assigns[:current_user])
+
           filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
 
           socket
@@ -665,7 +690,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   def handle_event("refresh", _params, socket) do
     # Reload all data with current row limit
     limit = get_row_limit(socket.assigns.filters)
-    all_exchanges = load_http_exchanges(limit, socket.assigns.filters)
+
+    all_exchanges =
+      load_http_exchanges(limit, socket.assigns.filters, socket.assigns[:current_user])
+
     filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
 
     # Limit to prevent memory issues
@@ -741,7 +769,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Reload all data without filters
     limit = get_row_limit(initial_filters)
-    all_exchanges = load_http_exchanges(limit, initial_filters)
+    all_exchanges = load_http_exchanges(limit, initial_filters, socket.assigns[:current_user])
 
     socket =
       socket
@@ -793,7 +821,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     # Find the current exchange from the stream and update it with collapsed state
     # We need to fetch it from the database since we can't access stream contents directly
     socket =
-      case get_exchange_from_db(row_id) do
+      case get_exchange_from_db(row_id, socket.assigns[:current_user]) do
         {:ok, exchange} ->
           # Update the stream item with expanded: false
           socket
@@ -826,94 +854,129 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       end
 
     if host do
-      # Get current settings
-      case AliveProxy.Proxy.Settings.read() do
-        {:ok, [settings | _]} ->
-          current_hosts = settings.ignored_hosts || []
+      current_user = socket.assigns[:current_user]
 
-          # Check if host is already in the list
-          if host in current_hosts do
+      if current_user && current_user.current_tenant_id do
+        # Get tenant settings
+        case AliveProxy.Accounts.Tenant.get_by_id(current_user.current_tenant_id,
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.ignored_hosts || []
+
+            # Check if host is already in the list
+            if host in current_hosts do
+              socket =
+                socket
+                |> put_flash(:info, "Host #{host} is already in the ignore list")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Host #{host} is already in the ignore list"
+                })
+
+              {:noreply, socket}
+            else
+              # Add the new host to the ignore list
+              updated_hosts = [host | current_hosts]
+
+              case AliveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, _updated_tenant} ->
+                  socket =
+                    socket
+                    |> put_flash(:success, "✅ Added #{host} to ignore list")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+                    })
+
+                  {:noreply, socket}
+
+                {:error, _error} ->
+                  socket =
+                    socket
+                    |> put_flash(:error, "Failed to update ignore list")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update ignore list. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, _} ->
             socket =
               socket
-              |> put_flash(:info, "Host #{host} is already in the ignore list")
+              |> put_flash(:error, "Failed to load tenant settings")
               |> push_event("notification", %{
-                type: "info",
-                message: "Host #{host} is already in the ignore list"
+                type: "error",
+                message: "Failed to load tenant settings. Please try again."
               })
 
             {:noreply, socket}
-          else
-            # Add the new host to the ignore list
-            updated_hosts = [host | current_hosts]
+        end
+      else
+        # Fall back to legacy Settings for users without tenant
+        # This is temporary until all users are migrated
+        case AliveProxy.Proxy.Settings.read() do
+          {:ok, [settings | _]} ->
+            current_hosts = settings.ignored_hosts || []
 
-            case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
-              {:ok, _updated_settings} ->
-                # Refresh the cache to force reload
-                AliveProxy.SettingsCache.refresh()
+            if host in current_hosts do
+              socket =
+                socket
+                |> put_flash(:info, "Host #{host} is already in the ignore list")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Host #{host} is already in the ignore list"
+                })
 
-                socket =
-                  socket
-                  |> put_flash(:success, "✅ Added #{host} to ignore list")
-                  |> push_event("notification", %{
-                    type: "success",
-                    message:
-                      "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
-                  })
+              {:noreply, socket}
+            else
+              updated_hosts = [host | current_hosts]
 
-                {:noreply, socket}
+              case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
+                {:ok, _updated_settings} ->
+                  AliveProxy.SettingsCache.refresh()
 
-              {:error, _error} ->
-                socket =
-                  socket
-                  |> put_flash(:error, "Failed to update ignore list")
-                  |> push_event("notification", %{
-                    type: "error",
-                    message: "Failed to update ignore list. Please try again."
-                  })
+                  socket =
+                    socket
+                    |> put_flash(:success, "✅ Added #{host} to ignore list")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+                    })
 
-                {:noreply, socket}
+                  {:noreply, socket}
+
+                {:error, _error} ->
+                  socket =
+                    socket
+                    |> put_flash(:error, "Failed to update ignore list")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update ignore list. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
             end
-          end
 
-        {:ok, []} ->
-          # No settings exist, create with this host
-          case AliveProxy.Proxy.Settings.create(%{ignored_hosts: [host]}) do
-            {:ok, _settings} ->
-              AliveProxy.SettingsCache.refresh()
+          _ ->
+            socket =
+              socket
+              |> put_flash(:error, "Failed to load settings")
+              |> push_event("notification", %{
+                type: "error",
+                message: "Failed to load settings. Please try again."
+              })
 
-              socket =
-                socket
-                |> put_flash(:success, "✅ Added #{host} to ignore list")
-                |> push_event("notification", %{
-                  type: "success",
-                  message:
-                    "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
-                })
-
-              {:noreply, socket}
-
-            {:error, _error} ->
-              socket =
-                socket
-                |> put_flash(:error, "Failed to create settings")
-                |> push_event("notification", %{
-                  type: "error",
-                  message: "Failed to create settings. Please try again."
-                })
-
-              {:noreply, socket}
-          end
-
-        {:error, _} ->
-          socket =
-            socket
-            |> put_flash(:error, "Failed to load settings")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Failed to load settings. Please try again."
-            })
-
-          {:noreply, socket}
+            {:noreply, socket}
+        end
       end
     else
       socket =
@@ -937,94 +1000,129 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       end
 
     if domain do
-      # Get current settings
-      case AliveProxy.Proxy.Settings.read() do
-        {:ok, [settings | _]} ->
-          current_hosts = settings.ignored_hosts || []
+      current_user = socket.assigns[:current_user]
 
-          # Check if domain is already in the list
-          if domain in current_hosts do
+      if current_user && current_user.current_tenant_id do
+        # Get tenant settings
+        case AliveProxy.Accounts.Tenant.get_by_id(current_user.current_tenant_id,
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.ignored_hosts || []
+
+            # Check if domain is already in the list
+            if domain in current_hosts do
+              socket =
+                socket
+                |> put_flash(:info, "Domain #{domain} is already in the ignore list")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Domain #{domain} is already in the ignore list"
+                })
+
+              {:noreply, socket}
+            else
+              # Add the new domain to the ignore list
+              updated_hosts = [domain | current_hosts]
+
+              case AliveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, _updated_tenant} ->
+                  socket =
+                    socket
+                    |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+                    })
+
+                  {:noreply, socket}
+
+                {:error, _error} ->
+                  socket =
+                    socket
+                    |> put_flash(:error, "Failed to update ignore list")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update ignore list. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, _} ->
             socket =
               socket
-              |> put_flash(:info, "Domain #{domain} is already in the ignore list")
+              |> put_flash(:error, "Failed to load tenant settings")
               |> push_event("notification", %{
-                type: "info",
-                message: "Domain #{domain} is already in the ignore list"
+                type: "error",
+                message: "Failed to load tenant settings. Please try again."
               })
 
             {:noreply, socket}
-          else
-            # Add the new domain to the ignore list
-            updated_hosts = [domain | current_hosts]
+        end
+      else
+        # Fall back to legacy Settings for users without tenant
+        # This is temporary until all users are migrated
+        case AliveProxy.Proxy.Settings.read() do
+          {:ok, [settings | _]} ->
+            current_hosts = settings.ignored_hosts || []
 
-            case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
-              {:ok, _updated_settings} ->
-                # Refresh the cache to force reload
-                AliveProxy.SettingsCache.refresh()
+            if domain in current_hosts do
+              socket =
+                socket
+                |> put_flash(:info, "Domain #{domain} is already in the ignore list")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Domain #{domain} is already in the ignore list"
+                })
 
-                socket =
-                  socket
-                  |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
-                  |> push_event("notification", %{
-                    type: "success",
-                    message:
-                      "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
-                  })
+              {:noreply, socket}
+            else
+              updated_hosts = [domain | current_hosts]
 
-                {:noreply, socket}
+              case AliveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
+                {:ok, _updated_settings} ->
+                  AliveProxy.SettingsCache.refresh()
 
-              {:error, _error} ->
-                socket =
-                  socket
-                  |> put_flash(:error, "Failed to update ignore list")
-                  |> push_event("notification", %{
-                    type: "error",
-                    message: "Failed to update ignore list. Please try again."
-                  })
+                  socket =
+                    socket
+                    |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+                    })
 
-                {:noreply, socket}
+                  {:noreply, socket}
+
+                {:error, _error} ->
+                  socket =
+                    socket
+                    |> put_flash(:error, "Failed to update ignore list")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update ignore list. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
             end
-          end
 
-        {:ok, []} ->
-          # No settings exist, create with this domain
-          case AliveProxy.Proxy.Settings.create(%{ignored_hosts: [domain]}) do
-            {:ok, _settings} ->
-              AliveProxy.SettingsCache.refresh()
+          _ ->
+            socket =
+              socket
+              |> put_flash(:error, "Failed to load settings")
+              |> push_event("notification", %{
+                type: "error",
+                message: "Failed to load settings. Please try again."
+              })
 
-              socket =
-                socket
-                |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
-                |> push_event("notification", %{
-                  type: "success",
-                  message:
-                    "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
-                })
-
-              {:noreply, socket}
-
-            {:error, _error} ->
-              socket =
-                socket
-                |> put_flash(:error, "Failed to create settings")
-                |> push_event("notification", %{
-                  type: "error",
-                  message: "Failed to create settings. Please try again."
-                })
-
-              {:noreply, socket}
-          end
-
-        {:error, _} ->
-          socket =
-            socket
-            |> put_flash(:error, "Failed to load settings")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Failed to load settings. Please try again."
-            })
-
-          {:noreply, socket}
+            {:noreply, socket}
+        end
       end
     else
       socket =
@@ -1041,7 +1139,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
     # Find the record directly from database since streams don't maintain full data
-    record = find_record_by_id_and_type_from_db(record_id, type)
+    record = find_record_by_id_and_type_from_db(record_id, type, socket.assigns[:current_user])
 
     case record do
       nil ->
@@ -1130,7 +1228,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         socket
       ) do
     # Find the record to get the full content
-    record = find_record_by_id_and_type_from_db(record_id, record_type)
+    record =
+      find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
 
     case record do
       nil ->
@@ -1173,7 +1272,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     _has_nested_from_param = params["has-nested"] == "true"
 
     # Find the record to get the full content
-    record = find_record_by_id_and_type_from_db(record_id, record_type)
+    record =
+      find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
 
     case record do
       nil ->
@@ -1228,7 +1328,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     # Reload data and apply filters
     limit = get_row_limit(filters)
-    all_exchanges = load_http_exchanges(limit, filters)
+    all_exchanges = load_http_exchanges(limit, filters, socket.assigns[:current_user])
     filtered_exchanges = apply_filters(all_exchanges, filters)
     active_count = count_active_filters(filters)
 
@@ -1281,9 +1381,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       filters["body"] not in [nil, ""]
   end
 
-  @impl true
+  # Define default arguments once
+  defp load_http_exchanges(limit, filters \\ %{}, current_user \\ nil)
 
-  defp load_http_exchanges(limit, filters \\ %{}) do
+  defp load_http_exchanges(limit, filters, current_user) do
     # Load recent HTTP exchanges from the new combined table
     # Dynamically load fields based on active filters
 
@@ -1301,7 +1402,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       :responded_at,
       :response_body_size,
       :response_storage_type,
-      :response_is_truncated
+      :response_is_truncated,
+      :proxy_user_id
     ]
 
     # Add fields needed for filtering if filters are active
@@ -1329,10 +1431,33 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> Ash.Query.limit(limit)
       |> Ash.Query.select(fields)
 
-    case Ash.read(query, actor: :system, authorize?: false) do
+    # Set tenant context if user has current_tenant_id
+    query =
+      if current_user && current_user.current_tenant_id do
+        Ash.Query.set_tenant(query, current_user.current_tenant_id)
+      else
+        query
+      end
+
+    # Use the current_user as actor if available, otherwise system
+    actor = current_user || :system
+
+    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
       {:ok, exchanges} ->
         Logger.info("Loaded #{length(exchanges)} exchanges from http_exchanges table")
-        build_exchanges_from_table(exchanges)
+
+        # Load proxy_user relationship to show display names
+        case Ash.load(exchanges, [:proxy_user],
+               actor: actor,
+               authorize?: current_user != nil,
+               tenant: current_user && current_user.current_tenant_id
+             ) do
+          {:ok, loaded_exchanges} ->
+            build_exchanges_from_table(loaded_exchanges)
+
+          _ ->
+            build_exchanges_from_table(exchanges)
+        end
 
       {:error, reason} ->
         require Logger
@@ -1382,7 +1507,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         client_ip: exchange.client_ip,
         user_agent: exchange.user_agent,
         text_body: Map.get(exchange, :request_text_body),
-        binary_body: Map.get(exchange, :request_binary_body)
+        binary_body: Map.get(exchange, :request_binary_body),
+        proxy_user: Map.get(exchange, :proxy_user)
       }
 
       response =
@@ -2137,15 +2263,27 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   # Helper to get settings
-  defp get_settings do
-    case AliveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
-      {:ok, [settings]} -> settings
-      # Use first if multiple exist
-      {:ok, [settings | _rest]} -> settings
-      # Default if no settings exist
-      {:ok, []} -> %{auto_pause_on_expand: false}
-      # Default on error
-      {:error, _} -> %{auto_pause_on_expand: false}
+  defp get_settings(current_user \\ nil)
+
+  defp get_settings(current_user) do
+    # For now, still use the legacy Settings until we fully migrate to user-level settings
+    # TODO: Update to use current_user.auto_pause_on_expand and current_user.timezone
+    if current_user do
+      %{
+        auto_pause_on_expand: current_user.auto_pause_on_expand || false,
+        timezone: current_user.timezone || "UTC"
+      }
+    else
+      # Fallback to legacy Settings
+      case AliveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
+        {:ok, [settings]} -> settings
+        # Use first if multiple exist
+        {:ok, [settings | _rest]} -> settings
+        # Default if no settings exist
+        {:ok, []} -> %{auto_pause_on_expand: false, timezone: "UTC"}
+        # Default on error
+        {:error, _} -> %{auto_pause_on_expand: false, timezone: "UTC"}
+      end
     end
   end
 
@@ -2196,15 +2334,31 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   # Helper functions for download functionality
 
-  defp find_record_by_id_and_type_from_db(record_id, "request") do
+  # Define default argument once
+  defp find_record_by_id_and_type_from_db(record_id, type, current_user \\ nil)
+
+  defp find_record_by_id_and_type_from_db(record_id, "request", current_user) do
     # Try to get from HttpExchange table
-    case Ash.get(HttpExchange, record_id, actor: :system, authorize?: false) do
+    tenant_id = current_user && current_user.current_tenant_id
+    actor = current_user || :system
+
+    opts = [
+      actor: actor,
+      authorize?: current_user != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(HttpExchange, record_id, opts) do
       {:ok, exchange} ->
         # Return request portion
         %{
           id: exchange.id,
           text_body: exchange.request_text_body,
-          binary_body: exchange.request_binary_body
+          binary_body: exchange.request_binary_body,
+          storage_type: exchange.request_storage_type,
+          body_file_path: exchange.request_body_file_path,
+          content_type: exchange.request_content_type
         }
 
       _ ->
@@ -2212,15 +2366,28 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp find_record_by_id_and_type_from_db(record_id, "response") do
+  defp find_record_by_id_and_type_from_db(record_id, "response", current_user) do
     # Try to get from HttpExchange table
-    case Ash.get(HttpExchange, record_id, actor: :system, authorize?: false) do
+    tenant_id = current_user && current_user.current_tenant_id
+    actor = current_user || :system
+
+    opts = [
+      actor: actor,
+      authorize?: current_user != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(HttpExchange, record_id, opts) do
       {:ok, exchange} ->
         # Return response portion
         %{
           id: exchange.id,
           text_body: exchange.response_text_body,
-          binary_body: exchange.response_binary_body
+          binary_body: exchange.response_binary_body,
+          storage_type: exchange.response_storage_type,
+          body_file_path: exchange.response_body_file_path,
+          content_type: exchange.response_content_type
         }
 
       _ ->
@@ -2228,7 +2395,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp find_record_by_id_and_type_from_db(_record_id, _type), do: nil
+  defp find_record_by_id_and_type_from_db(_record_id, _type, _current_user), do: nil
 
   # Helper to find a request by ID for response updates
 
@@ -2273,8 +2440,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   # Helper to get an exchange from the database
-  defp get_exchange_from_db(row_id) do
-    case Ash.get(HttpExchange, row_id, actor: :system, authorize?: false) do
+  defp get_exchange_from_db(row_id, current_user \\ nil)
+
+  defp get_exchange_from_db(row_id, current_user) do
+    tenant_id = current_user && current_user.current_tenant_id
+    actor = current_user || :system
+
+    opts = [
+      actor: actor,
+      authorize?: current_user != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(HttpExchange, row_id, opts) do
       {:ok, exchange} ->
         # Convert exchange to expected format
         request_data = %{
@@ -2324,13 +2503,27 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   # Helper function to fetch full details for an expanded row
   defp maybe_fetch_row_details(socket, row_id) do
     # Fetch full details for the HTTP exchange - don't use select so we get ALL fields
-    case Ash.get(HttpExchange, row_id,
-           actor: :system,
-           authorize?: false
-         ) do
+    tenant_id = socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
+    actor = socket.assigns[:current_user] || :system
+
+    opts = [
+      actor: actor,
+      authorize?: socket.assigns[:current_user] != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(HttpExchange, row_id, opts) do
       {:ok, exchange} ->
-        # Load the user relationship if needed
-        case Ash.load(exchange, [:user], actor: :system, authorize?: false) do
+        # Load the proxy_user relationship if needed
+        load_opts = [
+          actor: actor,
+          authorize?: socket.assigns[:current_user] != nil
+        ]
+
+        load_opts = if tenant_id, do: Keyword.put(load_opts, :tenant, tenant_id), else: load_opts
+
+        case Ash.load(exchange, [:proxy_user], load_opts) do
           {:ok, loaded_exchange} ->
             # Convert exchange to the format expected by the UI
             request_data = %{
@@ -2348,6 +2541,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               text_body: loaded_exchange.request_text_body,
               binary_body: loaded_exchange.request_binary_body,
               content_type: loaded_exchange.request_content_type,
+              proxy_user: loaded_exchange.proxy_user,
+              # Keep for legacy support
               user: loaded_exchange.user
             }
 
