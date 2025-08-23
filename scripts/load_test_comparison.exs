@@ -17,14 +17,27 @@ defmodule LoadTestComparison do
   # Proxy configuration for Req
   @proxy_opts [proxy: {:http, "127.0.0.1", @proxy_port, []}]
   
-  def run do
+  def run(use_external_server \\ false) do
     IO.puts("\n🚀 AliveProxy Load Test Comparison")
     IO.puts(String.duplicate("=", 60))
     
-    # Start mock server
-    IO.puts("📡 Starting mock server on port #{@mock_server_port}...")
-    {:ok, mock_pid} = start_mock_server()
-    Process.sleep(500)
+    # Start or check mock server
+    mock_pid = if use_external_server do
+      IO.puts("📡 Using external Bandit mock server on port #{@mock_server_port}...")
+      if check_mock_server() do
+        IO.puts("✅ External mock server is running")
+        nil
+      else
+        IO.puts("❌ External mock server not found. Please start it with:")
+        IO.puts("   elixir scripts/mock_server.exs")
+        System.halt(1)
+      end
+    else
+      IO.puts("📡 Starting built-in TCP mock server on port #{@mock_server_port}...")
+      {:ok, pid} = start_mock_server()
+      Process.sleep(500)
+      pid
+    end
     
     # Check if proxy is available
     proxy_available = check_proxy()
@@ -70,9 +83,25 @@ defmodule LoadTestComparison do
     # Display comparison table
     display_comparison(results, proxy_available)
     
-    # Stop mock server
-    GenServer.stop(mock_pid)
+    # Stop mock server if we started it
+    if mock_pid != nil do
+      GenServer.stop(mock_pid)
+    end
     IO.puts("\n✅ Load test completed")
+  end
+  
+  defp start_mock_server do
+    GenServer.start_link(__MODULE__, %{})
+  end
+  
+  defp check_mock_server do
+    try do
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", @mock_server_port, [:binary, active: false], 1000)
+      :gen_tcp.close(socket)
+      true
+    rescue
+      _ -> false
+    end
   end
   
   defp check_proxy do
@@ -83,10 +112,6 @@ defmodule LoadTestComparison do
     rescue
       _ -> false
     end
-  end
-  
-  defp start_mock_server do
-    GenServer.start_link(__MODULE__, %{})
   end
   
   defp run_scenario(concurrency, total_requests, mode) do
@@ -494,4 +519,6 @@ defmodule LoadTestComparison do
 end
 
 # Run the comparison test
-LoadTestComparison.run()
+# Pass true to use external mock server, false or nothing for built-in server
+use_external = System.get_env("USE_EXTERNAL_MOCK") == "true"
+LoadTestComparison.run(use_external)
