@@ -112,9 +112,16 @@ defmodule AliveProxyWeb.MocksLive do
   end
 
   def handle_event("toggle_enabled", %{"mock-id" => mock_id}, socket) do
-    case AliveProxy.Proxy.Mock |> Ash.get(mock_id) do
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    case AliveProxy.Proxy.Mock |> Ash.get(mock_id, actor: current_user, tenant: tenant_id) do
       {:ok, mock} ->
-        case AliveProxy.Proxy.Mock.update(mock, %{enabled: !mock.enabled}) do
+        case AliveProxy.Proxy.Mock.update(mock, %{enabled: !mock.enabled},
+               actor: current_user,
+               tenant: tenant_id
+             ) do
           {:ok, _updated_mock} ->
             socket =
               socket
@@ -135,9 +142,13 @@ defmodule AliveProxyWeb.MocksLive do
   end
 
   def handle_event("delete_mock", %{"mock-id" => mock_id}, socket) do
-    case AliveProxy.Proxy.Mock |> Ash.get(mock_id) do
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    case AliveProxy.Proxy.Mock |> Ash.get(mock_id, actor: current_user, tenant: tenant_id) do
       {:ok, mock} ->
-        case AliveProxy.Proxy.Mock.destroy(mock) do
+        case AliveProxy.Proxy.Mock.destroy(mock, actor: current_user, tenant: tenant_id) do
           :ok ->
             socket =
               socket
@@ -230,9 +241,13 @@ defmodule AliveProxyWeb.MocksLive do
       end
 
     # Find the mock
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
     mock =
       if mock_id do
-        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: :system, authorize?: false) do
+        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: current_user, tenant: tenant_id) do
           {:ok, mock} -> mock
           _ -> nil
         end
@@ -307,9 +322,13 @@ defmodule AliveProxyWeb.MocksLive do
       end
 
     # Find the mock
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
     mock =
       if mock_id do
-        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: :system, authorize?: false) do
+        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: current_user, tenant: tenant_id) do
           {:ok, mock} -> mock
           _ -> nil
         end
@@ -378,9 +397,13 @@ defmodule AliveProxyWeb.MocksLive do
       end
 
     # Find the mock
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
     mock =
       if mock_id do
-        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: :system, authorize?: false) do
+        case Ash.get(AliveProxy.Proxy.Mock, mock_id, actor: current_user, tenant: tenant_id) do
           {:ok, mock} -> mock
           _ -> nil
         end
@@ -422,6 +445,11 @@ defmodule AliveProxyWeb.MocksLive do
   defp load_mocks(socket) do
     import Ash.Query
 
+    # Get tenant context
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
     # Get page size from row_limit filter
     per_page = get_row_limit(socket.assigns.filters)
 
@@ -445,7 +473,7 @@ defmodule AliveProxyWeb.MocksLive do
 
     # Get total count
     total_count =
-      case Ash.count(query, actor: :system, authorize?: false) do
+      case Ash.count(query, actor: current_user, tenant: tenant_id) do
         {:ok, count} -> count
         {:error, _} -> 0
       end
@@ -457,7 +485,7 @@ defmodule AliveProxyWeb.MocksLive do
       |> offset(offset)
 
     mocks =
-      case Ash.read(paginated_query, actor: :system, authorize?: false) do
+      case Ash.read(paginated_query, actor: current_user, tenant: tenant_id) do
         {:ok, results} -> results
         {:error, _} -> []
       end
@@ -548,6 +576,7 @@ defmodule AliveProxyWeb.MocksLive do
   end
 
   defp get_settings do
+    # Settings don't have multitenancy, so we can use system actor
     case AliveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
       {:ok, [settings]} -> settings
       {:ok, [settings | _]} -> settings

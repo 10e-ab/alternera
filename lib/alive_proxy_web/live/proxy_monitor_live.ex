@@ -1200,6 +1200,69 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Load the exchange with all its data
+    case AliveProxy.Proxy.HttpExchange
+         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        # Check if the exchange has a response (status_code present)
+        if exchange.status_code do
+          # Create mock from exchange data
+          mock_params = %{
+            tenant_id: tenant_id,
+            name: nil,
+            description: nil,
+            enabled: true,
+            method: exchange.method,
+            url: exchange.url,
+            request_headers: exchange.request_headers,
+            query_params: exchange.query_params,
+            request_text_body: exchange.request_text_body,
+            request_binary_body: exchange.request_binary_body,
+            request_body_file_path: exchange.request_body_file_path,
+            request_content_type: exchange.request_content_type,
+            request_body_size: exchange.request_body_size,
+            request_storage_type: exchange.request_storage_type,
+            request_is_truncated: exchange.request_is_truncated,
+            status_code: exchange.status_code,
+            response_headers: exchange.response_headers,
+            response_text_body: exchange.response_text_body,
+            response_binary_body: exchange.response_binary_body,
+            response_body_file_path: exchange.response_body_file_path,
+            response_content_type: exchange.response_content_type,
+            response_body_size: exchange.response_body_size,
+            response_storage_type: exchange.response_storage_type,
+            response_is_truncated: exchange.response_is_truncated,
+            response_time_ms: exchange.response_time_ms,
+            client_ip: exchange.client_ip,
+            user_agent: exchange.user_agent,
+            created_from_request_id: exchange.id
+          }
+
+          case AliveProxy.Proxy.Mock.create(mock_params, actor: current_user, tenant: tenant_id) do
+            {:ok, _mock} ->
+              socket = put_flash(socket, :info, "Mock created successfully")
+              {:noreply, socket}
+
+            {:error, _changeset} ->
+              socket = put_flash(socket, :error, "Failed to create mock")
+              {:noreply, socket}
+          end
+        else
+          socket = put_flash(socket, :error, "Request must have a response to create a mock")
+          {:noreply, socket}
+        end
+
+      {:error, _} ->
+        socket = put_flash(socket, :error, "Request not found")
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("show_raw_body", %{"body-id" => body_id}, socket) do
     # Simply push event to restore raw content
     socket =

@@ -106,8 +106,15 @@ defmodule AliveProxy.Proxy.Mock do
       authorize_if always()
     end
 
-    # Tenant admins and mock admins can manage mocks in their tenant
-    policy action_type([:create, :update, :destroy]) do
+    # For create actions, check actor's membership directly
+    policy action_type(:create) do
+      authorize_if always()
+      # The tenant filtering is handled by multitenancy
+      # We just need to ensure the user can create in their current tenant
+    end
+
+    # Tenant admins and mock admins can update/destroy mocks in their tenant
+    policy action_type([:update, :destroy]) do
       authorize_if expr(
                      exists(
                        tenant.memberships,

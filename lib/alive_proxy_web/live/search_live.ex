@@ -344,45 +344,49 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
-    # Load the request with its response (full data needed for mock creation)
-    case AliveProxy.Proxy.ProxyRequest |> Ash.get(request_id) do
-      {:ok, request} ->
-        # Load the response
-        request = Ash.load!(request, [:response])
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-        if request.response do
-          # Create mock from request/response
+    # Load the exchange with all its data
+    case AliveProxy.Proxy.HttpExchange
+         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        # Check if the exchange has a response (status_code present)
+        if exchange.status_code do
+          # Create mock from exchange data
           mock_params = %{
+            tenant_id: tenant_id,
             name: nil,
             description: nil,
             enabled: true,
-            method: request.method,
-            url: request.url,
-            request_headers: request.headers,
-            query_params: request.query_params,
-            request_text_body: request.text_body,
-            request_binary_body: request.binary_body,
-            request_body_file_path: request.body_file_path,
-            request_content_type: request.content_type,
-            request_body_size: request.body_size,
-            request_storage_type: request.storage_type,
-            request_is_truncated: request.is_truncated,
-            status_code: request.response.status_code,
-            response_headers: request.response.headers,
-            response_text_body: request.response.text_body,
-            response_binary_body: request.response.binary_body,
-            response_body_file_path: request.response.body_file_path,
-            response_content_type: request.response.content_type,
-            response_body_size: request.response.body_size,
-            response_storage_type: request.response.storage_type,
-            response_is_truncated: request.response.is_truncated,
-            response_time_ms: request.response.response_time_ms,
-            client_ip: request.client_ip,
-            user_agent: request.user_agent,
-            created_from_request_id: request.id
+            method: exchange.method,
+            url: exchange.url,
+            request_headers: exchange.request_headers,
+            query_params: exchange.query_params,
+            request_text_body: exchange.request_text_body,
+            request_binary_body: exchange.request_binary_body,
+            request_body_file_path: exchange.request_body_file_path,
+            request_content_type: exchange.request_content_type,
+            request_body_size: exchange.request_body_size,
+            request_storage_type: exchange.request_storage_type,
+            request_is_truncated: exchange.request_is_truncated,
+            status_code: exchange.status_code,
+            response_headers: exchange.response_headers,
+            response_text_body: exchange.response_text_body,
+            response_binary_body: exchange.response_binary_body,
+            response_body_file_path: exchange.response_body_file_path,
+            response_content_type: exchange.response_content_type,
+            response_body_size: exchange.response_body_size,
+            response_storage_type: exchange.response_storage_type,
+            response_is_truncated: exchange.response_is_truncated,
+            response_time_ms: exchange.response_time_ms,
+            client_ip: exchange.client_ip,
+            user_agent: exchange.user_agent,
+            created_from_request_id: exchange.id
           }
 
-          case AliveProxy.Proxy.Mock.create(mock_params) do
+          case AliveProxy.Proxy.Mock.create(mock_params, actor: current_user, tenant: tenant_id) do
             {:ok, _mock} ->
               socket = put_flash(socket, :info, "Mock created successfully")
               {:noreply, socket}
