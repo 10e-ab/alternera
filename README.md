@@ -46,9 +46,14 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Can we use the table component when creating our custom request/response view?
 - [ ] We should support chunked responses from the proxy
 - [ ] Investigate live view memory usage, it seems to high
-- [ ] Don't insert on request, only on response. But keep the broadcast on request.
+- [X] Don't insert on request, only on response. But keep the broadcast on request.
 - [ ] The top part of the UI should be fixed when scrolling
-- [ ]  The proxy authentication it not showing up in the UI if there is proxy authentication created
+- [ ] The proxy authentication it not showing up in the UI if there is proxy authentication created
+- [ ] Add support for showing ssl error messages in the UI
+- [ ] Show then bypass/proxy mode gets triggerg in the UI
+- [ ] Maybe even log all the bypass requests/reponses?
+- [ ] Add support for mlts authentication?
+- [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
 
   
 

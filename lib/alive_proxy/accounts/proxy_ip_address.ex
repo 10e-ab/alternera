@@ -1,7 +1,8 @@
 defmodule AliveProxy.Accounts.ProxyIpAddress do
   @moduledoc """
-  IP addresses reserved by users for proxy authentication.
-  Each user can reserve up to 10 IP addresses for authentication.
+  IP addresses reserved by proxy users for proxy authentication.
+  Each proxy user can reserve up to 10 IP addresses for authentication.
+  Scoped to tenants via the proxy_user relationship.
   """
 
   use Ash.Resource,
@@ -25,12 +26,17 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
     define :toggle_active
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   actions do
     defaults [:read, :destroy]
 
     create :create do
       primary? true
-      accept [:user_id, :ip_address, :description, :active]
+      accept [:proxy_user_id, :tenant_id, :ip_address, :description, :active]
 
       # Validate IP format and uniqueness
       change fn changeset, _context ->
@@ -46,14 +52,14 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
         end
       end
 
-      # Check user doesn't exceed 10 IPs
+      # Check proxy user doesn't exceed 10 IPs
       change fn changeset, _context ->
-        user_id = Ash.Changeset.get_attribute(changeset, :user_id)
+        proxy_user_id = Ash.Changeset.get_attribute(changeset, :proxy_user_id)
 
-        case count_user_ips(user_id) do
+        case count_proxy_user_ips(proxy_user_id) do
           {:ok, count} when count >= 10 ->
             Ash.Changeset.add_error(changeset,
-              message: "Maximum of 10 IP addresses allowed per user"
+              message: "Maximum of 10 IP addresses allowed per proxy user"
             )
 
           _ ->
@@ -79,18 +85,27 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
   end
 
   policies do
-    policy always() do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
       authorize_if always()
+    end
+
+    # Super admins can manage all IP addresses
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Tenant admins can manage IP addresses in their tenant
+    policy always() do
+      authorize_if expr(
+        exists(tenant.memberships, 
+          user_id == ^actor(:id) and role in [:tenant_admin, :mock_admin]
+        )
+      )
     end
   end
 
   attributes do
     uuid_primary_key :id
-
-    attribute :user_id, :uuid do
-      allow_nil? false
-      public? true
-    end
 
     attribute :ip_address, :string do
       allow_nil? false
@@ -112,14 +127,19 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
   end
 
   relationships do
-    belongs_to :user, AliveProxy.Accounts.User do
-      source_attribute :user_id
-      destination_attribute :id
+    belongs_to :proxy_user, AliveProxy.Accounts.ProxyUser do
+      allow_nil? false
+      public? true
+    end
+
+    belongs_to :tenant, AliveProxy.Accounts.Tenant do
+      allow_nil? false
+      public? true
     end
   end
 
   calculations do
-    # Calculate usage statistics from proxy_requests table
+    # Calculate usage statistics from http_exchanges table
     calculate :total_requests, :integer do
       calculation fn records, _opts ->
         if Enum.empty?(records) do
@@ -133,7 +153,7 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
           else
             query = """
             SELECT auth_ip, COUNT(*) as count
-            FROM proxy_requests
+            FROM http_exchanges
             WHERE auth_ip = ANY($1::text[])
             GROUP BY auth_ip
             """
@@ -168,8 +188,8 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
             Enum.map(records, fn _ -> nil end)
           else
             query = """
-            SELECT auth_ip, MAX(created_at) as last_used
-            FROM proxy_requests
+            SELECT auth_ip, MAX(requested_at) as last_used
+            FROM http_exchanges
             WHERE auth_ip = ANY($1::text[])
             GROUP BY auth_ip
             """
@@ -208,11 +228,11 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
 
   defp valid_ip?(_), do: false
 
-  defp count_user_ips(user_id) do
+  defp count_proxy_user_ips(proxy_user_id) do
     require Ash.Query
 
     __MODULE__
-    |> Ash.Query.filter(user_id == ^user_id)
+    |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
     |> Ash.count(authorize?: false)
   end
 end

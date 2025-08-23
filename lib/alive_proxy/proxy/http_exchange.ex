@@ -15,6 +15,11 @@ defmodule AliveProxy.Proxy.HttpExchange do
     repo AliveProxy.Repo
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   code_interface do
     domain AliveProxy.Proxy
     define :create
@@ -58,7 +63,10 @@ defmodule AliveProxy.Proxy.HttpExchange do
         :response_time_ms,
         :retry_count,
         :responded_at,
-        # Common
+        # Multitenancy fields
+        :tenant_id,
+        :proxy_user_id,
+        # Legacy field (will be migrated)
         :user_id
       ]
     end
@@ -71,7 +79,20 @@ defmodule AliveProxy.Proxy.HttpExchange do
       authorize_if always()
     end
 
-    policy always() do
+    # Super admins can see all exchanges
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Users with any role in the tenant can read exchanges
+    policy action_type(:read) do
+      authorize_if expr(
+        exists(tenant.memberships, user_id == ^actor(:id))
+      )
+    end
+
+    # Only system can create exchanges (from proxy server)
+    policy action_type(:create) do
       authorize_if always()
     end
   end
@@ -216,9 +237,20 @@ defmodule AliveProxy.Proxy.HttpExchange do
   end
 
   relationships do
+    belongs_to :tenant, AliveProxy.Accounts.Tenant do
+      allow_nil? false
+      description "The tenant this exchange belongs to"
+    end
+
+    belongs_to :proxy_user, AliveProxy.Accounts.ProxyUser do
+      allow_nil? true
+      description "The proxy user who made the request"
+    end
+
+    # Legacy relationship - will be removed after migration
     belongs_to :user, AliveProxy.Accounts.User do
       allow_nil? true
-      description "The user who made the request through the proxy"
+      description "The user who made the request through the proxy (legacy)"
     end
   end
 end

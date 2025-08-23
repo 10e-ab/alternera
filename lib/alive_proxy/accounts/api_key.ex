@@ -10,12 +10,17 @@ defmodule AliveProxy.Accounts.ApiKey do
     repo AliveProxy.Repo
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   actions do
     defaults [:read, :destroy]
 
     create :create do
       primary? true
-      accept [:user_id, :expires_at, :name]
+      accept [:user_id, :tenant_id, :expires_at, :name]
 
       change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
               prefix: :aliveproxy, hash: :api_key_hash}
@@ -30,6 +35,16 @@ defmodule AliveProxy.Accounts.ApiKey do
   policies do
     bypass AshAuthentication.Checks.AshAuthenticationInteraction do
       authorize_if always()
+    end
+
+    # Super admins can manage all API keys
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Users can manage their own API keys within their current tenant
+    policy always() do
+      authorize_if expr(user_id == ^actor(:id) and tenant_id == ^actor(:current_tenant_id))
     end
   end
 
@@ -55,6 +70,11 @@ defmodule AliveProxy.Accounts.ApiKey do
 
   relationships do
     belongs_to :user, AliveProxy.Accounts.User
+    
+    belongs_to :tenant, AliveProxy.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
   end
 
   calculations do

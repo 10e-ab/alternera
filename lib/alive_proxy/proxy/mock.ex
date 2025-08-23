@@ -2,11 +2,17 @@ defmodule AliveProxy.Proxy.Mock do
   use Ash.Resource,
     otp_app: :alive_proxy,
     domain: AliveProxy.Proxy,
-    data_layer: AshPostgres.DataLayer
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
 
   postgres do
     table "mocks"
     repo AliveProxy.Repo
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   code_interface do
@@ -25,6 +31,7 @@ defmodule AliveProxy.Proxy.Mock do
       primary? true
 
       accept [
+        :tenant_id,
         :name,
         :description,
         :enabled,
@@ -258,5 +265,39 @@ defmodule AliveProxy.Proxy.Mock do
     end
 
     timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, AliveProxy.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+  end
+
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can manage all mocks
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Tenant admins and mock admins can manage mocks in their tenant
+    policy action_type([:create, :update, :destroy]) do
+      authorize_if expr(
+        exists(tenant.memberships, 
+          user_id == ^actor(:id) and role in [:tenant_admin, :mock_admin]
+        )
+      )
+    end
+
+    # Log viewers can read mocks in their tenant
+    policy action_type(:read) do
+      authorize_if expr(
+        exists(tenant.memberships, user_id == ^actor(:id))
+      )
+    end
   end
 end

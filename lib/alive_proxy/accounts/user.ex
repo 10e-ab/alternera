@@ -90,6 +90,26 @@ defmodule AliveProxy.Accounts.User do
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
     end
 
+    update :update_preferences do
+      accept [:timezone, :auto_pause_on_expand]
+    end
+
+    update :set_current_tenant do
+      accept [:current_tenant_id]
+      require_atomic? false
+      
+      validate fn changeset, _context ->
+        tenant_id = Ash.Changeset.get_attribute(changeset, :current_tenant_id)
+        user_id = changeset.data.id
+        
+        # Check if user has membership in this tenant
+        case AliveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user_id, tenant_id, authorize?: false) do
+          {:ok, [_membership | _]} -> :ok
+          _ -> {:error, field: :current_tenant_id, message: "You don't have access to this tenant"}
+        end
+      end
+    end
+
     read :sign_in_with_password do
       description "Attempt to sign in using a email and password."
       get? true
@@ -263,11 +283,42 @@ defmodule AliveProxy.Accounts.User do
     end
 
     attribute :confirmed_at, :utc_datetime_usec
+
+    attribute :is_super_admin, :boolean do
+      description "System-wide administrator with access to all tenants"
+      default false
+      public? true
+    end
+
+    attribute :timezone, :string do
+      description "User's preferred timezone for displaying dates/times"
+      default "UTC"
+      public? true
+      constraints max_length: 100
+    end
+
+    attribute :auto_pause_on_expand, :boolean do
+      description "Automatically pause updates when rows are expanded in the monitor"
+      default false
+      public? true
+    end
+
+    attribute :current_tenant_id, :uuid do
+      description "The currently active tenant for this user's session"
+      public? true
+    end
   end
 
   relationships do
     has_many :valid_api_keys, AliveProxy.Accounts.ApiKey do
       filter expr(valid)
+    end
+
+    has_many :tenant_memberships, AliveProxy.Accounts.UserTenantMembership
+    
+    belongs_to :current_tenant, AliveProxy.Accounts.Tenant do
+      define_attribute? false
+      source_attribute :current_tenant_id
     end
   end
 
