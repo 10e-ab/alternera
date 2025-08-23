@@ -1508,7 +1508,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         user_agent: exchange.user_agent,
         text_body: Map.get(exchange, :request_text_body),
         binary_body: Map.get(exchange, :request_binary_body),
-        proxy_user: Map.get(exchange, :proxy_user)
+        proxy_user: Map.get(exchange, :proxy_user),
+        proxy_user_name: get_proxy_user_name(exchange)
       }
 
       response =
@@ -2263,6 +2264,14 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   # Helper to get settings
+  defp get_proxy_user_name(exchange) do
+    case Map.get(exchange, :proxy_user) do
+      %{display_name: display_name} when is_binary(display_name) -> display_name
+      %{username: username} when is_binary(username) -> username
+      _ -> "Unknown"
+    end
+  end
+
   defp get_settings(current_user \\ nil)
 
   defp get_settings(current_user) do
@@ -2455,6 +2464,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     case Ash.get(HttpExchange, row_id, opts) do
       {:ok, exchange} ->
+        # Load proxy_user relationship
+        load_opts = opts
+
+        exchange =
+          case Ash.load(exchange, [:proxy_user], load_opts) do
+            {:ok, loaded} -> loaded
+            _ -> exchange
+          end
+
         # Convert exchange to expected format
         request_data = %{
           id: exchange.id,
@@ -2467,7 +2485,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           headers: exchange.request_headers || %{},
           query_params: exchange.query_params || %{},
           client_ip: exchange.client_ip,
-          user_agent: exchange.user_agent
+          user_agent: exchange.user_agent,
+          proxy_user: Map.get(exchange, :proxy_user),
+          proxy_user_name: get_proxy_user_name(exchange)
         }
 
         response_data =
@@ -2542,6 +2562,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               binary_body: loaded_exchange.request_binary_body,
               content_type: loaded_exchange.request_content_type,
               proxy_user: loaded_exchange.proxy_user,
+              proxy_user_name: get_proxy_user_name(loaded_exchange),
               # Keep for legacy support
               user: loaded_exchange.user
             }

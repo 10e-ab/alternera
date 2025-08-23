@@ -27,9 +27,18 @@ defmodule AliveProxyWeb.LiveUserAuth do
       # Ensure user has a current tenant set
       user = socket.assigns.current_user
 
+      # Load the current_tenant relationship
+      user =
+        case Ash.load(user, [:current_tenant], authorize?: false) do
+          {:ok, loaded_user} -> loaded_user
+          _ -> user
+        end
+
       socket =
         if user.current_tenant_id do
           socket
+          |> assign(:current_user, user)
+          |> assign(:current_tenant, user.current_tenant)
         else
           # Set the first available tenant as current if not set
           user_id = user.id
@@ -45,7 +54,16 @@ defmodule AliveProxyWeb.LiveUserAuth do
                      authorize?: false
                    ) do
                 {:ok, updated_user} ->
-                  assign(socket, :current_user, updated_user)
+                  # Load the current_tenant relationship for the updated user
+                  updated_user =
+                    case Ash.load(updated_user, [:current_tenant], authorize?: false) do
+                      {:ok, loaded_user} -> loaded_user
+                      _ -> updated_user
+                    end
+
+                  socket
+                  |> assign(:current_user, updated_user)
+                  |> assign(:current_tenant, updated_user.current_tenant)
 
                 _ ->
                   socket

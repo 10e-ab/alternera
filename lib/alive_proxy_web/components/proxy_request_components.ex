@@ -250,6 +250,13 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               </p>
             </div>
 
+            <div :if={Map.get(@pair.request, :proxy_user_name)}>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
+              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                {@pair.request.proxy_user_name}
+              </p>
+            </div>
+
             <div :if={
               Map.has_key?(@pair.request, :user) && @pair.request.user &&
                 not match?(%Ash.NotLoaded{}, @pair.request.user)

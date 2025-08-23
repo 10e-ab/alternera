@@ -11,6 +11,10 @@ defmodule AliveProxyWeb.SearchLive do
 
   @impl true
   def mount(_params, _session, socket) do
+    # Get current user and their tenant
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+
     # Load settings for timezone and masking
     settings = get_settings()
     timezone = get_timezone(settings)
@@ -214,7 +218,7 @@ defmodule AliveProxyWeb.SearchLive do
 
     # Update the stream item with collapsed state
     socket =
-      case get_pair_from_db(row_id) do
+      case get_pair_from_db(row_id, socket) do
         {:ok, exchange} ->
           # Mark as collapsed
           socket
@@ -233,7 +237,7 @@ defmodule AliveProxyWeb.SearchLive do
     record_type = params["record-type"]
 
     # Find the record to get the full content
-    record = find_record_by_id_and_type(record_id, record_type)
+    record = find_record_by_id_and_type(record_id, record_type, socket)
 
     case record do
       nil ->
@@ -292,7 +296,7 @@ defmodule AliveProxyWeb.SearchLive do
     record_type = params["record-type"]
 
     # Find the record to get the full content
-    record = find_record_by_id_and_type(record_id, record_type)
+    record = find_record_by_id_and_type(record_id, record_type, socket)
 
     case record do
       nil ->
@@ -400,7 +404,7 @@ defmodule AliveProxyWeb.SearchLive do
 
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
     # Find the record directly from database
-    record = find_record_by_id_and_type(record_id, type)
+    record = find_record_by_id_and_type(record_id, type, socket)
 
     case record do
       nil ->
@@ -474,9 +478,15 @@ defmodule AliveProxyWeb.SearchLive do
     # Build query with all filters applied at database level
     query = build_filtered_query(socket.assigns.filters, date_range)
 
+    # Get current tenant from socket
+    current_tenant = socket.assigns[:current_tenant]
+    current_user = socket.assigns[:current_user]
+    # Get the tenant_id for Ash queries
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
     # Get total count (without pagination)
     total_count =
-      case Ash.count(query, actor: :system, authorize?: false, timeout: 30_000) do
+      case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 30_000) do
         {:ok, count} ->
           count
 
@@ -485,14 +495,15 @@ defmodule AliveProxyWeb.SearchLive do
           0
       end
 
-    # Get paginated results
+    # Get paginated results - need to load proxy_user relationship
     paginated_query =
       query
       |> Ash.Query.limit(per_page)
       |> Ash.Query.offset(offset)
+      |> Ash.Query.load(:proxy_user)
 
     exchanges =
-      case Ash.read(paginated_query, actor: :system, authorize?: false, timeout: 60_000) do
+      case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
         {:ok, results} ->
           results
           |> Enum.map(fn exchange ->
@@ -504,7 +515,8 @@ defmodule AliveProxyWeb.SearchLive do
               requested_at: exchange.requested_at,
               body_size: exchange.request_body_size || 0,
               storage_type: exchange.request_storage_type,
-              is_truncated: exchange.request_is_truncated || false
+              is_truncated: exchange.request_is_truncated || false,
+              proxy_user_name: get_proxy_user_name(exchange)
             }
 
             response =
@@ -897,6 +909,14 @@ defmodule AliveProxyWeb.SearchLive do
       filters["all"] not in [nil, ""]
   end
 
+  defp get_proxy_user_name(exchange) do
+    case exchange.proxy_user do
+      %{display_name: display_name} when is_binary(display_name) -> display_name
+      %{username: username} when is_binary(username) -> username
+      _ -> "Unknown"
+    end
+  end
+
   defp get_settings do
     case AliveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
       {:ok, [settings]} -> settings
@@ -1087,21 +1107,56 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   # Helper function to find record by ID and type
-  defp find_record_by_id_and_type(record_id, "request") do
-    AliveProxy.Proxy.ProxyRequest
-    |> Ash.get!(record_id)
-  rescue
-    _ -> nil
-  end
+  defp find_record_by_id_and_type(record_id, type, socket \\ nil) do
+    # Get tenant from socket if provided, otherwise skip tenant filtering
+    # This is used for body display which may not always have socket context
+    current_tenant = if socket, do: socket.assigns[:current_tenant], else: nil
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+    actor = if socket, do: socket.assigns[:current_user], else: :system
 
-  defp find_record_by_id_and_type(record_id, "response") do
-    AliveProxy.Proxy.ProxyResponse
-    |> Ash.get!(record_id)
-  rescue
-    _ -> nil
-  end
+    opts =
+      if tenant_id do
+        [actor: actor, tenant: tenant_id]
+      else
+        [actor: :system, authorize?: false]
+      end
 
-  defp find_record_by_id_and_type(_, _), do: nil
+    case AliveProxy.Proxy.HttpExchange |> Ash.get(record_id, opts) do
+      {:ok, exchange} ->
+        # Return the appropriate part based on type
+        case type do
+          "request" ->
+            %{
+              id: exchange.id,
+              text_body: exchange.request_text_body,
+              binary_body: exchange.request_binary_body,
+              body_file_path: exchange.request_body_file_path,
+              content_type: exchange.request_content_type,
+              body_size: exchange.request_body_size,
+              storage_type: exchange.request_storage_type,
+              is_truncated: exchange.request_is_truncated
+            }
+
+          "response" ->
+            %{
+              id: exchange.id,
+              text_body: exchange.response_text_body,
+              binary_body: exchange.response_binary_body,
+              body_file_path: exchange.response_body_file_path,
+              content_type: exchange.response_content_type,
+              body_size: exchange.response_body_size,
+              storage_type: exchange.response_storage_type,
+              is_truncated: exchange.response_is_truncated
+            }
+
+          _ ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  end
 
   # Generate download filename
   defp generate_download_filename(record, type) do
@@ -1110,9 +1165,14 @@ defmodule AliveProxyWeb.SearchLive do
   end
 
   # Helper to get a pair from the database
-  defp get_pair_from_db(exchange_id) do
+  defp get_pair_from_db(exchange_id, socket) do
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
     case AliveProxy.Proxy.HttpExchange
-         |> Ash.get(exchange_id, actor: :system, authorize?: false) do
+         |> Ash.Query.load(:proxy_user)
+         |> Ash.get(exchange_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
         # Convert HttpExchange to the format expected by the UI
         request = %{
@@ -1122,7 +1182,8 @@ defmodule AliveProxyWeb.SearchLive do
           requested_at: exchange.requested_at,
           body_size: exchange.request_body_size || 0,
           storage_type: exchange.request_storage_type,
-          is_truncated: exchange.request_is_truncated || false
+          is_truncated: exchange.request_is_truncated || false,
+          proxy_user_name: get_proxy_user_name(exchange)
         }
 
         response =
@@ -1155,12 +1216,17 @@ defmodule AliveProxyWeb.SearchLive do
 
   # Helper function to fetch full details for an expanded row
   defp maybe_fetch_row_details(socket, exchange_id) do
-    # Fetch full details for the exchange - don't use select so we get ALL fields
+    # Get tenant context from socket
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Fetch full details for the exchange with tenant context
     case AliveProxy.Proxy.HttpExchange
-         |> Ash.get(exchange_id, actor: :system, authorize?: false) do
+         |> Ash.get(exchange_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
-        # Load the relationships
-        case Ash.load(exchange, [:user], actor: :system, authorize?: false) do
+        # Load the proxy_user relationship
+        case Ash.load(exchange, [:proxy_user], actor: current_user, tenant: tenant_id) do
           {:ok, loaded_exchange} ->
             # Convert HttpExchange to the format expected by the UI
             request = %{
@@ -1178,7 +1244,8 @@ defmodule AliveProxyWeb.SearchLive do
               text_body: loaded_exchange.request_text_body,
               binary_body: loaded_exchange.request_binary_body,
               content_type: loaded_exchange.request_content_type,
-              user: loaded_exchange.user
+              proxy_user: loaded_exchange.proxy_user,
+              proxy_user_name: get_proxy_user_name(loaded_exchange)
             }
 
             response =
