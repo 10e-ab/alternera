@@ -35,6 +35,7 @@ defmodule AliveProxy.Accounts.User do
       password :password do
         identity_field :email
         hash_provider AshAuthentication.BcryptProvider
+        registration_enabled? false
 
         resettable do
           sender AliveProxy.Accounts.User.Senders.SendPasswordResetEmail

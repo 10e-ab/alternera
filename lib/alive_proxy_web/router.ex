@@ -43,7 +43,7 @@ defmodule AliveProxyWeb.Router do
 
   scope "/", AliveProxyWeb do
     pipe_through :browser
-    
+
     # Certificate download route (outside of live session for regular controller)
     get "/download-certificate", CertificateController, :download
 
@@ -107,8 +107,8 @@ defmodule AliveProxyWeb.Router do
     sign_out_route AuthController
 
     # Remove these if you'd like to use your own authentication views
-    sign_in_route register_path: "/register",
-                  reset_path: "/reset",
+    # Note: register_path is intentionally omitted to hide registration link
+    sign_in_route reset_path: "/reset",
                   auth_routes_prefix: "/auth",
                   on_mount: [{AliveProxyWeb.LiveUserAuth, :live_no_user}],
                   overrides: [
