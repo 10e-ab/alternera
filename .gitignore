@@ -40,3 +40,6 @@ priv/body_storage/
 
 # Log files
 /logs/
+
+# Fly.io deployment configuration
+fly.toml
