@@ -1,11 +1,18 @@
 # AliveProxy
 
+## Initial Setup
+
 To start your Phoenix server:
 
 * Run `mix setup` to install and setup dependencies
+* Create the initial admin user by running `mix run priv/repo/seeds.exs`
+  - Default credentials: `admin@example.com` / `changeme123`
+  - **IMPORTANT:** Change the password immediately after first login
 * Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
 
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
+
+Note: User registration is disabled by default. Additional users must be created through other means (e.g., admin interface or custom scripts).
 
 Ready to run in production? Please [check our deployment guides](https://hexdocs.pm/phoenix/deployment.html).
 
