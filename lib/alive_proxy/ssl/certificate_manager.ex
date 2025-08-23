@@ -579,7 +579,7 @@ defmodule AliveProxy.SSL.CertificateManager do
     keyUsage = critical, digitalSignature, keyCertSign, cRLSign
     """
 
-    config_file = "priv/ssl/ca.conf"
+    config_file = Path.join(Path.dirname(ca_cert_file()), "ca.conf")
     File.write!(config_file, ca_config)
 
     # Use system openssl to generate certificates (more reliable)
