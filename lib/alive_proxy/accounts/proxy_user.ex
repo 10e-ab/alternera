@@ -34,30 +34,49 @@ defmodule AliveProxy.Accounts.ProxyUser do
       accept [:tenant_id, :display_name, :active, :auth_mode]
 
       change fn changeset, _context ->
-        # Generate unique username
-        username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
-        # Generate secure password
-        password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
+        auth_mode = Ash.Changeset.get_attribute(changeset, :auth_mode)
 
-        changeset
-        |> Ash.Changeset.change_attribute(:username, username)
-        |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
-        |> Ash.Changeset.set_context(%{plaintext_password: password})
+        case auth_mode do
+          :ip ->
+            # For IP-only auth, generate username that matches the pattern but no real password
+            username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
+
+            changeset
+            |> Ash.Changeset.change_attribute(:username, username)
+            |> Ash.Changeset.change_attribute(:password_hash, "not_used")
+
+          _ ->
+            # For basic or both, generate username and password
+            username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
+            password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
+
+            changeset
+            |> Ash.Changeset.change_attribute(:username, username)
+            |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
+            |> Ash.Changeset.set_context(%{plaintext_password: password})
+        end
       end
 
-      # Make plaintext password available in metadata
+      # Make plaintext password available in metadata (only for basic/both auth modes)
       change fn changeset, _context ->
-        context = changeset.context || %{}
+        auth_mode = Ash.Changeset.get_attribute(changeset, :auth_mode)
 
-        case Map.get(context, :plaintext_password) do
-          nil ->
-            changeset
+        if auth_mode == :ip do
+          # No password for IP-only auth
+          changeset
+        else
+          context = changeset.context || %{}
 
-          password ->
-            Ash.Changeset.after_action(changeset, fn _changeset, result ->
-              metadata = Map.put(result.__metadata__ || %{}, :plaintext_password, password)
-              {:ok, %{result | __metadata__: metadata}}
-            end)
+          case Map.get(context, :plaintext_password) do
+            nil ->
+              changeset
+
+            password ->
+              Ash.Changeset.after_action(changeset, fn _changeset, result ->
+                metadata = Map.put(result.__metadata__ || %{}, :plaintext_password, password)
+                {:ok, %{result | __metadata__: metadata}}
+              end)
+          end
         end
       end
     end

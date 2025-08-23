@@ -54,6 +54,9 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Maybe even log all the bypass requests/reponses?
 - [ ] Add support for mlts authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
+- [ ] The flash need to be more visible in the UI
+- [ ] Why do we have authorize?: false all over the place?
+- [ ] When a user enable Enable permanent data redaction we should show the input fields for the redaction parameters immediately, not after save settings and reload
 
   
 

@@ -1,4 +1,4 @@
-<Layouts.app flash={@flash} current_scope={@current_scope}>
+<Layouts.app flash={@flash} current_scope={@current_scope} current_user={assigns[:current_user]}>
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <div phx-hook="Notification" id="notification-handler"></div>
   <div

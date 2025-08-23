@@ -4,6 +4,7 @@ defmodule AliveProxyWeb.Layouts do
   used by your application.
   """
   use AliveProxyWeb, :html
+  require Ash.Query
 
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
@@ -31,6 +32,10 @@ defmodule AliveProxyWeb.Layouts do
     default: nil,
     doc: "the current [scope](https://hexdocs.pm/phoenix/scopes.html)"
 
+  attr :current_user, :map,
+    default: nil,
+    doc: "the current authenticated user"
+
   slot :inner_block, required: true
 
   def app(assigns) do
@@ -46,6 +51,11 @@ defmodule AliveProxyWeb.Layouts do
     <!-- Navigation -->
       <div class="flex-none">
         <ul class="flex flex-column px-1 space-x-4 items-center">
+          <%= if @current_user && @current_user.current_tenant_id do %>
+            <li>
+              <.tenant_switcher current_user={@current_user} />
+            </li>
+          <% end %>
           <li>
             <.link
               navigate="/monitor"
@@ -190,4 +200,103 @@ defmodule AliveProxyWeb.Layouts do
     </div>
     """
   end
+
+  @doc """
+  Renders a tenant switcher dropdown in the navigation.
+  """
+  attr :current_user, :map, required: true
+
+  def tenant_switcher(assigns) do
+    # Load the user's tenants and current tenant info
+    assigns =
+      assigns
+      |> assign_new(:user_tenants, fn ->
+        user_id = assigns.current_user.id
+
+        query =
+          AliveProxy.Accounts.UserTenantMembership
+          |> Ash.Query.filter(user_id == ^user_id)
+          |> Ash.Query.load([:tenant])
+
+        case Ash.read(query, authorize?: false) do
+          {:ok, memberships} ->
+            memberships
+
+          _ ->
+            []
+        end
+      end)
+      |> assign_new(:current_tenant, fn assigns ->
+        Enum.find_value(assigns.user_tenants, fn membership ->
+          if membership.tenant_id == assigns.current_user.current_tenant_id do
+            membership.tenant
+          end
+        end)
+      end)
+
+    ~H"""
+    <div class="relative" x-data="{ open: false }">
+      <button
+        @click="open = !open"
+        type="button"
+        class="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+      >
+        <.icon name="hero-building-office" class="w-4 h-4 mr-2" />
+        <span class="hidden sm:inline">
+          {if @current_tenant, do: @current_tenant.name, else: "Select Tenant"}
+        </span>
+        <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
+      </button>
+
+      <div
+        x-show="open"
+        @click.away="open = false"
+        x-transition:enter="transition ease-out duration-100"
+        x-transition:enter-start="transform opacity-0 scale-95"
+        x-transition:enter-end="transform opacity-100 scale-100"
+        x-transition:leave="transition ease-in duration-75"
+        x-transition:leave-start="transform opacity-100 scale-100"
+        x-transition:leave-end="transform opacity-0 scale-95"
+        class="absolute right-0 z-50 mt-2 w-56 origin-top-right rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
+      >
+        <div class="py-1">
+          <%= if @user_tenants == [] do %>
+            <div class="px-4 py-2 text-sm text-gray-500 dark:text-gray-400">
+              No tenants available
+            </div>
+          <% else %>
+            <%= for membership <- @user_tenants do %>
+              <.link
+                navigate={"/switch-tenant/#{membership.tenant_id}"}
+                class={[
+                  "block px-4 py-2 text-sm",
+                  if(membership.tenant_id == @current_user.current_tenant_id,
+                    do: "bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white font-semibold",
+                    else: "text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                  )
+                ]}
+              >
+                <div class="flex items-center justify-between">
+                  <span>{membership.tenant.name}</span>
+                  <%= if membership.tenant_id == @current_user.current_tenant_id do %>
+                    <.icon name="hero-check" class="w-4 h-4 text-green-600 dark:text-green-400" />
+                  <% end %>
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Role: {format_role(membership.role)}
+                </div>
+              </.link>
+            <% end %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp format_role(:tenant_admin), do: "Administrator"
+  defp format_role(:mock_admin), do: "Mock Admin"
+  defp format_role(:log_viewer), do: "Log Viewer"
+  defp format_role(:proxy_user), do: "Proxy User"
+  defp format_role(role), do: Phoenix.Naming.humanize(to_string(role))
 end

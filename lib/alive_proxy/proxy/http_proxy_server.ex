@@ -425,8 +425,11 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
     case AliveProxy.Proxy.Authenticator.authenticate(request_data.headers, request_data.client_ip) do
       {:ok, user_id, auth_info} ->
+        auth_method = Map.get(auth_info, :method, "unknown")
+        auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
+
         Logger.info(
-          "[Conn #{connection_id}] ✓ Authenticated user: #{user_id} (Method: #{auth_info.method}, IP: #{auth_info.ip || request_data.client_ip})"
+          "[Conn #{connection_id}] ✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
         )
 
         # Add user_id and auth_info to request_data for downstream processing

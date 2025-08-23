@@ -2,10 +2,11 @@ defmodule AliveProxy.Proxy.Authenticator do
   @moduledoc """
   Handles proxy authentication with caching for performance.
   Supports both HTTP Basic Authentication (RFC 7617) and IP-based authentication.
+  Now uses ProxyUser instead of ProxyCredential for multitenancy support.
   """
 
   require Logger
-  alias AliveProxy.Accounts.{ProxyCredential, ProxyIpAddress}
+  alias AliveProxy.Accounts.{ProxyUser, ProxyIpAddress}
 
   # Cache TTL: 5 minutes
   @cache_ttl_ms 5 * 60 * 1000
@@ -44,21 +45,23 @@ defmodule AliveProxy.Proxy.Authenticator do
 
   @doc """
   Authenticate a request using either IP address or Proxy-Authorization header.
-  Returns {:ok, user_id, auth_info} if authenticated, {:error, reason} otherwise.
-  auth_info is a map with :method ("ip", "basic", or "both") and :ip (if IP auth was used).
+  Returns {:ok, proxy_user_id, auth_info} if authenticated, {:error, reason} otherwise.
+  auth_info is a map with :method ("ip", "basic", or "both"), :ip (if IP auth was used),
+  :tenant_id, and :display_name.
   """
   def authenticate(headers, client_ip \\ nil) do
     # First try IP-based authentication if client IP is provided
     ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
 
-    # Check if IP auth succeeded and if the user needs Basic auth
+    # Check if IP auth succeeded and if the proxy user needs Basic auth
     case ip_auth_result do
-      {:ok, user_id, ip, auth_mode} ->
+      {:ok, proxy_user_id, ip, auth_mode, tenant_id, display_name} ->
         # IP auth succeeded and we have the auth_mode from cache
         case auth_mode do
           :ip ->
             # IP-only mode - skip Basic auth entirely
-            {:ok, user_id, %{method: "ip", ip: ip}}
+            {:ok, proxy_user_id,
+             %{method: "ip", ip: ip, tenant_id: tenant_id, display_name: display_name}}
 
           _auth_mode ->
             # User needs Basic auth (either :basic or :both mode)
@@ -68,9 +71,21 @@ defmodule AliveProxy.Proxy.Authenticator do
                 auth_header -> authenticate_with_header(auth_header)
               end
 
-            # Convert new format to old format for check_auth_mode_for_user
-            ip_auth_result_old = {:ok, user_id, ip}
-            check_auth_mode_for_user(user_id, ip_auth_result_old, basic_auth_result)
+            # Check if basic auth matches the same proxy user
+            case basic_auth_result do
+              {:ok, ^proxy_user_id, basic_tenant_id, basic_display_name} ->
+                # Both auth methods match the same proxy user
+                {:ok, proxy_user_id,
+                 %{
+                   method: "both",
+                   ip: ip,
+                   tenant_id: basic_tenant_id,
+                   display_name: basic_display_name
+                 }}
+
+              _ ->
+                {:error, :authentication_failed}
+            end
         end
 
       _ ->
@@ -81,13 +96,24 @@ defmodule AliveProxy.Proxy.Authenticator do
             auth_header -> authenticate_with_header(auth_header)
           end
 
-        # Determine which user is trying to authenticate and their auth mode
-        case {ip_auth_result, basic_auth_result} do
-          # Basic auth succeeded
-          {_, {:ok, user_id}} ->
-            check_auth_mode_for_user(user_id, ip_auth_result, basic_auth_result)
+        case basic_auth_result do
+          {:ok, proxy_user_id, tenant_id, display_name} ->
+            # Get the proxy user's auth mode to verify if IP was required
+            case get_proxy_user_auth_mode(proxy_user_id) do
+              :basic ->
+                # Only password required, we're good
+                {:ok, proxy_user_id,
+                 %{method: "basic", ip: nil, tenant_id: tenant_id, display_name: display_name}}
 
-          # Both failed
+              :both ->
+                # Both IP and password required, but IP auth failed
+                {:error, :ip_auth_required}
+
+              _ ->
+                # Should not happen (IP-only user authenticated with password?)
+                {:error, :authentication_failed}
+            end
+
           _ ->
             Logger.warning(
               "Authentication failed - no valid credentials found (IP auth: #{inspect(ip_auth_result)}, Basic auth: #{inspect(basic_auth_result)})"
@@ -98,80 +124,18 @@ defmodule AliveProxy.Proxy.Authenticator do
     end
   end
 
-  defp get_user_auth_mode(user_id) do
+  defp get_proxy_user_auth_mode(proxy_user_id) do
     require Ash.Query
 
-    case ProxyCredential
-         |> Ash.Query.filter(user_id == ^user_id and active == true)
+    # We need to get all tenants since we don't know which one yet
+    case ProxyUser
+         |> Ash.Query.filter(id == ^proxy_user_id and active == true)
          |> Ash.read(authorize?: false) do
-      {:ok, [credential]} ->
-        credential.auth_mode
+      {:ok, [proxy_user | _]} ->
+        proxy_user.auth_mode
 
       _ ->
         nil
-    end
-  end
-
-  defp get_auth_modes_for_users(user_ids) do
-    require Ash.Query
-
-    case ProxyCredential
-         |> Ash.Query.filter(user_id in ^user_ids and active == true)
-         |> Ash.read(authorize?: false) do
-      {:ok, credentials} ->
-        Map.new(credentials, fn cred -> {cred.user_id, cred.auth_mode} end)
-
-      _ ->
-        %{}
-    end
-  end
-
-  defp check_auth_mode_for_user(user_id, ip_auth_result, basic_auth_result) do
-    require Ash.Query
-
-    # Extract the IP address if IP auth succeeded
-    auth_ip =
-      case ip_auth_result do
-        {:ok, _, ip} -> ip
-        _ -> nil
-      end
-
-    case ProxyCredential
-         |> Ash.Query.filter(user_id == ^user_id and active == true)
-         |> Ash.read(authorize?: false) do
-      {:ok, [credential]} ->
-        case credential.auth_mode do
-          :ip ->
-            # Only IP auth required
-            if match?({:ok, _, _}, ip_auth_result) do
-              {:ok, user_id, %{method: "ip", ip: auth_ip}}
-            else
-              {:error, :ip_auth_required}
-            end
-
-          :basic ->
-            # Only password auth required
-            if match?({:ok, _}, basic_auth_result) do
-              {:ok, user_id, %{method: "basic", ip: nil}}
-            else
-              {:error, :password_auth_required}
-            end
-
-          :both ->
-            # Both IP AND password required
-            if match?({:ok, _, _}, ip_auth_result) && match?({:ok, _}, basic_auth_result) do
-              {:ok, user_id, %{method: "both", ip: auth_ip}}
-            else
-              cond do
-                !match?({:ok, _, _}, ip_auth_result) -> {:error, :ip_auth_required}
-                !match?({:ok, _}, basic_auth_result) -> {:error, :password_auth_required}
-                true -> {:error, :authentication_failed}
-              end
-            end
-        end
-
-      _ ->
-        {:error, :no_credentials}
     end
   end
 
@@ -199,8 +163,8 @@ defmodule AliveProxy.Proxy.Authenticator do
 
   defp authenticate_with_header(auth_header) do
     with {:ok, credentials} <- parse_basic_auth(auth_header),
-         {:ok, user_id} <- verify_credentials(credentials) do
-      {:ok, user_id}
+         {:ok, proxy_user_id, tenant_id, display_name} <- verify_credentials(credentials) do
+      {:ok, proxy_user_id, tenant_id, display_name}
     else
       error -> error
     end
@@ -233,19 +197,19 @@ defmodule AliveProxy.Proxy.Authenticator do
     cache_key = {username, hash_for_cache(password)}
 
     case check_cache(cache_key) do
-      {:ok, user_id} ->
+      {:ok, proxy_user_id, tenant_id, display_name} ->
         Logger.debug("✓ Auth cache HIT for username: #{username}")
-        {:ok, user_id}
+        {:ok, proxy_user_id, tenant_id, display_name}
 
       :miss ->
         Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
         # Cache miss, verify against database
         case verify_from_database(username, password) do
-          {:ok, user_id} ->
+          {:ok, proxy_user_id, tenant_id, display_name} ->
             # Update cache
-            update_cache(cache_key, user_id)
+            update_cache(cache_key, {proxy_user_id, tenant_id, display_name})
             Logger.debug("✓ Cached credentials for username: #{username}")
-            {:ok, user_id}
+            {:ok, proxy_user_id, tenant_id, display_name}
 
           error ->
             error
@@ -256,83 +220,21 @@ defmodule AliveProxy.Proxy.Authenticator do
   defp verify_from_database(username, password) do
     require Ash.Query
 
-    case ProxyCredential
-         |> Ash.Query.filter(username == ^username and active == true)
-         |> Ash.read(authorize?: false) do
-      {:ok, [credential]} ->
-        # Verify password with Bcrypt
-        if Bcrypt.verify_pass(password, credential.password_hash) do
-          {:ok, credential.user_id}
+    # by_username expects a map with username parameter
+    case ProxyUser.by_username(%{username: username}, authorize?: false) do
+      {:ok, [proxy_user | _]} when proxy_user.active == true ->
+        # Verify password with Bcrypt (unless IP-only mode)
+        if proxy_user.auth_mode == :ip or Bcrypt.verify_pass(password, proxy_user.password_hash) do
+          {:ok, proxy_user.id, proxy_user.tenant_id, proxy_user.display_name}
         else
           Logger.warning("Invalid password for proxy user: #{username}")
           {:error, :invalid_credentials}
         end
 
-      {:ok, []} ->
-        Logger.warning("Authentication failed - unknown proxy user: #{username}")
+      _ ->
+        Logger.warning("No active proxy user found with username: #{username}")
         {:error, :invalid_credentials}
-
-      {:error, error} ->
-        Logger.error("Database error during proxy auth for user #{username}: #{inspect(error)}")
-        {:error, :database_error}
     end
-  end
-
-  defp check_cache(cache_key) do
-    case :ets.lookup(@ets_table, cache_key) do
-      [{^cache_key, user_id, expiry}] ->
-        if System.monotonic_time(:millisecond) < expiry do
-          {:ok, user_id}
-        else
-          # Expired, remove from cache
-          :ets.delete(@ets_table, cache_key)
-          :miss
-        end
-
-      [] ->
-        :miss
-    end
-  end
-
-  defp update_cache(cache_key, user_id) do
-    expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
-    :ets.insert(@ets_table, {cache_key, user_id, expiry})
-    :ok
-  end
-
-  defp hash_for_cache(password) do
-    # Use a fast hash for cache key (not for security, just for cache lookup)
-    :crypto.hash(:sha256, password) |> Base.encode16(case: :lower)
-  end
-
-  @doc """
-  Clear the authentication cache. Useful when credentials are revoked.
-  """
-  def clear_cache do
-    :ets.delete_all_objects(@ets_table)
-    :ok
-  end
-
-  @doc """
-  Clear cache entries for a specific user.
-  """
-  def clear_user_cache(user_id) do
-    # Clear basic auth cache
-    all_entries = :ets.tab2list(@ets_table)
-
-    entries_to_delete =
-      all_entries
-      |> Enum.filter(fn {_key, cached_user_id, _expiry} ->
-        cached_user_id == user_id
-      end)
-      |> Enum.map(fn {key, _user_id, _expiry} -> key end)
-
-    Enum.each(entries_to_delete, &:ets.delete(@ets_table, &1))
-
-    # Also refresh IP cache to reflect any changes
-    refresh_ip_cache()
-
-    :ok
   end
 
   # IP-based authentication functions
@@ -343,26 +245,18 @@ defmodule AliveProxy.Proxy.Authenticator do
 
     # Check IP cache first
     case :ets.lookup(@ip_cache_table, client_ip) do
-      [{^client_ip, user_id, auth_mode, expiry}] ->
+      [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           Logger.debug(
-            "✓ IP cache HIT for #{client_ip} -> user #{user_id} (auth_mode: #{auth_mode})"
+            "✓ IP cache HIT for #{client_ip} -> proxy user #{inspect(proxy_user_id)} (auth_mode: #{auth_mode})"
           )
 
-          {:ok, user_id, client_ip, auth_mode}
+          {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
         else
-          # Expired, refresh cache
           Logger.debug("✗ IP cache EXPIRED for #{client_ip} - refreshing cache")
           refresh_ip_cache()
           authenticate_by_ip(client_ip)
         end
-
-      # Handle old cache format (3 elements) for backward compatibility
-      [{^client_ip, _user_id, expiry}] when is_integer(expiry) ->
-        # Old format detected, refresh cache to get auth_mode
-        Logger.debug("✗ IP cache old format for #{client_ip} - refreshing cache")
-        refresh_ip_cache()
-        authenticate_by_ip(client_ip)
 
       [] ->
         Logger.debug("✗ IP cache MISS for #{client_ip} - checking if refresh needed")
@@ -371,60 +265,17 @@ defmodule AliveProxy.Proxy.Authenticator do
 
         # Check again after potential refresh
         case :ets.lookup(@ip_cache_table, client_ip) do
-          [{^client_ip, user_id, auth_mode, _}] ->
+          [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, _}] ->
             Logger.debug(
-              "✓ IP #{client_ip} found after refresh -> user #{user_id} (auth_mode: #{auth_mode})"
+              "✓ IP found after refresh: #{client_ip} -> proxy user #{inspect(proxy_user_id)}"
             )
 
-            {:ok, user_id, client_ip, auth_mode}
+            {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
 
           [] ->
-            Logger.debug("✗ IP #{client_ip} not found in authorized IP list after refresh")
+            Logger.debug("✗ IP not authorized: #{client_ip}")
             {:error, :ip_not_authorized}
         end
-    end
-  end
-
-  defp refresh_ip_cache do
-    require Ash.Query
-
-    # Ensure table exists
-    ensure_ip_cache_table_exists()
-
-    Logger.info("Refreshing IP cache from database...")
-
-    # Load all active IP addresses with their user's auth_mode
-    case ProxyIpAddress
-         |> Ash.Query.filter(active == true)
-         |> Ash.read(authorize?: false) do
-      {:ok, ip_addresses} ->
-        expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
-
-        # Clear old entries
-        :ets.delete_all_objects(@ip_cache_table)
-
-        # Get auth modes for all unique user IDs
-        user_ids = ip_addresses |> Enum.map(& &1.user_id) |> Enum.uniq()
-        auth_modes = get_auth_modes_for_users(user_ids)
-
-        # Insert new entries with auth_mode
-        Enum.each(ip_addresses, fn ip ->
-          auth_mode = Map.get(auth_modes, ip.user_id, :ip)
-          :ets.insert(@ip_cache_table, {ip.ip_address, ip.user_id, auth_mode, expiry})
-        end)
-
-        # Store refresh timestamp
-        :ets.insert(@ip_cache_table, {:last_refresh, System.monotonic_time(:millisecond), expiry})
-
-        Logger.info(
-          "✓ IP cache refreshed with #{length(ip_addresses)} IP addresses (TTL: #{div(@cache_ttl_ms, 1000)}s)"
-        )
-
-        :ok
-
-      {:error, error} ->
-        Logger.error("Failed to refresh IP cache: #{inspect(error)}")
-        :error
     end
   end
 
@@ -435,18 +286,111 @@ defmodule AliveProxy.Proxy.Authenticator do
   end
 
   defp maybe_refresh_ip_cache do
-    ensure_ip_cache_table_exists()
-
+    # Use a simple time-based refresh strategy
+    # Check if we've refreshed recently
     case :ets.lookup(@ip_cache_table, :last_refresh) do
-      [{:last_refresh, last_refresh, _}] ->
-        # Refresh if more than 1 minute since last refresh
-        if System.monotonic_time(:millisecond) - last_refresh > 60_000 do
+      [{:last_refresh, last_refresh_time}] ->
+        current_time = System.monotonic_time(:millisecond)
+
+        # Only refresh if it's been more than 1 second since last refresh
+        if current_time - last_refresh_time > 1000 do
           refresh_ip_cache()
         end
 
       [] ->
-        # No refresh timestamp, do refresh
+        # Never refreshed, do it now
         refresh_ip_cache()
     end
+  end
+
+  defp refresh_ip_cache do
+    Logger.debug("Refreshing IP authentication cache...")
+    require Ash.Query
+
+    # We need to get all IP addresses across all tenants for authentication
+    # Since we don't know which tenant the request is for yet
+    # We'll use Ecto directly to bypass tenant requirements
+    import Ecto.Query
+
+    query =
+      from ip in "proxy_ip_addresses",
+        join: pu in "proxy_users",
+        on: ip.proxy_user_id == pu.id,
+        where: ip.active == true and pu.active == true,
+        select: %{
+          ip_address: ip.ip_address,
+          proxy_user_id: ip.proxy_user_id,
+          proxy_user_username: pu.username,
+          proxy_user_display_name: pu.display_name,
+          proxy_user_auth_mode: pu.auth_mode,
+          tenant_id: ip.tenant_id
+        }
+
+    case AliveProxy.Repo.all(query) do
+      ip_addresses when is_list(ip_addresses) ->
+        current_time = System.monotonic_time(:millisecond)
+        expiry = current_time + @cache_ttl_ms
+
+        # Clear old entries (except last_refresh marker)
+        :ets.match_delete(@ip_cache_table, {:_, :_, :_, :_, :_, :_})
+
+        # Add new entries
+        Enum.each(ip_addresses, fn ip_data ->
+          auth_mode = String.to_existing_atom(ip_data.proxy_user_auth_mode)
+
+          :ets.insert(
+            @ip_cache_table,
+            {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
+             ip_data.proxy_user_display_name, expiry}
+          )
+
+          Logger.debug(
+            "Cached IP #{ip_data.ip_address} -> proxy user #{inspect(ip_data.proxy_user_id)} (#{ip_data.proxy_user_display_name}, auth_mode: #{auth_mode})"
+          )
+        end)
+
+        # Update last refresh time
+        :ets.insert(@ip_cache_table, {:last_refresh, current_time})
+
+        Logger.info("IP cache refreshed with #{length(ip_addresses)} active IP addresses")
+
+      error ->
+        Logger.error("Failed to refresh IP cache: #{inspect(error)}")
+    end
+  end
+
+  # Cache helpers
+
+  defp check_cache(cache_key) do
+    case :ets.lookup(@ets_table, cache_key) do
+      [{^cache_key, value, expiry}] ->
+        if System.monotonic_time(:millisecond) < expiry do
+          case value do
+            {proxy_user_id, tenant_id, display_name} ->
+              {:ok, proxy_user_id, tenant_id, display_name}
+
+            _ ->
+              # Old cache format, treat as miss
+              :miss
+          end
+        else
+          # Expired
+          :ets.delete(@ets_table, cache_key)
+          :miss
+        end
+
+      [] ->
+        :miss
+    end
+  end
+
+  defp update_cache(cache_key, value) do
+    expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
+    :ets.insert(@ets_table, {cache_key, value, expiry})
+  end
+
+  defp hash_for_cache(password) do
+    # Use a fast hash for cache key, not for security
+    :crypto.hash(:sha256, password) |> Base.encode16()
   end
 end

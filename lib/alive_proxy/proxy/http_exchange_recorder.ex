@@ -54,6 +54,9 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       user_agent: Map.get(redacted_headers, "User-Agent"),
       requested_at: DateTime.utc_now(),
       user_id: user_id,
+      # user_id is actually the proxy_user_id from auth
+      proxy_user_id: user_id,
+      tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
       auth_ip: Map.get(auth_info, :ip)
     }
@@ -126,9 +129,12 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       )
 
     # Create the exchange record
+    # Extract tenant_id from attrs to pass as tenant option
+    tenant_id = Map.get(attrs, :tenant_id)
+
     Logger.info("Attempting to create HttpExchange with attrs: #{inspect(attrs)}")
 
-    case HttpExchange.create(attrs) do
+    case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
         Logger.info("HTTP exchange recorded successfully: #{exchange.id}")
 
@@ -173,7 +179,10 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       )
 
     # Create the exchange record
-    case HttpExchange.create(attrs) do
+    # Extract tenant_id from attrs to pass as tenant option
+    tenant_id = Map.get(attrs, :tenant_id)
+
+    case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
         Logger.debug("Failed HTTP exchange recorded successfully: #{exchange.id}")
 
@@ -281,7 +290,9 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
-      user_id: prepared_request.user_id
+      # user_id is legacy - don't set it
+      proxy_user_id: prepared_request.proxy_user_id,
+      tenant_id: prepared_request.tenant_id
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(response_storage))
@@ -313,7 +324,9 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
-      user_id: prepared_request.user_id
+      # user_id is legacy - don't set it
+      proxy_user_id: prepared_request.proxy_user_id,
+      tenant_id: prepared_request.tenant_id
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))

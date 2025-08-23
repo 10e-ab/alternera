@@ -5,6 +5,7 @@ defmodule AliveProxyWeb.LiveUserAuth do
 
   import Phoenix.Component
   use AliveProxyWeb, :verified_routes
+  require Ash.Query
 
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
@@ -31,14 +32,17 @@ defmodule AliveProxyWeb.LiveUserAuth do
           socket
         else
           # Set the first available tenant as current if not set
-          case AliveProxy.Accounts.UserTenantMembership.list_by_user(
-                 user_id: user.id,
-                 actor: user
-               ) do
+          user_id = user.id
+
+          query =
+            AliveProxy.Accounts.UserTenantMembership
+            |> Ash.Query.filter(user_id: user_id)
+
+          case Ash.read(query, authorize?: false) do
             {:ok, [membership | _]} ->
               case Ash.update(user, %{current_tenant_id: membership.tenant_id},
                      action: :set_current_tenant,
-                     actor: user
+                     authorize?: false
                    ) do
                 {:ok, updated_user} ->
                   assign(socket, :current_user, updated_user)

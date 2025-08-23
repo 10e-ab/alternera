@@ -269,6 +269,22 @@ defmodule AliveProxy.Accounts.User do
       authorize_if always()
     end
 
+    # Allow users to update their own preferences
+    policy action(:update_preferences) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
+    # Allow users to set their current tenant
+    policy action(:set_current_tenant) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
+    # Allow users to change their own password
+    policy action(:change_password) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
+    # Default deny for everything else
     policy always() do
       forbid_if always()
     end

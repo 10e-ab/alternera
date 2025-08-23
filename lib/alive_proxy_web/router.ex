@@ -47,6 +47,9 @@ defmodule AliveProxyWeb.Router do
     # Certificate download route (outside of live session for regular controller)
     get "/download-certificate", CertificateController, :download
 
+    # Tenant switching route (requires authentication)
+    get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
+
     ash_authentication_live_session :authenticated_routes do
       # in each liveview, add one of the following at the top of the module:
       #

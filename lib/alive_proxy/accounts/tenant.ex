@@ -159,7 +159,7 @@ defmodule AliveProxy.Accounts.Tenant do
       public? true
     end
 
-    create_timestamp :created_at
+    create_timestamp :inserted_at
     update_timestamp :updated_at
   end
 
