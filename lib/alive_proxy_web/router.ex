@@ -43,6 +43,9 @@ defmodule AliveProxyWeb.Router do
 
   scope "/", AliveProxyWeb do
     pipe_through :browser
+    
+    # Certificate download route (outside of live session for regular controller)
+    get "/download-certificate", CertificateController, :download
 
     ash_authentication_live_session :authenticated_routes do
       # in each liveview, add one of the following at the top of the module:

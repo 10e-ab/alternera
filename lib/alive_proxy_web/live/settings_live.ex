@@ -1088,6 +1088,51 @@ defmodule AliveProxyWeb.SettingsLive do
               </div>
             </div>
             
+    <!-- SSL Certificate Section -->
+            <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
+              <div class="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-6">
+                <h3 class="text-lg font-semibold text-green-800 dark:text-green-200 mb-3">
+                  SSL Certificate
+                </h3>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  Download and install the AliveProxy CA certificate to avoid SSL warnings in your browser when using the proxy.
+                </p>
+
+                <div class="space-y-4">
+                  <div>
+                    <a
+                      href="/download-certificate"
+                      download
+                      class="inline-flex items-center px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-md text-sm font-medium"
+                    >
+                      <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" />
+                      Download CA Certificate
+                    </a>
+                  </div>
+
+                  <div class="text-xs text-gray-500 dark:text-gray-400 space-y-2">
+                    <p class="font-semibold">Installation Instructions:</p>
+                    <p>
+                      <strong>macOS:</strong>
+                      Double-click the downloaded certificate, add to Keychain, then trust it in Keychain Access
+                    </p>
+                    <p>
+                      <strong>Windows:</strong>
+                      Double-click the certificate and follow the Certificate Import Wizard
+                    </p>
+                    <p>
+                      <strong>Firefox:</strong>
+                      Settings → Privacy & Security → Certificates → View Certificates → Import
+                    </p>
+                    <p>
+                      <strong>Chrome/Edge:</strong>
+                      Uses system certificate store (follow OS instructions above)
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
     <!-- Proxy Credentials Section -->
             <div class="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
               <div class="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg p-6">
