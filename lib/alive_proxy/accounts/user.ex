@@ -90,6 +90,11 @@ defmodule AliveProxy.Accounts.User do
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
     end
 
+    update :update do
+      primary? true
+      accept [:name, :email]
+    end
+
     update :update_preferences do
       accept [:timezone, :auto_pause_on_expand]
     end
@@ -292,6 +297,12 @@ defmodule AliveProxy.Accounts.User do
 
   attributes do
     uuid_primary_key :id
+
+    attribute :name, :string do
+      allow_nil? true
+      public? true
+      description "User's display name"
+    end
 
     attribute :email, :ci_string do
       allow_nil? false

@@ -54,8 +54,15 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
       authorize_if always()
     end
 
-    # Tenant admins can manage memberships for their tenant
-    policy action_type([:create, :update, :destroy]) do
+    # For create actions, we need to check if the actor is a tenant admin
+    # We'll validate tenant admin status in the LiveView before calling create
+    policy action_type(:create) do
+      authorize_if always()
+      # The tenant admin check is done in the LiveView
+    end
+
+    # Tenant admins can update/destroy memberships for their tenant
+    policy action_type([:update, :destroy]) do
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )

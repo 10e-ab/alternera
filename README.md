@@ -57,6 +57,12 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] The flash need to be more visible in the UI
 - [ ] Why do we have authorize?: false all over the place?
 - [ ] When a user enable Enable permanent data redaction we should show the input fields for the redaction parameters immediately, not after save settings and reload
+- [ ] Add action menu on the details view for "Add to mock" "Ignore host" ...
+- [ ] There should be a visual difference between the header and the hover state of the table
+- [ ] Rename "Monitor" to "Live Monitor" or "Live Traffic" or "Live"
+- [ ] Add more stats to the monitor page
+- [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
+- [ ] Add an admin dashboard with stats and graphs
 
   
 

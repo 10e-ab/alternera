@@ -85,6 +85,15 @@ defmodule AliveProxyWeb.Layouts do
           </li>
           <li>
             <.link
+              navigate="/users"
+              class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+            >
+              <.icon name="hero-user-group" class="w-4 h-4 inline-block mr-1" /> Users
+              <.keyboard class="ml-2 text-xs opacity-70">U</.keyboard>
+            </.link>
+          </li>
+          <li>
+            <.link
               navigate="/settings"
               class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
             >
@@ -235,7 +244,7 @@ defmodule AliveProxyWeb.Layouts do
       end)
 
     ~H"""
-    <div class="relative" x-data="{ open: false }">
+    <div class="relative" x-data="{ open: false }" x-init="open = false">
       <button
         @click="open = !open"
         type="button"
@@ -257,6 +266,7 @@ defmodule AliveProxyWeb.Layouts do
         x-transition:leave="transition ease-in duration-75"
         x-transition:leave-start="transform opacity-100 scale-100"
         x-transition:leave-end="transform opacity-0 scale-95"
+        style="display: none;"
         class="absolute right-0 z-50 mt-2 w-56 origin-top-right rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
       >
         <div class="py-1">

@@ -21,7 +21,7 @@ defmodule AliveProxyWeb.ProxyMonitorLiveTest do
       {:ok, source} = File.read("lib/alive_proxy/application.ex")
 
       # Check that the application conditionally starts the proxy server
-      assert source =~ ~r/if Mix\.env\(\) != :test/
+      assert source =~ ~r/DISABLE_PROXY_SERVER/
       assert source =~ ~r/AliveProxy\.Proxy\.HttpProxyServer/
     end
   end
