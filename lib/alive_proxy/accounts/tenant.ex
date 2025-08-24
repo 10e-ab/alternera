@@ -42,6 +42,7 @@ defmodule AliveProxy.Accounts.Tenant do
 
       accept [
         :name,
+        :disabled,
         :mask_headers,
         :mask_query_params,
         :mask_body_patterns,
@@ -59,6 +60,7 @@ defmodule AliveProxy.Accounts.Tenant do
 
       accept [
         :name,
+        :disabled,
         :mask_headers,
         :mask_query_params,
         :mask_body_patterns,
@@ -116,6 +118,13 @@ defmodule AliveProxy.Accounts.Tenant do
       public? true
       constraints max_length: 255
       description "The name of the tenant/organization"
+    end
+
+    attribute :disabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Whether this tenant is disabled"
     end
 
     # Masking settings (UI display only)

@@ -32,7 +32,7 @@ defmodule AliveProxy.Accounts.ApiKey do
 
     update :update do
       primary? true
-      accept [:name]
+      accept [:name, :disabled]
     end
   end
 
@@ -81,6 +81,13 @@ defmodule AliveProxy.Accounts.ApiKey do
       constraints max_length: 100
     end
 
+    attribute :disabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Whether this API key is disabled"
+    end
+
     timestamps()
   end
 
@@ -99,7 +106,7 @@ defmodule AliveProxy.Accounts.ApiKey do
   end
 
   calculations do
-    calculate :valid, :boolean, expr(expires_at > now())
+    calculate :valid, :boolean, expr(expires_at > now() and not disabled)
   end
 
   identities do

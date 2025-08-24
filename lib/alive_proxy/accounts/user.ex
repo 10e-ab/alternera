@@ -58,7 +58,7 @@ defmodule AliveProxy.Accounts.User do
   end
 
   actions do
-    defaults [:read]
+    defaults [:read, :create, :destroy]
 
     read :get_by_subject do
       description "Get a user by the subject claim in a JWT"
@@ -102,6 +102,11 @@ defmodule AliveProxy.Accounts.User do
 
     update :update_preferences do
       accept [:timezone, :auto_pause_on_expand]
+    end
+
+    update :update_admin_status do
+      accept [:is_super_admin, :disabled]
+      require_atomic? false
     end
 
     update :set_current_tenant do
@@ -294,6 +299,11 @@ defmodule AliveProxy.Accounts.User do
       authorize_if expr(id == ^actor(:id))
     end
 
+    # Allow super admins to update basic info of other users
+    policy action(:update) do
+      authorize_if actor_attribute_equals(:is_super_admin, true)
+    end
+
     # Default deny for everything else
     policy always() do
       forbid_if always()
@@ -323,6 +333,12 @@ defmodule AliveProxy.Accounts.User do
 
     attribute :is_super_admin, :boolean do
       description "System-wide administrator with access to all tenants"
+      default false
+      public? true
+    end
+
+    attribute :disabled, :boolean do
+      description "Whether this user account is disabled"
       default false
       public? true
     end

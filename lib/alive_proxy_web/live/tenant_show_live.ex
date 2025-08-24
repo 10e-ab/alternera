@@ -798,8 +798,134 @@ defmodule AliveProxyWeb.TenantShowLive do
     end
   end
 
+  def handle_event("delete_tenant", _params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    # Manual authorization check - only super admins can delete tenants
+    if current_user.is_super_admin do
+      # Check if tenant has any users
+      query =
+        UserTenantMembership
+        |> Ash.Query.filter(tenant_id == ^tenant.id)
+        |> Ash.Query.limit(1)
+
+      case Ash.read(query, authorize?: false) do
+        {:ok, []} ->
+          # No users, safe to delete
+          case Ash.destroy(tenant, authorize?: false) do
+            :ok ->
+              socket =
+                socket
+                |> put_flash(:info, "Tenant deleted successfully")
+                |> redirect(to: ~p"/admin")
+
+              {:noreply, socket}
+
+            {:error, _} ->
+              {:noreply, put_flash(socket, :error, "Failed to delete tenant")}
+          end
+
+        _ ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Cannot delete tenant with existing users. Remove all users first."
+           )}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You must be a super admin to delete tenants")}
+    end
+  end
+
+  @impl true
+  def handle_event("toggle_tenant_disabled", _params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    # Manual authorization check - only super admins can disable/enable tenants
+    if current_user.is_super_admin do
+      case Ash.update(tenant, %{disabled: !tenant.disabled}, action: :update, authorize?: false) do
+        {:ok, updated_tenant} ->
+          # If disabling tenant, cascade disable to API keys and proxy users
+          if updated_tenant.disabled do
+            disable_tenant_cascade(updated_tenant.id)
+          end
+
+          # Reload tenant with fresh data
+          case load_tenant(updated_tenant.id) do
+            {:ok, fresh_tenant} ->
+              action = if tenant.disabled, do: "enabled", else: "disabled"
+
+              socket =
+                socket
+                |> assign(:tenant, fresh_tenant)
+                |> put_flash(:info, "Tenant #{action} successfully")
+                |> load_api_keys(fresh_tenant)
+                |> load_proxy_users(fresh_tenant)
+
+              {:noreply, socket}
+
+            {:error, _} ->
+              {:noreply, put_flash(socket, :error, "Failed to reload tenant data")}
+          end
+
+        {:error, error} ->
+          require Logger
+          Logger.error("Failed to toggle tenant status: #{inspect(error)}")
+          {:noreply, put_flash(socket, :error, "Failed to update tenant status")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You must be a super admin to perform this action")}
+    end
+  end
+
   defp load_tenant(tenant_id) do
     Ash.get(Tenant, tenant_id, actor: :system, authorize?: false)
+  end
+
+  defp disable_tenant_cascade(tenant_id) do
+    require Logger
+
+    try do
+      # Disable all API keys for this tenant
+      case ApiKey.read(filter: [tenant_id: tenant_id], authorize?: false) do
+        {:ok, api_keys} ->
+          Enum.each(api_keys, fn api_key ->
+            case Ash.update(api_key, %{disabled: true}, action: :update, authorize?: false) do
+              {:ok, _} ->
+                :ok
+
+              {:error, error} ->
+                Logger.error("Failed to disable API key #{api_key.id}: #{inspect(error)}")
+            end
+          end)
+
+        {:error, error} ->
+          Logger.error("Failed to load API keys for tenant #{tenant_id}: #{inspect(error)}")
+      end
+
+      # Disable all proxy users for this tenant
+      case ProxyUser.read(filter: [tenant_id: tenant_id], authorize?: false) do
+        {:ok, proxy_users} ->
+          Enum.each(proxy_users, fn proxy_user ->
+            case Ash.update(proxy_user, %{active: false}, action: :update, authorize?: false) do
+              {:ok, _} ->
+                :ok
+
+              {:error, error} ->
+                Logger.error("Failed to disable proxy user #{proxy_user.id}: #{inspect(error)}")
+            end
+          end)
+
+        {:error, error} ->
+          Logger.error("Failed to load proxy users for tenant #{tenant_id}: #{inspect(error)}")
+      end
+    rescue
+      error ->
+        Logger.error("Error in disable_tenant_cascade: #{inspect(error)}")
+    end
   end
 
   defp load_tenant_stats(socket, _tenant) do
@@ -1039,18 +1165,63 @@ defmodule AliveProxyWeb.TenantShowLive do
         <div class="mb-6">
           <div class="flex items-center justify-between">
             <div>
-              <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{@tenant.name}</h1>
+              <div class="flex items-center gap-3">
+                <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{@tenant.name}</h1>
+                <span class={[
+                  "px-3 py-1 text-sm font-semibold rounded-full",
+                  if(@tenant.disabled,
+                    do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
+                    else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
+                  )
+                ]}>
+                  {if @tenant.disabled, do: "Disabled", else: "Active"}
+                </span>
+              </div>
               <p class="text-gray-600 dark:text-gray-400 mt-2">
                 Created {Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p")}
               </p>
             </div>
-            <div>
+            <div class="flex items-center gap-3">
               <.link
-                navigate="/tenants"
+                navigate="/admin"
                 class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
               >
-                <.icon name="hero-arrow-left" class="w-4 h-4 inline mr-1" /> Back to Tenants
+                <.icon name="hero-arrow-left" class="w-4 h-4 inline mr-1" /> Back to Admin
               </.link>
+
+              <%= if @current_user.is_super_admin do %>
+                <div class="flex items-center gap-3">
+                  <button
+                    phx-click="toggle_tenant_disabled"
+                    title={
+                      if @tenant.disabled,
+                        do: "Enable tenant and restore access",
+                        else: "Disable tenant and all its resources"
+                    }
+                    class={[
+                      "px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2",
+                      if(@tenant.disabled,
+                        do: "bg-green-600 hover:bg-green-700",
+                        else: "bg-orange-600 hover:bg-orange-700"
+                      )
+                    ]}
+                  >
+                    <.icon
+                      name={if @tenant.disabled, do: "hero-play", else: "hero-pause"}
+                      class="w-4 h-4"
+                    />
+                    {if @tenant.disabled, do: "Enable Tenant", else: "Disable Tenant"}
+                  </button>
+
+                  <button
+                    phx-click="delete_tenant"
+                    data-confirm="Are you sure you want to delete this tenant? This action cannot be undone."
+                    class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4" /> Delete Tenant
+                  </button>
+                </div>
+              <% end %>
             </div>
           </div>
         </div>

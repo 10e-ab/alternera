@@ -85,26 +85,6 @@ defmodule AliveProxyWeb.Layouts do
           </li>
           <li>
             <.link
-              navigate="/users"
-              class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-            >
-              <.icon name="hero-user-group" class="w-4 h-4 inline-block mr-1" /> Users
-              <.keyboard class="ml-2 text-xs opacity-70">U</.keyboard>
-            </.link>
-          </li>
-          <%= if @current_user && @current_user.is_super_admin do %>
-            <li>
-              <.link
-                navigate="/tenants"
-                class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              >
-                <.icon name="hero-building-office-2" class="w-4 h-4 inline-block mr-1" /> Tenants
-                <.keyboard class="ml-2 text-xs opacity-70">T</.keyboard>
-              </.link>
-            </li>
-          <% end %>
-          <li>
-            <.link
               navigate="/settings"
               class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
             >
@@ -112,6 +92,16 @@ defmodule AliveProxyWeb.Layouts do
               <.keyboard class="ml-2 text-xs opacity-70">S</.keyboard>
             </.link>
           </li>
+          <%= if @current_user && @current_user.is_super_admin do %>
+            <li>
+              <.link
+                navigate="/admin"
+                class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+              >
+                <.icon name="hero-shield-check" class="w-4 h-4 inline-block mr-1" /> Admin
+              </.link>
+            </li>
+          <% end %>
           <%= if @current_scope do %>
             <li>
               <.link
