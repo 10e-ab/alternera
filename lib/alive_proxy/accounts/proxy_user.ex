@@ -27,7 +27,46 @@ defmodule AliveProxy.Accounts.ProxyUser do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      # Check if proxy user has been used
+      change fn changeset, _context ->
+        proxy_user = changeset.data
+        proxy_user_id = proxy_user.id
+        tenant_id = proxy_user.tenant_id
+
+        # Check if there are any http_exchanges for this proxy user
+        exchange_count =
+          AliveProxy.Proxy.HttpExchange
+          |> Ash.Query.new()
+          |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
+          |> Ash.count!(authorize?: false, tenant: tenant_id)
+
+        if exchange_count > 0 do
+          # Don't allow deletion if proxy user has been used
+          Ash.Changeset.add_error(
+            changeset,
+            "Cannot delete proxy user that has been used. Please disable it instead to preserve audit trail."
+          )
+        else
+          # Safe to delete - also clean up any IP addresses
+          AliveProxy.Accounts.ProxyIpAddress
+          |> Ash.Query.new()
+          |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
+          |> Ash.bulk_destroy(:destroy, %{},
+            authorize?: false,
+            tenant: tenant_id,
+            return_errors?: false
+          )
+
+          changeset
+        end
+      end
+    end
 
     create :create do
       primary? true
@@ -146,6 +185,8 @@ defmodule AliveProxy.Accounts.ProxyUser do
   multitenancy do
     strategy :attribute
     attribute :tenant_id
+    # Allow reads without tenant context for authentication
+    global? true
   end
 
   attributes do

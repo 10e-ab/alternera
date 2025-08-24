@@ -409,8 +409,23 @@ defmodule AliveProxyWeb.SettingsLive do
          |> assign(:proxy_users, proxy_users)
          |> put_flash(:info, "Proxy user deleted successfully")}
 
+      {:error, %Ash.Error.Invalid{errors: errors}} ->
+        # Extract the specific error message
+        error_msg =
+          case errors do
+            [%{message: msg} | _] when is_binary(msg) -> msg
+            _ -> "Cannot delete this proxy user. Please disable it instead."
+          end
+
+        {:noreply, put_flash(socket, :error, error_msg)}
+
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to delete proxy user")}
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Cannot delete this proxy user. Please disable it instead to preserve audit trail."
+         )}
     end
   end
 
@@ -566,29 +581,6 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_event("toggle_proxy_password", _params, socket) do
     {:noreply, assign(socket, :show_proxy_password, !socket.assigns.show_proxy_password)}
-  end
-
-  @impl true
-  def handle_event("switch_tenant", %{"tenant_id" => tenant_id}, socket) do
-    current_user = socket.assigns.current_user
-
-    # Update user's current tenant
-    case Ash.update(
-           current_user,
-           %{current_tenant_id: tenant_id},
-           action: :set_current_tenant,
-           actor: current_user
-         ) do
-      {:ok, _updated_user} ->
-        # Reload the page with new tenant context
-        {:noreply,
-         socket
-         |> put_flash(:info, "Switched tenant successfully")
-         |> push_navigate(to: ~p"/settings")}
-
-      {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to switch tenant")}
-    end
   end
 
   # Private helper functions
@@ -973,13 +965,6 @@ defmodule AliveProxyWeb.SettingsLive do
               </div>
               <div class="flex gap-2">
                 <%= for tenant <- @user_tenants, tenant.id != @current_tenant.id do %>
-                  <button
-                    phx-click="switch_tenant"
-                    phx-value-tenant_id={tenant.id}
-                    class="px-3 py-1 text-sm bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md"
-                  >
-                    Switch to {tenant.name}
-                  </button>
                 <% end %>
               </div>
             </div>

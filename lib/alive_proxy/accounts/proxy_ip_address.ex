@@ -103,6 +103,8 @@ defmodule AliveProxy.Accounts.ProxyIpAddress do
   multitenancy do
     strategy :attribute
     attribute :tenant_id
+    # Allow reads without tenant context for authentication
+    global? true
   end
 
   attributes do

@@ -288,7 +288,7 @@ defmodule AliveProxyWeb.Layouts do
           <% else %>
             <%= for membership <- @user_tenants do %>
               <.link
-                navigate={"/switch-tenant/#{membership.tenant_id}"}
+                href={"/switch-tenant/#{membership.tenant_id}"}
                 class={[
                   "block px-4 py-2 text-sm",
                   if(membership.tenant_id == @current_user.current_tenant_id,

@@ -20,7 +20,7 @@ defmodule AliveProxyWeb.UsersLive do
       socket =
         socket
         |> assign(:page_title, "User Management")
-        |> assign(:current_scope, current_user)
+        |> assign(:current_scope, current_tenant)
         |> assign(:show_add_modal, false)
         |> assign(:add_email, "")
         |> assign(:add_role, "log_viewer")
