@@ -7,7 +7,6 @@ defmodule AliveProxyWeb.AdminLive do
   require Logger
   require Ash.Query
 
-  alias AliveProxy.Accounts
   alias AliveProxy.Accounts.{User, Tenant, UserTenantMembership}
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}

@@ -6,7 +6,7 @@ defmodule AliveProxy.Proxy.Authenticator do
   """
 
   require Logger
-  alias AliveProxy.Accounts.{ProxyUser, ProxyIpAddress}
+  alias AliveProxy.Accounts.ProxyUser
 
   # Cache TTL: 5 minutes
   @cache_ttl_ms 5 * 60 * 1000

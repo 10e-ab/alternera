@@ -249,7 +249,7 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_error_body(error_body, record_id, content_type \\ "text/plain") do
+  defp store_error_body(error_body, record_id, content_type) do
     case BodyStorage.store_body(error_body, content_type, record_id, %{}) do
       {:ok, result} ->
         Logger.debug("Error body storage result: #{inspect(result)}")

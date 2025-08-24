@@ -265,7 +265,7 @@ defmodule AliveProxy.Telemetry.ProxyMonitorMetrics do
       :queue_overflow_events
     ]
 
-    metrics =
+    _metrics =
       Enum.reduce(counters, %{}, fn key, acc ->
         value =
           case :ets.lookup(@ets_table, key) do
@@ -278,12 +278,12 @@ defmodule AliveProxy.Telemetry.ProxyMonitorMetrics do
 
     # Get current health
     current = get_metrics()
-    health = Map.get(current, :last_health_check, %{})
+    _health = Map.get(current, :last_health_check, %{})
 
     # Calculate averages from historical data
     historical = get_historical_metrics()
 
-    avg_rate =
+    _avg_rate =
       if length(historical) > 0 do
         total = Enum.reduce(historical, 0, fn m, acc -> acc + Map.get(m, :message_rate, 0) end)
         Float.round(total / length(historical), 2)
@@ -291,7 +291,7 @@ defmodule AliveProxy.Telemetry.ProxyMonitorMetrics do
         0.0
       end
 
-    avg_memory =
+    _avg_memory =
       if length(historical) > 0 do
         total = Enum.reduce(historical, 0, fn m, acc -> acc + Map.get(m, :memory_bytes, 0) end)
         div(total, length(historical))

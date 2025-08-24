@@ -6,7 +6,7 @@ defmodule AliveProxyWeb.UsersLive do
 
   use AliveProxyWeb, :live_view
   require Logger
-  alias AliveProxy.Accounts.{User, UserTenantMembership, Tenant}
+  alias AliveProxy.Accounts.{User, Tenant}
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 

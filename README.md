@@ -67,6 +67,8 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Not sure that the resend invite link is working
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
 - [ ] Show the username/email and its role in the top right corner when logged in
+- [ ] Add a unified search search input and use that all over the place. Then have an "Show advenced search" link that shows you to the advanced search page
+- [ ] SHould we combine the search and monitor page?
 
   
 

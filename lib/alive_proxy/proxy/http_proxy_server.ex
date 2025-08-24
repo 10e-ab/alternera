@@ -330,9 +330,10 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp parse_request(socket, connection_id) do
-    parse_request_with_client_ip(socket, connection_id, get_client_ip(socket))
-  end
+  # Unused function - kept for potential future use
+  # defp parse_request(socket, connection_id) do
+  #   parse_request_with_client_ip(socket, connection_id, get_client_ip(socket))
+  # end
 
   defp parse_request_with_client_ip(socket, connection_id, client_ip) do
     with {:ok, request_line} <- read_request_line(socket, connection_id),
