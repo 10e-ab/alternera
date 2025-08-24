@@ -35,27 +35,27 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
     <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
       <div class="overflow-x-auto">
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-50 dark:bg-gray-700">
+          <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Timestamp
                 <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
               </th>
-              <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Method
               </th>
-              <th class="min-w-0 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 URL
               </th>
-              <th class="w-20 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Status
               </th>
-              <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Time
               </th>
-              <th class="w-52 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              <th class="w-52 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Size
               </th>
             </tr>
@@ -64,18 +64,26 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             id={@id}
             phx-update="stream"
             phx-hook="RowExpander"
-            class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+            class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
           >
             <tr
               :for={{dom_id, pair} <- @stream}
               id={dom_id}
               data-row-id={pair.id}
-              class="group transition-colors duration-150 hover:bg-gray-50 dark:hover:bg-gray-700"
+              class={[
+                "group transition-all duration-150",
+                if(Map.get(pair, :expanded, false),
+                  do:
+                    "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
+                  else:
+                    "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                )
+              ]}
             >
               <td colspan="6" class="p-0">
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
-                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     {format_timestamp(pair.request.requested_at, @timezone)}
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
@@ -105,21 +113,21 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 
     <!-- Expanded details (render based on server state) -->
                 <div
-                  class="row-details px-6 py-4 border-t border-gray-200 dark:border-gray-700"
+                  class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
                   style={"display: #{if Map.get(pair, :expanded, false), do: "block", else: "none"};"}
                 >
                   <!-- Collapse header -->
                   <div class="flex items-center mb-4">
                     <button
                       type="button"
-                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
                       title="Collapse details"
                       aria-label="Collapse row details"
                     >
                       <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
                       <span class="hidden sm:inline">Collapse</span>
                     </button>
-                    <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
                       Request & Response Details
                     </h3>
                   </div>
@@ -281,7 +289,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 map_size(@pair.request.headers) > 0
             }>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-              <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
+              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
                   <%= for {key, value} <- mask_sensitive_data(@pair.request.headers, @masking_enabled, :headers) do %>
                     <%= if is_list(value) do %>
@@ -331,7 +339,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Query Parameters:
               </span>
-              <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
+              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
                   <div
                     :for={
@@ -412,7 +420,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 map_size(@pair.response.headers) > 0
             }>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-              <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
+              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
                   <%= for {key, value} <- mask_sensitive_data(@pair.response.headers, @masking_enabled, :headers) do %>
                     <%= if is_list(value) do %>
@@ -561,7 +569,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
 
         <pre
           id={@body_id}
-          class="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
+          class="text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
           phx-hook="BodyDisplay"
           data-original-content={@raw_content || @content}
         ><%= if @is_prettified, do: Phoenix.HTML.raw(@content), else: @content %></pre>
