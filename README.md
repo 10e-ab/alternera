@@ -63,6 +63,10 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Add more stats to the monitor page
 - [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
 - [ ] Add an admin dashboard with stats and graphs
+- [ ] Review how we log errors, a lot of the error arent logged at all
+- [ ] Not sure that the resend invite link is working
+- [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
+- [ ] Show the username/email and its role in the top right corner when logged in
 
   
 
