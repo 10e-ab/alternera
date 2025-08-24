@@ -84,7 +84,12 @@ config :alive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgq
 # Configure logger with file backends
 config :logger,
   level: :debug,
-  backends: [:console, {LoggerFileBackend, :debug_log}, {LoggerFileBackend, :info_log}]
+  backends: [
+    :console,
+    {LoggerFileBackend, :debug_log},
+    {LoggerFileBackend, :info_log},
+    {LoggerFileBackend, :error_log}
+  ]
 
 # Console configuration
 config :logger, :console,
@@ -102,6 +107,13 @@ config :logger, :debug_log,
 config :logger, :info_log,
   path: "logs/alive_proxy.log",
   level: :info,
+  format: "$time [$level] $message\n",
+  metadata: [:request_id]
+
+# Error log file configuration
+config :logger, :error_log,
+  path: "logs/error.log",
+  level: :error,
   format: "$time [$level] $message\n",
   metadata: [:request_id]
 

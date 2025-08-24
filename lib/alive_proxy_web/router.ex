@@ -68,6 +68,8 @@ defmodule AliveProxyWeb.Router do
       live "/mocks", MocksLive, :index
       live "/settings", SettingsLive, :index
       live "/users", UsersLive, :index
+      live "/tenants", TenantsLive, :index
+      live "/tenants/:id", TenantShowLive, :show
     end
   end
 

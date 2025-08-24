@@ -38,7 +38,10 @@ When asked to commit ALWAYS run `mix format` first, then run `mix precommit` to 
 
 # Development Guidelines
 * The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
-* You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info)
+* You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Error Info)
+
+**IMPORTATNT:** Always check the error.log and making changes and when troubleshot. Do this before asking for help.
+
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
 

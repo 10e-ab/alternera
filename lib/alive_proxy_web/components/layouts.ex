@@ -92,6 +92,17 @@ defmodule AliveProxyWeb.Layouts do
               <.keyboard class="ml-2 text-xs opacity-70">U</.keyboard>
             </.link>
           </li>
+          <%= if @current_user && @current_user.is_super_admin do %>
+            <li>
+              <.link
+                navigate="/tenants"
+                class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+              >
+                <.icon name="hero-building-office-2" class="w-4 h-4 inline-block mr-1" /> Tenants
+                <.keyboard class="ml-2 text-xs opacity-70">T</.keyboard>
+              </.link>
+            </li>
+          <% end %>
           <li>
             <.link
               navigate="/settings"

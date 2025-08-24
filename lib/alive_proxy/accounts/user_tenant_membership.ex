@@ -21,7 +21,7 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
     define :read
     define :update
     define :destroy
-    define :by_user_and_tenant
+    define :by_user_and_tenant, args: [:user_id, :tenant_id]
   end
 
   actions do
@@ -34,7 +34,7 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
 
     update :update do
       primary? true
-      accept [:role]
+      accept [:role, :disabled]
     end
 
     read :by_user_and_tenant do
@@ -86,6 +86,13 @@ defmodule AliveProxy.Accounts.UserTenantMembership do
       public? true
       constraints one_of: [:tenant_admin, :mock_admin, :log_viewer, :proxy_user]
       description "The user's role within this tenant"
+    end
+
+    attribute :disabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Whether this membership is disabled"
     end
 
     create_timestamp :joined_at
