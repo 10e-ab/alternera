@@ -7,6 +7,7 @@ defmodule AliveProxyWeb.TenantShowLive do
   use AliveProxyWeb, :live_view
   require Logger
   alias AliveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
+  alias AliveProxy.Accounts.ApiKey
   require Ash.Query
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
@@ -34,6 +35,20 @@ defmodule AliveProxyWeb.TenantShowLive do
             |> assign(:show_add_member_modal, false)
             |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
             |> assign(:add_member_error, nil)
+            |> assign(:show_add_proxy_user_modal, false)
+            |> assign(:add_proxy_user_form, %{"display_name" => "", "auth_mode" => "ip"})
+            |> assign(:add_proxy_user_error, nil)
+            |> assign(:proxy_user_credentials, nil)
+            |> assign(:show_add_api_key_modal, false)
+            |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
+            |> assign(:add_api_key_error, nil)
+            |> assign(:api_key_credentials, nil)
+            |> assign(:editing_proxy_user_id, nil)
+            |> assign(:show_proxy_ip_modal, false)
+            |> assign(:selected_proxy_user, nil)
+            |> assign(:proxy_ip_addresses, [])
+            |> assign(:add_ip_form, %{"ip_address" => "", "description" => ""})
+            |> assign(:add_ip_error, nil)
             |> load_tenant_stats(tenant)
             |> load_tenant_users(tenant)
             |> load_proxy_users(tenant)
@@ -289,6 +304,238 @@ defmodule AliveProxyWeb.TenantShowLive do
     end
   end
 
+  # Proxy User Management Events
+  def handle_event("show_add_proxy_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_proxy_user_modal, true)
+      |> assign(:add_proxy_user_form, %{"display_name" => "", "auth_mode" => "ip"})
+      |> assign(:add_proxy_user_error, nil)
+      |> assign(:proxy_user_credentials, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_add_proxy_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_proxy_user_modal, false)
+      |> assign(:add_proxy_user_error, nil)
+      |> assign(:proxy_user_credentials, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_proxy_user", params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    form_params = params["add_proxy_user_form"] || params
+
+    case ProxyUser.create(
+           %{
+             tenant_id: tenant.id,
+             display_name: form_params["display_name"],
+             auth_mode: String.to_existing_atom(form_params["auth_mode"]),
+             active: true
+           },
+           actor: current_user
+         ) do
+      {:ok, proxy_user} ->
+        credentials =
+          if proxy_user.__metadata__[:plaintext_password] do
+            %{
+              username: proxy_user.username,
+              password: proxy_user.__metadata__[:plaintext_password]
+            }
+          else
+            %{username: proxy_user.username}
+          end
+
+        socket =
+          socket
+          |> assign(:proxy_user_credentials, credentials)
+          |> assign(:add_proxy_user_error, nil)
+          |> load_proxy_users(tenant)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        socket = assign(socket, :add_proxy_user_error, format_changeset_errors(error))
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_proxy_user", %{"proxy-user-id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+    current_user = socket.assigns.current_user
+
+    if proxy_user do
+      new_status = !proxy_user.active
+
+      case ProxyUser.update(proxy_user, %{active: new_status}, actor: current_user) do
+        {:ok, _} ->
+          status_text = if new_status, do: "enabled", else: "disabled"
+
+          socket =
+            socket
+            |> put_flash(:info, "Proxy user #{status_text} successfully")
+            |> load_proxy_users(socket.assigns.tenant)
+
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = put_flash(socket, :error, "Failed to update proxy user status")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_proxy_user", %{"proxy-user-id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+    current_user = socket.assigns.current_user
+
+    if proxy_user do
+      case ProxyUser.destroy(proxy_user, actor: current_user) do
+        :ok ->
+          socket =
+            socket
+            |> put_flash(:info, "Proxy user deleted successfully")
+            |> load_proxy_users(socket.assigns.tenant)
+
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = put_flash(socket, :error, "Failed to delete proxy user")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("regenerate_proxy_password", %{"proxy-user-id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+    current_user = socket.assigns.current_user
+
+    if proxy_user && proxy_user.auth_mode != :ip do
+      case ProxyUser.regenerate(proxy_user, actor: current_user) do
+        {:ok, updated_proxy_user} ->
+          credentials = %{
+            username: updated_proxy_user.username,
+            password: updated_proxy_user.__metadata__[:plaintext_password]
+          }
+
+          socket =
+            socket
+            |> assign(:proxy_user_credentials, credentials)
+            |> put_flash(:info, "Password regenerated successfully")
+            |> load_proxy_users(socket.assigns.tenant)
+
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = put_flash(socket, :error, "Failed to regenerate password")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # API Key Management Events
+  def handle_event("show_add_api_key_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_api_key_modal, true)
+      |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
+      |> assign(:add_api_key_error, nil)
+      |> assign(:api_key_credentials, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_add_api_key_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_api_key_modal, false)
+      |> assign(:add_api_key_error, nil)
+      |> assign(:api_key_credentials, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_api_key", params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    form_params = params["add_api_key_form"] || params
+    expires_in_days = String.to_integer(form_params["expires_in_days"] || "30")
+    expires_at = DateTime.add(DateTime.utc_now(), expires_in_days, :day)
+
+    case ApiKey.create(
+           %{
+             tenant_id: tenant.id,
+             name: form_params["name"],
+             expires_at: expires_at,
+             # Optional: track who created it
+             user_id: current_user.id
+           },
+           actor: current_user,
+           tenant: tenant.id
+         ) do
+      {:ok, api_key} ->
+        # The plaintext API key is in metadata from AshAuthentication.Strategy.ApiKey.GenerateApiKey
+        api_key_string = api_key.__metadata__[:plaintext_api_key]
+
+        socket =
+          socket
+          |> assign(:api_key_credentials, api_key_string)
+          |> assign(:add_api_key_error, nil)
+          # Keep modal open to show credentials
+          |> assign(:show_add_api_key_modal, true)
+          |> load_api_keys(tenant)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to create API key: #{inspect(error)}")
+        socket = assign(socket, :add_api_key_error, format_changeset_errors(error))
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_credentials_modal", _params, socket) do
+    socket = assign(socket, :proxy_user_credentials, nil)
+    {:noreply, socket}
+  end
+
+  def handle_event("delete_api_key", %{"api-key-id" => api_key_id}, socket) do
+    api_key = Enum.find(socket.assigns.api_keys, &(&1.id == api_key_id))
+    current_user = socket.assigns.current_user
+    tenant = socket.assigns.tenant
+
+    if api_key do
+      case ApiKey.destroy(api_key, actor: current_user, tenant: tenant.id) do
+        :ok ->
+          socket =
+            socket
+            |> put_flash(:info, "API key deleted successfully")
+            |> load_api_keys(socket.assigns.tenant)
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          socket = put_flash(socket, :error, "Failed to delete API key: #{inspect(error)}")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("edit_section", %{"section" => section}, socket) do
     tenant = socket.assigns.tenant
 
@@ -453,9 +700,27 @@ defmodule AliveProxyWeb.TenantShowLive do
     assign(socket, :proxy_users, proxy_users)
   end
 
-  defp load_api_keys(socket, _tenant) do
-    # TODO: Load API keys when implemented
-    assign(socket, :api_keys, [])
+  defp load_api_keys(socket, tenant) do
+    Logger.info("Loading API keys for tenant: #{tenant.id}")
+
+    query =
+      AliveProxy.Accounts.ApiKey
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.load([:user])
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    api_keys =
+      case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+        {:ok, results} ->
+          Logger.info("Found #{length(results)} API keys")
+          results
+
+        {:error, error} ->
+          Logger.error("Error loading API keys: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, :api_keys, api_keys)
   end
 
   defp parse_list_field(string) when is_binary(string) do
@@ -1384,44 +1649,226 @@ defmodule AliveProxyWeb.TenantShowLive do
           <%= if @active_tab == "proxy" do %>
             <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
               <div class="px-4 py-5 sm:p-6">
-                <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                  Proxy Users
-                </h3>
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Proxy Users
+                  </h3>
+                  <button
+                    type="button"
+                    phx-click="show_add_proxy_user_modal"
+                    class="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  >
+                    <.icon name="hero-plus" class="w-4 h-4 mr-1.5" /> Add Proxy User
+                  </button>
+                </div>
                 <%= if @proxy_users == [] do %>
                   <p class="text-gray-500 dark:text-gray-400 text-sm">
                     No proxy users configured for this organization.
                   </p>
                 <% else %>
-                  <div class="space-y-2">
-                    <%= for user <- @proxy_users do %>
-                      <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                        <div class="flex-1">
-                          <div class="flex items-center gap-2">
-                            <span class="font-medium text-gray-900 dark:text-white">
-                              {user.display_name}
-                            </span>
-                            <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
-                              {user.username}
-                            </code>
-                            <%= if user.active do %>
-                              <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
-                                Active
+                  <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+                    <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+                      <thead class="bg-gray-50 dark:bg-gray-900">
+                        <tr>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Display Name / Username
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Auth Mode
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Status
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Created
+                          </th>
+                          <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Actions
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800">
+                        <%= for proxy_user <- @proxy_users do %>
+                          <tr>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm">
+                              <div>
+                                <div class="font-medium text-gray-900 dark:text-gray-100">
+                                  {proxy_user.display_name}
+                                </div>
+                                <div class="text-gray-500 dark:text-gray-400">
+                                  <code class="text-xs font-mono">{proxy_user.username}</code>
+                                </div>
+                              </div>
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
+                              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200">
+                                <%= case proxy_user.auth_mode do %>
+                                  <% :basic -> %>
+                                    Password
+                                  <% :ip -> %>
+                                    IP Address
+                                  <% :both -> %>
+                                    Password + IP
+                                <% end %>
                               </span>
-                            <% else %>
-                              <span class="px-2 py-0.5 text-xs bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-300 rounded">
-                                Inactive
-                              </span>
-                            <% end %>
-                          </div>
-                          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Requests: {user.total_requests || 0}
-                            <%= if user.last_used_at do %>
-                              • Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
-                            <% end %>
-                          </p>
-                        </div>
-                      </div>
-                    <% end %>
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm">
+                              <%= if proxy_user.active do %>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                                  Active
+                                </span>
+                              <% else %>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-300">
+                                  Inactive
+                                </span>
+                              <% end %>
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                              {Calendar.strftime(proxy_user.inserted_at, "%Y-%m-%d")}
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-right">
+                              <%= if proxy_user.auth_mode != :ip do %>
+                                <button
+                                  type="button"
+                                  phx-click="regenerate_proxy_password"
+                                  phx-value-proxy-user-id={proxy_user.id}
+                                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-2"
+                                  title="Regenerate password"
+                                >
+                                  <.icon name="hero-key" class="w-4 h-4" />
+                                </button>
+                              <% end %>
+                              <button
+                                type="button"
+                                phx-click="toggle_proxy_user"
+                                phx-value-proxy-user-id={proxy_user.id}
+                                class={[
+                                  "mr-2",
+                                  if(proxy_user.active,
+                                    do:
+                                      "text-yellow-600 hover:text-yellow-900 dark:text-yellow-400 dark:hover:text-yellow-300",
+                                    else:
+                                      "text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300"
+                                  )
+                                ]}
+                                title={if proxy_user.active, do: "Disable", else: "Enable"}
+                              >
+                                <.icon
+                                  name={if proxy_user.active, do: "hero-pause", else: "hero-play"}
+                                  class="w-4 h-4"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                phx-click="delete_proxy_user"
+                                phx-value-proxy-user-id={proxy_user.id}
+                                onclick="return confirm('Are you sure you want to delete this proxy user?');"
+                                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:text-red-300"
+                                title="Delete"
+                              >
+                                <.icon name="hero-trash" class="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        <% end %>
+                      </tbody>
+                    </table>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- API & Integration Tab --%>
+          <%= if @active_tab == "api" do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    API Keys
+                  </h3>
+                  <button
+                    type="button"
+                    phx-click="show_add_api_key_modal"
+                    class="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  >
+                    <.icon name="hero-plus" class="w-4 h-4 mr-1.5" /> Generate API Key
+                  </button>
+                </div>
+                <%= if @api_keys == [] do %>
+                  <p class="text-gray-500 dark:text-gray-400 text-sm">
+                    No API keys configured for this organization.
+                  </p>
+                <% else %>
+                  <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+                    <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+                      <thead class="bg-gray-50 dark:bg-gray-900">
+                        <tr>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Name
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Created By
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Expires
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Status
+                          </th>
+                          <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Actions
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800">
+                        <%= for api_key <- @api_keys do %>
+                          <tr>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm">
+                              <div class="font-medium text-gray-900 dark:text-gray-100">
+                                {api_key.name || "Unnamed Key"}
+                              </div>
+                              <div class="text-gray-500 dark:text-gray-400 text-xs">
+                                Created {Calendar.strftime(api_key.inserted_at, "%Y-%m-%d")}
+                              </div>
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
+                              <%= if api_key.user do %>
+                                {api_key.user.email}
+                              <% else %>
+                                <span class="text-gray-500 dark:text-gray-400">Unknown</span>
+                              <% end %>
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                              {Calendar.strftime(api_key.expires_at, "%Y-%m-%d")}
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm">
+                              <%= if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt do %>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                                  Valid
+                                </span>
+                              <% else %>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200">
+                                  Expired
+                                </span>
+                              <% end %>
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-right">
+                              <button
+                                type="button"
+                                phx-click="delete_api_key"
+                                phx-value-api-key-id={api_key.id}
+                                onclick="return confirm('Are you sure you want to delete this API key?');"
+                                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                                title="Delete"
+                              >
+                                <.icon name="hero-trash" class="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        <% end %>
+                      </tbody>
+                    </table>
                   </div>
                 <% end %>
               </div>
@@ -1505,6 +1952,262 @@ defmodule AliveProxyWeb.TenantShowLive do
                   </div>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      <% end %>
+
+      <%!-- Add Proxy User Modal --%>
+      <%= if @show_add_proxy_user_modal do %>
+        <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+          <div class="flex items-center justify-center min-h-screen p-4">
+            <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+              <h2 class="text-lg font-bold mb-4 text-gray-900 dark:text-white">Add Proxy User</h2>
+
+              <%= if @proxy_user_credentials do %>
+                <div class="space-y-4">
+                  <div class="rounded-md bg-green-50 dark:bg-green-900/20 p-4">
+                    <h3 class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+                      Proxy User Created Successfully!
+                    </h3>
+                    <p class="text-sm text-green-700 dark:text-green-300 mb-3">
+                      Save these credentials now. The password cannot be retrieved later.
+                    </p>
+                    <div class="space-y-2 bg-white dark:bg-gray-900 p-3 rounded border border-green-300 dark:border-green-700">
+                      <div>
+                        <span class="text-xs text-gray-600 dark:text-gray-400">Username:</span>
+                        <code class="block text-sm font-mono text-gray-900 dark:text-gray-100">
+                          {@proxy_user_credentials.username}
+                        </code>
+                      </div>
+                      <%= if Map.has_key?(@proxy_user_credentials, :password) do %>
+                        <div>
+                          <span class="text-xs text-gray-600 dark:text-gray-400">Password:</span>
+                          <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
+                            {@proxy_user_credentials.password}
+                          </code>
+                        </div>
+                      <% else %>
+                        <div class="text-sm text-gray-600 dark:text-gray-400">
+                          This proxy user uses IP-based authentication only.
+                        </div>
+                      <% end %>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    phx-click="hide_add_proxy_user_modal"
+                    class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+                  >
+                    Close
+                  </button>
+                </div>
+              <% else %>
+                <form phx-submit="add_proxy_user">
+                  <div class="space-y-4">
+                    <%= if @add_proxy_user_error do %>
+                      <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                        <p class="text-sm text-red-800 dark:text-red-200">{@add_proxy_user_error}</p>
+                      </div>
+                    <% end %>
+
+                    <div>
+                      <label
+                        for="display_name"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Display Name
+                      </label>
+                      <input
+                        type="text"
+                        id="display_name"
+                        name="display_name"
+                        required
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="e.g., CI/CD Pipeline"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        for="auth_mode"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Authentication Mode
+                      </label>
+                      <select
+                        id="auth_mode"
+                        name="auth_mode"
+                        required
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option value="basic">Password Only</option>
+                        <option value="ip">IP Address Only</option>
+                        <option value="both">Password + IP Address</option>
+                      </select>
+                    </div>
+
+                    <div class="flex justify-end space-x-3 pt-4">
+                      <button
+                        type="button"
+                        phx-click="hide_add_proxy_user_modal"
+                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+                      >
+                        Create Proxy User
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      <% end %>
+
+      <%!-- Add API Key Modal --%>
+      <%= if @show_add_api_key_modal do %>
+        <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+          <div class="flex items-center justify-center min-h-screen p-4">
+            <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+              <h2 class="text-lg font-bold mb-4 text-gray-900 dark:text-white">Generate API Key</h2>
+
+              <%= if @api_key_credentials do %>
+                <div class="space-y-4">
+                  <div class="rounded-md bg-green-50 dark:bg-green-900/20 p-4">
+                    <h3 class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+                      API Key Generated Successfully!
+                    </h3>
+                    <p class="text-sm text-green-700 dark:text-green-300 mb-3">
+                      Save this API key now. You won't be able to see it again.
+                    </p>
+                    <div class="bg-white dark:bg-gray-900 p-3 rounded border border-green-300 dark:border-green-700">
+                      <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
+                        {@api_key_credentials}
+                      </code>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    phx-click="hide_add_api_key_modal"
+                    class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+                  >
+                    Close
+                  </button>
+                </div>
+              <% else %>
+                <form phx-submit="add_api_key">
+                  <div class="space-y-4">
+                    <%= if @add_api_key_error do %>
+                      <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                        <p class="text-sm text-red-800 dark:text-red-200">{@add_api_key_error}</p>
+                      </div>
+                    <% end %>
+
+                    <div>
+                      <label
+                        for="api_key_name"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Key Name (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        id="api_key_name"
+                        name="name"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="e.g., Production API Key"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        for="expires_in_days"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Expires In (Days)
+                      </label>
+                      <select
+                        id="expires_in_days"
+                        name="expires_in_days"
+                        required
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option value="7">7 days</option>
+                        <option value="30" selected>30 days</option>
+                        <option value="90">90 days</option>
+                        <option value="180">180 days</option>
+                        <option value="365">1 year</option>
+                      </select>
+                    </div>
+
+                    <div class="flex justify-end space-x-3 pt-4">
+                      <button
+                        type="button"
+                        phx-click="hide_add_api_key_modal"
+                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+                      >
+                        Generate API Key
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      <% end %>
+
+      <%!-- Credentials Display Modal (for regenerated proxy passwords) --%>
+      <%= if @proxy_user_credentials && !@show_add_proxy_user_modal do %>
+        <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+          <div class="flex items-center justify-center min-h-screen p-4">
+            <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+              <h2 class="text-lg font-bold mb-4 text-gray-900 dark:text-white">
+                New Password Generated
+              </h2>
+              <div class="space-y-4">
+                <div class="rounded-md bg-yellow-50 dark:bg-yellow-900/20 p-4">
+                  <p class="text-sm text-yellow-800 dark:text-yellow-200 mb-3">
+                    Save this password now. It cannot be retrieved later.
+                  </p>
+                  <div class="space-y-2 bg-white dark:bg-gray-900 p-3 rounded border border-yellow-300 dark:border-yellow-700">
+                    <div>
+                      <span class="text-xs text-gray-600 dark:text-gray-400">Username:</span>
+                      <code class="block text-sm font-mono text-gray-900 dark:text-gray-100">
+                        {@proxy_user_credentials.username}
+                      </code>
+                    </div>
+                    <div>
+                      <span class="text-xs text-gray-600 dark:text-gray-400">New Password:</span>
+                      <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
+                        {@proxy_user_credentials.password}
+                      </code>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  phx-click="close_credentials_modal"
+                  class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

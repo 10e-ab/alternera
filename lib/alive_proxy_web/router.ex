@@ -7,10 +7,8 @@ defmodule AliveProxyWeb.Router do
 
   pipeline :mcp do
     plug AshAuthentication.Strategy.ApiKey.Plug,
-      resource: AliveProxy.Accounts.User,
-      # Use `required?: false` to allow unauthenticated
-      # users to connect, for example if some tools
-      # are publicly accessible.
+      resource: AliveProxy.Accounts.Tenant,
+      strategy: :api_key,
       required?: true
   end
 
@@ -79,7 +77,7 @@ defmodule AliveProxyWeb.Router do
     forward "/", AshAi.Mcp.Router,
       tools: [
         # Proxy monitoring tool
-        :get_proxy_requests
+        :search_http_proxy_logs
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :alive_proxy

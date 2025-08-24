@@ -10,15 +10,24 @@ defmodule AliveProxy.Accounts.ApiKey do
     repo AliveProxy.Repo
   end
 
+  code_interface do
+    domain AliveProxy.Accounts
+    define :create
+    define :read
+    define :update
+    define :destroy
+  end
+
   actions do
     defaults [:read, :destroy]
 
     create :create do
       primary? true
-      accept [:user_id, :tenant_id, :expires_at, :name]
+      # user_id is now optional - API keys belong to tenants
+      accept [:tenant_id, :expires_at, :name, :user_id]
 
       change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
-              prefix: :aliveproxy, hash: :api_key_hash}
+              prefix: :apikey, hash: :api_key_hash}
     end
 
     update :update do
@@ -32,20 +41,27 @@ defmodule AliveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
-    # Super admins can manage all API keys
+    # Super admin users can manage all API keys
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
     end
 
-    # Users can manage their own API keys within their current tenant
-    policy always() do
-      authorize_if expr(user_id == ^actor(:id) and tenant_id == ^actor(:current_tenant_id))
+    # Allow tenant actors to access their own API keys (for API authentication)
+    policy actor_attribute_equals(:__struct__, AliveProxy.Accounts.Tenant) do
+      authorize_if expr(tenant_id == ^actor(:id))
+    end
+
+    # Users can manage API keys in their current tenant
+    policy actor_attribute_equals(:__struct__, AliveProxy.Accounts.User) do
+      authorize_if expr(tenant_id == ^actor(:current_tenant_id))
     end
   end
 
   multitenancy do
     strategy :attribute
     attribute :tenant_id
+    # Allow reads without tenant context for authentication
+    global? true
   end
 
   attributes do
@@ -69,10 +85,15 @@ defmodule AliveProxy.Accounts.ApiKey do
   end
 
   relationships do
-    belongs_to :user, AliveProxy.Accounts.User
-
+    # Changed: API keys now belong directly to tenants, not users
     belongs_to :tenant, AliveProxy.Accounts.Tenant do
       allow_nil? false
+      public? true
+    end
+
+    # Keep user relationship as optional for tracking who created the key
+    belongs_to :user, AliveProxy.Accounts.User do
+      allow_nil? true
       public? true
     end
   end

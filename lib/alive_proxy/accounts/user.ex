@@ -67,6 +67,11 @@ defmodule AliveProxy.Accounts.User do
       prepare AshAuthentication.Preparations.FilterBySubject
     end
 
+    read :by_id do
+      description "Get a user by ID"
+      get_by [:id]
+    end
+
     update :change_password do
       # Use this action to allow users to change their password by providing
       # their current password and a new password.

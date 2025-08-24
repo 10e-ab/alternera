@@ -91,13 +91,24 @@ defmodule AliveProxy.Mcp.ProxyTools do
         constraints max: 1000, min: 1
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
+          # Get the tenant from the context (authenticated via API key)
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
           # Build the query with filters
           query = build_filtered_query(input.arguments)
 
-          # Execute the query
-          case Ash.read(query, actor: :system, authorize?: false) do
+          # Execute the query with tenant context
+          read_opts =
+            if tenant_id do
+              [actor: tenant, tenant: tenant_id, authorize?: false]
+            else
+              [actor: :system, authorize?: false]
+            end
+
+          case Ash.read(query, read_opts) do
             {:ok, logs} ->
               # Transform to response format
               results = format_results(logs)

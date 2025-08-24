@@ -8,7 +8,17 @@ defmodule AliveProxy.Accounts.Tenant do
     otp_app: :alive_proxy,
     domain: AliveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshAuthentication]
+
+  authentication do
+    strategies do
+      api_key :api_key do
+        api_key_relationship :valid_api_keys
+        api_key_hash_attribute :api_key_hash
+      end
+    end
+  end
 
   postgres do
     table "tenants"
@@ -65,6 +75,11 @@ defmodule AliveProxy.Accounts.Tenant do
       argument :id, :uuid, allow_nil?: false
       get? true
       filter expr(id == ^arg(:id))
+    end
+
+    read :sign_in_with_api_key do
+      argument :api_key, :string, allow_nil?: false
+      prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
     end
   end
 
@@ -169,6 +184,11 @@ defmodule AliveProxy.Accounts.Tenant do
     has_many :http_exchanges, AliveProxy.Proxy.HttpExchange
     has_many :mocks, AliveProxy.Proxy.Mock
     has_many :api_keys, AliveProxy.Accounts.ApiKey
+
+    # For AshAuthentication API key strategy
+    has_many :valid_api_keys, AliveProxy.Accounts.ApiKey do
+      filter expr(valid)
+    end
   end
 
   identities do
