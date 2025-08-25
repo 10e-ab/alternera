@@ -1,9 +1,11 @@
 defmodule AliveProxy.SettingsCache do
   @moduledoc """
   GenServer that caches proxy settings in memory to avoid database queries on every request.
+  Now supports multi-tenancy by caching settings for all tenants.
   """
   use GenServer
   require Logger
+  require Ash.Query
 
   # Refresh cache every 5 minutes as a safety measure
   @refresh_interval :timer.minutes(5)
@@ -15,18 +17,39 @@ defmodule AliveProxy.SettingsCache do
   end
 
   @doc """
-  Get cached settings. Returns a map with settings or empty defaults if not loaded.
+  Get cached settings for a specific tenant. Returns a map with settings or empty defaults if not loaded.
+  If tenant_id is nil, returns default/legacy settings.
+  Handles both binary and string UUID formats.
   """
-  def get_settings do
-    GenServer.call(__MODULE__, :get_settings)
+  def get_settings(tenant_id \\ nil) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_settings, normalized_id})
   end
 
   @doc """
-  Get only the ignored hosts list from cached settings.
+  Get only the ignored hosts list from cached settings for a specific tenant.
+  Handles both binary and string UUID formats.
   """
-  def get_ignored_hosts do
-    GenServer.call(__MODULE__, :get_ignored_hosts)
+  def get_ignored_hosts(tenant_id \\ nil) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_ignored_hosts, normalized_id})
   end
+  
+  # Helper function to normalize tenant_id to string format
+  defp normalize_tenant_id(nil), do: nil
+  defp normalize_tenant_id(tenant_id) when is_binary(tenant_id) do
+    case byte_size(tenant_id) do
+      16 ->
+        # It's a binary UUID, convert to string
+        Ecto.UUID.cast!(tenant_id)
+      _ ->
+        # It's already a string UUID
+        tenant_id
+    end
+  end
+  defp normalize_tenant_id(tenant_id), do: tenant_id
 
   @doc """
   Refresh the cache from database. Called when settings are updated.
@@ -40,86 +63,113 @@ defmodule AliveProxy.SettingsCache do
   @impl true
   def init(_opts) do
     # Load settings immediately on startup
-    settings = load_settings_from_db()
+    tenant_settings = load_tenant_settings()
 
     # Schedule periodic refresh as a safety measure
     schedule_refresh()
 
     Logger.info(
-      "Settings cache initialized with #{length(settings.ignored_hosts || [])} ignored hosts"
+      "Settings cache initialized with settings for #{map_size(tenant_settings)} tenants"
     )
 
-    {:ok, %{settings: settings}}
+    {:ok, %{tenant_settings: tenant_settings}}
   end
 
   @impl true
-  def handle_call(:get_settings, _from, %{settings: settings} = state) do
+  def handle_call({:get_settings, tenant_id}, _from, state) do
+    settings =
+      if tenant_id do
+        tenant_settings = Map.get(state.tenant_settings, tenant_id, %{})
+        Logger.debug("SettingsCache.get_settings for tenant #{inspect(tenant_id)}: #{inspect(tenant_settings)}")
+        tenant_settings
+      else
+        Logger.debug("SettingsCache.get_settings for nil tenant: returning empty settings")
+        %{}
+      end
+
     {:reply, settings, state}
   end
 
   @impl true
-  def handle_call(:get_ignored_hosts, _from, %{settings: settings} = state) do
+  def handle_call({:get_ignored_hosts, tenant_id}, _from, state) do
+    settings =
+      if tenant_id do
+        Map.get(state.tenant_settings, tenant_id, %{})
+      else
+        %{}
+      end
+
     ignored_hosts = Map.get(settings, :ignored_hosts, []) || []
     {:reply, ignored_hosts, state}
+  end
+
+  # Support legacy calls without tenant_id - return empty settings
+  @impl true
+  def handle_call(:get_settings, _from, state) do
+    {:reply, %{}, state}
+  end
+
+  @impl true
+  def handle_call(:get_ignored_hosts, _from, state) do
+    {:reply, [], state}
   end
 
   @impl true
   def handle_cast(:refresh, state) do
     Logger.debug("Refreshing settings cache from database")
-    settings = load_settings_from_db()
+    tenant_settings = load_tenant_settings()
 
-    Logger.info(
-      "Settings cache refreshed with #{length(settings.ignored_hosts || [])} ignored hosts"
-    )
+    Logger.info("Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants")
 
-    {:noreply, %{state | settings: settings}}
+    {:noreply, %{state | tenant_settings: tenant_settings}}
   end
 
   @impl true
   def handle_info(:scheduled_refresh, state) do
     Logger.debug("Performing scheduled settings cache refresh")
-    settings = load_settings_from_db()
+    tenant_settings = load_tenant_settings()
     schedule_refresh()
-    {:noreply, %{state | settings: settings}}
+    {:noreply, %{state | tenant_settings: tenant_settings}}
   end
 
   # Private Functions
 
-  defp load_settings_from_db do
-    case AliveProxy.Proxy.Settings.read() do
-      {:ok, [settings | _]} ->
-        # Convert to a plain map to avoid struct access issues
-        %{
-          ignored_hosts: settings.ignored_hosts || [],
-          mask_headers: settings.mask_headers || [],
-          mask_query_params: settings.mask_query_params || [],
-          mask_body_patterns: settings.mask_body_patterns || [],
-          allow_filter_on_masked_data: settings.allow_filter_on_masked_data || false,
-          auto_pause_on_expand: settings.auto_pause_on_expand || false,
-          timezone: settings.timezone || "UTC",
-          redaction_enabled: settings.redaction_enabled || false,
-          redact_headers: settings.redact_headers || [],
-          redact_query_params: settings.redact_query_params || [],
-          redact_body_patterns: settings.redact_body_patterns || []
-        }
+  defp load_tenant_settings do
+    query = AliveProxy.Accounts.Tenant
 
-      _ ->
-        # Return default settings if none exist
-        %{
-          ignored_hosts: [],
-          mask_headers: [],
-          mask_query_params: [],
-          mask_body_patterns: [],
-          allow_filter_on_masked_data: false,
-          auto_pause_on_expand: false,
-          timezone: "UTC",
-          redaction_enabled: false,
-          redact_headers: [],
-          redact_query_params: [],
-          redact_body_patterns: []
-        }
+    case Ash.read(query, authorize?: false) do
+      {:ok, tenants} ->
+        result = Map.new(tenants, fn tenant ->
+          settings = tenant_to_settings_map(tenant)
+          Logger.debug("Loading settings for tenant #{tenant.id}: #{inspect(settings)}")
+          {tenant.id, settings}
+        end)
+        Logger.info("Loaded settings for #{length(tenants)} tenants")
+        result
+
+      error ->
+        Logger.error("Failed to load tenant settings: #{inspect(error)}")
+        %{}
     end
   end
+
+  defp tenant_to_settings_map(tenant) do
+    %{
+      ignored_hosts: tenant.ignored_hosts || [],
+      mask_headers: tenant.mask_headers || [],
+      mask_query_params: tenant.mask_query_params || [],
+      mask_body_patterns: tenant.mask_body_patterns || [],
+      allow_filter_on_masked_data: tenant.allow_filter_on_masked_data || false,
+      redaction_enabled: tenant.redaction_enabled || false,
+      redact_headers: tenant.redact_headers || [],
+      redact_query_params: tenant.redact_query_params || [],
+      redact_body_patterns: tenant.redact_body_patterns || [],
+      # Note: auto_pause_on_expand and timezone are now user-level settings
+      auto_pause_on_expand: false,
+      timezone: "UTC"
+    }
+  end
+
 
   defp schedule_refresh do
     Process.send_after(self(), :scheduled_refresh, @refresh_interval)
