@@ -19,9 +19,17 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
+    # Get tenant_id from auth_info for tenant-specific redaction
+    tenant_id = Map.get(auth_info, :tenant_id)
+    Logger.debug("HttpExchangeRecorder.broadcast_request - auth_info: #{inspect(auth_info)}")
+    Logger.debug("HttpExchangeRecorder.broadcast_request - tenant_id: #{inspect(tenant_id)}")
+    Logger.debug("HttpExchangeRecorder.broadcast_request - headers before redaction: #{inspect(request_data.headers)}")
+
     # Apply redaction to headers and query params
-    redacted_headers = DataRedactor.redact_headers(request_data.headers)
-    redacted_query_params = DataRedactor.redact_query_params(query_params)
+    redacted_headers = DataRedactor.redact_headers(request_data.headers, tenant_id)
+    redacted_query_params = DataRedactor.redact_query_params(query_params, tenant_id)
+    
+    Logger.debug("HttpExchangeRecorder.broadcast_request - headers after redaction: #{inspect(redacted_headers)}")
 
     # Generate a temporary ID for UI tracking
     temp_request_id = Ecto.UUID.generate()
@@ -111,11 +119,14 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
 
+    # Get tenant_id for redaction
+    tenant_id = prepared_request.tenant_id
+
     # Handle request body storage
-    request_storage = store_request_body(prepared_request, record_id)
+    request_storage = store_request_body(prepared_request, record_id, tenant_id)
 
     # Handle response body storage
-    response_storage = store_response_body(response, record_id)
+    response_storage = store_response_body(response, record_id, tenant_id)
 
     # Build attributes for the exchange
     attrs =
@@ -161,8 +172,11 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     # Create a unique record ID for body storage
     record_id = Ecto.UUID.generate()
 
+    # Get tenant_id for redaction
+    tenant_id = prepared_request.tenant_id
+
     # Handle request body storage
-    request_storage = store_request_body(prepared_request, record_id)
+    request_storage = store_request_body(prepared_request, record_id, tenant_id)
 
     # Use provided error body or generate default one
     final_error_body = error_body || format_error_body(error_reason)
@@ -194,7 +208,7 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_request_body(prepared_request, record_id) do
+  defp store_request_body(prepared_request, record_id, tenant_id) do
     case prepared_request.body do
       nil ->
         create_empty_storage_result()
@@ -203,7 +217,7 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
         create_empty_storage_result()
 
       body when is_binary(body) ->
-        redacted_body = DataRedactor.redact_body(body)
+        redacted_body = DataRedactor.redact_body(body, tenant_id)
 
         content_type =
           ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
@@ -223,10 +237,10 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_response_body(response, record_id) do
+  defp store_response_body(response, record_id, tenant_id) do
     # Normalize response headers
     normalized_headers = normalize_response_headers(response.headers)
-    redacted_headers = DataRedactor.redact_headers(normalized_headers)
+    redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
     case response.body do
       nil ->
@@ -236,7 +250,7 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
         create_empty_storage_result()
 
       body when is_binary(body) ->
-        redacted_body = DataRedactor.redact_body(body)
+        redacted_body = DataRedactor.redact_body(body, tenant_id)
         content_type = ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
 
         case BodyStorage.store_body(redacted_body, content_type, record_id, redacted_headers) do
@@ -268,9 +282,12 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
          response_time_ms,
          retry_count
        ) do
+    # Get tenant_id for redaction
+    tenant_id = prepared_request.tenant_id
+
     # Normalize and redact response headers
     normalized_headers = normalize_response_headers(response.headers)
-    redacted_response_headers = DataRedactor.redact_headers(normalized_headers)
+    redacted_response_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
     %{
       # Request fields

@@ -19,10 +19,11 @@ defmodule AliveProxy.Proxy.HttpExchange do
     domain AliveProxy.Proxy
     define :create
     define :read
+    define :destroy
   end
 
   actions do
-    defaults [:read]
+    defaults [:read, :destroy]
 
     create :create do
       primary? true
@@ -74,7 +75,7 @@ defmodule AliveProxy.Proxy.HttpExchange do
       authorize_if always()
     end
 
-    # Super admins can see all exchanges
+    # Super admins can do everything
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
     end
@@ -87,6 +88,15 @@ defmodule AliveProxy.Proxy.HttpExchange do
     # Only system can create exchanges (from proxy server)
     policy action_type(:create) do
       authorize_if always()
+    end
+    
+    # Tenant admins and owners can delete exchanges (including bulk delete)
+    policy action_type(:destroy) do
+      authorize_if expr(
+        exists(tenant.memberships, 
+          user_id == ^actor(:id) and role in [:admin, :owner]
+        )
+      )
     end
   end
 
