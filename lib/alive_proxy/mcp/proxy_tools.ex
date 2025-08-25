@@ -111,7 +111,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
           case Ash.read(query, read_opts) do
             {:ok, logs} ->
               # Transform to response format
-              results = format_results(logs)
+              results = format_results(logs, tenant_id)
               {:ok, %{logs: results, count: length(results)}}
 
             {:error, error} ->
@@ -460,11 +460,11 @@ defmodule AliveProxy.Mcp.ProxyTools do
   end
 
   # Format results for MCP response
-  defp format_results(exchanges) do
+  defp format_results(exchanges, tenant_id \\ nil) do
     Enum.map(exchanges, fn exchange ->
       # Get masked data
-      masked_headers = DataMasker.mask_headers(exchange.request_headers)
-      masked_query_params = DataMasker.mask_query_params(exchange.query_params)
+      masked_headers = DataMasker.mask_headers(exchange.request_headers, tenant_id)
+      masked_query_params = DataMasker.mask_query_params(exchange.query_params, tenant_id)
 
       # Build base request data
       result = %{
@@ -492,7 +492,7 @@ defmodule AliveProxy.Mcp.ProxyTools do
 
       # Add response if present (status_code indicates we have a response)
       if exchange.status_code do
-        masked_response_headers = DataMasker.mask_headers(exchange.response_headers)
+        masked_response_headers = DataMasker.mask_headers(exchange.response_headers, tenant_id)
 
         response_data = %{
           status_code: exchange.status_code,
