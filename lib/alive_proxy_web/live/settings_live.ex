@@ -7,6 +7,7 @@ defmodule AliveProxyWeb.SettingsLive do
   use AliveProxyWeb, :live_view
   require Logger
   require Ash.Query
+  import AliveProxyWeb.Components.Modal
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -102,6 +103,9 @@ defmodule AliveProxyWeb.SettingsLive do
       |> assign(:managing_ip_user, nil)
       |> assign(:managing_ip_addresses, [])
       |> assign(:ip_error, nil)
+      # Delete exchanges modal state
+      |> assign(:show_delete_exchanges_modal, false)
+      |> assign(:exchanges_count, 0)
 
     {:ok, socket}
   end
@@ -581,6 +585,112 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_event("toggle_proxy_password", _params, socket) do
     {:noreply, assign(socket, :show_proxy_password, !socket.assigns.show_proxy_password)}
+  end
+
+  def handle_event("delete_all_exchanges", _params, socket) do
+    require Logger
+    
+    # Check permission
+    if socket.assigns.can_edit_tenant do
+      tenant = socket.assigns.current_tenant
+      current_user = socket.assigns.current_user
+      
+      if tenant do
+        Logger.debug("Delete all exchanges clicked for tenant #{tenant.id} in settings")
+        
+        # Delete all exchanges for this tenant
+        query = 
+          AliveProxy.Proxy.HttpExchange
+          |> Ash.Query.new()
+        
+        case Ash.bulk_destroy(query, :destroy, %{}, 
+               tenant: tenant.id, 
+               actor: current_user,
+               return_errors?: true,
+               return_records?: false) do
+          %Ash.BulkResult{status: :success} ->
+            Logger.info("Successfully deleted all exchanges for tenant #{tenant.id}")
+            {:noreply,
+             socket
+             |> put_flash(:info, "All HTTP exchanges have been deleted successfully")}
+          
+          result ->
+            Logger.error("Failed to delete exchanges: #{inspect(result)}")
+            {:noreply,
+             socket
+             |> put_flash(:error, "Failed to delete exchanges")}
+        end
+      else
+        {:noreply, put_flash(socket, :error, "No tenant selected")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You don't have permission to delete exchanges")}
+    end
+  end
+
+  def handle_event("show_delete_exchanges_modal", _params, socket) do
+    tenant = socket.assigns.current_tenant
+    
+    if tenant do
+      # Count the exchanges for this tenant
+      query = 
+        AliveProxy.Proxy.HttpExchange
+        |> Ash.Query.new()
+      
+      case Ash.count(query, tenant: tenant.id, authorize?: false) do
+        {:ok, count} ->
+          {:noreply, 
+           socket
+           |> assign(:exchanges_count, count)
+           |> assign(:show_delete_exchanges_modal, true)}
+        
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Failed to count exchanges")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "No tenant selected")}
+    end
+  end
+
+  def handle_event("cancel_delete_exchanges", _params, socket) do
+    {:noreply, assign(socket, :show_delete_exchanges_modal, false)}
+  end
+
+  def handle_event("confirm_delete_exchanges", _params, socket) do
+    # Check permission
+    if socket.assigns.can_edit_tenant do
+      tenant = socket.assigns.current_tenant
+      current_user = socket.assigns.current_user
+      
+      if tenant do
+        # Delete all exchanges for this tenant
+        query = 
+          AliveProxy.Proxy.HttpExchange
+          |> Ash.Query.new()
+        
+        case Ash.bulk_destroy(query, :destroy, %{}, 
+               tenant: tenant.id, 
+               actor: current_user,
+               return_errors?: false) do
+          %Ash.BulkResult{status: :success, records: _records} ->
+            {:noreply,
+             socket
+             |> assign(:show_delete_exchanges_modal, false)
+             |> assign(:exchanges_count, 0)
+             |> put_flash(:info, "All HTTP exchanges have been deleted successfully")}
+          
+          _ ->
+            {:noreply,
+             socket
+             |> assign(:show_delete_exchanges_modal, false)
+             |> put_flash(:error, "Failed to delete exchanges")}
+        end
+      else
+        {:noreply, put_flash(socket, :error, "No tenant selected")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You don't have permission to delete exchanges")}
+    end
   end
 
   # Private helper functions
@@ -1328,6 +1438,31 @@ defmodule AliveProxyWeb.SettingsLive do
                 </div>
               </.form>
             </div>
+            
+            <!-- Data Management Section -->
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6 mt-6">
+              <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
+                Data Management
+              </h2>
+              
+              <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
+                <h3 class="text-sm font-medium text-red-800 dark:text-red-300 mb-2">
+                  Danger Zone
+                </h3>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  Delete all HTTP exchange records for this organization. This action cannot be undone.
+                </p>
+                <button
+                  type="button"
+                  phx-click="delete_all_exchanges"
+                  data-confirm="Are you sure you want to delete all HTTP exchanges? This action cannot be undone."
+                  class="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 inline-flex items-center"
+                >
+                  <.icon name="hero-trash" class="w-4 h-4 mr-2" />
+                  Delete All HTTP Exchanges
+                </button>
+              </div>
+            </div>
           <% end %>
           
     <!-- Security Tab -->
@@ -1885,6 +2020,49 @@ defmodule AliveProxyWeb.SettingsLive do
           </div>
         </div>
       <% end %>
+      
+      <!-- Delete Exchanges Confirmation Modal -->
+      <.modal
+        id="delete-exchanges-modal"
+        show={@show_delete_exchanges_modal}
+        on_cancel={JS.push("cancel_delete_exchanges")}
+      >
+        <div class="sm:flex sm:items-start">
+          <div class="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-red-100 sm:mx-0 sm:h-10 sm:w-10">
+            <.icon name="hero-exclamation-triangle" class="h-6 w-6 text-red-600" />
+          </div>
+          <div class="mt-3 text-center sm:ml-4 sm:mt-0 sm:text-left">
+            <h3 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
+              Delete All HTTP Exchanges
+            </h3>
+            <div class="mt-2">
+              <p class="text-sm text-gray-500 dark:text-gray-400">
+                Are you sure you want to delete all HTTP exchange records for this organization?
+                This will permanently remove <span class="font-semibold"><%= @exchanges_count %></span> records.
+              </p>
+              <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
+                This action cannot be undone.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="mt-5 sm:mt-4 sm:flex sm:flex-row-reverse">
+          <button
+            type="button"
+            phx-click="confirm_delete_exchanges"
+            class="inline-flex w-full justify-center rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 sm:ml-3 sm:w-auto"
+          >
+            Delete All Records
+          </button>
+          <button
+            type="button"
+            phx-click="cancel_delete_exchanges"
+            class="mt-3 inline-flex w-full justify-center rounded-md bg-white dark:bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-900 dark:text-gray-200 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 sm:mt-0 sm:w-auto"
+          >
+            Cancel
+          </button>
+        </div>
+      </.modal>
     </Layouts.app>
     """
   end
