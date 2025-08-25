@@ -8,10 +8,11 @@ defmodule AliveProxy.DataMasker do
   @doc """
   Get the current settings for data masking from cache.
   Returns empty lists if no settings are configured.
+  Accepts an optional tenant_id for multi-tenant support.
   """
-  def get_settings do
+  def get_settings(tenant_id \\ nil) do
     # Get settings from cache instead of database
-    AliveProxy.SettingsCache.get_settings()
+    AliveProxy.SettingsCache.get_settings(tenant_id)
   end
 
   @doc """
@@ -23,12 +24,15 @@ defmodule AliveProxy.DataMasker do
       iex> AliveProxy.DataMasker.mask_headers(headers)
       %{"authorization" => "**********", "user-agent" => "Chrome"}
   """
-  def mask_headers(headers) when is_map(headers) do
-    settings = get_settings()
-    mask_map_values(headers, settings.mask_headers)
+  def mask_headers(headers, tenant_id \\ nil)
+
+  def mask_headers(headers, tenant_id) when is_map(headers) do
+    settings = get_settings(tenant_id)
+    mask_headers_list = Map.get(settings, :mask_headers, [])
+    mask_map_values(headers, mask_headers_list)
   end
 
-  def mask_headers(headers), do: headers
+  def mask_headers(headers, _tenant_id), do: headers
 
   @doc """
   Mask query parameters based on current settings.
@@ -39,12 +43,15 @@ defmodule AliveProxy.DataMasker do
       iex> AliveProxy.DataMasker.mask_query_params(query_params)
       %{"token" => "**********", "search" => "elixir"}
   """
-  def mask_query_params(query_params) when is_map(query_params) do
-    settings = get_settings()
-    mask_map_values(query_params, settings.mask_query_params)
+  def mask_query_params(query_params, tenant_id \\ nil)
+
+  def mask_query_params(query_params, tenant_id) when is_map(query_params) do
+    settings = get_settings(tenant_id)
+    mask_query_params_list = Map.get(settings, :mask_query_params, [])
+    mask_map_values(query_params, mask_query_params_list)
   end
 
-  def mask_query_params(query_params), do: query_params
+  def mask_query_params(query_params, _tenant_id), do: query_params
 
   @doc """
   Mask headers in a specific map based on provided mask field list.
@@ -148,12 +155,14 @@ defmodule AliveProxy.DataMasker do
       iex> AliveProxy.DataMasker.mask_body(body)
       "grant_type=client_credentials&client_secret=**********&scope=read"
   """
-  def mask_body(body) when is_binary(body) do
-    settings = get_settings()
+  def mask_body(body, tenant_id \\ nil)
+
+  def mask_body(body, tenant_id) when is_binary(body) do
+    settings = get_settings(tenant_id)
     mask_body_with_patterns(body, settings.mask_body_patterns)
   end
 
-  def mask_body(body), do: body
+  def mask_body(body, _tenant_id), do: body
 
   @doc """
   Mask data in body content using specific regex patterns, replacing with empty strings for search.
@@ -379,15 +388,18 @@ defmodule AliveProxy.DataMasker do
   @doc """
   Get displayable body content for UI, handling all storage types.
   Applies masking for inline text bodies only.
+  Accepts an optional tenant_id for multi-tenant support.
   """
-  def get_displayable_body_content(record) when is_map(record) do
+  def get_displayable_body_content(record, tenant_id \\ nil)
+
+  def get_displayable_body_content(record, tenant_id) when is_map(record) do
     try do
       case Map.get(record, :storage_type) do
         :inline_text ->
           text_body = Map.get(record, :text_body)
 
           if is_binary(text_body) do
-            settings = get_settings()
+            settings = get_settings(tenant_id)
             masked_body = mask_body_with_patterns(text_body, settings.mask_body_patterns)
             {:ok, :text, masked_body}
           else
@@ -447,7 +459,7 @@ defmodule AliveProxy.DataMasker do
     end
   end
 
-  def get_displayable_body_content(_), do: {:ok, :empty, ""}
+  def get_displayable_body_content(_, _), do: {:ok, :empty, ""}
 
   @doc """
   Check if body content contains masked data for the new storage structure.
@@ -470,8 +482,10 @@ defmodule AliveProxy.DataMasker do
   Get body content for search filtering with the new storage structure.
   For performance, file-stored bodies are limited to first 64KB for search.
   """
-  def get_body_for_search(record) when is_map(record) do
-    settings = get_settings()
+  def get_body_for_search(record, tenant_id \\ nil)
+
+  def get_body_for_search(record, tenant_id) when is_map(record) do
+    settings = get_settings(tenant_id)
 
     case record.storage_type do
       :inline_text when is_binary(record.text_body) ->
@@ -502,7 +516,7 @@ defmodule AliveProxy.DataMasker do
     end
   end
 
-  def get_body_for_search(_), do: ""
+  def get_body_for_search(_, _), do: ""
 
   # Read a portion of file content for search purposes.
   # Only reads first 64KB and only if content appears to be text.

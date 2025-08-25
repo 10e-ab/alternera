@@ -12,17 +12,18 @@ defmodule AliveProxy.DataRedactor do
   @doc """
   Get the current redaction settings from cache.
   Returns empty lists if no settings are configured.
+  Accepts an optional tenant_id for multi-tenant support.
   """
-  def get_settings do
+  def get_settings(tenant_id \\ nil) do
     # Get settings from cache instead of database
-    AliveProxy.SettingsCache.get_settings()
+    AliveProxy.SettingsCache.get_settings(tenant_id)
   end
 
   @doc """
   Check if redaction is enabled.
   """
-  def redaction_enabled? do
-    settings = get_settings()
+  def redaction_enabled?(tenant_id \\ nil) do
+    settings = get_settings(tenant_id)
     settings[:redaction_enabled] || false
   end
 
@@ -36,16 +37,29 @@ defmodule AliveProxy.DataRedactor do
       iex> AliveProxy.DataRedactor.redact_headers(headers)
       %{"authorization" => "[REDACTED]", "user-agent" => "Chrome"}
   """
-  def redact_headers(headers) when is_map(headers) do
-    if redaction_enabled?() do
-      settings = get_settings()
-      redact_map_values(headers, settings[:redact_headers] || [])
+  def redact_headers(headers, tenant_id \\ nil)
+
+  def redact_headers(headers, tenant_id) when is_map(headers) do
+    require Logger
+    Logger.debug("DataRedactor.redact_headers called with tenant_id: #{inspect(tenant_id)}")
+    Logger.debug("Headers to redact: #{inspect(headers)}")
+    
+    if redaction_enabled?(tenant_id) do
+      settings = get_settings(tenant_id)
+      Logger.debug("Redaction enabled for tenant #{inspect(tenant_id)}")
+      Logger.debug("Settings: #{inspect(settings)}")
+      Logger.debug("Headers to redact list: #{inspect(settings[:redact_headers])}")
+      
+      result = redact_map_values(headers, settings[:redact_headers] || [])
+      Logger.debug("Redacted headers result: #{inspect(result)}")
+      result
     else
+      Logger.debug("Redaction not enabled for tenant #{inspect(tenant_id)}")
       headers
     end
   end
 
-  def redact_headers(headers), do: headers
+  def redact_headers(headers, _tenant_id), do: headers
 
   @doc """
   Redact query parameters based on current settings.
@@ -57,16 +71,18 @@ defmodule AliveProxy.DataRedactor do
       iex> AliveProxy.DataRedactor.redact_query_params(query_params)
       %{"token" => "[REDACTED]", "search" => "elixir"}
   """
-  def redact_query_params(query_params) when is_map(query_params) do
-    if redaction_enabled?() do
-      settings = get_settings()
+  def redact_query_params(query_params, tenant_id \\ nil)
+
+  def redact_query_params(query_params, tenant_id) when is_map(query_params) do
+    if redaction_enabled?(tenant_id) do
+      settings = get_settings(tenant_id)
       redact_map_values(query_params, settings[:redact_query_params] || [])
     else
       query_params
     end
   end
 
-  def redact_query_params(query_params), do: query_params
+  def redact_query_params(query_params, _tenant_id), do: query_params
 
   @doc """
   Redact data in request/response bodies based on regex patterns.
@@ -78,16 +94,18 @@ defmodule AliveProxy.DataRedactor do
       iex> AliveProxy.DataRedactor.redact_body(body)
       "grant_type=client_credentials&client_secret=[REDACTED]&scope=read"
   """
-  def redact_body(body) when is_binary(body) do
-    if redaction_enabled?() do
-      settings = get_settings()
+  def redact_body(body, tenant_id \\ nil)
+
+  def redact_body(body, tenant_id) when is_binary(body) do
+    if redaction_enabled?(tenant_id) do
+      settings = get_settings(tenant_id)
       redact_body_with_patterns(body, settings[:redact_body_patterns] || [])
     else
       body
     end
   end
 
-  def redact_body(body), do: body
+  def redact_body(body, _tenant_id), do: body
 
   @doc """
   Redact headers with specific list of header names.
@@ -138,15 +156,19 @@ defmodule AliveProxy.DataRedactor do
   # Private helper functions
 
   defp redact_map_values(data_map, redact_keys) when is_map(data_map) and is_list(redact_keys) do
+    require Logger
     # Normalize redact keys to lowercase for case-insensitive comparison
     normalized_redact_keys = Enum.map(redact_keys, &String.downcase/1)
+    Logger.debug("Normalized redact keys: #{inspect(normalized_redact_keys)}")
 
     Enum.reduce(data_map, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
       normalized_key = String.downcase(key_str)
+      Logger.debug("Checking key '#{key_str}' (normalized: '#{normalized_key}') against redact list")
 
       redacted_value =
         if normalized_key in normalized_redact_keys do
+          Logger.debug("Key '#{key_str}' MATCHES redact list - will redact value")
           # For list values (like Set-Cookie headers), redact each value
           case value do
             values when is_list(values) ->
@@ -156,6 +178,7 @@ defmodule AliveProxy.DataRedactor do
               @redacted_value
           end
         else
+          Logger.debug("Key '#{key_str}' does not match redact list - keeping original value")
           value
         end
 
