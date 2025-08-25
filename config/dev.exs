@@ -83,7 +83,7 @@ config :alive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgq
 
 # Configure logger with file backends
 config :logger,
-  level: :info,
+  level: :debug,
   backends: [
     :console,
     {LoggerFileBackend, :debug_log},

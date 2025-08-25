@@ -109,6 +109,8 @@ defmodule AliveProxyWeb.Components.Modal do
       phx-mounted={@show && show_modal(@id)}
       phx-remove={hide_modal(@id)}
       data-cancel={JS.exec(@on_cancel, "phx-remove")}
+      data-show={@show}
+      phx-hook="Modal"
       class={["relative z-50 hidden", @class]}
     >
       <div

@@ -424,6 +424,91 @@ const ClipboardHook = {
   }
 };
 
+// Modal Hook to handle reactive show/hide
+const ModalHook = {
+  mounted() {
+    this.handleUpdated();
+  },
+  
+  updated() {
+    this.handleUpdated();
+  },
+  
+  handleUpdated() {
+    const show = this.el.dataset.show === "true";
+    const isHidden = this.el.classList.contains("hidden");
+    
+    if (show && isHidden) {
+      // Show the modal
+      this.showModal();
+    } else if (!show && !isHidden) {
+      // Hide the modal
+      this.hideModal();
+    }
+  },
+  
+  showModal() {
+    const id = this.el.id;
+    const bgEl = document.getElementById(`${id}-bg`);
+    const containerEl = document.getElementById(`${id}-container`);
+    
+    // Show modal
+    this.el.classList.remove("hidden");
+    
+    // Animate background
+    if (bgEl) {
+      bgEl.classList.add("opacity-100");
+      bgEl.classList.remove("opacity-0");
+    }
+    
+    // Animate container
+    if (containerEl) {
+      setTimeout(() => {
+        containerEl.classList.remove("opacity-0", "translate-y-4", "sm:translate-y-0", "sm:scale-95");
+        containerEl.classList.add("opacity-100", "translate-y-0", "sm:scale-100");
+      }, 50);
+    }
+    
+    // Add overflow hidden to body
+    document.body.classList.add("overflow-hidden");
+    
+    // Focus first focusable element
+    const contentEl = document.getElementById(`${id}-content`);
+    if (contentEl) {
+      const focusable = contentEl.querySelector('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+      if (focusable) {
+        focusable.focus();
+      }
+    }
+  },
+  
+  hideModal() {
+    const id = this.el.id;
+    const bgEl = document.getElementById(`${id}-bg`);
+    const containerEl = document.getElementById(`${id}-container`);
+    
+    // Animate container
+    if (containerEl) {
+      containerEl.classList.add("opacity-0", "translate-y-4", "sm:translate-y-0", "sm:scale-95");
+      containerEl.classList.remove("opacity-100", "translate-y-0", "sm:scale-100");
+    }
+    
+    // Animate background
+    if (bgEl) {
+      bgEl.classList.remove("opacity-100");
+      bgEl.classList.add("opacity-0");
+    }
+    
+    // Hide modal after animation
+    setTimeout(() => {
+      this.el.classList.add("hidden");
+    }, 300);
+    
+    // Remove overflow hidden from body
+    document.body.classList.remove("overflow-hidden");
+  }
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -441,6 +526,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
     Clipboard: ClipboardHook,
+    Modal: ModalHook,
   },
 });
 // Show progress bar on live navigation and form submits
