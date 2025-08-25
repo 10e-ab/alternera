@@ -14,12 +14,20 @@ defmodule AliveProxyWeb.SearchLive do
     # Get current user and their tenant
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    # Load settings for timezone and masking
-    settings = get_settings()
-    timezone = get_timezone(settings)
-    mask_headers = Map.get(settings, :mask_headers, [])
-    mask_query_params = Map.get(settings, :mask_query_params, [])
+    # Load tenant settings for masking
+    tenant_settings =
+      if tenant_id do
+        AliveProxy.SettingsCache.get_settings(tenant_id)
+      else
+        AliveProxy.SettingsCache.get_settings()
+      end
+
+    # Use user-level timezone setting
+    timezone = (current_user && current_user.timezone) || "UTC"
+    mask_headers = Map.get(tenant_settings, :mask_headers, [])
+    mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
 
     # Initialize filters
     initial_filters = %{
@@ -45,6 +53,7 @@ defmodule AliveProxyWeb.SearchLive do
       socket
       |> assign(:page_title, "Search History")
       |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_tenant_id, tenant_id)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
       |> assign(:timezone, timezone)

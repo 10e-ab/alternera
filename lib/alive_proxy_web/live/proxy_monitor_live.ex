@@ -32,10 +32,23 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       %{connected: connected?(socket), pid: self()}
     )
 
-    # Load settings for auto-pause configuration and timezone
-    settings = get_settings(socket.assigns[:current_user])
-    auto_pause_enabled = Map.get(settings, :auto_pause_on_expand, false)
-    timezone = Map.get(settings, :timezone, "UTC")
+    # Load user settings for auto-pause configuration and timezone
+    current_user = socket.assigns[:current_user]
+    auto_pause_enabled = (current_user && current_user.auto_pause_on_expand) || false
+    timezone = (current_user && current_user.timezone) || "UTC"
+
+    # Load tenant settings for masking/redaction
+    tenant_id = current_user && current_user.current_tenant_id
+
+    tenant_settings =
+      if tenant_id do
+        AliveProxy.SettingsCache.get_settings(tenant_id)
+      else
+        AliveProxy.SettingsCache.get_settings()
+      end
+
+    mask_headers = Map.get(tenant_settings, :mask_headers, [])
+    mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
 
     # Initialize filters from URL parameters if present
     initial_filters = %{
@@ -72,6 +85,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:page_title, "Proxy Monitor")
       |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_tenant_id, tenant_id)
       |> assign(:last_request_id, get_last_request_id(all_exchanges))
       |> assign(:expanded_rows, MapSet.new())
       |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
@@ -87,6 +101,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       |> assign(:auto_pause_enabled, auto_pause_enabled)
       |> assign(:filter_errors, %{})
       |> assign(:timezone, timezone)
+      |> assign(:masking_enabled, true)
+      |> assign(:mask_headers, mask_headers)
+      |> assign(:mask_query_params, mask_query_params)
       |> assign(:message_buffer, {[], []})
       |> assign(:circuit_breaker_open, false)
       |> assign(:message_count, 0)

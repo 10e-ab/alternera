@@ -29,6 +29,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
+  attr :tenant_id, :string, default: nil
 
   def http_exchange_table(assigns) do
     ~H"""
@@ -139,6 +140,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                     masking_enabled={@masking_enabled}
                     mask_headers={@mask_headers}
                     mask_query_params={@mask_query_params}
+                    tenant_id={@tenant_id}
                   />
                 </div>
               </td>
@@ -163,6 +165,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
+  attr :tenant_id, :string, default: nil
 
   def row_details(assigns) do
     # Check if we have full details loaded
@@ -291,7 +294,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data(@pair.request.headers, @masking_enabled, :headers) do %>
+                  <%= for {key, value} <- mask_sensitive_data_with_list(@pair.request.headers, @masking_enabled, @mask_headers, :headers) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values --%>
                       <%= for single_value <- value do %>
@@ -344,9 +347,10 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                   <div
                     :for={
                       {key, value} <-
-                        mask_sensitive_data(
+                        mask_sensitive_data_with_list(
                           @pair.request.query_params,
                           @masking_enabled,
+                          @mask_query_params,
                           :query_params
                         )
                     }
@@ -370,7 +374,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
 
             <div :if={DataMasker.record_has_body?(@pair.request)}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-              <.body_display record={@pair.request} />
+              <.body_display record={@pair.request} tenant_id={@tenant_id} />
             </div>
           </div>
         </div>
@@ -422,7 +426,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data(@pair.response.headers, @masking_enabled, :headers) do %>
+                  <%= for {key, value} <- mask_sensitive_data_with_list(@pair.response.headers, @masking_enabled, @mask_headers, :headers) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values (like Set-Cookie) --%>
                       <%= for single_value <- value do %>
@@ -465,7 +469,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
 
             <div :if={DataMasker.record_has_body?(@pair.response)}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
-              <.body_display record={@pair.response} />
+              <.body_display record={@pair.response} tenant_id={@tenant_id} />
             </div>
           </div>
 
@@ -586,6 +590,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   Renders the body content of a request or response with prettification options.
   """
   attr :record, :map, required: true
+  attr :tenant_id, :string, default: nil
 
   def body_display(assigns) do
     # Determine if this is a request or response record
@@ -629,7 +634,7 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
     body_id = "body-#{record_type}-#{assigns.record.id}"
     assigns = assign(assigns, :body_id, body_id)
 
-    case AliveProxy.DataMasker.get_displayable_body_content(assigns.record) do
+    case AliveProxy.DataMasker.get_displayable_body_content(assigns.record, assigns[:tenant_id]) do
       {:ok, :text, content} ->
         assigns = assign(assigns, :content, content)
         assigns = assign(assigns, :content_type, :text)
@@ -968,6 +973,24 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
     |> String.replace("_", " ")
   end
 
+  defp mask_sensitive_data_with_list(data, true, mask_list, :headers) when is_map(data) do
+    # When masking is enabled for headers, use DataMasker with the provided list
+    DataMasker.mask_headers_with_list(data, mask_list)
+  end
+
+  defp mask_sensitive_data_with_list(data, true, mask_list, :query_params) when is_map(data) do
+    # When masking is enabled for query params, use DataMasker with the provided list
+    DataMasker.mask_query_params_with_list(data, mask_list)
+  end
+
+  defp mask_sensitive_data_with_list(data, false, _mask_list, _type) when is_map(data) do
+    # When masking is disabled, return data as-is
+    data
+  end
+
+  defp mask_sensitive_data_with_list(data, _, _, _), do: data
+
+  # Keep the old functions for backwards compatibility
   defp mask_sensitive_data(data, true, :headers) when is_map(data) do
     # When masking is enabled for headers, use DataMasker
     DataMasker.mask_headers(data)
