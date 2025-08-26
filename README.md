@@ -70,6 +70,7 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 - [ ] Add a unified search search input and use that all over the place. Then have an "Show advenced search" link that shows you to the advanced search page
 - [ ] SHould we combine the search and monitor page?
 - [X] Add button under Tenants to delete all Exchanges/requests/Responses for a tenant
+- [ ] Rename to Reactive Proxy? Or Active Proxy? Tag line (Inspect • Assert • Mock • Simulate)
 
   
 
