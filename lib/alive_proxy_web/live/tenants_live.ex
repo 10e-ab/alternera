@@ -5,6 +5,7 @@ defmodule AliveProxyWeb.TenantsLive do
   """
 
   use AliveProxyWeb, :live_view
+  import AliveProxyWeb.NotificationHelpers
   require Logger
   alias AliveProxy.Accounts.{Tenant, UserTenantMembership}
 
@@ -29,7 +30,7 @@ defmodule AliveProxyWeb.TenantsLive do
     else
       socket =
         socket
-        |> put_flash(:error, "You must be a super admin to access this page")
+        |> notify_error("You must be a super admin to access this page")
         |> redirect(to: ~p"/")
 
       {:ok, socket}
@@ -85,7 +86,7 @@ defmodule AliveProxyWeb.TenantsLive do
           socket
           |> assign(:show_create_modal, false)
           |> assign(:create_error, nil)
-          |> put_flash(:info, "Tenant created successfully")
+          |> notify_success("Tenant created successfully")
           |> load_tenants()
 
         {:noreply, socket}
@@ -110,18 +111,18 @@ defmodule AliveProxyWeb.TenantsLive do
           :ok ->
             socket =
               socket
-              |> put_flash(:info, "Tenant deleted successfully")
+              |> notify_success("Tenant deleted successfully")
               |> load_tenants()
 
             {:noreply, socket}
 
           {:error, _} ->
-            socket = put_flash(socket, :error, "Failed to delete tenant")
+            socket = notify_error(socket, "Failed to delete tenant")
             {:noreply, socket}
         end
 
       _ ->
-        socket = put_flash(socket, :error, "Tenant not found")
+        socket = notify_error(socket, "Tenant not found")
         {:noreply, socket}
     end
   end

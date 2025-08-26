@@ -5,6 +5,7 @@ defmodule AliveProxyWeb.UserShowLive do
   """
 
   use AliveProxyWeb, :live_view
+  import AliveProxyWeb.NotificationHelpers
   require Logger
   alias AliveProxy.Accounts.{User, UserTenantMembership}
   require Ash.Query
@@ -32,7 +33,7 @@ defmodule AliveProxyWeb.UserShowLive do
         {:error, _} ->
           socket =
             socket
-            |> put_flash(:error, "User not found")
+            |> notify_error("User not found")
             |> redirect(to: ~p"/admin")
 
           {:ok, socket}
@@ -40,7 +41,7 @@ defmodule AliveProxyWeb.UserShowLive do
     else
       socket =
         socket
-        |> put_flash(:error, "You must be a super admin to access this page")
+        |> notify_error("You must be a super admin to access this page")
         |> redirect(to: ~p"/")
 
       {:ok, socket}
@@ -67,17 +68,17 @@ defmodule AliveProxyWeb.UserShowLive do
           socket =
             socket
             |> assign(:user, updated_user)
-            |> put_flash(:info, "User admin status updated successfully")
+            |> notify_success("User admin status updated successfully")
 
           {:noreply, socket}
 
         {:error, error} ->
           require Logger
           Logger.error("Failed to update user admin status: #{inspect(error)}")
-          {:noreply, put_flash(socket, :error, "Failed to update user admin status")}
+          {:noreply, notify_error(socket, "Failed to update user admin status")}
       end
     else
-      {:noreply, put_flash(socket, :error, "Cannot modify your own admin status")}
+      {:noreply, notify_error(socket, "Cannot modify your own admin status")}
     end
   end
 
@@ -98,17 +99,17 @@ defmodule AliveProxyWeb.UserShowLive do
           socket =
             socket
             |> assign(:user, updated_user)
-            |> put_flash(:info, "User account #{action} successfully")
+            |> notify_success("User account #{action} successfully")
 
           {:noreply, socket}
 
         {:error, error} ->
           require Logger
           Logger.error("Failed to update user disabled status: #{inspect(error)}")
-          {:noreply, put_flash(socket, :error, "Failed to update user status")}
+          {:noreply, notify_error(socket, "Failed to update user status")}
       end
     else
-      {:noreply, put_flash(socket, :error, "Cannot modify your own account status")}
+      {:noreply, notify_error(socket, "Cannot modify your own account status")}
     end
   end
 
@@ -123,16 +124,16 @@ defmodule AliveProxyWeb.UserShowLive do
         :ok ->
           socket =
             socket
-            |> put_flash(:info, "User deleted successfully")
+            |> notify_success("User deleted successfully")
             |> redirect(to: ~p"/admin")
 
           {:noreply, socket}
 
         {:error, _} ->
-          {:noreply, put_flash(socket, :error, "Failed to delete user")}
+          {:noreply, notify_error(socket, "Failed to delete user")}
       end
     else
-      {:noreply, put_flash(socket, :error, "Cannot delete your own account")}
+      {:noreply, notify_error(socket, "Cannot delete your own account")}
     end
   end
 
@@ -160,24 +161,24 @@ defmodule AliveProxyWeb.UserShowLive do
                   socket
                   |> assign(:user, updated_user)
                   |> assign(:tenant_memberships, updated_user.tenant_memberships || [])
-                  |> put_flash(:info, "Membership #{action} successfully")
+                  |> notify_success("Membership #{action} successfully")
 
                 {:noreply, socket}
 
               {:error, _} ->
-                {:noreply, put_flash(socket, :error, "Failed to reload user data")}
+                {:noreply, notify_error(socket, "Failed to reload user data")}
             end
 
           {:error, error} ->
             require Logger
             Logger.error("Failed to toggle membership status: #{inspect(error)}")
-            {:noreply, put_flash(socket, :error, "Failed to update membership status")}
+            {:noreply, notify_error(socket, "Failed to update membership status")}
         end
       else
-        {:noreply, put_flash(socket, :error, "Membership not found")}
+        {:noreply, notify_error(socket, "Membership not found")}
       end
     else
-      {:noreply, put_flash(socket, :error, "You must be a super admin to perform this action")}
+      {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
     end
   end
 

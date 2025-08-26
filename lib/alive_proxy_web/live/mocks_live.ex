@@ -7,6 +7,7 @@ defmodule AliveProxyWeb.MocksLive do
   require Logger
   import AliveProxyWeb.Components.MockDetailsComponents
   alias AliveProxyWeb.Components.JsonFormatter
+  import AliveProxyWeb.NotificationHelpers
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -125,18 +126,18 @@ defmodule AliveProxyWeb.MocksLive do
           {:ok, _updated_mock} ->
             socket =
               socket
-              |> put_flash(:info, "Mock #{if(!mock.enabled, do: "enabled", else: "disabled")}")
+              |> notify_success("Mock #{if(!mock.enabled, do: "enabled", else: "disabled")}")
               |> load_mocks()
 
             {:noreply, socket}
 
           {:error, _reason} ->
-            socket = put_flash(socket, :error, "Failed to update mock")
+            socket = notify_error(socket, "Failed to update mock")
             {:noreply, socket}
         end
 
       {:error, _reason} ->
-        socket = put_flash(socket, :error, "Mock not found")
+        socket = notify_error(socket, "Mock not found")
         {:noreply, socket}
     end
   end
@@ -152,25 +153,25 @@ defmodule AliveProxyWeb.MocksLive do
           :ok ->
             socket =
               socket
-              |> put_flash(:info, "Mock deleted successfully")
+              |> notify_success("Mock deleted successfully")
               |> load_mocks()
 
             {:noreply, socket}
 
           {:error, _reason} ->
-            socket = put_flash(socket, :error, "Failed to delete mock")
+            socket = notify_error(socket, "Failed to delete mock")
             {:noreply, socket}
         end
 
       {:error, _reason} ->
-        socket = put_flash(socket, :error, "Mock not found")
+        socket = notify_error(socket, "Mock not found")
         {:noreply, socket}
     end
   end
 
   def handle_event("edit_mock", %{"mock-id" => _mock_id}, socket) do
     # TODO: Implement edit modal or navigation to edit page
-    socket = put_flash(socket, :info, "Edit functionality coming soon")
+    socket = notify_info(socket, "Edit functionality coming soon")
     {:noreply, socket}
   end
 
@@ -363,7 +364,7 @@ defmodule AliveProxyWeb.MocksLive do
 
               :error ->
                 # If expansion fails, show error
-                socket = put_flash(socket, :error, "Failed to expand nested JSON")
+                socket = notify_error(socket, "Failed to expand nested JSON")
                 {:noreply, socket}
             end
 
@@ -436,7 +437,7 @@ defmodule AliveProxyWeb.MocksLive do
             {:noreply, socket}
 
           {:error, _reason} ->
-            socket = put_flash(socket, :error, "Failed to retrieve body for download")
+            socket = notify_error(socket, "Failed to retrieve body for download")
             {:noreply, socket}
         end
     end

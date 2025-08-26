@@ -4,6 +4,7 @@ defmodule AliveProxyWeb.AdminLive do
   """
 
   use AliveProxyWeb, :live_view
+  import AliveProxyWeb.NotificationHelpers
   require Logger
   require Ash.Query
 
@@ -42,7 +43,7 @@ defmodule AliveProxyWeb.AdminLive do
     else
       socket =
         socket
-        |> put_flash(:error, "You must be a super admin to access this page")
+        |> notify_error("You must be a super admin to access this page")
         |> redirect(to: ~p"/")
 
       {:ok, socket}
@@ -122,7 +123,7 @@ defmodule AliveProxyWeb.AdminLive do
             |> assign(:show_add_tenant_modal, false)
             |> assign(:tenant_form, %{"name" => ""})
             |> assign(:tenant_error, nil)
-            |> put_flash(:info, "Tenant created successfully")
+            |> notify_success("Tenant created successfully")
             |> load_tenants()
 
           {:noreply, socket}
@@ -149,7 +150,7 @@ defmodule AliveProxyWeb.AdminLive do
           {:noreply, socket}
       end
     else
-      {:noreply, put_flash(socket, :error, "You must be a super admin to create tenants")}
+      {:noreply, notify_error(socket, "You must be a super admin to create tenants")}
     end
   end
 
@@ -224,7 +225,7 @@ defmodule AliveProxyWeb.AdminLive do
               "password_confirmation" => ""
             })
             |> assign(:user_error, nil)
-            |> put_flash(:info, "User created successfully")
+            |> notify_success("User created successfully")
             |> load_users()
 
           {:noreply, socket}
@@ -259,7 +260,7 @@ defmodule AliveProxyWeb.AdminLive do
           {:noreply, socket}
       end
     else
-      {:noreply, put_flash(socket, :error, "You must be a super admin to create users")}
+      {:noreply, notify_error(socket, "You must be a super admin to create users")}
     end
   end
 

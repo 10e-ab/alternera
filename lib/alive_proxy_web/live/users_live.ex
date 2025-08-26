@@ -5,8 +5,9 @@ defmodule AliveProxyWeb.UsersLive do
   """
 
   use AliveProxyWeb, :live_view
+  import AliveProxyWeb.NotificationHelpers
   require Logger
-  alias AliveProxy.Accounts.{User, Tenant}
+  alias AliveProxy.Accounts.{User, Tenant, UserTenantMembership}
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -34,7 +35,7 @@ defmodule AliveProxyWeb.UsersLive do
     else
       socket =
         socket
-        |> put_flash(:error, "You must be a tenant admin to access this page")
+        |> notify_error("You must be a tenant admin to access this page")
         |> redirect(to: ~p"/")
 
       {:ok, socket}
@@ -114,7 +115,7 @@ defmodule AliveProxyWeb.UsersLive do
                   socket
                   |> assign(:show_add_modal, false)
                   |> assign(:add_error, nil)
-                  |> put_flash(:info, "User added successfully")
+                  |> notify_success("User added successfully")
                   |> load_memberships()
 
                 {:noreply, socket}
@@ -195,7 +196,7 @@ defmodule AliveProxyWeb.UsersLive do
               socket
               |> assign(:editing_user, nil)
               |> assign(:edit_form, %{})
-              |> put_flash(:info, "User updated successfully")
+              |> notify_success("User updated successfully")
               |> load_memberships()
 
             {:noreply, socket}
@@ -218,12 +219,12 @@ defmodule AliveProxyWeb.UsersLive do
                   "Failed to update user"
               end
 
-            socket = put_flash(socket, :error, error_message)
+            socket = notify_error(socket, error_message)
             {:noreply, socket}
         end
 
       _ ->
-        socket = put_flash(socket, :error, "User not found")
+        socket = notify_error(socket, "User not found")
         {:noreply, socket}
     end
   end
@@ -250,18 +251,18 @@ defmodule AliveProxyWeb.UsersLive do
             socket =
               socket
               |> assign(:editing_membership, nil)
-              |> put_flash(:info, "Role updated successfully")
+              |> notify_success("Role updated successfully")
               |> load_memberships()
 
             {:noreply, socket}
 
           {:error, _} ->
-            socket = put_flash(socket, :error, "Failed to update role")
+            socket = notify_error(socket, "Failed to update role")
             {:noreply, socket}
         end
 
       {:error, _} ->
-        socket = put_flash(socket, :error, "Membership not found")
+        socket = notify_error(socket, "Membership not found")
         {:noreply, socket}
     end
   end
@@ -274,7 +275,7 @@ defmodule AliveProxyWeb.UsersLive do
         # Don't allow removing yourself if you're the last admin
         if membership.user_id == current_user.id && membership.role == :tenant_admin do
           if count_tenant_admins(socket) <= 1 do
-            socket = put_flash(socket, :error, "Cannot remove the last tenant admin")
+            socket = notify_error(socket, "Cannot remove the last tenant admin")
             {:noreply, socket}
           else
             remove_membership(membership, socket)
@@ -284,7 +285,7 @@ defmodule AliveProxyWeb.UsersLive do
         end
 
       {:error, _} ->
-        socket = put_flash(socket, :error, "Membership not found")
+        socket = notify_error(socket, "Membership not found")
         {:noreply, socket}
     end
   end
@@ -296,13 +297,13 @@ defmodule AliveProxyWeb.UsersLive do
       :ok ->
         socket =
           socket
-          |> put_flash(:info, "User removed from tenant")
+          |> notify_success("User removed from tenant")
           |> load_memberships()
 
         {:noreply, socket}
 
       {:error, _} ->
-        socket = put_flash(socket, :error, "Failed to remove user")
+        socket = notify_error(socket, "Failed to remove user")
         {:noreply, socket}
     end
   end

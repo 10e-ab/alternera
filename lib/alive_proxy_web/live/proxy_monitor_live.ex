@@ -10,6 +10,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   alias AliveProxy.Proxy.HttpExchange
   alias AliveProxy.DataMasker
   alias AliveProxyWeb.Components.JsonFormatter
+  import AliveProxyWeb.NotificationHelpers
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -885,7 +886,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             if host in current_hosts do
               socket =
                 socket
-                |> put_flash(:info, "Host #{host} is already in the ignore list")
+                |> notify_info("Host #{host} is already in the ignore list")
                 |> push_event("notification", %{
                   type: "info",
                   message: "Host #{host} is already in the ignore list"
@@ -902,7 +903,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 {:ok, _updated_tenant} ->
                   socket =
                     socket
-                    |> put_flash(:success, "✅ Added #{host} to ignore list")
+                    |> notify_success("Added #{host} to ignore list")
                     |> push_event("notification", %{
                       type: "success",
                       message:
@@ -914,7 +915,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 {:error, _error} ->
                   socket =
                     socket
-                    |> put_flash(:error, "Failed to update ignore list")
+                    |> notify_error("Failed to update ignore list")
                     |> push_event("notification", %{
                       type: "error",
                       message: "Failed to update ignore list. Please try again."
@@ -927,7 +928,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           {:error, _} ->
             socket =
               socket
-              |> put_flash(:error, "Failed to load tenant settings")
+              |> notify_error("Failed to load tenant settings")
               |> push_event("notification", %{
                 type: "error",
                 message: "Failed to load tenant settings. Please try again."
@@ -945,7 +946,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             if host in current_hosts do
               socket =
                 socket
-                |> put_flash(:info, "Host #{host} is already in the ignore list")
+                |> notify_info("Host #{host} is already in the ignore list")
                 |> push_event("notification", %{
                   type: "info",
                   message: "Host #{host} is already in the ignore list"
@@ -961,7 +962,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
                   socket =
                     socket
-                    |> put_flash(:success, "✅ Added #{host} to ignore list")
+                    |> notify_success("Added #{host} to ignore list")
                     |> push_event("notification", %{
                       type: "success",
                       message:
@@ -973,7 +974,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 {:error, _error} ->
                   socket =
                     socket
-                    |> put_flash(:error, "Failed to update ignore list")
+                    |> notify_error("Failed to update ignore list")
                     |> push_event("notification", %{
                       type: "error",
                       message: "Failed to update ignore list. Please try again."
@@ -986,7 +987,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           _ ->
             socket =
               socket
-              |> put_flash(:error, "Failed to load settings")
+              |> notify_error("Failed to load settings")
               |> push_event("notification", %{
                 type: "error",
                 message: "Failed to load settings. Please try again."
@@ -998,7 +999,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     else
       socket =
         socket
-        |> put_flash(:error, "Could not extract host from URL")
+        |> notify_error("Could not extract host from URL")
         |> push_event("notification", %{
           type: "error",
           message: "Could not extract host from URL"
@@ -1031,7 +1032,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             if domain in current_hosts do
               socket =
                 socket
-                |> put_flash(:info, "Domain #{domain} is already in the ignore list")
+                |> notify_info("Domain #{domain} is already in the ignore list")
                 |> push_event("notification", %{
                   type: "info",
                   message: "Domain #{domain} is already in the ignore list"
@@ -1048,7 +1049,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 {:ok, _updated_tenant} ->
                   socket =
                     socket
-                    |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
+                    |> notify_success("Added domain #{domain} to ignore list")
                     |> push_event("notification", %{
                       type: "success",
                       message:
@@ -1060,7 +1061,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 {:error, _error} ->
                   socket =
                     socket
-                    |> put_flash(:error, "Failed to update ignore list")
+                    |> notify_error("Failed to update ignore list")
                     |> push_event("notification", %{
                       type: "error",
                       message: "Failed to update ignore list. Please try again."
@@ -1073,7 +1074,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           {:error, _} ->
             socket =
               socket
-              |> put_flash(:error, "Failed to load tenant settings")
+              |> notify_error("Failed to load tenant settings")
               |> push_event("notification", %{
                 type: "error",
                 message: "Failed to load tenant settings. Please try again."
@@ -1091,7 +1092,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             if domain in current_hosts do
               socket =
                 socket
-                |> put_flash(:info, "Domain #{domain} is already in the ignore list")
+                |> notify_info("Domain #{domain} is already in the ignore list")
                 |> push_event("notification", %{
                   type: "info",
                   message: "Domain #{domain} is already in the ignore list"
@@ -1107,7 +1108,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
                   socket =
                     socket
-                    |> put_flash(:success, "✅ Added domain #{domain} to ignore list")
+                    |> notify_success("Added domain #{domain} to ignore list")
                     |> push_event("notification", %{
                       type: "success",
                       message:
@@ -1119,7 +1120,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
                 {:error, _error} ->
                   socket =
                     socket
-                    |> put_flash(:error, "Failed to update ignore list")
+                    |> notify_error("Failed to update ignore list")
                     |> push_event("notification", %{
                       type: "error",
                       message: "Failed to update ignore list. Please try again."
@@ -1132,7 +1133,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
           _ ->
             socket =
               socket
-              |> put_flash(:error, "Failed to load settings")
+              |> notify_error("Failed to load settings")
               |> push_event("notification", %{
                 type: "error",
                 message: "Failed to load settings. Please try again."
@@ -1144,7 +1145,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     else
       socket =
         socket
-        |> put_flash(:error, "Could not extract domain from URL")
+        |> notify_error("Could not extract domain from URL")
         |> push_event("notification", %{
           type: "error",
           message: "Could not extract domain from URL"
@@ -1181,7 +1182,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             {:noreply, socket}
 
           {:error, _reason} ->
-            socket = put_flash(socket, :error, "Failed to read body file from disk")
+            socket = notify_error(socket, "Failed to read body file from disk")
             {:noreply, socket}
         end
 
@@ -1207,12 +1208,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
           {:noreply, socket}
         else
-          socket = put_flash(socket, :error, "No body content to download")
+          socket = notify_error(socket, "No body content to download")
           {:noreply, socket}
         end
 
       _ ->
-        socket = put_flash(socket, :error, "Cannot download body content")
+        socket = notify_error(socket, "Cannot download body content")
         {:noreply, socket}
     end
   end
@@ -1262,20 +1263,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
           case AliveProxy.Proxy.Mock.create(mock_params, actor: current_user, tenant: tenant_id) do
             {:ok, _mock} ->
-              socket = put_flash(socket, :info, "Mock created successfully")
+              socket = notify_success(socket, "Mock created successfully")
               {:noreply, socket}
 
             {:error, _changeset} ->
-              socket = put_flash(socket, :error, "Failed to create mock")
+              socket = notify_error(socket, "Failed to create mock")
               {:noreply, socket}
           end
         else
-          socket = put_flash(socket, :error, "Request must have a response to create a mock")
+          socket = notify_error(socket, "Request must have a response to create a mock")
           {:noreply, socket}
         end
 
       {:error, _} ->
-        socket = put_flash(socket, :error, "Request not found")
+        socket = notify_error(socket, "Request not found")
         {:noreply, socket}
     end
   end
@@ -1335,7 +1336,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
               :error ->
                 # If expansion fails, show error
-                socket = put_flash(socket, :error, "Failed to expand nested JSON")
+                socket = notify_error(socket, "Failed to expand nested JSON")
                 {:noreply, socket}
             end
 
@@ -1387,7 +1388,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               :error ->
                 # If prettification fails, show error
                 socket =
-                  put_flash(socket, :error, "Failed to prettify - content may not be valid JSON")
+                  notify_error(socket, "Failed to prettify - content may not be valid JSON")
 
                 {:noreply, socket}
             end
