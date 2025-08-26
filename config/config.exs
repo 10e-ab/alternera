@@ -86,6 +86,27 @@ config :alive_proxy,
     ca_serial_backup_file: "priv/ssl/ca-cert.srl.backup",
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage"
+  ],
+  # Proxy timeout configuration - all values in milliseconds
+  timeouts: [
+    # Time to wait for initial request line from client
+    initial_request: 30_000,
+    # Time to wait for request headers from client
+    request_headers: 10_000,
+    # Time to wait for request body from client
+    request_body: 60_000,
+    # Time to wait for each chunk when reading chunked bodies
+    request_chunk: 30_000,
+    # Time to wait for response from upstream server
+    upstream_response: 600_000,
+    # Time to wait to checkout connection from pool
+    upstream_pool: 5_000,
+    # Time to wait to connect to upstream server
+    upstream_connect: 30_000,
+    # Idle timeout for CONNECT tunnel bidirectional streaming
+    tunnel_idle: 30_000,
+    # Overall connection idle timeout
+    connection_idle: 600_000
   ]
 
 # Configures the endpoint
