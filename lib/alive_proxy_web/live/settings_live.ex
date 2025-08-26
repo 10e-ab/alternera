@@ -589,33 +589,36 @@ defmodule AliveProxyWeb.SettingsLive do
 
   def handle_event("delete_all_exchanges", _params, socket) do
     require Logger
-    
+
     # Check permission
     if socket.assigns.can_edit_tenant do
       tenant = socket.assigns.current_tenant
       current_user = socket.assigns.current_user
-      
+
       if tenant do
         Logger.debug("Delete all exchanges clicked for tenant #{tenant.id} in settings")
-        
+
         # Delete all exchanges for this tenant
-        query = 
+        query =
           AliveProxy.Proxy.HttpExchange
           |> Ash.Query.new()
-        
-        case Ash.bulk_destroy(query, :destroy, %{}, 
-               tenant: tenant.id, 
+
+        case Ash.bulk_destroy(query, :destroy, %{},
+               tenant: tenant.id,
                actor: current_user,
                return_errors?: true,
-               return_records?: false) do
+               return_records?: false
+             ) do
           %Ash.BulkResult{status: :success} ->
             Logger.info("Successfully deleted all exchanges for tenant #{tenant.id}")
+
             {:noreply,
              socket
              |> put_flash(:info, "All HTTP exchanges have been deleted successfully")}
-          
+
           result ->
             Logger.error("Failed to delete exchanges: #{inspect(result)}")
+
             {:noreply,
              socket
              |> put_flash(:error, "Failed to delete exchanges")}
@@ -630,20 +633,20 @@ defmodule AliveProxyWeb.SettingsLive do
 
   def handle_event("show_delete_exchanges_modal", _params, socket) do
     tenant = socket.assigns.current_tenant
-    
+
     if tenant do
       # Count the exchanges for this tenant
-      query = 
+      query =
         AliveProxy.Proxy.HttpExchange
         |> Ash.Query.new()
-      
+
       case Ash.count(query, tenant: tenant.id, authorize?: false) do
         {:ok, count} ->
-          {:noreply, 
+          {:noreply,
            socket
            |> assign(:exchanges_count, count)
            |> assign(:show_delete_exchanges_modal, true)}
-        
+
         {:error, _} ->
           {:noreply, put_flash(socket, :error, "Failed to count exchanges")}
       end
@@ -661,24 +664,25 @@ defmodule AliveProxyWeb.SettingsLive do
     if socket.assigns.can_edit_tenant do
       tenant = socket.assigns.current_tenant
       current_user = socket.assigns.current_user
-      
+
       if tenant do
         # Delete all exchanges for this tenant
-        query = 
+        query =
           AliveProxy.Proxy.HttpExchange
           |> Ash.Query.new()
-        
-        case Ash.bulk_destroy(query, :destroy, %{}, 
-               tenant: tenant.id, 
+
+        case Ash.bulk_destroy(query, :destroy, %{},
+               tenant: tenant.id,
                actor: current_user,
-               return_errors?: false) do
+               return_errors?: false
+             ) do
           %Ash.BulkResult{status: :success, records: _records} ->
             {:noreply,
              socket
              |> assign(:show_delete_exchanges_modal, false)
              |> assign(:exchanges_count, 0)
              |> put_flash(:info, "All HTTP exchanges have been deleted successfully")}
-          
+
           _ ->
             {:noreply,
              socket
@@ -1439,12 +1443,12 @@ defmodule AliveProxyWeb.SettingsLive do
               </.form>
             </div>
             
-            <!-- Data Management Section -->
+    <!-- Data Management Section -->
             <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6 mt-6">
               <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
                 Data Management
               </h2>
-              
+
               <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
                 <h3 class="text-sm font-medium text-red-800 dark:text-red-300 mb-2">
                   Danger Zone
@@ -1458,8 +1462,7 @@ defmodule AliveProxyWeb.SettingsLive do
                   data-confirm="Are you sure you want to delete all HTTP exchanges? This action cannot be undone."
                   class="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 inline-flex items-center"
                 >
-                  <.icon name="hero-trash" class="w-4 h-4 mr-2" />
-                  Delete All HTTP Exchanges
+                  <.icon name="hero-trash" class="w-4 h-4 mr-2" /> Delete All HTTP Exchanges
                 </button>
               </div>
             </div>
@@ -2021,7 +2024,7 @@ defmodule AliveProxyWeb.SettingsLive do
         </div>
       <% end %>
       
-      <!-- Delete Exchanges Confirmation Modal -->
+    <!-- Delete Exchanges Confirmation Modal -->
       <.modal
         id="delete-exchanges-modal"
         show={@show_delete_exchanges_modal}
@@ -2038,7 +2041,8 @@ defmodule AliveProxyWeb.SettingsLive do
             <div class="mt-2">
               <p class="text-sm text-gray-500 dark:text-gray-400">
                 Are you sure you want to delete all HTTP exchange records for this organization?
-                This will permanently remove <span class="font-semibold"><%= @exchanges_count %></span> records.
+                This will permanently remove <span class="font-semibold">{@exchanges_count}</span>
+                records.
               </p>
               <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
                 This action cannot be undone.

@@ -89,14 +89,15 @@ defmodule AliveProxy.Proxy.HttpExchange do
     policy action_type(:create) do
       authorize_if always()
     end
-    
+
     # Tenant admins and owners can delete exchanges (including bulk delete)
     policy action_type(:destroy) do
       authorize_if expr(
-        exists(tenant.memberships, 
-          user_id == ^actor(:id) and role in [:admin, :owner]
-        )
-      )
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:admin, :owner]
+                     )
+                   )
     end
   end
 

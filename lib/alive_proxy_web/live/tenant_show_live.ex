@@ -846,32 +846,35 @@ defmodule AliveProxyWeb.TenantShowLive do
     require Logger
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
-    
+
     Logger.debug("Delete all exchanges clicked for tenant #{tenant.id}")
-    
+
     # Only super admins can delete exchanges from tenant admin page
     if current_user.is_super_admin do
       # Delete all exchanges for this tenant
-      query = 
+      query =
         AliveProxy.Proxy.HttpExchange
         |> Ash.Query.new()
-      
+
       Logger.debug("Executing bulk_destroy for tenant #{tenant.id}")
-      
-      case Ash.bulk_destroy(query, :destroy, %{}, 
-             tenant: tenant.id, 
+
+      case Ash.bulk_destroy(query, :destroy, %{},
+             tenant: tenant.id,
              actor: current_user,
              return_errors?: true,
-             return_records?: false) do
+             return_records?: false
+           ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted all exchanges for tenant #{tenant.id}")
+
           {:noreply,
            socket
            |> put_flash(:info, "All HTTP exchanges have been deleted successfully")
            |> load_tenant_stats(tenant)}
-        
+
         result ->
           Logger.error("Failed to delete exchanges: #{inspect(result)}")
+
           {:noreply,
            socket
            |> put_flash(:error, "Failed to delete exchanges: #{inspect(result.errors)}")}
@@ -884,19 +887,19 @@ defmodule AliveProxyWeb.TenantShowLive do
 
   def handle_event("show_delete_exchanges_modal", _params, socket) do
     tenant = socket.assigns.tenant
-    
+
     # Count the exchanges for this tenant
-    query = 
+    query =
       AliveProxy.Proxy.HttpExchange
       |> Ash.Query.new()
-    
+
     case Ash.count(query, tenant: tenant.id, authorize?: false) do
       {:ok, count} ->
-        {:noreply, 
+        {:noreply,
          socket
          |> assign(:exchanges_count, count)
          |> assign(:show_delete_exchanges_modal, true)}
-      
+
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Failed to count exchanges")}
     end
@@ -910,34 +913,39 @@ defmodule AliveProxyWeb.TenantShowLive do
     require Logger
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
-    
-    Logger.debug("Attempting to delete exchanges for tenant #{tenant.id}, user is_super_admin: #{current_user.is_super_admin}")
-    
+
+    Logger.debug(
+      "Attempting to delete exchanges for tenant #{tenant.id}, user is_super_admin: #{current_user.is_super_admin}"
+    )
+
     # Only super admins can delete exchanges from tenant admin page
     if current_user.is_super_admin do
       # Delete all exchanges for this tenant
-      query = 
+      query =
         AliveProxy.Proxy.HttpExchange
         |> Ash.Query.new()
-      
+
       Logger.debug("Executing bulk_destroy for tenant #{tenant.id}")
-      
-      case Ash.bulk_destroy(query, :destroy, %{}, 
-             tenant: tenant.id, 
+
+      case Ash.bulk_destroy(query, :destroy, %{},
+             tenant: tenant.id,
              actor: current_user,
              return_errors?: true,
-             return_records?: false) do
+             return_records?: false
+           ) do
         %Ash.BulkResult{status: :success} = result ->
           Logger.info("Successfully deleted exchanges for tenant #{tenant.id}")
+
           {:noreply,
            socket
            |> assign(:show_delete_exchanges_modal, false)
            |> assign(:exchanges_count, 0)
            |> put_flash(:info, "All HTTP exchanges have been deleted successfully")
            |> load_tenant_stats(tenant)}
-        
+
         result ->
           Logger.error("Failed to delete exchanges: #{inspect(result)}")
+
           {:noreply,
            socket
            |> assign(:show_delete_exchanges_modal, false)
@@ -2760,7 +2768,7 @@ defmodule AliveProxyWeb.TenantShowLive do
         </div>
       <% end %>
       
-      <!-- Delete Exchanges Confirmation Modal -->
+    <!-- Delete Exchanges Confirmation Modal -->
       <.modal
         id="delete-exchanges-modal"
         show={@show_delete_exchanges_modal}
@@ -2776,8 +2784,9 @@ defmodule AliveProxyWeb.TenantShowLive do
             </h3>
             <div class="mt-2">
               <p class="text-sm text-gray-500 dark:text-gray-400">
-                Are you sure you want to delete all HTTP exchange records for <%= @tenant.name %>?
-                This will permanently remove <span class="font-semibold"><%= @exchanges_count %></span> records.
+                Are you sure you want to delete all HTTP exchange records for {@tenant.name}?
+                This will permanently remove <span class="font-semibold">{@exchanges_count}</span>
+                records.
               </p>
               <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
                 This action cannot be undone.
