@@ -404,13 +404,79 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_body(socket, headers) do
-    content_length = get_content_length(headers)
+    # Check for chunked transfer encoding
+    transfer_encoding =
+      Enum.find_value(headers, fn {key, value} ->
+        if String.downcase(key) == "transfer-encoding" do
+          String.downcase(value)
+        end
+      end)
 
-    if content_length > 0 do
-      :inet.setopts(socket, packet: :raw)
-      :gen_tcp.recv(socket, content_length, 10_000)
-    else
-      {:ok, ""}
+    cond do
+      transfer_encoding == "chunked" ->
+        result = read_chunked_body(socket)
+
+        case result do
+          {:ok, _body} ->
+            result
+
+          {:error, reason} ->
+            Logger.error("Failed to read chunked body: #{inspect(reason)}")
+            result
+        end
+
+      true ->
+        # Regular content-length based reading
+        content_length = get_content_length(headers)
+
+        if content_length > 0 do
+          :inet.setopts(socket, packet: :raw)
+          :gen_tcp.recv(socket, content_length, 10_000)
+        else
+          {:ok, ""}
+        end
+    end
+  end
+
+  defp read_chunked_body(socket) do
+    :inet.setopts(socket, packet: :line)
+    read_chunked_body_parts(socket, [])
+  end
+
+  defp read_chunked_body_parts(socket, acc) do
+    case :gen_tcp.recv(socket, 0, 30_000) do
+      {:ok, size_line} ->
+        # Parse chunk size (hex number)
+        size_str = String.trim(size_line)
+
+        case Integer.parse(size_str, 16) do
+          {0, _} ->
+            # Last chunk, read trailing headers if any
+            :gen_tcp.recv(socket, 0, 1000)
+            {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
+
+          {size, _} ->
+            # Read chunk data
+            :inet.setopts(socket, packet: :raw)
+
+            case :gen_tcp.recv(socket, size, 30_000) do
+              {:ok, chunk} ->
+                # Read trailing CRLF
+                :gen_tcp.recv(socket, 2, 1000)
+                # Switch back to line mode for next chunk size
+                :inet.setopts(socket, packet: :line)
+                read_chunked_body_parts(socket, [chunk | acc])
+
+              error ->
+                error
+            end
+
+          _ ->
+            {:error, :invalid_chunk_size}
+        end
+
+      error ->
+        error
     end
   end
 
@@ -950,10 +1016,26 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
                   Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
                 end
 
+                # Add Content-Length to response headers for recording
+                # (we remove Transfer-Encoding and add Content-Length when forwarding)
+                response_with_content_length =
+                  if response.body do
+                    content_length = byte_size(response.body)
+
+                    updated_headers =
+                      response.headers
+                      |> Map.delete("transfer-encoding")
+                      |> Map.put("content-length", [Integer.to_string(content_length)])
+
+                    %{response | headers: updated_headers}
+                  else
+                    response
+                  end
+
                 # Record the complete exchange (request + response)
                 HttpExchangeRecorder.record_exchange_async(
                   prepared_request,
-                  response,
+                  response_with_content_length,
                   response_time,
                   retry_count
                 )
@@ -1261,10 +1343,26 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
             check_redirect_loop(request_data, host, location)
           end
 
+          # Add Content-Length to response headers for recording
+          # (we remove Transfer-Encoding and add Content-Length when forwarding)
+          response_with_content_length =
+            if response.body do
+              content_length = byte_size(response.body)
+
+              updated_headers =
+                response.headers
+                |> Map.delete("transfer-encoding")
+                |> Map.put("content-length", [Integer.to_string(content_length)])
+
+              %{response | headers: updated_headers}
+            else
+              response
+            end
+
           # Record the complete exchange (request + response)
           HttpExchangeRecorder.record_exchange_async(
             prepared_request,
-            response,
+            response_with_content_length,
             response_time,
             retry_count
           )
@@ -1348,11 +1446,27 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   defp make_upstream_request(request_data, url) do
     headers = Map.to_list(request_data.headers)
 
-    # Remove hop-by-hop headers
+    # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
     headers =
       Enum.reject(headers, fn {key, _value} ->
-        String.downcase(key) in ["connection", "proxy-connection", "upgrade", "te"]
+        String.downcase(key) in [
+          "connection",
+          "proxy-connection",
+          "upgrade",
+          "te",
+          "transfer-encoding",
+          "content-length"
+        ]
       end)
+
+    # Add Content-Length header if we have a body
+    headers =
+      if request_data.body && request_data.body != "" do
+        body_size = byte_size(request_data.body)
+        [{"content-length", Integer.to_string(body_size)} | headers]
+      else
+        headers
+      end
 
     options = [
       body: request_data.body,
@@ -2215,13 +2329,79 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_ssl_body(ssl_socket, headers) do
-    content_length = get_content_length(headers)
+    # Check for chunked transfer encoding
+    transfer_encoding =
+      Enum.find_value(headers, fn {key, value} ->
+        if String.downcase(key) == "transfer-encoding" do
+          String.downcase(value)
+        end
+      end)
 
-    if content_length > 0 do
-      :ssl.setopts(ssl_socket, packet: :raw)
-      :ssl.recv(ssl_socket, content_length, 10_000)
-    else
-      {:ok, ""}
+    cond do
+      transfer_encoding == "chunked" ->
+        result = read_ssl_chunked_body(ssl_socket)
+
+        case result do
+          {:ok, _body} ->
+            result
+
+          {:error, reason} ->
+            Logger.error("Failed to read SSL chunked body: #{inspect(reason)}")
+            result
+        end
+
+      true ->
+        # Regular content-length based reading
+        content_length = get_content_length(headers)
+
+        if content_length > 0 do
+          :ssl.setopts(ssl_socket, packet: :raw)
+          :ssl.recv(ssl_socket, content_length, 10_000)
+        else
+          {:ok, ""}
+        end
+    end
+  end
+
+  defp read_ssl_chunked_body(ssl_socket) do
+    :ssl.setopts(ssl_socket, packet: :line)
+    read_ssl_chunked_body_parts(ssl_socket, [])
+  end
+
+  defp read_ssl_chunked_body_parts(ssl_socket, acc) do
+    case :ssl.recv(ssl_socket, 0, 30_000) do
+      {:ok, size_line} ->
+        # Parse chunk size (hex number)
+        size_str = String.trim(size_line)
+
+        case Integer.parse(size_str, 16) do
+          {0, _} ->
+            # Last chunk, read trailing headers if any
+            :ssl.recv(ssl_socket, 0, 1000)
+            {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
+
+          {size, _} ->
+            # Read chunk data
+            :ssl.setopts(ssl_socket, packet: :raw)
+
+            case :ssl.recv(ssl_socket, size, 30_000) do
+              {:ok, chunk} ->
+                # Read trailing CRLF
+                :ssl.recv(ssl_socket, 2, 1000)
+                # Switch back to line mode for next chunk size
+                :ssl.setopts(ssl_socket, packet: :line)
+                read_ssl_chunked_body_parts(ssl_socket, [chunk | acc])
+
+              error ->
+                error
+            end
+
+          _ ->
+            {:error, :invalid_chunk_size}
+        end
+
+      error ->
+        error
     end
   end
 
@@ -2432,7 +2612,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     end)
 
     # Add Content-Length header
-    content_length_line = "Content-Length: #{byte_size(body_binary)}\r\n"
+    content_length = byte_size(body_binary)
+    content_length_line = "Content-Length: #{content_length}\r\n"
     :ssl.send(ssl_socket, content_length_line)
 
     # End headers
