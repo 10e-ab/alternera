@@ -16,6 +16,19 @@ Note: User registration is disabled by default. Additional users must be created
 
 Ready to run in production? Please [check our deployment guides](https://hexdocs.pm/phoenix/deployment.html).
 
+## Configuration
+
+### Proxy Timeouts
+
+AliveProxy supports configurable timeouts for different phases of request processing. By default, the proxy allows up to 10 minutes for upstream responses while using shorter timeouts for client connections.
+
+Key timeout settings:
+- **Client timeouts**: 30s for initial request, 60s for body upload
+- **Upstream timeouts**: 10 minutes for response, 30s for connection
+- **Tunnel timeouts**: 30s idle timeout for HTTPS CONNECT tunnels
+
+See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for detailed configuration options and examples.
+
 ## Todo List
 
 - [ ] Add support for allow/block lists for url to save large payloads for

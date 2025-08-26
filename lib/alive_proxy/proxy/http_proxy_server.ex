@@ -11,10 +11,12 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   @default_backlog 1024
   @default_max_connections 5000
   @default_accept_workers 10
-  # 10 minutes idle timeout
-  @connection_timeout 600_000
-  # 30 seconds for initial request
-  @initial_request_timeout 30_000
+
+  # Helper to get timeout configuration
+  defp get_timeout(key, default \\ 30_000) do
+    Application.get_env(:alive_proxy, :timeouts, [])
+    |> Keyword.get(key, default)
+  end
 
   # Client API
 
@@ -301,7 +303,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
       Logger.debug("[Conn #{connection_id}] New connection accepted from #{real_client_ip}")
 
       # Set socket timeouts
-      :inet.setopts(socket, [{:send_timeout, @connection_timeout}])
+      connection_timeout = get_timeout(:connection_idle, 600_000)
+      :inet.setopts(socket, [{:send_timeout, connection_timeout}])
 
       try do
         case parse_request_with_client_ip(socket, connection_id, real_client_ip) do
@@ -313,8 +316,15 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
             process_request(socket, request_data, connection_id)
 
           {:error, :timeout} ->
-            Logger.warning("[Conn #{connection_id}] Request timeout")
-            send_error_response(socket, 408, "Request Timeout")
+            Logger.warning(
+              "[Conn #{connection_id}] Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)"
+            )
+
+            send_error_response(
+              socket,
+              408,
+              "Request Timeout - Client took too long to send initial request"
+            )
 
           {:error, reason} ->
             Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
@@ -357,14 +367,19 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_request_line(socket, connection_id) do
-    case :gen_tcp.recv(socket, 0, @initial_request_timeout) do
+    initial_timeout = get_timeout(:initial_request, 30_000)
+
+    case :gen_tcp.recv(socket, 0, initial_timeout) do
       {:ok, {:http_request, _method, _uri, _version}} = result ->
         # Set socket to read headers
         :inet.setopts(socket, packet: :httph_bin)
         result
 
       {:error, :timeout} ->
-        Logger.warning("[Conn #{connection_id}] Request line timeout")
+        Logger.warning(
+          "[Conn #{connection_id}] Request line timeout (#{get_timeout(:initial_request, 30_000)}ms)"
+        )
+
         {:error, :timeout}
 
       error ->
@@ -377,7 +392,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_headers_acc(socket, headers, connection_id) do
-    case :gen_tcp.recv(socket, 0, 10_000) do
+    headers_timeout = get_timeout(:request_headers, 10_000)
+
+    case :gen_tcp.recv(socket, 0, headers_timeout) do
       {:ok, {:http_header, _, field, _, value}} ->
         field_str =
           case field do
@@ -431,7 +448,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
         if content_length > 0 do
           :inet.setopts(socket, packet: :raw)
-          :gen_tcp.recv(socket, content_length, 10_000)
+          body_timeout = get_timeout(:request_body, 60_000)
+          :gen_tcp.recv(socket, content_length, body_timeout)
         else
           {:ok, ""}
         end
@@ -444,7 +462,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_chunked_body_parts(socket, acc) do
-    case :gen_tcp.recv(socket, 0, 30_000) do
+    chunk_timeout = get_timeout(:request_chunk, 30_000)
+
+    case :gen_tcp.recv(socket, 0, chunk_timeout) do
       {:ok, size_line} ->
         # Parse chunk size (hex number)
         size_str = String.trim(size_line)
@@ -459,7 +479,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
             # Read chunk data
             :inet.setopts(socket, packet: :raw)
 
-            case :gen_tcp.recv(socket, size, 30_000) do
+            chunk_timeout = get_timeout(:request_chunk, 30_000)
+
+            case :gen_tcp.recv(socket, size, chunk_timeout) do
               {:ok, chunk} ->
                 # Read trailing CRLF
                 :gen_tcp.recv(socket, 2, 1000)
@@ -1471,8 +1493,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     options = [
       body: request_data.body,
       headers: headers,
-      # 10 minute timeout for receiving response
-      receive_timeout: 600_000,
+      # Timeout for receiving response from upstream
+      receive_timeout: get_timeout(:upstream_response, 600_000),
       # Use simple retry with logging
       retry: :safe_transient,
       max_retries: 0,
@@ -1648,7 +1670,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp tunnel_loop(from_socket, to_socket, parent, direction) do
-    case :gen_tcp.recv(from_socket, 0, 30_000) do
+    tunnel_timeout = get_timeout(:tunnel_idle, 30_000)
+
+    case :gen_tcp.recv(from_socket, 0, tunnel_timeout) do
       {:ok, data} ->
         case :gen_tcp.send(to_socket, data) do
           :ok ->
@@ -2097,7 +2121,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   # SSL-specific helper functions
 
   defp parse_ssl_request(ssl_socket, client_ip) do
-    case :ssl.recv(ssl_socket, 0, 5_000) do
+    initial_timeout = get_timeout(:initial_request, 30_000)
+
+    case :ssl.recv(ssl_socket, 0, initial_timeout) do
       {:ok, {:http_request, method, uri, version}} ->
         # Set socket to read headers
         :ssl.setopts(ssl_socket, packet: :httph_bin)
@@ -2308,7 +2334,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_ssl_headers_acc(ssl_socket, headers) do
-    case :ssl.recv(ssl_socket, 0, 5_000) do
+    headers_timeout = get_timeout(:request_headers, 10_000)
+
+    case :ssl.recv(ssl_socket, 0, headers_timeout) do
       {:ok, {:http_header, _, field, _, value}} ->
         field_str =
           case field do
@@ -2356,7 +2384,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
         if content_length > 0 do
           :ssl.setopts(ssl_socket, packet: :raw)
-          :ssl.recv(ssl_socket, content_length, 10_000)
+          body_timeout = get_timeout(:request_body, 60_000)
+          :ssl.recv(ssl_socket, content_length, body_timeout)
         else
           {:ok, ""}
         end
@@ -2369,7 +2398,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_ssl_chunked_body_parts(ssl_socket, acc) do
-    case :ssl.recv(ssl_socket, 0, 30_000) do
+    chunk_timeout = get_timeout(:request_chunk, 30_000)
+
+    case :ssl.recv(ssl_socket, 0, chunk_timeout) do
       {:ok, size_line} ->
         # Parse chunk size (hex number)
         size_str = String.trim(size_line)
@@ -2384,7 +2415,9 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
             # Read chunk data
             :ssl.setopts(ssl_socket, packet: :raw)
 
-            case :ssl.recv(ssl_socket, size, 30_000) do
+            chunk_timeout = get_timeout(:request_chunk, 30_000)
+
+            case :ssl.recv(ssl_socket, size, chunk_timeout) do
               {:ok, chunk} ->
                 # Read trailing CRLF
                 :ssl.recv(ssl_socket, 2, 1000)
@@ -2825,7 +2858,8 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
       # Timeout errors - need to distinguish
       %Req.TransportError{reason: :timeout} ->
-        {504, "Gateway Timeout"}
+        {504,
+         "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
 
       # Connection errors - all 502s
       %Req.TransportError{reason: :econnrefused} ->
@@ -2925,10 +2959,13 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     do: "Connection refused - The upstream server is not accepting connections"
 
   defp format_error_reason(%Req.TransportError{reason: :timeout}) do
+    timeout_ms = get_timeout(:upstream_response, 600_000)
+    timeout_seconds = div(timeout_ms, 1000)
+
     """
     Gateway Timeout - The upstream server did not respond within the timeout period.
 
-    Timeout: 600 seconds (10 minutes)
+    Timeout: #{timeout_seconds} seconds (#{div(timeout_seconds, 60)} minutes)
 
     Possible causes:
     - Upstream server is overloaded or unresponsive
