@@ -11,8 +11,10 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-# Test IP address to use (different from 127.0.0.1)
-TEST_IP="127.0.0.2"
+# Test IP addresses to use (different from 127.0.0.1)
+TEST_IP_AUTH="127.0.0.2"     # For testing with authentication required
+TEST_IP_BLOCKED="127.0.0.3"  # For testing blocked/unauthorized access
+TEST_IPS=("$TEST_IP_AUTH" "$TEST_IP_BLOCKED")
 
 echo -e "${GREEN}AliveProxy Integration Test Network Setup${NC}"
 echo "=========================================="
@@ -23,12 +25,13 @@ OS="$(uname -s)"
 
 # Check if the alias already exists
 check_alias_exists() {
+    local ip=$1
     case "$OS" in
         Darwin)
-            ifconfig lo0 | grep -q "$TEST_IP" 2>/dev/null
+            ifconfig lo0 | grep -q "$ip" 2>/dev/null
             ;;
         Linux)
-            ip addr show lo | grep -q "$TEST_IP" 2>/dev/null
+            ip addr show lo | grep -q "$ip" 2>/dev/null
             ;;
         *)
             echo -e "${RED}Unsupported OS: $OS${NC}"
@@ -39,28 +42,30 @@ check_alias_exists() {
 
 # Add the alias
 add_alias() {
+    local ip=$1
     case "$OS" in
         Darwin)
-            echo "Adding loopback alias $TEST_IP on macOS..."
-            sudo ifconfig lo0 alias $TEST_IP up
+            echo "Adding loopback alias $ip on macOS..."
+            sudo ifconfig lo0 alias $ip up
             ;;
         Linux)
-            echo "Adding loopback alias $TEST_IP on Linux..."
-            sudo ip addr add $TEST_IP/32 dev lo
+            echo "Adding loopback alias $ip on Linux..."
+            sudo ip addr add $ip/32 dev lo
             ;;
     esac
 }
 
 # Remove the alias (for cleanup)
 remove_alias() {
+    local ip=$1
     case "$OS" in
         Darwin)
-            echo "Removing loopback alias $TEST_IP on macOS..."
-            sudo ifconfig lo0 -alias $TEST_IP 2>/dev/null || true
+            echo "Removing loopback alias $ip on macOS..."
+            sudo ifconfig lo0 -alias $ip 2>/dev/null || true
             ;;
         Linux)
-            echo "Removing loopback alias $TEST_IP on Linux..."
-            sudo ip addr del $TEST_IP/32 dev lo 2>/dev/null || true
+            echo "Removing loopback alias $ip on Linux..."
+            sudo ip addr del $ip/32 dev lo 2>/dev/null || true
             ;;
     esac
 }
@@ -72,14 +77,18 @@ check_sudo() {
         if ! sudo -v 2>/dev/null; then
             echo -e "${YELLOW}This script requires sudo privileges to add network interfaces.${NC}"
             echo ""
-            echo "Please run one of the following commands manually:"
+            echo "Please run the following commands manually:"
             echo ""
             case "$OS" in
                 Darwin)
-                    echo "  sudo ifconfig lo0 alias $TEST_IP up"
+                    for ip in "${TEST_IPS[@]}"; do
+                        echo "  sudo ifconfig lo0 alias $ip up"
+                    done
                     ;;
                 Linux)
-                    echo "  sudo ip addr add $TEST_IP/32 dev lo"
+                    for ip in "${TEST_IPS[@]}"; do
+                        echo "  sudo ip addr add $ip/32 dev lo"
+                    done
                     ;;
             esac
             echo ""
@@ -92,8 +101,9 @@ check_sudo() {
 
 # Test the alias
 test_alias() {
-    echo -n "Testing connectivity to $TEST_IP... "
-    if ping -c 1 -W 1 $TEST_IP > /dev/null 2>&1; then
+    local ip=$1
+    echo -n "Testing connectivity to $ip... "
+    if ping -c 1 -W 1 $ip > /dev/null 2>&1; then
         echo -e "${GREEN}SUCCESS${NC}"
         return 0
     else
@@ -104,51 +114,65 @@ test_alias() {
 
 # Main logic
 main() {
-    if check_alias_exists; then
-        echo -e "${GREEN}✓${NC} Loopback alias $TEST_IP already exists"
-        test_alias
-    else
-        echo -e "${YELLOW}⚠${NC}  Loopback alias $TEST_IP not found"
-        check_sudo
-        
-        echo "Adding loopback alias..."
-        add_alias
-        
-        if check_alias_exists; then
-            echo -e "${GREEN}✓${NC} Successfully added loopback alias $TEST_IP"
-            test_alias
+    local all_exist=true
+    local need_sudo=false
+    
+    echo "Checking loopback aliases..."
+    for ip in "${TEST_IPS[@]}"; do
+        if check_alias_exists "$ip"; then
+            echo -e "  ${GREEN}✓${NC} $ip already exists"
         else
-            echo -e "${RED}✗${NC} Failed to add loopback alias"
-            exit 1
+            echo -e "  ${YELLOW}⚠${NC} $ip not found"
+            all_exist=false
+            need_sudo=true
         fi
+    done
+    
+    if $need_sudo; then
+        check_sudo
     fi
+    
+    echo ""
+    for ip in "${TEST_IPS[@]}"; do
+        if ! check_alias_exists "$ip"; then
+            add_alias "$ip"
+            if check_alias_exists "$ip"; then
+                echo -e "${GREEN}✓${NC} Successfully added $ip"
+                test_alias "$ip"
+            else
+                echo -e "${RED}✗${NC} Failed to add $ip"
+                exit 1
+            fi
+        else
+            test_alias "$ip"
+        fi
+    done
     
     echo ""
     echo -e "${GREEN}Setup complete!${NC}"
     echo ""
+    echo "Loopback aliases configured:"
+    echo "  • 127.0.0.1 - Default (usually has IP auth in dev)"
+    echo "  • 127.0.0.2 - Test client requiring authentication"
+    echo "  • 127.0.0.3 - Test client for blocked/unauthorized access"
+    echo ""
     echo "You can now run integration tests with:"
-    echo "  elixir scripts/run_integration_tests.exs"
+    echo "  elixir scripts/run_integration_tests.exs           # Uses 127.0.0.2"
+    echo "  TEST_CLIENT_IP=127.0.0.3 elixir scripts/run_integration_tests.exs"
     echo ""
-    echo "The tests will use $TEST_IP as the client IP address,"
-    echo "which appears different from the default 127.0.0.1"
-    echo ""
-    echo "To remove the alias later, run:"
-    case "$OS" in
-        Darwin)
-            echo "  sudo ifconfig lo0 -alias $TEST_IP"
-            ;;
-        Linux)
-            echo "  sudo ip addr del $TEST_IP/32 dev lo"
-            ;;
-    esac
+    echo "To remove all aliases later, run:"
+    echo "  $0 remove"
 }
 
 # Handle command line arguments
 case "${1:-}" in
     remove|clean|cleanup)
         check_sudo
-        remove_alias
-        echo -e "${GREEN}✓${NC} Removed loopback alias $TEST_IP"
+        echo "Removing loopback aliases..."
+        for ip in "${TEST_IPS[@]}"; do
+            remove_alias "$ip"
+        done
+        echo -e "${GREEN}✓${NC} Removed all test loopback aliases"
         ;;
     *)
         main
