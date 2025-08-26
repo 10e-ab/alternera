@@ -875,7 +875,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       if current_user && current_user.current_tenant_id do
         # Get tenant settings
-        case AliveProxy.Accounts.Tenant.get_by_id(current_user.current_tenant_id,
+        case AliveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
                actor: current_user
              ) do
           {:ok, tenant} ->
@@ -1021,7 +1021,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       if current_user && current_user.current_tenant_id do
         # Get tenant settings
-        case AliveProxy.Accounts.Tenant.get_by_id(current_user.current_tenant_id,
+        case AliveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
                actor: current_user
              ) do
           {:ok, tenant} ->
