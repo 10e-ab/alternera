@@ -89,7 +89,7 @@ defmodule MultiTest do
   def run_tests(host, count) do
     results =
       for i <- 1..count do
-        result = test_connection(host, 8080, i)
+        result = test_connection(host, 8888, i)
         # Small delay between connections
         Process.sleep(500)
         result

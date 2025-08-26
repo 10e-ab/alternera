@@ -4,7 +4,7 @@
 echo "Testing static.bonniernews.se with keep-alive connections..."
 
 # Multiple requests using the same connection
-curl -x http://localhost:8080 \
+curl -x http://localhost:8888 \
   https://static.bonniernews.se/ \
   https://static.bonniernews.se/favicon.ico \
   https://static.bonniernews.se/ba/test.jpeg \
@@ -12,6 +12,6 @@ curl -x http://localhost:8080 \
 
 echo ""
 echo "Testing with HTTP/2..."
-curl -x http://localhost:8080 \
+curl -x http://localhost:8888 \
   https://static.bonniernews.se/ \
   -k -v --http2 2>&1 | grep -E "(CONNECT|SSL connection|HTTP/|ALPN|negotiated)"
