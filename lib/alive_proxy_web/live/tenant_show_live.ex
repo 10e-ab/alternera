@@ -8,6 +8,7 @@ defmodule AliveProxyWeb.TenantShowLive do
   require Logger
   alias AliveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias AliveProxy.Accounts.ApiKey
+  import AliveProxyWeb.NotificationHelpers
   require Ash.Query
   import AliveProxyWeb.Components.Modal
 
@@ -62,7 +63,7 @@ defmodule AliveProxyWeb.TenantShowLive do
         {:error, _} ->
           socket =
             socket
-            |> put_flash(:error, "Tenant not found")
+            |> notify_error("Tenant not found")
             |> redirect(to: ~p"/tenants")
 
           {:ok, socket}
@@ -70,7 +71,7 @@ defmodule AliveProxyWeb.TenantShowLive do
     else
       socket =
         socket
-        |> put_flash(:error, "You must be a super admin to access this page")
+        |> notify_error("You must be a super admin to access this page")
         |> redirect(to: ~p"/")
 
       {:ok, socket}
@@ -115,13 +116,13 @@ defmodule AliveProxyWeb.TenantShowLive do
           socket
           |> assign(:editing_member_id, nil)
           |> assign(:editing_member_role, nil)
-          |> put_flash(:info, "Role updated successfully")
+          |> notify_success("Role updated successfully")
           |> load_tenant_users(socket.assigns.tenant)
 
         {:noreply, socket}
 
       {:error, _} ->
-        socket = put_flash(socket, :error, "Failed to update role")
+        socket = notify_error(socket, "Failed to update role")
         {:noreply, socket}
     end
   end
@@ -133,20 +134,20 @@ defmodule AliveProxyWeb.TenantShowLive do
 
     # Don't allow deleting yourself
     if membership.user_id == current_user.id do
-      socket = put_flash(socket, :error, "You cannot remove yourself from the organization")
+      socket = notify_error(socket, "You cannot remove yourself from the organization")
       {:noreply, socket}
     else
       case UserTenantMembership.destroy(membership, actor: current_user) do
         :ok ->
           socket =
             socket
-            |> put_flash(:info, "Member removed successfully")
+            |> notify_success("Member removed successfully")
             |> load_tenant_users(socket.assigns.tenant)
 
           {:noreply, socket}
 
         {:error, _} ->
-          socket = put_flash(socket, :error, "Failed to remove member")
+          socket = notify_error(socket, "Failed to remove member")
           {:noreply, socket}
       end
     end
@@ -219,7 +220,7 @@ defmodule AliveProxyWeb.TenantShowLive do
                 socket
                 |> assign(:show_add_member_modal, false)
                 |> assign(:add_member_error, nil)
-                |> put_flash(:info, "Member added successfully")
+                |> notify_success("Member added successfully")
                 |> load_tenant_users(tenant)
 
               {:noreply, socket}
@@ -259,20 +260,19 @@ defmodule AliveProxyWeb.TenantShowLive do
       case resend_user_invitation(membership.user) do
         :ok ->
           socket =
-            put_flash(
+            notify_info(
               socket,
-              :info,
               "Invitation email has been resent to #{membership.user.email}"
             )
 
           {:noreply, socket}
 
         {:error, _reason} ->
-          socket = put_flash(socket, :error, "Failed to resend invitation")
+          socket = notify_error(socket, "Failed to resend invitation")
           {:noreply, socket}
       end
     else
-      socket = put_flash(socket, :error, "User not found")
+      socket = notify_error(socket, "User not found")
       {:noreply, socket}
     end
   end
@@ -284,7 +284,7 @@ defmodule AliveProxyWeb.TenantShowLive do
 
     # Don't allow disabling yourself
     if membership.user_id == current_user.id do
-      socket = put_flash(socket, :error, "You cannot disable yourself")
+      socket = notify_error(socket, "You cannot disable yourself")
       {:noreply, socket}
     else
       new_status = !membership.disabled
@@ -295,13 +295,13 @@ defmodule AliveProxyWeb.TenantShowLive do
 
           socket =
             socket
-            |> put_flash(:info, "Member #{status_text} successfully")
+            |> notify_success("Member #{status_text} successfully")
             |> load_tenant_users(socket.assigns.tenant)
 
           {:noreply, socket}
 
         {:error, _} ->
-          socket = put_flash(socket, :error, "Failed to update member status")
+          socket = notify_error(socket, "Failed to update member status")
           {:noreply, socket}
       end
     end
@@ -340,15 +340,14 @@ defmodule AliveProxyWeb.TenantShowLive do
           |> assign(:new_proxy_user, new_proxy_user)
           |> assign(:show_proxy_password, false)
           |> load_proxy_users(tenant)
-          |> put_flash(:info, "Proxy user created successfully")
+          |> notify_success("Proxy user created successfully")
 
         {:noreply, socket}
 
       {:error, error} ->
         socket =
-          put_flash(
+          notify_error(
             socket,
-            :error,
             "Failed to create proxy user: #{format_changeset_errors(error)}"
           )
 
@@ -380,13 +379,13 @@ defmodule AliveProxyWeb.TenantShowLive do
 
           socket =
             socket
-            |> put_flash(:info, "Proxy user #{status_text} successfully")
+            |> notify_success("Proxy user #{status_text} successfully")
             |> load_proxy_users(socket.assigns.tenant)
 
           {:noreply, socket}
 
         {:error, _} ->
-          socket = put_flash(socket, :error, "Failed to update proxy user status")
+          socket = notify_error(socket, "Failed to update proxy user status")
           {:noreply, socket}
       end
     else
@@ -403,7 +402,7 @@ defmodule AliveProxyWeb.TenantShowLive do
         :ok ->
           socket =
             socket
-            |> put_flash(:info, "Proxy user deleted successfully")
+            |> notify_success("Proxy user deleted successfully")
             |> load_proxy_users(socket.assigns.tenant)
 
           {:noreply, socket}
@@ -416,14 +415,13 @@ defmodule AliveProxyWeb.TenantShowLive do
               _ -> "Cannot delete this proxy user. Please disable it instead."
             end
 
-          socket = put_flash(socket, :error, error_msg)
+          socket = notify_error(socket, error_msg)
           {:noreply, socket}
 
         {:error, _} ->
           socket =
-            put_flash(
+            notify_warning(
               socket,
-              :error,
               "Cannot delete this proxy user. Please disable it instead to preserve audit trail."
             )
 
@@ -449,13 +447,13 @@ defmodule AliveProxyWeb.TenantShowLive do
           socket =
             socket
             |> assign(:proxy_user_credentials, credentials)
-            |> put_flash(:info, "Password regenerated successfully")
+            |> notify_success("Password regenerated successfully")
             |> load_proxy_users(socket.assigns.tenant)
 
           {:noreply, socket}
 
         {:error, _} ->
-          socket = put_flash(socket, :error, "Failed to regenerate password")
+          socket = notify_error(socket, "Failed to regenerate password")
           {:noreply, socket}
       end
     else
@@ -590,7 +588,7 @@ defmodule AliveProxyWeb.TenantShowLive do
            socket
            |> assign(:managing_ip_addresses, ip_addresses)
            |> assign(:ip_error, nil)
-           |> put_flash(:info, "IP address added successfully")}
+           |> notify_success("IP address added successfully")}
 
         {:error, %Ash.Error.Invalid{errors: errors}} ->
           # Extract specific error message
@@ -635,10 +633,10 @@ defmodule AliveProxyWeb.TenantShowLive do
         {:noreply,
          socket
          |> assign(:managing_ip_addresses, ip_addresses)
-         |> put_flash(:info, "IP address status updated")}
+         |> notify_success("IP address status updated")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to update IP address")}
+        {:noreply, notify_error(socket, "Failed to update IP address")}
     end
   end
 
@@ -658,10 +656,10 @@ defmodule AliveProxyWeb.TenantShowLive do
         {:noreply,
          socket
          |> assign(:managing_ip_addresses, ip_addresses)
-         |> put_flash(:info, "IP address deleted successfully")}
+         |> notify_success("IP address deleted successfully")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to delete IP address")}
+        {:noreply, notify_error(socket, "Failed to delete IP address")}
     end
   end
 
@@ -675,13 +673,13 @@ defmodule AliveProxyWeb.TenantShowLive do
         :ok ->
           socket =
             socket
-            |> put_flash(:info, "API key deleted successfully")
+            |> notify_success("API key deleted successfully")
             |> load_api_keys(socket.assigns.tenant)
 
           {:noreply, socket}
 
         {:error, error} ->
-          socket = put_flash(socket, :error, "Failed to delete API key: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to delete API key: #{inspect(error)}")
           {:noreply, socket}
       end
     else
@@ -786,7 +784,7 @@ defmodule AliveProxyWeb.TenantShowLive do
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
           |> assign(:error, nil)
-          |> put_flash(:info, "Settings updated successfully")
+          |> notify_success("Settings updated successfully")
 
         {:noreply, socket}
 
@@ -820,25 +818,24 @@ defmodule AliveProxyWeb.TenantShowLive do
             :ok ->
               socket =
                 socket
-                |> put_flash(:info, "Tenant deleted successfully")
+                |> notify_success("Tenant deleted successfully")
                 |> redirect(to: ~p"/admin")
 
               {:noreply, socket}
 
             {:error, _} ->
-              {:noreply, put_flash(socket, :error, "Failed to delete tenant")}
+              {:noreply, notify_error(socket, "Failed to delete tenant")}
           end
 
         _ ->
           {:noreply,
-           put_flash(
+           notify_error(
              socket,
-             :error,
              "Cannot delete tenant with existing users. Remove all users first."
            )}
       end
     else
-      {:noreply, put_flash(socket, :error, "You must be a super admin to delete tenants")}
+      {:noreply, notify_error(socket, "You must be a super admin to delete tenants")}
     end
   end
 
@@ -846,59 +843,62 @@ defmodule AliveProxyWeb.TenantShowLive do
     require Logger
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
-    
+
     Logger.debug("Delete all exchanges clicked for tenant #{tenant.id}")
-    
+
     # Only super admins can delete exchanges from tenant admin page
     if current_user.is_super_admin do
       # Delete all exchanges for this tenant
-      query = 
+      query =
         AliveProxy.Proxy.HttpExchange
         |> Ash.Query.new()
-      
+
       Logger.debug("Executing bulk_destroy for tenant #{tenant.id}")
-      
-      case Ash.bulk_destroy(query, :destroy, %{}, 
-             tenant: tenant.id, 
+
+      case Ash.bulk_destroy(query, :destroy, %{},
+             tenant: tenant.id,
              actor: current_user,
              return_errors?: true,
-             return_records?: false) do
+             return_records?: false
+           ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted all exchanges for tenant #{tenant.id}")
+
           {:noreply,
            socket
-           |> put_flash(:info, "All HTTP exchanges have been deleted successfully")
+           |> notify_success("All HTTP exchanges have been deleted successfully")
            |> load_tenant_stats(tenant)}
-        
+
         result ->
           Logger.error("Failed to delete exchanges: #{inspect(result)}")
+
           {:noreply,
            socket
-           |> put_flash(:error, "Failed to delete exchanges: #{inspect(result.errors)}")}
+           |> notify_error("Failed to delete exchanges: #{inspect(result.errors)}")}
       end
     else
       Logger.warning("User #{current_user.id} is not super admin, cannot delete exchanges")
-      {:noreply, put_flash(socket, :error, "You must be a super admin to delete exchanges")}
+      {:noreply, notify_error(socket, "You must be a super admin to delete exchanges")}
     end
   end
 
   def handle_event("show_delete_exchanges_modal", _params, socket) do
     tenant = socket.assigns.tenant
-    
+
     # Count the exchanges for this tenant
-    query = 
+    query =
       AliveProxy.Proxy.HttpExchange
       |> Ash.Query.new()
-    
+
     case Ash.count(query, tenant: tenant.id, authorize?: false) do
       {:ok, count} ->
-        {:noreply, 
+        {:noreply,
          socket
          |> assign(:exchanges_count, count)
          |> assign(:show_delete_exchanges_modal, true)}
-      
+
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to count exchanges")}
+        {:noreply, notify_error(socket, "Failed to count exchanges")}
     end
   end
 
@@ -910,42 +910,47 @@ defmodule AliveProxyWeb.TenantShowLive do
     require Logger
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
-    
-    Logger.debug("Attempting to delete exchanges for tenant #{tenant.id}, user is_super_admin: #{current_user.is_super_admin}")
-    
+
+    Logger.debug(
+      "Attempting to delete exchanges for tenant #{tenant.id}, user is_super_admin: #{current_user.is_super_admin}"
+    )
+
     # Only super admins can delete exchanges from tenant admin page
     if current_user.is_super_admin do
       # Delete all exchanges for this tenant
-      query = 
+      query =
         AliveProxy.Proxy.HttpExchange
         |> Ash.Query.new()
-      
+
       Logger.debug("Executing bulk_destroy for tenant #{tenant.id}")
-      
-      case Ash.bulk_destroy(query, :destroy, %{}, 
-             tenant: tenant.id, 
+
+      case Ash.bulk_destroy(query, :destroy, %{},
+             tenant: tenant.id,
              actor: current_user,
              return_errors?: true,
-             return_records?: false) do
+             return_records?: false
+           ) do
         %Ash.BulkResult{status: :success} = result ->
           Logger.info("Successfully deleted exchanges for tenant #{tenant.id}")
+
           {:noreply,
            socket
            |> assign(:show_delete_exchanges_modal, false)
            |> assign(:exchanges_count, 0)
-           |> put_flash(:info, "All HTTP exchanges have been deleted successfully")
+           |> notify_success("All HTTP exchanges have been deleted successfully")
            |> load_tenant_stats(tenant)}
-        
+
         result ->
           Logger.error("Failed to delete exchanges: #{inspect(result)}")
+
           {:noreply,
            socket
            |> assign(:show_delete_exchanges_modal, false)
-           |> put_flash(:error, "Failed to delete exchanges: #{inspect(result.errors)}")}
+           |> notify_error("Failed to delete exchanges: #{inspect(result.errors)}")}
       end
     else
       Logger.warning("User #{current_user.id} is not super admin, cannot delete exchanges")
-      {:noreply, put_flash(socket, :error, "You must be a super admin to delete exchanges")}
+      {:noreply, notify_error(socket, "You must be a super admin to delete exchanges")}
     end
   end
 
@@ -971,23 +976,23 @@ defmodule AliveProxyWeb.TenantShowLive do
               socket =
                 socket
                 |> assign(:tenant, fresh_tenant)
-                |> put_flash(:info, "Tenant #{action} successfully")
+                |> notify_success("Tenant #{action} successfully")
                 |> load_api_keys(fresh_tenant)
                 |> load_proxy_users(fresh_tenant)
 
               {:noreply, socket}
 
             {:error, _} ->
-              {:noreply, put_flash(socket, :error, "Failed to reload tenant data")}
+              {:noreply, notify_error(socket, "Failed to reload tenant data")}
           end
 
         {:error, error} ->
           require Logger
           Logger.error("Failed to toggle tenant status: #{inspect(error)}")
-          {:noreply, put_flash(socket, :error, "Failed to update tenant status")}
+          {:noreply, notify_error(socket, "Failed to update tenant status")}
       end
     else
-      {:noreply, put_flash(socket, :error, "You must be a super admin to perform this action")}
+      {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
     end
   end
 
@@ -2760,7 +2765,7 @@ defmodule AliveProxyWeb.TenantShowLive do
         </div>
       <% end %>
       
-      <!-- Delete Exchanges Confirmation Modal -->
+    <!-- Delete Exchanges Confirmation Modal -->
       <.modal
         id="delete-exchanges-modal"
         show={@show_delete_exchanges_modal}
@@ -2776,8 +2781,9 @@ defmodule AliveProxyWeb.TenantShowLive do
             </h3>
             <div class="mt-2">
               <p class="text-sm text-gray-500 dark:text-gray-400">
-                Are you sure you want to delete all HTTP exchange records for <%= @tenant.name %>?
-                This will permanently remove <span class="font-semibold"><%= @exchanges_count %></span> records.
+                Are you sure you want to delete all HTTP exchange records for {@tenant.name}?
+                This will permanently remove <span class="font-semibold">{@exchanges_count}</span>
+                records.
               </p>
               <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
                 This action cannot be undone.

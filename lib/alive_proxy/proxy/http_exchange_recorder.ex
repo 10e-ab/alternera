@@ -23,13 +23,18 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
     tenant_id = Map.get(auth_info, :tenant_id)
     Logger.debug("HttpExchangeRecorder.broadcast_request - auth_info: #{inspect(auth_info)}")
     Logger.debug("HttpExchangeRecorder.broadcast_request - tenant_id: #{inspect(tenant_id)}")
-    Logger.debug("HttpExchangeRecorder.broadcast_request - headers before redaction: #{inspect(request_data.headers)}")
+
+    Logger.debug(
+      "HttpExchangeRecorder.broadcast_request - headers before redaction: #{inspect(request_data.headers)}"
+    )
 
     # Apply redaction to headers and query params
     redacted_headers = DataRedactor.redact_headers(request_data.headers, tenant_id)
     redacted_query_params = DataRedactor.redact_query_params(query_params, tenant_id)
-    
-    Logger.debug("HttpExchangeRecorder.broadcast_request - headers after redaction: #{inspect(redacted_headers)}")
+
+    Logger.debug(
+      "HttpExchangeRecorder.broadcast_request - headers after redaction: #{inspect(redacted_headers)}"
+    )
 
     # Generate a temporary ID for UI tracking
     temp_request_id = Ecto.UUID.generate()

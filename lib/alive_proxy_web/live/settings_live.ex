@@ -8,6 +8,7 @@ defmodule AliveProxyWeb.SettingsLive do
   require Logger
   require Ash.Query
   import AliveProxyWeb.Components.Modal
+  import AliveProxyWeb.NotificationHelpers
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -136,12 +137,12 @@ defmodule AliveProxyWeb.SettingsLive do
          socket
          |> assign(:current_user, updated_user)
          |> assign(:current_scope, updated_user)
-         |> put_flash(:info, "User preferences updated successfully")
+         |> notify_success("User preferences updated successfully")
          |> assign(:saved, true)}
 
       {:error, error} ->
         Logger.error("Failed to update user preferences: #{inspect(error)}")
-        {:noreply, put_flash(socket, :error, "Failed to update user preferences")}
+        {:noreply, notify_error(socket, "Failed to update user preferences")}
     end
   end
 
@@ -149,7 +150,7 @@ defmodule AliveProxyWeb.SettingsLive do
   def handle_event("save_tenant_settings", params, socket) do
     # Check permission
     unless socket.assigns.can_edit_tenant do
-      {:noreply, put_flash(socket, :error, "You don't have permission to edit tenant settings")}
+      {:noreply, notify_error(socket, "You don't have permission to edit tenant settings")}
     end
 
     tenant = socket.assigns.current_tenant
@@ -177,12 +178,12 @@ defmodule AliveProxyWeb.SettingsLive do
         {:noreply,
          socket
          |> assign(:current_tenant, updated_tenant)
-         |> put_flash(:info, "Tenant settings updated successfully")
+         |> notify_success("Tenant settings updated successfully")
          |> assign(:saved, true)}
 
       {:error, error} ->
         Logger.error("Failed to update tenant settings: #{inspect(error)}")
-        {:noreply, put_flash(socket, :error, "Failed to update tenant settings")}
+        {:noreply, notify_error(socket, "Failed to update tenant settings")}
     end
   end
 
@@ -204,7 +205,7 @@ defmodule AliveProxyWeb.SettingsLive do
 
             {:noreply,
              socket
-             |> put_flash(:info, "Password changed successfully")
+             |> notify_success("Password changed successfully")
              |> assign(:password_form, to_form(password_form_data))}
 
           {:error, %Ash.Error.Invalid{errors: errors}} ->
@@ -217,19 +218,19 @@ defmodule AliveProxyWeb.SettingsLive do
               end)
               |> Enum.join(", ")
 
-            {:noreply, put_flash(socket, :error, error_messages)}
+            {:noreply, notify_error(socket, error_messages)}
 
           {:error,
            %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
-            {:noreply, put_flash(socket, :error, "Current password is incorrect")}
+            {:noreply, notify_error(socket, "Current password is incorrect")}
 
           {:error, error} ->
             Logger.error("Password change error: #{inspect(error)}")
-            {:noreply, put_flash(socket, :error, "Failed to change password. Please try again.")}
+            {:noreply, notify_error(socket, "Failed to change password. Please try again.")}
         end
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to load user data")}
+        {:noreply, notify_error(socket, "Failed to load user data")}
     end
   end
 
@@ -262,11 +263,11 @@ defmodule AliveProxyWeb.SettingsLive do
          |> assign(:api_keys, [api_key | socket.assigns.api_keys])
          |> assign(:new_api_key, generated_key)
          |> assign(:api_key_name, "")
-         |> put_flash(:info, "API key created successfully")}
+         |> notify_success("API key created successfully")}
 
       {:error, error} ->
         Logger.error("Failed to create API key: #{inspect(error)}")
-        {:noreply, put_flash(socket, :error, "Failed to create API key")}
+        {:noreply, notify_error(socket, "Failed to create API key")}
     end
   end
 
@@ -277,10 +278,10 @@ defmodule AliveProxyWeb.SettingsLive do
         {:noreply,
          socket
          |> assign(:api_keys, Enum.reject(socket.assigns.api_keys, &(&1.id == deleted_key.id)))
-         |> put_flash(:info, "API key deleted successfully")}
+         |> notify_success("API key deleted successfully")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to delete API key")}
+        {:noreply, notify_error(socket, "Failed to delete API key")}
     end
   end
 
@@ -297,7 +298,7 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_event("create_proxy_user", params, socket) do
     if !socket.assigns.can_manage_proxy do
-      {:noreply, put_flash(socket, :error, "You don't have permission to manage proxy users")}
+      {:noreply, notify_error(socket, "You don't have permission to manage proxy users")}
     else
       current_tenant = socket.assigns.current_tenant
       display_name = params["display_name"]
@@ -343,11 +344,11 @@ defmodule AliveProxyWeb.SettingsLive do
            socket
            |> assign(:proxy_users, proxy_users)
            |> assign(:new_proxy_user, new_proxy_user)
-           |> put_flash(:info, "Proxy user created successfully")}
+           |> notify_success("Proxy user created successfully")}
 
         {:error, error} ->
           Logger.error("Failed to create proxy user: #{inspect(error)}")
-          {:noreply, put_flash(socket, :error, "Failed to create proxy user")}
+          {:noreply, notify_error(socket, "Failed to create proxy user")}
       end
     end
   end
@@ -355,7 +356,7 @@ defmodule AliveProxyWeb.SettingsLive do
   @impl true
   def handle_event("regenerate_proxy_password", %{"id" => proxy_user_id}, socket) do
     unless socket.assigns.can_manage_proxy do
-      {:noreply, put_flash(socket, :error, "You don't have permission to manage proxy users")}
+      {:noreply, notify_error(socket, "You don't have permission to manage proxy users")}
     end
 
     case find_and_regenerate_proxy_user(proxy_user_id, socket.assigns.proxy_users) do
@@ -371,17 +372,17 @@ defmodule AliveProxyWeb.SettingsLive do
            password: generated_password,
            display_name: updated_proxy_user.display_name
          })
-         |> put_flash(:info, "Proxy password regenerated successfully")}
+         |> notify_success("Proxy password regenerated successfully")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to regenerate proxy password")}
+        {:noreply, notify_error(socket, "Failed to regenerate proxy password")}
     end
   end
 
   @impl true
   def handle_event("toggle_proxy_user", %{"id" => proxy_user_id}, socket) do
     unless socket.assigns.can_manage_proxy do
-      {:noreply, put_flash(socket, :error, "You don't have permission to manage proxy users")}
+      {:noreply, notify_error(socket, "You don't have permission to manage proxy users")}
     end
 
     case find_and_toggle_proxy_user(proxy_user_id, socket.assigns.proxy_users) do
@@ -391,17 +392,17 @@ defmodule AliveProxyWeb.SettingsLive do
         {:noreply,
          socket
          |> assign(:proxy_users, proxy_users)
-         |> put_flash(:info, "Proxy user status updated")}
+         |> notify_success("Proxy user status updated")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to update proxy user")}
+        {:noreply, notify_error(socket, "Failed to update proxy user")}
     end
   end
 
   @impl true
   def handle_event("delete_proxy_user", %{"id" => proxy_user_id}, socket) do
     unless socket.assigns.can_manage_proxy do
-      {:noreply, put_flash(socket, :error, "You don't have permission to manage proxy users")}
+      {:noreply, notify_error(socket, "You don't have permission to manage proxy users")}
     end
 
     case find_and_delete_proxy_user(proxy_user_id, socket.assigns.proxy_users) do
@@ -411,7 +412,7 @@ defmodule AliveProxyWeb.SettingsLive do
         {:noreply,
          socket
          |> assign(:proxy_users, proxy_users)
-         |> put_flash(:info, "Proxy user deleted successfully")}
+         |> notify_success("Proxy user deleted successfully")}
 
       {:error, %Ash.Error.Invalid{errors: errors}} ->
         # Extract the specific error message
@@ -421,13 +422,12 @@ defmodule AliveProxyWeb.SettingsLive do
             _ -> "Cannot delete this proxy user. Please disable it instead."
           end
 
-        {:noreply, put_flash(socket, :error, error_msg)}
+        {:noreply, notify_error(socket, error_msg)}
 
       {:error, _} ->
         {:noreply,
-         put_flash(
+         notify_warning(
            socket,
-           :error,
            "Cannot delete this proxy user. Please disable it instead to preserve audit trail."
          )}
     end
@@ -503,7 +503,7 @@ defmodule AliveProxyWeb.SettingsLive do
            |> assign(:managing_ip_addresses, ip_addresses)
            |> assign(:proxy_users, proxy_users)
            |> assign(:ip_error, nil)
-           |> put_flash(:info, "IP address added successfully")}
+           |> notify_success("IP address added successfully")}
 
         {:error, %Ash.Error.Invalid{errors: errors}} ->
           # Extract specific error message
@@ -550,10 +550,10 @@ defmodule AliveProxyWeb.SettingsLive do
          socket
          |> assign(:managing_ip_addresses, ip_addresses)
          |> assign(:proxy_users, proxy_users)
-         |> put_flash(:info, "IP address status updated")}
+         |> notify_success("IP address status updated")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to update IP address")}
+        {:noreply, notify_error(socket, "Failed to update IP address")}
     end
   end
 
@@ -575,10 +575,10 @@ defmodule AliveProxyWeb.SettingsLive do
          socket
          |> assign(:managing_ip_addresses, ip_addresses)
          |> assign(:proxy_users, proxy_users)
-         |> put_flash(:info, "IP address deleted successfully")}
+         |> notify_success("IP address deleted successfully")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to delete IP address")}
+        {:noreply, notify_error(socket, "Failed to delete IP address")}
     end
   end
 
@@ -589,63 +589,66 @@ defmodule AliveProxyWeb.SettingsLive do
 
   def handle_event("delete_all_exchanges", _params, socket) do
     require Logger
-    
+
     # Check permission
     if socket.assigns.can_edit_tenant do
       tenant = socket.assigns.current_tenant
       current_user = socket.assigns.current_user
-      
+
       if tenant do
         Logger.debug("Delete all exchanges clicked for tenant #{tenant.id} in settings")
-        
+
         # Delete all exchanges for this tenant
-        query = 
+        query =
           AliveProxy.Proxy.HttpExchange
           |> Ash.Query.new()
-        
-        case Ash.bulk_destroy(query, :destroy, %{}, 
-               tenant: tenant.id, 
+
+        case Ash.bulk_destroy(query, :destroy, %{},
+               tenant: tenant.id,
                actor: current_user,
                return_errors?: true,
-               return_records?: false) do
+               return_records?: false
+             ) do
           %Ash.BulkResult{status: :success} ->
             Logger.info("Successfully deleted all exchanges for tenant #{tenant.id}")
+
             {:noreply,
              socket
-             |> put_flash(:info, "All HTTP exchanges have been deleted successfully")}
-          
+             |> notify_success("All HTTP exchanges have been deleted successfully")}
+
           result ->
             Logger.error("Failed to delete exchanges: #{inspect(result)}")
+
             {:noreply,
              socket
-             |> put_flash(:error, "Failed to delete exchanges")}
+             |> notify_error("Failed to delete exchanges")}
         end
       else
-        {:noreply, put_flash(socket, :error, "No tenant selected")}
+        {:noreply, notify_error(socket, "No tenant selected")}
       end
     else
-      {:noreply, put_flash(socket, :error, "You don't have permission to delete exchanges")}
+      {:noreply, notify_error(socket, "You don't have permission to delete exchanges")}
     end
   end
 
   def handle_event("show_delete_exchanges_modal", _params, socket) do
     tenant = socket.assigns.current_tenant
-    
+
     if tenant do
       # Count the exchanges for this tenant
-      query = 
+      query =
         AliveProxy.Proxy.HttpExchange
         |> Ash.Query.new()
-      
+
       case Ash.count(query, tenant: tenant.id, authorize?: false) do
         {:ok, count} ->
-          {:noreply, 
+          {:noreply,
            socket
            |> assign(:exchanges_count, count)
            |> assign(:show_delete_exchanges_modal, true)}
-        
+
         {:error, _} ->
-          {:noreply, put_flash(socket, :error, "Failed to count exchanges")}
+          {:noreply, notify_error(socket, "Failed to count exchanges")}
       end
     else
       {:noreply, put_flash(socket, :error, "No tenant selected")}
@@ -661,35 +664,36 @@ defmodule AliveProxyWeb.SettingsLive do
     if socket.assigns.can_edit_tenant do
       tenant = socket.assigns.current_tenant
       current_user = socket.assigns.current_user
-      
+
       if tenant do
         # Delete all exchanges for this tenant
-        query = 
+        query =
           AliveProxy.Proxy.HttpExchange
           |> Ash.Query.new()
-        
-        case Ash.bulk_destroy(query, :destroy, %{}, 
-               tenant: tenant.id, 
+
+        case Ash.bulk_destroy(query, :destroy, %{},
+               tenant: tenant.id,
                actor: current_user,
-               return_errors?: false) do
+               return_errors?: false
+             ) do
           %Ash.BulkResult{status: :success, records: _records} ->
             {:noreply,
              socket
              |> assign(:show_delete_exchanges_modal, false)
              |> assign(:exchanges_count, 0)
-             |> put_flash(:info, "All HTTP exchanges have been deleted successfully")}
-          
+             |> notify_success("All HTTP exchanges have been deleted successfully")}
+
           _ ->
             {:noreply,
              socket
              |> assign(:show_delete_exchanges_modal, false)
-             |> put_flash(:error, "Failed to delete exchanges")}
+             |> notify_error("Failed to delete exchanges")}
         end
       else
-        {:noreply, put_flash(socket, :error, "No tenant selected")}
+        {:noreply, notify_error(socket, "No tenant selected")}
       end
     else
-      {:noreply, put_flash(socket, :error, "You don't have permission to delete exchanges")}
+      {:noreply, notify_error(socket, "You don't have permission to delete exchanges")}
     end
   end
 
@@ -1439,12 +1443,12 @@ defmodule AliveProxyWeb.SettingsLive do
               </.form>
             </div>
             
-            <!-- Data Management Section -->
+    <!-- Data Management Section -->
             <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6 mt-6">
               <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
                 Data Management
               </h2>
-              
+
               <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
                 <h3 class="text-sm font-medium text-red-800 dark:text-red-300 mb-2">
                   Danger Zone
@@ -1458,8 +1462,7 @@ defmodule AliveProxyWeb.SettingsLive do
                   data-confirm="Are you sure you want to delete all HTTP exchanges? This action cannot be undone."
                   class="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 inline-flex items-center"
                 >
-                  <.icon name="hero-trash" class="w-4 h-4 mr-2" />
-                  Delete All HTTP Exchanges
+                  <.icon name="hero-trash" class="w-4 h-4 mr-2" /> Delete All HTTP Exchanges
                 </button>
               </div>
             </div>
@@ -2021,7 +2024,7 @@ defmodule AliveProxyWeb.SettingsLive do
         </div>
       <% end %>
       
-      <!-- Delete Exchanges Confirmation Modal -->
+    <!-- Delete Exchanges Confirmation Modal -->
       <.modal
         id="delete-exchanges-modal"
         show={@show_delete_exchanges_modal}
@@ -2038,7 +2041,8 @@ defmodule AliveProxyWeb.SettingsLive do
             <div class="mt-2">
               <p class="text-sm text-gray-500 dark:text-gray-400">
                 Are you sure you want to delete all HTTP exchange records for this organization?
-                This will permanently remove <span class="font-semibold"><%= @exchanges_count %></span> records.
+                This will permanently remove <span class="font-semibold">{@exchanges_count}</span>
+                records.
               </p>
               <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
                 This action cannot be undone.

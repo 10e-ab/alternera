@@ -525,9 +525,11 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
 
     # Check if this host should be ignored (passthrough)
-    if should_ignore_host?(host) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    if should_ignore_host?(host, tenant_id) do
       Logger.info("[CONNECT] Passthrough mode for #{host} (in ignore list)")
-      handle_passthrough_connect(socket, host, port, user_id, request_data)
+      handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
     else
       # Check for mock header in CONNECT request
       case AliveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
@@ -561,7 +563,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_passthrough_connect(socket, host, port, _user_id, request_data \\ %{}) do
+  defp handle_passthrough_connect(socket, host, port, _user_id, _auth_info, request_data \\ %{}) do
     Logger.info("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
 
     # Connect to upstream server first
@@ -664,7 +666,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
         Logger.error("[CONNECT] Failed to get certificate for #{host}: #{reason}")
         Logger.info("[CONNECT] Falling back to passthrough mode")
         # Fall back to passthrough mode
-        handle_passthrough_connect(socket, host, port, user_id, request_data)
+        handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
     end
   end
 
@@ -1227,7 +1229,11 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     # Extract host from URL to check if it should be ignored
     host = extract_host_from_url(url)
 
-    if should_ignore_host?(host) do
+    # Get tenant_id from auth_info
+    auth_info = Map.get(request_data, :auth_info, %{})
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    if should_ignore_host?(host, tenant_id) do
       # For ignored hosts, just forward the request without recording
       handle_passthrough_http(socket, request_data, url)
     else
@@ -1236,7 +1242,6 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
       # Broadcast the request without inserting to database
       user_id = Map.get(request_data, :user_id)
-      auth_info = Map.get(request_data, :auth_info, %{})
 
       prepared_request =
         HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
@@ -2553,12 +2558,12 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
 
   # Helper functions for ignored hosts
 
-  defp should_ignore_host?(host) when is_binary(host) do
-    # Get ignored hosts from cache (no database query!)
-    ignored_hosts = AliveProxy.SettingsCache.get_ignored_hosts()
+  defp should_ignore_host?(host, tenant_id) when is_binary(host) do
+    # Get ignored hosts from cache for the specific tenant (no database query!)
+    ignored_hosts = AliveProxy.SettingsCache.get_ignored_hosts(tenant_id)
 
     Logger.debug(
-      "Checking if #{host} should be ignored. Ignored hosts: #{inspect(ignored_hosts)}"
+      "Checking if #{host} should be ignored for tenant #{inspect(tenant_id)}. Ignored hosts: #{inspect(ignored_hosts)}"
     )
 
     # Check if the host matches any of the ignored patterns
@@ -2571,7 +2576,7 @@ defmodule AliveProxy.Proxy.HttpProxyServer do
     result
   end
 
-  defp should_ignore_host?(_), do: false
+  defp should_ignore_host?(_, _), do: false
 
   defp match_host_pattern?(host, pattern) do
     cond do

@@ -323,9 +323,80 @@ const NotificationHook = {
     this.handleEvent("notification", (payload) => {
       this.showNotification(payload.type, payload.message);
     });
+    
+    // Monitor Phoenix connection status
+    window.addEventListener("phx:page-loading-start", () => {
+      // Don't show notification for normal page navigation
+    });
+    
+    window.addEventListener("phx:page-loading-stop", () => {
+      // Page loaded successfully
+    });
+    
+    // Handle disconnection
+    this.el.addEventListener("phx:disconnected", () => {
+      this.showNotification("error", "Connection lost. Attempting to reconnect...");
+    });
+    
+    // Handle reconnection
+    this.el.addEventListener("phx:connected", () => {
+      // Only show if we were previously disconnected
+      if (this.wasDisconnected) {
+        this.showNotification("success", "Connection restored");
+        this.wasDisconnected = false;
+      }
+    });
+    
+    // Track disconnection state
+    this.wasDisconnected = false;
+    
+    // Track connection state
+    this.connectionErrorNotification = null;
+    
+    // Monitor the actual Phoenix socket state
+    const checkConnection = () => {
+      if (window.liveSocket && !window.liveSocket.isConnected()) {
+        if (!this.wasDisconnected) {
+          this.wasDisconnected = true;
+          // Show persistent error notification when first disconnected
+          this.connectionErrorNotification = this.showNotification(
+            "error", 
+            "Connection lost. Attempting to reconnect...", 
+            true // persist = true
+          );
+        }
+      } else if (this.wasDisconnected && window.liveSocket && window.liveSocket.isConnected()) {
+        this.wasDisconnected = false;
+        
+        // Remove the persistent error notification if it exists
+        if (this.connectionErrorNotification) {
+          this.connectionErrorNotification.classList.remove('translate-x-0');
+          this.connectionErrorNotification.classList.add('translate-x-full');
+          setTimeout(() => {
+            if (this.connectionErrorNotification) {
+              this.connectionErrorNotification.remove();
+              this.connectionErrorNotification = null;
+            }
+          }, 300);
+        }
+        
+        // Show temporary success notification
+        this.showNotification("success", "Connection restored", false);
+      }
+    };
+    
+    // Check connection status periodically
+    this.connectionInterval = setInterval(checkConnection, 2000);
   },
   
-  showNotification(type, message) {
+  destroyed() {
+    // Clean up interval when hook is destroyed
+    if (this.connectionInterval) {
+      clearInterval(this.connectionInterval);
+    }
+  },
+  
+  showNotification(type, message, persist = false) {
     // Create notification element
     const notification = document.createElement('div');
     notification.className = `fixed top-4 right-4 p-4 rounded-md shadow-lg z-50 max-w-md transform transition-all duration-300 translate-x-full`;
@@ -363,12 +434,16 @@ const NotificationHook = {
       notification.classList.add('translate-x-0');
     }, 10);
     
-    // Auto remove after 5 seconds
-    setTimeout(() => {
-      notification.classList.remove('translate-x-0');
-      notification.classList.add('translate-x-full');
-      setTimeout(() => notification.remove(), 300);
-    }, 5000);
+    // Only auto-remove if not persistent
+    if (!persist) {
+      setTimeout(() => {
+        notification.classList.remove('translate-x-0');
+        notification.classList.add('translate-x-full');
+        setTimeout(() => notification.remove(), 300);
+      }, 5000);
+    }
+    
+    return notification; // Return the notification element so we can remove it later
   }
 };
 

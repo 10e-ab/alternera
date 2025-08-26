@@ -43,13 +43,13 @@ defmodule AliveProxy.DataRedactor do
     require Logger
     Logger.debug("DataRedactor.redact_headers called with tenant_id: #{inspect(tenant_id)}")
     Logger.debug("Headers to redact: #{inspect(headers)}")
-    
+
     if redaction_enabled?(tenant_id) do
       settings = get_settings(tenant_id)
       Logger.debug("Redaction enabled for tenant #{inspect(tenant_id)}")
       Logger.debug("Settings: #{inspect(settings)}")
       Logger.debug("Headers to redact list: #{inspect(settings[:redact_headers])}")
-      
+
       result = redact_map_values(headers, settings[:redact_headers] || [])
       Logger.debug("Redacted headers result: #{inspect(result)}")
       result
@@ -164,7 +164,10 @@ defmodule AliveProxy.DataRedactor do
     Enum.reduce(data_map, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
       normalized_key = String.downcase(key_str)
-      Logger.debug("Checking key '#{key_str}' (normalized: '#{normalized_key}') against redact list")
+
+      Logger.debug(
+        "Checking key '#{key_str}' (normalized: '#{normalized_key}') against redact list"
+      )
 
       redacted_value =
         if normalized_key in normalized_redact_keys do

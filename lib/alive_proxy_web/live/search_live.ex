@@ -6,6 +6,7 @@ defmodule AliveProxyWeb.SearchLive do
   use AliveProxyWeb, :live_view
   require Logger
   alias AliveProxyWeb.Components.JsonFormatter
+  import AliveProxyWeb.NotificationHelpers
 
   on_mount {AliveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -91,7 +92,7 @@ defmodule AliveProxyWeb.SearchLive do
 
         socket =
           socket
-          |> put_flash(:error, "An error occurred during search. Please try again.")
+          |> notify_error("An error occurred during search. Please try again.")
 
         {:noreply, socket}
     end
@@ -331,7 +332,7 @@ defmodule AliveProxyWeb.SearchLive do
 
               :error ->
                 # If expansion fails, show error
-                socket = put_flash(socket, :error, "Failed to expand nested JSON")
+                socket = notify_error(socket, "Failed to expand nested JSON")
                 {:noreply, socket}
             end
 
@@ -397,20 +398,20 @@ defmodule AliveProxyWeb.SearchLive do
 
           case AliveProxy.Proxy.Mock.create(mock_params, actor: current_user, tenant: tenant_id) do
             {:ok, _mock} ->
-              socket = put_flash(socket, :info, "Mock created successfully")
+              socket = notify_success(socket, "Mock created successfully")
               {:noreply, socket}
 
             {:error, _changeset} ->
-              socket = put_flash(socket, :error, "Failed to create mock")
+              socket = notify_error(socket, "Failed to create mock")
               {:noreply, socket}
           end
         else
-          socket = put_flash(socket, :error, "No response available for this request")
+          socket = notify_error(socket, "No response available for this request")
           {:noreply, socket}
         end
 
       {:error, _} ->
-        socket = put_flash(socket, :error, "Request not found")
+        socket = notify_error(socket, "Request not found")
         {:noreply, socket}
     end
   end
@@ -441,7 +442,7 @@ defmodule AliveProxyWeb.SearchLive do
             {:noreply, socket}
 
           {:error, _reason} ->
-            socket = put_flash(socket, :error, "Failed to read body file from disk")
+            socket = notify_error(socket, "Failed to read body file from disk")
             {:noreply, socket}
         end
 
@@ -467,12 +468,12 @@ defmodule AliveProxyWeb.SearchLive do
 
           {:noreply, socket}
         else
-          socket = put_flash(socket, :error, "No body content to download")
+          socket = notify_error(socket, "No body content to download")
           {:noreply, socket}
         end
 
       _ ->
-        socket = put_flash(socket, :error, "Cannot download body content")
+        socket = notify_error(socket, "Cannot download body content")
         {:noreply, socket}
     end
   end

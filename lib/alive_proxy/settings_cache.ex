@@ -36,19 +36,22 @@ defmodule AliveProxy.SettingsCache do
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_ignored_hosts, normalized_id})
   end
-  
+
   # Helper function to normalize tenant_id to string format
   defp normalize_tenant_id(nil), do: nil
+
   defp normalize_tenant_id(tenant_id) when is_binary(tenant_id) do
     case byte_size(tenant_id) do
       16 ->
         # It's a binary UUID, convert to string
         Ecto.UUID.cast!(tenant_id)
+
       _ ->
         # It's already a string UUID
         tenant_id
     end
   end
+
   defp normalize_tenant_id(tenant_id), do: tenant_id
 
   @doc """
@@ -80,7 +83,11 @@ defmodule AliveProxy.SettingsCache do
     settings =
       if tenant_id do
         tenant_settings = Map.get(state.tenant_settings, tenant_id, %{})
-        Logger.debug("SettingsCache.get_settings for tenant #{inspect(tenant_id)}: #{inspect(tenant_settings)}")
+
+        Logger.debug(
+          "SettingsCache.get_settings for tenant #{inspect(tenant_id)}: #{inspect(tenant_settings)}"
+        )
+
         tenant_settings
       else
         Logger.debug("SettingsCache.get_settings for nil tenant: returning empty settings")
@@ -139,11 +146,13 @@ defmodule AliveProxy.SettingsCache do
 
     case Ash.read(query, authorize?: false) do
       {:ok, tenants} ->
-        result = Map.new(tenants, fn tenant ->
-          settings = tenant_to_settings_map(tenant)
-          Logger.debug("Loading settings for tenant #{tenant.id}: #{inspect(settings)}")
-          {tenant.id, settings}
-        end)
+        result =
+          Map.new(tenants, fn tenant ->
+            settings = tenant_to_settings_map(tenant)
+            Logger.debug("Loading settings for tenant #{tenant.id}: #{inspect(settings)}")
+            {tenant.id, settings}
+          end)
+
         Logger.info("Loaded settings for #{length(tenants)} tenants")
         result
 
@@ -169,7 +178,6 @@ defmodule AliveProxy.SettingsCache do
       timezone: "UTC"
     }
   end
-
 
   defp schedule_refresh do
     Process.send_after(self(), :scheduled_refresh, @refresh_interval)
