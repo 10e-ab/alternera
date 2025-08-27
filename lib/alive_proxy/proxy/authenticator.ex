@@ -59,7 +59,7 @@ defmodule AliveProxy.Proxy.Authenticator do
         # IP auth succeeded and we have the auth_mode from cache
         case auth_mode do
           :ip ->
-            # IP-only mode - skip Basic auth entirely
+            # IP mode - skip Basic auth entirely
             {:ok, proxy_user_id,
              %{method: "ip", ip: ip, tenant_id: tenant_id, display_name: display_name}}
 
@@ -336,7 +336,14 @@ defmodule AliveProxy.Proxy.Authenticator do
 
         # Add new entries
         Enum.each(ip_addresses, fn ip_data ->
-          auth_mode = String.to_existing_atom(ip_data.proxy_user_auth_mode)
+          auth_mode = case ip_data.proxy_user_auth_mode do
+            "ip" -> :ip
+            "ip_only" -> :ip  # Legacy support - convert ip_only to ip
+            "basic" -> :basic
+            "ip_and_basic" -> :ip_and_basic
+            mode when is_binary(mode) -> String.to_atom(mode)
+            mode -> mode
+          end
 
           :ets.insert(
             @ip_cache_table,
