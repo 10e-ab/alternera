@@ -22,7 +22,9 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
     use Agent
 
     def start_link(_opts \\ []) do
-      Agent.start_link(fn -> %{tenants: [], proxy_users: [], api_keys: [], mocks: []} end, name: __MODULE__)
+      Agent.start_link(fn -> %{tenants: [], proxy_users: [], api_keys: [], mocks: []} end,
+        name: __MODULE__
+      )
     end
 
     def track_tenant(tenant_id) do
@@ -54,7 +56,9 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
     end
 
     def clear() do
-      Agent.update(__MODULE__, fn _ -> %{tenants: [], proxy_users: [], api_keys: [], mocks: []} end)
+      Agent.update(__MODULE__, fn _ ->
+        %{tenants: [], proxy_users: [], api_keys: [], mocks: []}
+      end)
     end
   end
 
@@ -66,15 +70,19 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   def create_test_tenant(name_suffix \\ "") do
     unique_id = generate_test_id()
     tenant_name = "#{@test_prefix}#{unique_id}_#{name_suffix}"
-    
-    {:ok, tenant} = Tenant.create(%{
-      name: tenant_name,
-      disabled: false
-    }, authorize?: false)
-    
+
+    {:ok, tenant} =
+      Tenant.create(
+        %{
+          name: tenant_name,
+          disabled: false
+        },
+        authorize?: false
+      )
+
     ResourceTracker.track_tenant(tenant.id)
     Logger.info("Created test tenant: #{tenant_name} (#{tenant.id})")
-    
+
     tenant
   end
 
@@ -85,23 +93,31 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
     unique_id = generate_test_id()
     email = Keyword.get(opts, :email, "#{@test_prefix}user_#{unique_id}@test.com")
     role = Keyword.get(opts, :role, :tenant_admin)
-    
-    {:ok, user} = User.register_with_password(%{
-      email: email,
-      password: "TestPassword123!",
-      password_confirmation: "TestPassword123!",
-      name: "Test User #{unique_id}"
-    }, authorize?: false)
-    
+
+    {:ok, user} =
+      User.register_with_password(
+        %{
+          email: email,
+          password: "TestPassword123!",
+          password_confirmation: "TestPassword123!",
+          name: "Test User #{unique_id}"
+        },
+        authorize?: false
+      )
+
     # Add user to tenant
-    {:ok, _membership} = Accounts.UserTenantMembership.create(%{
-      user_id: user.id,
-      tenant_id: tenant.id,
-      role: role
-    }, authorize?: false)
-    
+    {:ok, _membership} =
+      Accounts.UserTenantMembership.create(
+        %{
+          user_id: user.id,
+          tenant_id: tenant.id,
+          role: role
+        },
+        authorize?: false
+      )
+
     Logger.info("Created test user: #{email} with role #{role} in tenant #{tenant.id}")
-    
+
     user
   end
 
@@ -111,21 +127,26 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   def create_test_proxy_user(tenant, opts \\ []) do
     auth_mode = Keyword.get(opts, :auth_mode, :basic)
     display_name = Keyword.get(opts, :display_name, "Test Proxy User")
-    
-    {:ok, proxy_user} = ProxyUser.create(%{
-      tenant_id: tenant.id,
-      display_name: display_name,
-      auth_mode: auth_mode,
-      active: true
-    }, authorize?: false, tenant: tenant.id)
-    
+
+    {:ok, proxy_user} =
+      ProxyUser.create(
+        %{
+          tenant_id: tenant.id,
+          display_name: display_name,
+          auth_mode: auth_mode,
+          active: true
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+
     ResourceTracker.track_proxy_user(proxy_user.id)
-    
+
     # Extract plaintext password from metadata if available
     password = proxy_user.__metadata__[:plaintext_password]
-    
+
     Logger.info("Created test proxy user: #{proxy_user.username} (auth_mode: #{auth_mode})")
-    
+
     %{
       proxy_user: proxy_user,
       username: proxy_user.username,
@@ -138,16 +159,21 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   Add an IP address to a proxy user for IP-based authentication.
   """
   def add_test_ip_address(proxy_user, ip_address \\ "127.0.0.1") do
-    {:ok, ip} = ProxyIpAddress.create(%{
-      proxy_user_id: proxy_user.id,
-      tenant_id: proxy_user.tenant_id,
-      ip_address: ip_address,
-      description: "Test IP",
-      active: true
-    }, authorize?: false, tenant: proxy_user.tenant_id)
-    
+    {:ok, ip} =
+      ProxyIpAddress.create(
+        %{
+          proxy_user_id: proxy_user.id,
+          tenant_id: proxy_user.tenant_id,
+          ip_address: ip_address,
+          description: "Test IP",
+          active: true
+        },
+        authorize?: false,
+        tenant: proxy_user.tenant_id
+      )
+
     Logger.info("Added IP address #{ip_address} to proxy user #{proxy_user.id}")
-    
+
     ip
   end
 
@@ -160,31 +186,34 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
          |> Ash.Query.filter(tenant_id == ^tenant.id)
          |> Ash.read(authorize?: false, tenant: tenant.id) do
       {:ok, [existing_settings]} ->
-        {:ok, updated} = AliveProxy.Proxy.Settings.update(
-          existing_settings,
-          settings,
-          authorize?: false,
-          tenant: tenant.id
-        )
-        
+        {:ok, updated} =
+          AliveProxy.Proxy.Settings.update(
+            existing_settings,
+            settings,
+            authorize?: false,
+            tenant: tenant.id
+          )
+
         # Clear settings cache to ensure changes take effect
         AliveProxy.SettingsCache.refresh_cache(tenant.id)
-        
+
         Logger.info("Updated settings for tenant #{tenant.id}")
         updated
-        
+
       _ ->
         # Create new settings
         settings_with_tenant = Map.put(settings, :tenant_id, tenant.id)
-        {:ok, created} = AliveProxy.Proxy.Settings.create(
-          settings_with_tenant,
-          authorize?: false,
-          tenant: tenant.id
-        )
-        
+
+        {:ok, created} =
+          AliveProxy.Proxy.Settings.create(
+            settings_with_tenant,
+            authorize?: false,
+            tenant: tenant.id
+          )
+
         # Clear settings cache to ensure changes take effect
         AliveProxy.SettingsCache.refresh_cache(tenant.id)
-        
+
         Logger.info("Created settings for tenant #{tenant.id}")
         created
     end
@@ -199,14 +228,15 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
     auth = Keyword.get(opts, :auth)
     headers = Keyword.get(opts, :headers, [])
     body = Keyword.get(opts, :body, "")
-    
+
     # Build headers list
-    all_headers = if auth do
-      [{"Proxy-Authorization", auth} | headers]
-    else
-      headers
-    end
-    
+    all_headers =
+      if auth do
+        [{"Proxy-Authorization", auth} | headers]
+      else
+        headers
+      end
+
     # Configure Req to use proxy
     req_opts = [
       connect_options: [proxy: {:http, "127.0.0.1", 8888, []}],
@@ -214,14 +244,15 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
       retry: false,
       receive_timeout: 5000
     ]
-    
+
     # Add body if present
-    req_opts = if body != "" do
-      Keyword.put(req_opts, :body, body)
-    else
-      req_opts
-    end
-    
+    req_opts =
+      if body != "" do
+        Keyword.put(req_opts, :body, body)
+      else
+        req_opts
+      end
+
     # Make the request
     case method do
       :get -> Req.get!(url, req_opts)
@@ -264,52 +295,62 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   """
   def cleanup_test_tenant(tenant) do
     tenant_id = tenant.id
-    
+
     Logger.info("Cleaning up test tenant #{tenant_id}")
-    
+
     # Delete HTTP exchanges
-    {:ok, _} = HttpExchange
-                |> Ash.Query.filter(tenant_id == ^tenant_id)
-                |> Ash.bulk_destroy(:destroy, %{}, 
-                    authorize?: false, 
-                    tenant: tenant_id,
-                    return_errors?: false)
-    
+    {:ok, _} =
+      HttpExchange
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
     # Delete mocks
-    {:ok, _} = Mock
-                |> Ash.Query.filter(tenant_id == ^tenant_id)
-                |> Ash.bulk_destroy(:destroy, %{},
-                    authorize?: false,
-                    tenant: tenant_id,
-                    return_errors?: false)
-    
+    {:ok, _} =
+      Mock
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
     # Delete proxy IP addresses
-    {:ok, _} = ProxyIpAddress
-                |> Ash.Query.filter(tenant_id == ^tenant_id)
-                |> Ash.bulk_destroy(:destroy, %{},
-                    authorize?: false,
-                    tenant: tenant_id,
-                    return_errors?: false)
-    
+    {:ok, _} =
+      ProxyIpAddress
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
     # Delete proxy users
-    {:ok, _} = ProxyUser
-                |> Ash.Query.filter(tenant_id == ^tenant_id)
-                |> Ash.bulk_destroy(:destroy, %{},
-                    authorize?: false,
-                    tenant: tenant_id,
-                    return_errors?: false)
-    
+    {:ok, _} =
+      ProxyUser
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
     # Delete settings
-    {:ok, _} = AliveProxy.Proxy.Settings
-                |> Ash.Query.filter(tenant_id == ^tenant_id)
-                |> Ash.bulk_destroy(:destroy, %{},
-                    authorize?: false,
-                    tenant: tenant_id,
-                    return_errors?: false)
-    
+    {:ok, _} =
+      AliveProxy.Proxy.Settings
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
     # Delete tenant itself
     {:ok, _} = Tenant.destroy(tenant, authorize?: false)
-    
+
     Logger.info("Cleaned up test tenant #{tenant_id}")
   end
 
@@ -318,9 +359,9 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   """
   def cleanup_all_tracked_resources() do
     resources = ResourceTracker.get_all()
-    
+
     Logger.info("Cleaning up all tracked test resources...")
-    
+
     # Clean up in reverse order of dependencies
     for mock_id <- resources.mocks do
       try do
@@ -332,7 +373,7 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
         _ -> :ok
       end
     end
-    
+
     for proxy_user_id <- resources.proxy_users do
       try do
         case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
@@ -343,7 +384,7 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
         _ -> :ok
       end
     end
-    
+
     for tenant_id <- resources.tenants do
       try do
         case Tenant |> Ash.get(tenant_id, authorize?: false) do
@@ -354,9 +395,9 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
         _ -> :ok
       end
     end
-    
+
     ResourceTracker.clear()
-    
+
     Logger.info("Cleaned up all tracked resources")
   end
 
@@ -365,20 +406,20 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   """
   def cleanup_abandoned_test_data() do
     Logger.info("Looking for abandoned test data...")
-    
+
     # Find all test tenants (with test_ prefix)
     case Tenant
          |> Ash.Query.filter(like(name, "#{@test_prefix}%"))
          |> Ash.read(authorize?: false) do
       {:ok, test_tenants} ->
         Logger.info("Found #{length(test_tenants)} test tenants to clean up")
-        
+
         for tenant <- test_tenants do
           cleanup_test_tenant(tenant)
         end
-        
+
         Logger.info("Abandoned test data cleanup complete")
-        
+
       _ ->
         Logger.info("No abandoned test tenants found")
     end
@@ -403,9 +444,11 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
       {:ok, pid} ->
         Logger.info("Echo server started on port #{port}")
         {:ok, pid}
+
       {:error, {:already_started, pid}} ->
         Logger.info("Echo server already running")
         {:ok, pid}
+
       error ->
         Logger.error("Failed to start echo server: #{inspect(error)}")
         error
@@ -417,33 +460,37 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   """
   def verify_services_running() do
     # Check proxy on port 8888
-    proxy_running = case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do
-      {:ok, socket} ->
-        :gen_tcp.close(socket)
-        true
-      _ ->
-        false
-    end
-    
+    proxy_running =
+      case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do
+        {:ok, socket} ->
+          :gen_tcp.close(socket)
+          true
+
+        _ ->
+          false
+      end
+
     # Check Phoenix on port 4000
-    phoenix_running = case :gen_tcp.connect(~c"127.0.0.1", 4000, [:binary, active: false], 1000) do
-      {:ok, socket} ->
-        :gen_tcp.close(socket)
-        true
-      _ ->
-        false
-    end
-    
+    phoenix_running =
+      case :gen_tcp.connect(~c"127.0.0.1", 4000, [:binary, active: false], 1000) do
+        {:ok, socket} ->
+          :gen_tcp.close(socket)
+          true
+
+        _ ->
+          false
+      end
+
     if not proxy_running do
       Logger.error("Proxy server not running on port 8888!")
       Logger.error("Please start it with: mix phx.server")
     end
-    
+
     if not phoenix_running do
       Logger.error("Phoenix server not running on port 4000!")
       Logger.error("Please start it with: mix phx.server")
     end
-    
+
     {proxy_running, phoenix_running}
   end
 end

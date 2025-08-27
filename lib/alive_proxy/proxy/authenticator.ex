@@ -336,14 +336,16 @@ defmodule AliveProxy.Proxy.Authenticator do
 
         # Add new entries
         Enum.each(ip_addresses, fn ip_data ->
-          auth_mode = case ip_data.proxy_user_auth_mode do
-            "ip" -> :ip
-            "ip_only" -> :ip  # Legacy support - convert ip_only to ip
-            "basic" -> :basic
-            "ip_and_basic" -> :ip_and_basic
-            mode when is_binary(mode) -> String.to_atom(mode)
-            mode -> mode
-          end
+          auth_mode =
+            case ip_data.proxy_user_auth_mode do
+              "ip" -> :ip
+              # Legacy support - convert ip_only to ip
+              "ip_only" -> :ip
+              "basic" -> :basic
+              "ip_and_basic" -> :ip_and_basic
+              mode when is_binary(mode) -> String.to_atom(mode)
+              mode -> mode
+            end
 
           :ets.insert(
             @ip_cache_table,

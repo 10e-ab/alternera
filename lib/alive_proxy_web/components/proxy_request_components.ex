@@ -428,7 +428,10 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               </div>
             </div>
 
-            <div :if={DataMasker.record_has_body?(@pair.request)} id={"request-body-container-#{@pair.request.id}"}>
+            <div
+              :if={DataMasker.record_has_body?(@pair.request)}
+              id={"request-body-container-#{@pair.request.id}"}
+            >
               <div class="flex items-start justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
                 <button
@@ -563,7 +566,10 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               </div>
             </div>
 
-            <div :if={DataMasker.record_has_body?(@pair.response)} id={"response-body-container-#{@pair.response.id || @pair.request.id}"}>
+            <div
+              :if={DataMasker.record_has_body?(@pair.response)}
+              id={"response-body-container-#{@pair.response.id || @pair.request.id}"}
+            >
               <div class="flex items-start justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
                 <button
