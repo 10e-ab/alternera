@@ -305,12 +305,13 @@ defmodule AliveProxy.DataMasker do
   def mask_headers_for_search(headers) when is_map(headers) do
     settings = get_settings()
 
-    if settings.allow_filter_on_masked_data do
+    if Map.get(settings, :allow_filter_on_masked_data, false) do
       # Return original data for searching
       headers
     else
       # Replace with empty strings for search
-      mask_map_values_with_empty_strings(headers, settings.mask_headers)
+      mask_headers = Map.get(settings, :mask_headers, [])
+      mask_map_values_with_empty_strings(headers, mask_headers)
     end
   end
 
@@ -324,12 +325,13 @@ defmodule AliveProxy.DataMasker do
   def mask_query_params_for_search(query_params) when is_map(query_params) do
     settings = get_settings()
 
-    if settings.allow_filter_on_masked_data do
+    if Map.get(settings, :allow_filter_on_masked_data, false) do
       # Return original data for searching
       query_params
     else
       # Replace with empty strings for search
-      mask_map_values_with_empty_strings(query_params, settings.mask_query_params)
+      mask_query_params = Map.get(settings, :mask_query_params, [])
+      mask_map_values_with_empty_strings(query_params, mask_query_params)
     end
   end
 
@@ -343,12 +345,13 @@ defmodule AliveProxy.DataMasker do
   def mask_body_for_search(body) when is_binary(body) do
     settings = get_settings()
 
-    if settings.allow_filter_on_masked_data do
+    if Map.get(settings, :allow_filter_on_masked_data, false) do
       # Return original data for searching
       body
     else
       # Replace with empty strings for search
-      mask_body_with_empty_strings(body, settings.mask_body_patterns)
+      mask_body_patterns = Map.get(settings, :mask_body_patterns, [])
+      mask_body_with_empty_strings(body, mask_body_patterns)
     end
   end
 
@@ -359,7 +362,7 @@ defmodule AliveProxy.DataMasker do
   """
   def allow_filter_on_masked_data? do
     settings = get_settings()
-    settings.allow_filter_on_masked_data
+    Map.get(settings, :allow_filter_on_masked_data, false)
   end
 
   @doc """
