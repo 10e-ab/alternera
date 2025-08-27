@@ -484,7 +484,12 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               </div>
             </div>
 
-            <div :if={@pair.response.retry_count > 0}>
+            <div :if={
+              @pair.response &&
+                Map.has_key?(@pair.response, :retry_count) &&
+                not match?(%Ash.NotLoaded{}, @pair.response.retry_count) &&
+                @pair.response.retry_count > 0
+            }>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries:</span>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
