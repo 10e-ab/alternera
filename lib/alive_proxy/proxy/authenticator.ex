@@ -58,7 +58,7 @@ defmodule AliveProxy.Proxy.Authenticator do
       {:ok, proxy_user_id, ip, auth_mode, tenant_id, display_name} ->
         # IP auth succeeded and we have the auth_mode from cache
         case auth_mode do
-          :ip ->
+          mode when mode in [:ip, :ip_only] ->
             # IP-only mode - skip Basic auth entirely
             {:ok, proxy_user_id,
              %{method: "ip", ip: ip, tenant_id: tenant_id, display_name: display_name}}
