@@ -1357,10 +1357,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("prettify_body", params, socket) do
-    body_id = params["body_id"]
-    record_id = params["record_id"]
-    record_type = params["record_type"]
-    _has_nested_from_param = params["has_nested"] == "true"
+    # Handle both formats
+    body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
+    record_type = params["record_type"] || params["record-type"]
+    _has_nested_from_param = (params["has_nested"] || params["has-nested"]) == "true"
 
     # Find the record to get the full content
     record =
