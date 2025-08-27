@@ -289,7 +289,10 @@ defmodule AliveProxyWeb.SearchLive do
     end
   end
 
-  def handle_event("show_raw_body", %{"body_id" => body_id}, socket) do
+  def handle_event("show_raw_body", params, socket) do
+    # Handle both old hyphenated and new underscore formats
+    body_id = params["body_id"] || params["body-id"]
+
     # Simply push event to restore raw content
     socket =
       push_event(socket, "update_body_display", %{
@@ -342,7 +345,10 @@ defmodule AliveProxyWeb.SearchLive do
     end
   end
 
-  def handle_event("collapse_nested_json", %{"body_id" => body_id}, socket) do
+  def handle_event("collapse_nested_json", params, socket) do
+    # Handle both old hyphenated and new underscore formats
+    body_id = params["body_id"] || params["body-id"]
+
     # Push event to collapse back to prettified state
     socket =
       push_event(socket, "update_body_display", %{
