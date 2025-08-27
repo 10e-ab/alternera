@@ -242,30 +242,48 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                   </button>
                 </div>
               </div>
-              <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
-                {@pair.request.url}
-              </p>
+              <div class="mt-1 flex items-center gap-2">
+                <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
+                  {@pair.request.url}
+                </p>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-url-#{@pair.request.id}"}
+                  data-copy-text={@pair.request.url}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy URL to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Requested At:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
-                {format_timestamp(@pair.request.requested_at, @timezone)}
-              </p>
+              <div class="mt-1">
+                <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
+                  {format_timestamp(@pair.request.requested_at, @timezone)}
+                </p>
+              </div>
             </div>
 
             <div :if={@pair.request.client_ip}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                {@pair.request.client_ip}
-              </p>
+              <div class="mt-1">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  {@pair.request.client_ip}
+                </p>
+              </div>
             </div>
 
             <div :if={Map.get(@pair.request, :proxy_user_name)}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                {@pair.request.proxy_user_name}
-              </p>
+              <div class="mt-1">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  {@pair.request.proxy_user_name}
+                </p>
+              </div>
             </div>
 
             <div :if={
@@ -273,16 +291,30 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 not match?(%Ash.NotLoaded{}, @pair.request.user)
             }>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">User:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                {@pair.request.user.email}
-              </p>
+              <div class="mt-1">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  {@pair.request.user.email}
+                </p>
+              </div>
             </div>
 
             <div :if={@pair.request.id}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Request Id:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                {@pair.request.id}
-              </p>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange Id:</span>
+              <div class="mt-1 flex items-center gap-2">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  {@pair.request.id}
+                </p>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-request-id-#{@pair.request.id}"}
+                  data-copy-text={@pair.request.id}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy exchange ID to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div :if={
@@ -291,19 +323,31 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 @pair.request.headers &&
                 map_size(@pair.request.headers) > 0
             }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-request-headers-#{@pair.request.id}"}
+                  data-copy-text={format_headers_for_copy(@pair.request.headers)}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy all headers to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
                   <%= for {key, value} <- mask_sensitive_data_with_list(@pair.request.headers, @masking_enabled, @mask_headers, :headers) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values --%>
                       <%= for single_value <- value do %>
-                        <div class="flex">
+                        <div class="flex items-start">
                           <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                             {key}:
                           </dt>
                           <dd class={[
-                            "text-gray-600 dark:text-gray-400 break-all",
+                            "text-gray-600 dark:text-gray-400 break-all flex-1",
                             if(is_masked_value?(single_value),
                               do: "font-mono text-red-600 dark:text-red-400"
                             )
@@ -314,12 +358,12 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                       <% end %>
                     <% else %>
                       <%!-- Handle single value headers --%>
-                      <div class="flex">
+                      <div class="flex items-start">
                         <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                           {key}:
                         </dt>
                         <dd class={[
-                          "text-gray-600 dark:text-gray-400 break-all",
+                          "text-gray-600 dark:text-gray-400 break-all flex-1",
                           if(is_masked_value?(value),
                             do: "font-mono text-red-600 dark:text-red-400"
                           )
@@ -339,9 +383,21 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 @pair.request.query_params &&
                 map_size(@pair.request.query_params) > 0
             }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Query Parameters:
-              </span>
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Query Parameters:
+                </span>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-query-params-#{@pair.request.id}"}
+                  data-copy-text={format_query_params_for_copy(@pair.request.query_params)}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy all query parameters to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
                   <div
@@ -354,13 +410,13 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                           :query_params
                         )
                     }
-                    class="flex"
+                    class="flex items-start"
                   >
                     <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                       {key}:
                     </dt>
                     <dd class={[
-                      "text-gray-600 dark:text-gray-400 break-all",
+                      "text-gray-600 dark:text-gray-400 break-all flex-1",
                       if(is_masked_value?(value),
                         do: "font-mono text-red-600 dark:text-red-400"
                       )
@@ -372,8 +428,20 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               </div>
             </div>
 
-            <div :if={DataMasker.record_has_body?(@pair.request)}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+            <div :if={DataMasker.record_has_body?(@pair.request)} id={"request-body-container-#{@pair.request.id}"}>
+              <div class="flex items-start justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-request-body-#{@pair.request.id}"}
+                  data-container-id={"request-body-container-#{@pair.request.id}"}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy body to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
               <.body_display record={@pair.request} tenant_id={@tenant_id} />
             </div>
           </div>
@@ -387,33 +455,49 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             <div class="grid grid-cols-1 gap-4">
               <div>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
-                <p class="mt-1">
+                <div class="mt-1">
                   <.status_badge status_code={@pair.response.status_code} />
-                </p>
+                </div>
               </div>
               <div>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   Responded At:
                 </span>
-                <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 font-mono">
-                  {format_timestamp(@pair.response.responded_at, @timezone)}
-                </p>
+                <div class="mt-1">
+                  <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
+                    {format_timestamp(@pair.response.responded_at, @timezone)}
+                  </p>
+                </div>
               </div>
               <div>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   Response Time:
                 </span>
-                <p class="mt-1 text-sm text-gray-900 dark:text-white">
-                  {format_response_time(@pair.response.response_time_ms)}
-                </p>
+                <div class="mt-1">
+                  <p class="text-sm text-gray-900 dark:text-white">
+                    {format_response_time(@pair.response.response_time_ms)}
+                  </p>
+                </div>
               </div>
             </div>
 
             <div :if={@pair.response.retry_count > 0}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries:</span>
-              <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                {@pair.response.retry_count}
-              </p>
+              <div class="mt-1 flex items-center gap-2">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  {@pair.response.retry_count}
+                </p>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-retry-count-#{@pair.response.id || @pair.request.id}"}
+                  data-copy-text={to_string(@pair.response.retry_count)}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy retry count to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div :if={
@@ -423,19 +507,31 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                 @pair.response.headers &&
                 map_size(@pair.response.headers) > 0
             }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-response-headers-#{@pair.response.id || @pair.request.id}"}
+                  data-copy-text={format_headers_for_copy(@pair.response.headers)}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy all headers to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
                   <%= for {key, value} <- mask_sensitive_data_with_list(@pair.response.headers, @masking_enabled, @mask_headers, :headers) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values (like Set-Cookie) --%>
                       <%= for single_value <- value do %>
-                        <div class="flex">
+                        <div class="flex items-start">
                           <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                             {key}:
                           </dt>
                           <dd class={[
-                            "break-all",
+                            "break-all flex-1",
                             if(is_masked_value?(single_value),
                               do: "font-mono text-red-600 dark:text-red-400",
                               else: "text-gray-600 dark:text-gray-400"
@@ -447,12 +543,12 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                       <% end %>
                     <% else %>
                       <%!-- Handle single value headers --%>
-                      <div class="flex">
+                      <div class="flex items-start">
                         <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                           {key}:
                         </dt>
                         <dd class={[
-                          "break-all",
+                          "break-all flex-1",
                           if(is_masked_value?(value),
                             do: "font-mono text-red-600 dark:text-red-400",
                             else: "text-gray-600 dark:text-gray-400"
@@ -467,8 +563,20 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
               </div>
             </div>
 
-            <div :if={DataMasker.record_has_body?(@pair.response)}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+            <div :if={DataMasker.record_has_body?(@pair.response)} id={"response-body-container-#{@pair.response.id || @pair.request.id}"}>
+              <div class="flex items-start justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-response-body-#{@pair.response.id || @pair.request.id}"}
+                  data-container-id={"response-body-container-#{@pair.response.id || @pair.request.id}"}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy body to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
               <.body_display record={@pair.response} tenant_id={@tenant_id} />
             </div>
           </div>
@@ -724,7 +832,10 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
             <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
               Hex preview (first 256 bytes):
             </div>
-            <pre class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"><%= @hex_preview %></pre>
+            <pre
+              id={"hex-preview-#{@body_id}"}
+              class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
+            ><%= @hex_preview %></pre>
           </div>
         </div>
         """
@@ -832,6 +943,28 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
 
   defp format_status_code(0), do: "Failed"
   defp format_status_code(code), do: to_string(code)
+
+  defp format_headers_for_copy(headers) when is_map(headers) do
+    headers
+    |> Enum.map(fn {key, value} ->
+      if is_list(value) do
+        Enum.map(value, fn v -> "#{key}: #{v}" end) |> Enum.join("\n")
+      else
+        "#{key}: #{value}"
+      end
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp format_headers_for_copy(_), do: ""
+
+  defp format_query_params_for_copy(params) when is_map(params) do
+    params
+    |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
+    |> Enum.join("&")
+  end
+
+  defp format_query_params_for_copy(_), do: ""
 
   defp format_timestamp(timestamp, timezone) do
     case DateTime.shift_zone(timestamp, timezone) do

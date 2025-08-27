@@ -447,57 +447,63 @@ const NotificationHook = {
   }
 };
 
-// Clipboard Hook for copying content to clipboard
-const ClipboardHook = {
+// Universal Copy Hook for copying content
+const CopyContent = {
   mounted() {
     this.el.addEventListener("click", () => {
-      const text = this.el.dataset.clipboardText;
+      let textContent = "";
       
-      if (!text) {
-        console.error("No text to copy specified in data-clipboard-text");
-        return;
+      // Check for different data attributes to determine what to copy
+      if (this.el.dataset.copyText) {
+        // Direct text provided
+        textContent = this.el.dataset.copyText;
+      } else if (this.el.dataset.copySelector) {
+        // Find element by selector and copy its content
+        const targetElement = document.querySelector(this.el.dataset.copySelector);
+        if (targetElement) {
+          textContent = targetElement.textContent || targetElement.innerText;
+        } else {
+          console.error('Element not found:', this.el.dataset.copySelector);
+          return;
+        }
+      } else if (this.el.dataset.containerId) {
+        // Find pre element within container (for body content)
+        const container = document.getElementById(this.el.dataset.containerId);
+        if (container) {
+          const preElement = container.querySelector('pre');
+          if (preElement) {
+            textContent = preElement.textContent || preElement.innerText;
+          } else {
+            console.error('No pre element found in container');
+            return;
+          }
+        } else {
+          console.error('Container not found:', this.el.dataset.containerId);
+          return;
+        }
       }
       
-      navigator.clipboard.writeText(text)
-        .then(() => {
-          // Show success feedback
-          const originalContent = this.el.innerHTML;
-          const successContent = `
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-            </svg>
-            Copied!
-          `;
-          
-          this.el.innerHTML = successContent;
-          this.el.classList.add('bg-green-600', 'hover:bg-green-700');
-          this.el.classList.remove('bg-blue-600', 'hover:bg-blue-700');
-          
-          // Reset after 2 seconds
-          setTimeout(() => {
-            this.el.innerHTML = originalContent;
-            this.el.classList.remove('bg-green-600', 'hover:bg-green-700');
-            this.el.classList.add('bg-blue-600', 'hover:bg-blue-700');
-          }, 2000);
-        })
-        .catch((err) => {
-          console.error("Failed to copy text: ", err);
-          // Show error feedback
-          const originalContent = this.el.innerHTML;
-          this.el.innerHTML = `
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-            </svg>
-            Failed to copy
-          `;
-          
-          setTimeout(() => {
-            this.el.innerHTML = originalContent;
-          }, 2000);
-        });
+      if (textContent) {
+        navigator.clipboard.writeText(textContent)
+          .then(() => {
+            // Show success feedback
+            const originalHTML = this.el.innerHTML;
+            this.el.innerHTML = '<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg>';
+            
+            setTimeout(() => {
+              this.el.innerHTML = originalHTML;
+            }, 2000);
+          })
+          .catch(err => {
+            console.error('Failed to copy content:', err);
+          });
+      }
     });
   }
 };
+
+// Unified CopyContent hook is used for all copy functionality
+// Old ClipboardHook and CopyBodyContentHook have been removed
 
 // Modal Hook to handle reactive show/hide
 const ModalHook = {
@@ -600,7 +606,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     RowExpander: RowExpander,
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
-    Clipboard: ClipboardHook,
+    CopyContent: CopyContent,
     Modal: ModalHook,
   },
 });
