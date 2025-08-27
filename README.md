@@ -84,6 +84,13 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] SHould we combine the search and monitor page?
 - [X] Add button under Tenants to delete all Exchanges/requests/Responses for a tenant
 - [ ] Create new api key is broken 
+- [ ] Raw/prettify toggle is not working
+- [ ] Change to async for the proxy request/response recordings
+- [ ] Can we have different certificates for different tenants?
+- [ ] Use different folders for saving data for different tenants
+- [ ] Flip the order so that default is not to record request/response body
+- [ ] Flip the order so that default is not to save large payloads
+- [ ] We need to add passthrough/bypass logging or aggregate stats to the UI
 
   
 
