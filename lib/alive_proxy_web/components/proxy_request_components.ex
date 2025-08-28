@@ -859,9 +859,35 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
         assigns = assign(assigns, :is_json, is_json)
         assigns = assign(assigns, :has_nested, has_nested)
         assigns = assign(assigns, :record_id, to_string(assigns.record.id))
-        assigns = assign(assigns, :storage_type, Map.get(assigns.record, :storage_type))
-        assigns = assign(assigns, :body_size, Map.get(assigns.record, :body_size))
-        assigns = assign(assigns, :is_truncated, Map.get(assigns.record, :is_truncated, false))
+
+        # Get the appropriate storage type, body size, and truncation fields based on body_type
+        storage_type_field =
+          cond do
+            actual_body_type == "request" -> :request_storage_type
+            actual_body_type == "response" -> :response_storage_type
+            true -> :storage_type
+          end
+
+        body_size_field =
+          cond do
+            actual_body_type == "request" -> :request_body_size
+            actual_body_type == "response" -> :response_body_size
+            true -> :body_size
+          end
+
+        is_truncated_field =
+          cond do
+            actual_body_type == "request" -> :request_is_truncated
+            actual_body_type == "response" -> :response_is_truncated
+            true -> :is_truncated
+          end
+
+        assigns = assign(assigns, :storage_type, Map.get(assigns.record, storage_type_field))
+        assigns = assign(assigns, :body_size, Map.get(assigns.record, body_size_field))
+
+        assigns =
+          assign(assigns, :is_truncated, Map.get(assigns.record, is_truncated_field, false))
+
         assigns = assign(assigns, :content_type_attr, content_type)
         # Track if content is already prettified
         assigns = assign(assigns, :is_prettified, is_prettified)
@@ -888,15 +914,42 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
       {:ok, :binary, hex_preview} ->
         assigns = assign(assigns, :hex_preview, hex_preview)
 
-        assigns =
-          assign(assigns, :content_type, Map.get(assigns.record, :content_type) || "unknown type")
+        # Get the appropriate fields based on body_type
+        storage_type_field =
+          cond do
+            actual_body_type == "request" -> :request_storage_type
+            actual_body_type == "response" -> :response_storage_type
+            true -> :storage_type
+          end
+
+        body_size_field =
+          cond do
+            actual_body_type == "request" -> :request_body_size
+            actual_body_type == "response" -> :response_body_size
+            true -> :body_size
+          end
+
+        content_type_field =
+          cond do
+            actual_body_type == "request" -> :request_content_type
+            actual_body_type == "response" -> :response_content_type
+            true -> :content_type
+          end
+
+        content_type_value = Map.get(assigns.record, content_type_field) || "unknown type"
+        storage_type = Map.get(assigns.record, storage_type_field)
+        body_size = Map.get(assigns.record, body_size_field, 0)
+
+        assigns = assign(assigns, :content_type, content_type_value)
+        assigns = assign(assigns, :storage_type, storage_type)
+        assigns = assign(assigns, :body_size, body_size)
 
         ~H"""
         <div class="mt-1">
           <div class="binary-body-display">
             <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
-              📁 Binary content ({format_size(@record.body_size)}) - {@content_type}
-              <span :if={@record.storage_type == :file} class="ml-2">
+              📁 Binary content ({format_size(@body_size)}) - {@content_type}
+              <span :if={@storage_type == :file} class="ml-2">
                 <button
                   class="underline hover:no-underline"
                   phx-click="download_body"
