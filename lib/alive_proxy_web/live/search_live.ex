@@ -1200,10 +1200,10 @@ defmodule AliveProxyWeb.SearchLive do
     current_tenant = socket.assigns[:current_tenant]
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    case AliveProxy.Proxy.HttpExchange
-         |> Ash.Query.load(:proxy_user)
-         |> Ash.get(exchange_id, actor: current_user, tenant: tenant_id) do
+    case Ash.get(AliveProxy.Proxy.HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
+        # Load the proxy_user relationship
+        {:ok, exchange} = Ash.load(exchange, :proxy_user, actor: current_user, tenant: tenant_id)
         # Convert HttpExchange to the format expected by the UI
         request = %{
           id: exchange.id,
