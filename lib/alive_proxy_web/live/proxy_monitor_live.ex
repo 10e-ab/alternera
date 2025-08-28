@@ -118,9 +118,17 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     socket =
       if connected?(socket) do
-        # Subscribe to PubSub channels for real-time updates
-        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:requests")
-        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:responses")
+        # Subscribe to tenant-specific PubSub channels for real-time updates
+        # Require tenant_id for proper isolation
+        if tenant_id do
+          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id}:requests")
+          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id}:responses")
+        else
+          # Log warning if no tenant_id - this shouldn't happen in production
+          Logger.warning(
+            "[ProxyMonitor] No tenant_id found for user #{inspect(current_user && current_user.id)} - real-time updates disabled"
+          )
+        end
 
         # Check if this is a reconnect by looking for a mount_count in session
         reconnect =
@@ -145,9 +153,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
             false
           end
 
-        # Subscribe directly to PubSub for simpler debugging
-        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:requests")
-        Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:responses")
+        # Subscribe directly to PubSub for simpler debugging (tenant-specific)
+        # Only subscribe if we have a tenant_id
+        if tenant_id do
+          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id}:requests")
+          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id}:responses")
+        end
 
         # Start health monitoring
         Process.send_after(self(), :monitor_health, @health_check_interval)

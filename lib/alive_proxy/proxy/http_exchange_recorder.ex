@@ -48,10 +48,17 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       client_ip: request_data.client_ip
     }
 
-    # Broadcast the request for real-time UI updates
+    # Broadcast the request for real-time UI updates (tenant-specific)
+    # Require tenant_id for proper isolation - crash if missing
+    unless tenant_id do
+      raise ArgumentError, "tenant_id is required for broadcasting requests"
+    end
+
+    tenant_topic = "proxy:#{tenant_id}:requests"
+
     Phoenix.PubSub.broadcast(
       AliveProxy.PubSub,
-      "proxy:requests",
+      tenant_topic,
       {:new_request, request_for_broadcast}
     )
 
@@ -459,10 +466,20 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
   defp extract_query_params_and_clean_url(url), do: {%{}, to_string(url)}
 
   defp broadcast_complete_exchange(exchange, temp_request_id) do
-    # Broadcast the complete exchange to update the UI
+    # Broadcast the complete exchange to update the UI (tenant-specific)
+    # Use tenant_id from the exchange for proper isolation
+    tenant_id = exchange.tenant_id
+
+    # Require tenant_id for proper isolation - crash if missing
+    unless tenant_id do
+      raise ArgumentError, "tenant_id is required for broadcasting exchange responses"
+    end
+
+    tenant_topic = "proxy:#{tenant_id}:responses"
+
     Phoenix.PubSub.broadcast(
       AliveProxy.PubSub,
-      "proxy:responses",
+      tenant_topic,
       {:new_exchange, temp_request_id, exchange}
     )
   end
