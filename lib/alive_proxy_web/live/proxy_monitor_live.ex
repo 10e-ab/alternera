@@ -1297,11 +1297,12 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     body_id = params["body_id"] || params["body-id"]
 
     # Simply push event to restore raw content
-    socket =
-      push_event(socket, "update_body_display", %{
-        "body_id" => body_id,
-        "is_prettified" => false
-      })
+    event_payload = %{
+      "body_id" => body_id,
+      "is_prettified" => false
+    }
+
+    socket = push_event(socket, "update_body_display", event_payload)
 
     {:noreply, socket}
   end
@@ -1339,7 +1340,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
       _ ->
         # Get the displayable content
-        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+        case AliveProxy.DataMasker.get_displayable_body_content(
+               record,
+               socket.assigns.current_user.current_tenant_id,
+               nil
+             ) do
           {:ok, :text, content} ->
             # Try to prettify with nested expansion
             case JsonFormatter.prettify_json_with_nested(content, true) do
@@ -1372,46 +1377,111 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
     record_type = params["record_type"] || params["record-type"]
-    _has_nested_from_param = (params["has_nested"] || params["has-nested"]) == "true"
 
-    # Find the record to get the full content
-    record =
-      find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
+    # Extract body_type from body_id (e.g., "body-request-..." -> "request")
+    body_type =
+      cond do
+        String.contains?(body_id || "", "request") -> "request"
+        String.contains?(body_id || "", "response") -> "response"
+        true -> nil
+      end
 
-    case record do
+    # Check if content has nested JSON for the expand button
+    has_nested =
+      case find_record_by_id_and_type_from_db(
+             record_id,
+             record_type,
+             socket.assigns[:current_user]
+           ) do
+        nil ->
+          # Record lookup failed, don't make assumptions
+          nil
+
+        record ->
+          case AliveProxy.DataMasker.get_displayable_body_content(
+                 record,
+                 socket.assigns.current_user.current_tenant_id,
+                 body_type
+               ) do
+            {:ok, :text, content} ->
+              case Jason.decode(content) do
+                {:ok, json} -> JsonFormatter.has_nested_json?(json)
+                _ -> false
+              end
+
+            # Can't determine
+            _ ->
+              nil
+          end
+      end
+
+    # Toggle back to prettified state with nested detection
+    event_payload =
+      if is_nil(has_nested) do
+        # Don't include has_nested if we couldn't determine it
+        %{
+          "body_id" => body_id,
+          "is_prettified" => true
+        }
+      else
+        %{
+          "body_id" => body_id,
+          "is_prettified" => true,
+          "has_nested" => has_nested
+        }
+      end
+
+    socket = push_event(socket, "update_body_display", event_payload)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    # Handle both formats
+    body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
+    record_type = params["record_type"] || params["record-type"]
+
+    # Extract body_type from body_id (e.g., "body-request-..." -> "request")
+    body_type =
+      cond do
+        String.contains?(body_id || "", "request") -> "request"
+        String.contains?(body_id || "", "response") -> "response"
+        true -> nil
+      end
+
+    # Get the full record and its content
+    case find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user]) do
       nil ->
         {:noreply, socket}
 
-      _ ->
-        # Get the displayable content
-        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+      record ->
+        case AliveProxy.DataMasker.get_displayable_body_content(
+               record,
+               socket.assigns.current_user.current_tenant_id,
+               body_type
+             ) do
           {:ok, :text, content} ->
-            # Try to prettify as JSON
-            case JsonFormatter.prettify_json_colored(content) do
-              {:ok, prettified} ->
-                # Check if the JSON actually has nested JSON
-                actual_has_nested =
-                  case Jason.decode(content) do
-                    {:ok, json} -> JsonFormatter.has_nested_json?(json)
-                    _ -> false
-                  end
+            # Expand nested JSON using prettify_json_with_nested with expand flag
+            case JsonFormatter.prettify_json_with_nested(content, true) do
+              {:ok, expanded} ->
+                # Colorize the expanded JSON
+                colored = JsonFormatter.colorize_json(expanded, true)
 
                 # Push event to update the display client-side
                 socket =
                   push_event(socket, "update_body_display", %{
                     "body_id" => body_id,
-                    "content" => prettified,
-                    "is_prettified" => true,
-                    "has_nested" => actual_has_nested
+                    "content" => colored,
+                    "is_expanded" => true,
+                    "is_prettified" => true
                   })
 
                 {:noreply, socket}
 
               :error ->
-                # If prettification fails, show error
-                socket =
-                  notify_error(socket, "Failed to prettify - content may not be valid JSON")
-
+                # If expansion fails, show error
+                socket = notify_error(socket, "Failed to expand nested JSON")
                 {:noreply, socket}
             end
 
@@ -2507,6 +2577,28 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  defp find_record_by_id_and_type_from_db(record_id, "unknown", current_user) do
+    # When type is unknown, get the full exchange record
+    tenant_id = current_user && current_user.current_tenant_id
+    actor = current_user || :system
+
+    opts = [
+      actor: actor,
+      authorize?: current_user != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(HttpExchange, record_id, opts) do
+      {:ok, exchange} ->
+        # Return the full exchange so we can determine the body type
+        exchange
+
+      _ ->
+        nil
+    end
+  end
+
   defp find_record_by_id_and_type_from_db(_record_id, _type, _current_user), do: nil
 
   # Helper to find a request by ID for response updates
@@ -2695,6 +2787,8 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
               id: loaded_exchange.id,
               request: request_data,
               response: response_data,
+              # Include the full exchange for body_display component
+              exchange: loaded_exchange,
               # Mark as expanded so the template renders it correctly
               expanded: true
             }

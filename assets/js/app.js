@@ -98,14 +98,34 @@ import MishkaComponents from "../vendor/mishka_components.js";
 // Hook to handle body display and prettification
 const BodyDisplay = {
   mounted() {
-    this.originalContent = this.el.innerHTML;
+    
+    // Check if content is already prettified from server-side render
+    const isPrettifiedAttr = this.el.dataset.isPrettified;
+    this.isPrettified = isPrettifiedAttr === 'true';
+    
+    
+    if (this.isPrettified) {
+      // Content is already prettified, we need to get the original from data attribute
+      this.originalContent = this.el.dataset.originalContent || this.el.innerHTML;
+      this.prettifiedContent = this.el.innerHTML;
+    } else {
+      // Content is raw, store it as original
+      this.originalContent = this.el.innerHTML;
+      this.prettifiedContent = null;
+    }
+    
     this.originalTextContent = this.el.textContent;
-    this.isPrettified = false;
     this.isExpanded = false;
-    this.prettifiedContent = null;
+    
+    // Check if there's nested JSON from data attribute
+    const hasNestedAttr = this.el.dataset.hasNested;
+    this.hasNested = hasNestedAttr === 'true';
+    
     
     this.handleEvent("update_body_display", (payload) => {
+      
       if (payload.body_id === this.el.id) {
+        
         const container = this.el.parentElement;
         
         if (payload.is_expanded) {
@@ -156,14 +176,28 @@ const BodyDisplay = {
           
         } else if (payload.is_prettified && !this.isExpanded) {
           // Handle regular prettification
-          if (!this.isPrettified) {
-            this.originalContent = this.el.innerHTML;
-            this.originalTextContent = this.el.textContent;
+          
+          if (payload.content) {
+            // Server sent new prettified content
+            if (!this.isPrettified) {
+              this.originalContent = this.el.innerHTML;
+              this.originalTextContent = this.el.textContent;
+            }
+            
+            this.el.innerHTML = payload.content;
+            this.prettifiedContent = payload.content;
+          } else {
+            // Server just sent toggle command, restore from stored prettified content
+            
+            if (this.prettifiedContent) {
+              this.el.innerHTML = this.prettifiedContent;
+            } else {
+            }
           }
-          this.el.innerHTML = payload.content;
-          this.prettifiedContent = payload.content;
+          
           this.isPrettified = true;
           this.isExpanded = false;
+          
           
           // Update prettify button to show "Original"
           const button = container.querySelector('button[phx-click="prettify_body"]');
@@ -179,19 +213,31 @@ const BodyDisplay = {
             button.setAttribute('title', 'Show raw format');
           }
           
-          // Show expand button if there's nested JSON (check from payload)
-          if (payload.has_nested) {
+          // Show expand button if there's nested JSON (check from payload or stored state)
+          if (payload.has_nested === true) {
+            // Server confirmed there's nested JSON
+            this.hasNested = true;
+            const expandBtn = document.getElementById(`expand-button-${payload.body_id}`);
+            if (expandBtn) {
+              expandBtn.style.display = '';
+            }
+          } else if (this.hasNested) {
+            // We know from before that there's nested JSON, show the button
             const expandBtn = document.getElementById(`expand-button-${payload.body_id}`);
             if (expandBtn) {
               expandBtn.style.display = '';
             }
           }
+          // Only update stored state to false if server explicitly checked and found no nested
+          // Don't update if payload.has_nested is undefined or the check failed
           
-        } else {
-          // Show original content
+        } else if (payload.is_prettified === false) {
+          // Show original content (RAW) - explicit check for false
+          
           this.el.innerHTML = this.originalContent;
           this.isPrettified = false;
           this.isExpanded = false;
+          
           
           // Hide expand button when going back to original
           const expandBtn = container.querySelector('[id^="expand-button-"]');
@@ -246,9 +292,30 @@ const BodyDisplay = {
               btn.style.display = 'none';
             }
           });
+        } else {
+          // Unhandled case - log for debugging
+          console.warn("[DEBUG BodyDisplay] Unhandled payload state:", {
+            is_prettified: payload.is_prettified,
+            is_expanded: payload.is_expanded,
+            is_collapsed: payload.is_collapsed,
+            body_id: payload.body_id
+          });
         }
       }
     });
+  },
+  
+  destroyed() {
+  },
+  
+  updated() {
+    // Check if prettified state changed in data attribute
+    const isPrettifiedAttr = this.el.dataset.isPrettified;
+    const wasPrettified = this.isPrettified;
+    this.isPrettified = isPrettifiedAttr === 'true';
+    
+    if (wasPrettified !== this.isPrettified) {
+    }
   }
 };
 

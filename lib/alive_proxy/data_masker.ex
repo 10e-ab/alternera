@@ -159,7 +159,8 @@ defmodule AliveProxy.DataMasker do
 
   def mask_body(body, tenant_id) when is_binary(body) do
     settings = get_settings(tenant_id)
-    mask_body_with_patterns(body, settings.mask_body_patterns)
+    mask_patterns = Map.get(settings, :mask_body_patterns, [])
+    mask_body_with_patterns(body, mask_patterns)
   end
 
   def mask_body(body, _tenant_id), do: body
@@ -200,7 +201,8 @@ defmodule AliveProxy.DataMasker do
   """
   def body_contains_masked_data?(body) when is_binary(body) do
     settings = get_settings()
-    body_contains_masked_data_with_patterns?(body, settings.mask_body_patterns)
+    mask_patterns = Map.get(settings, :mask_body_patterns, [])
+    body_contains_masked_data_with_patterns?(body, mask_patterns)
   end
 
   def body_contains_masked_data?(_body), do: false
@@ -377,7 +379,9 @@ defmodule AliveProxy.DataMasker do
   def mask_record_body(record) when is_map(record) do
     case record.storage_type do
       :inline_text when is_binary(record.text_body) ->
-        masked_body = mask_body_with_patterns(record.text_body, get_settings().mask_body_patterns)
+        settings = get_settings()
+        mask_patterns = Map.get(settings, :mask_body_patterns, [])
+        masked_body = mask_body_with_patterns(record.text_body, mask_patterns)
         %{record | text_body: masked_body}
 
       _ ->
@@ -392,28 +396,73 @@ defmodule AliveProxy.DataMasker do
   Get displayable body content for UI, handling all storage types.
   Applies masking for inline text bodies only.
   Accepts an optional tenant_id for multi-tenant support.
+  Accepts an optional body_type to specify which body content to retrieve
+  (for HttpExchange records that have both request and response bodies).
   """
-  def get_displayable_body_content(record, tenant_id \\ nil)
+  def get_displayable_body_content(record, tenant_id, body_type)
 
-  def get_displayable_body_content(record, tenant_id) when is_map(record) do
+  def get_displayable_body_content(record, tenant_id, body_type) when is_map(record) do
     try do
-      case Map.get(record, :storage_type) do
+      # Determine which storage type field to check based on body_type
+      storage_type_field =
+        cond do
+          body_type == "request" -> :request_storage_type
+          body_type == "response" -> :response_storage_type
+          # fallback for legacy records
+          true -> :storage_type
+        end
+
+      case Map.get(record, storage_type_field) do
         :inline_text ->
-          text_body = Map.get(record, :text_body)
+          # Determine which text body field to use based on body_type
+          text_body =
+            cond do
+              body_type == "request" && Map.has_key?(record, :request_text_body) ->
+                Map.get(record, :request_text_body)
+
+              body_type == "response" && Map.has_key?(record, :response_text_body) ->
+                Map.get(record, :response_text_body)
+
+              true ->
+                # Fallback to generic text_body for legacy support
+                Map.get(record, :text_body)
+            end
 
           if is_binary(text_body) do
             settings = get_settings(tenant_id)
-            masked_body = mask_body_with_patterns(text_body, settings.mask_body_patterns)
+            mask_patterns = Map.get(settings, :mask_body_patterns, [])
+            masked_body = mask_body_with_patterns(text_body, mask_patterns)
             {:ok, :text, masked_body}
           else
             {:ok, :empty, ""}
           end
 
         :inline_binary ->
-          binary_body = Map.get(record, :binary_body)
+          # Determine which binary body field to use based on body_type
+          binary_body =
+            cond do
+              body_type == "request" && Map.has_key?(record, :request_binary_body) ->
+                Map.get(record, :request_binary_body)
+
+              body_type == "response" && Map.has_key?(record, :response_binary_body) ->
+                Map.get(record, :response_binary_body)
+
+              true ->
+                # Fallback to generic binary_body for legacy support
+                Map.get(record, :binary_body)
+            end
 
           if is_binary(binary_body) do
-            content_type = Map.get(record, :content_type, "application/octet-stream")
+            # Determine which content type field to use based on body_type
+            content_type_field =
+              cond do
+                body_type == "request" -> :request_content_type
+                body_type == "response" -> :response_content_type
+                # fallback
+                true -> :content_type
+              end
+
+            content_type = Map.get(record, content_type_field, "application/octet-stream")
             preview = AliveProxy.BodyStorage.create_preview(binary_body, content_type)
             {:ok, :binary, preview}
           else
@@ -421,7 +470,16 @@ defmodule AliveProxy.DataMasker do
           end
 
         :file ->
-          body_file_path = Map.get(record, :body_file_path)
+          # Determine which file path field to use based on body_type
+          file_path_field =
+            cond do
+              body_type == "request" -> :request_body_file_path
+              body_type == "response" -> :response_body_file_path
+              # fallback
+              true -> :body_file_path
+            end
+
+          body_file_path = Map.get(record, file_path_field)
 
           if is_binary(body_file_path) do
             case AliveProxy.BodyStorage.retrieve_body(%{
@@ -429,7 +487,16 @@ defmodule AliveProxy.DataMasker do
                    file_path: body_file_path
                  }) do
               {:ok, content} ->
-                content_type = Map.get(record, :content_type, "application/octet-stream")
+                # Use the same content type field logic as above
+                content_type_field =
+                  cond do
+                    body_type == "request" -> :request_content_type
+                    body_type == "response" -> :response_content_type
+                    # fallback
+                    true -> :content_type
+                  end
+
+                content_type = Map.get(record, content_type_field, "application/octet-stream")
 
                 if AliveProxy.BodyStorage.is_binary_content?(content, content_type) do
                   preview = AliveProxy.BodyStorage.create_preview(content, content_type)
@@ -460,6 +527,11 @@ defmodule AliveProxy.DataMasker do
 
         {:error, :display_error}
     end
+  end
+
+  # Backward-compatible version with 2 parameters
+  def get_displayable_body_content(record, tenant_id) when is_map(record) do
+    get_displayable_body_content(record, tenant_id, nil)
   end
 
   def get_displayable_body_content(_, _), do: {:ok, :empty, ""}

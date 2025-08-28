@@ -266,7 +266,11 @@ defmodule AliveProxyWeb.MocksLive do
         record = build_record_for_body(mock, record_type)
 
         # Get the displayable content
-        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+        case AliveProxy.DataMasker.get_displayable_body_content(
+               record,
+               socket.assigns.current_user.current_tenant_id,
+               nil
+             ) do
           {:ok, :text, content} ->
             # Try to prettify as JSON
             case JsonFormatter.prettify_json_colored(content) do
@@ -351,7 +355,11 @@ defmodule AliveProxyWeb.MocksLive do
         record = build_record_for_body(mock, record_type)
 
         # Get the displayable content
-        case AliveProxy.DataMasker.get_displayable_body_content(record) do
+        case AliveProxy.DataMasker.get_displayable_body_content(
+               record,
+               socket.assigns.current_user.current_tenant_id,
+               nil
+             ) do
           {:ok, :text, content} ->
             # Try to prettify with nested expansion
             case JsonFormatter.prettify_json_with_nested(content, true) do

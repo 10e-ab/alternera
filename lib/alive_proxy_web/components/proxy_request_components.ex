@@ -6,6 +6,8 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   use Phoenix.Component
   use Gettext, backend: AliveProxyWeb.Gettext
 
+  require Logger
+
   alias AliveProxy.DataMasker
   alias AliveProxyWeb.Components.JsonFormatter
   # Import all Mishka components including icon and badge
@@ -168,15 +170,16 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   attr :tenant_id, :string, default: nil
 
   def row_details(assigns) do
-    # Check if we have full details loaded
-    # When using select(), unselected fields don't exist as keys at all
-    # So we check if critical fields like headers exist AND are not NotLoaded
+    # Check if we have full details loaded including body fields
+    # Check if we have the full exchange with body fields loaded
     has_full_details =
-      case assigns.pair.request do
-        %{headers: headers} when not is_struct(headers, Ash.NotLoaded) ->
+      case assigns.pair do
+        %{exchange: %{request_text_body: _}} ->
+          # Full exchange with body fields is loaded (can be nil, that's fine)
           true
 
         _ ->
+          # Body fields are not loaded from database yet
           false
       end
 
@@ -445,7 +448,11 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                   <.icon name="hero-clipboard-document" class="w-4 h-4" />
                 </button>
               </div>
-              <.body_display record={@pair.request} tenant_id={@tenant_id} />
+              <.body_display
+                record={@pair.exchange || @pair}
+                tenant_id={@tenant_id}
+                body_type="request"
+              />
             </div>
           </div>
         </div>
@@ -588,7 +595,11 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
                   <.icon name="hero-clipboard-document" class="w-4 h-4" />
                 </button>
               </div>
-              <.body_display record={@pair.response} tenant_id={@tenant_id} />
+              <.body_display
+                record={@pair.exchange || @pair}
+                tenant_id={@tenant_id}
+                body_type="response"
+              />
             </div>
           </div>
 
@@ -675,18 +686,17 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
           </button>
 
           <button
-            :if={@has_nested && @is_json}
+            :if={@has_nested && @is_json && @is_prettified}
             id={"expand-button-#{@body_id}"}
-            style="display: none;"
             type="button"
             phx-click="expand_nested_json"
             phx-value-body-id={@body_id}
             phx-value-record-id={@record_id}
             phx-value-record-type={@record_type}
             class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
-            title="Prettify nested JSON strings"
+            title="Expand nested JSON strings"
           >
-            <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Prettify nested
+            <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
           </button>
         </div>
 
@@ -695,6 +705,10 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
           class="text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
           phx-hook="BodyDisplay"
           data-original-content={@raw_content || @content}
+          data-is-prettified={to_string(@is_prettified)}
+          data-has-nested={to_string(@has_nested)}
+          data-record-id={@record_id}
+          data-record-type={@record_type}
         ><%= if @is_prettified, do: Phoenix.HTML.raw(@content), else: @content %></pre>
       </div>
 
@@ -710,56 +724,110 @@ defmodule AliveProxyWeb.Components.ProxyRequestComponents do
   """
   attr :record, :map, required: true
   attr :tenant_id, :string, default: nil
+  attr :body_type, :string, default: nil
 
   def body_display(assigns) do
-    # Determine if this is a request or response record
-    # Handle both structs and plain maps from database
+    # Determine record type based on body_type if available
     record_type =
-      cond do
-        # Check for struct type first
-        is_struct(assigns.record) ->
-          case assigns.record.__struct__ do
-            AliveProxy.Proxy.ProxyRequest -> "request"
-            AliveProxy.Proxy.ProxyResponse -> "response"
-            _ -> "unknown"
-          end
+      if assigns[:body_type] do
+        # If body_type is explicitly provided, use it as record_type
+        assigns[:body_type]
+      else
+        cond do
+          # Check for struct type first
+          is_struct(assigns.record) ->
+            case assigns.record.__struct__ do
+              AliveProxy.Proxy.ProxyRequest -> "request"
+              AliveProxy.Proxy.ProxyResponse -> "response"
+              # Can't determine without body_type
+              AliveProxy.Proxy.HttpExchange -> "unknown"
+              _ -> "unknown"
+            end
 
-        # For plain maps, infer type from presence of request/response-specific fields
-        is_map(assigns.record) ->
-          cond do
-            Map.has_key?(assigns.record, :request_text_body) or
-                Map.has_key?(assigns.record, :request_binary_body) ->
-              "request"
+          # For plain maps with only one type of fields
+          is_map(assigns.record) ->
+            cond do
+              # Has ONLY request fields (not both)
+              (Map.has_key?(assigns.record, :request_text_body) or
+                 Map.has_key?(assigns.record, :request_binary_body)) and
+                  not (Map.has_key?(assigns.record, :response_text_body) or
+                           Map.has_key?(assigns.record, :response_binary_body)) ->
+                "request"
 
-            Map.has_key?(assigns.record, :response_text_body) or
-                Map.has_key?(assigns.record, :response_binary_body) ->
-              "response"
+              # Has ONLY response fields (not both)  
+              (Map.has_key?(assigns.record, :response_text_body) or
+                 Map.has_key?(assigns.record, :response_binary_body)) and
+                  not (Map.has_key?(assigns.record, :request_text_body) or
+                           Map.has_key?(assigns.record, :request_binary_body)) ->
+                "response"
 
-            # Check for text_body/binary_body (legacy fields)
-            Map.has_key?(assigns.record, :text_body) ->
-              "response"
+              # Check for text_body/binary_body (legacy fields)
+              Map.has_key?(assigns.record, :text_body) ->
+                "response"
 
-            true ->
-              "unknown"
-          end
+              true ->
+                "unknown"
+            end
 
-        true ->
-          "unknown"
+          true ->
+            "unknown"
+        end
       end
 
     assigns = assign(assigns, :record_type, record_type)
 
     # Generate a unique ID for this body display
-    body_id = "body-#{record_type}-#{assigns.record.id}"
+    # Use explicit body_type if provided, otherwise try to determine it
+    actual_body_type =
+      if assigns[:body_type] do
+        # Use the explicit body_type parameter (highest priority)
+        assigns.body_type
+      else
+        # Try to determine from record fields
+        cond do
+          # Check for response-specific fields
+          (Map.get(assigns.record, :response_text_body) ||
+             Map.get(assigns.record, :response_binary_body)) &&
+            !Map.get(assigns.record, :text_body) && !Map.get(assigns.record, :binary_body) ->
+            "response"
+
+          # Check for request-specific fields
+          (Map.get(assigns.record, :request_text_body) ||
+             Map.get(assigns.record, :request_binary_body)) &&
+            !Map.get(assigns.record, :text_body) && !Map.get(assigns.record, :binary_body) ->
+            "request"
+
+          # Legacy fields (text_body/binary_body) - use the determined record_type
+          true ->
+            record_type
+        end
+      end
+
+    body_id = "body-#{actual_body_type}-#{assigns.record.id}"
     assigns = assign(assigns, :body_id, body_id)
 
-    case AliveProxy.DataMasker.get_displayable_body_content(assigns.record, assigns[:tenant_id]) do
+    datamasker_result =
+      AliveProxy.DataMasker.get_displayable_body_content(
+        assigns.record,
+        assigns[:tenant_id],
+        actual_body_type
+      )
+
+    case datamasker_result do
       {:ok, :text, content} ->
         assigns = assign(assigns, :content, content)
         assigns = assign(assigns, :content_type, :text)
 
-        # Check if content might be JSON
-        content_type = Map.get(assigns.record, :content_type)
+        # Check if content might be JSON - use the correct content type field based on body_type
+        content_type_field =
+          cond do
+            actual_body_type == "request" -> :request_content_type
+            actual_body_type == "response" -> :response_content_type
+            # fallback
+            true -> :content_type
+          end
+
+        content_type = Map.get(assigns.record, content_type_field)
         is_json = is_json_content?(content_type, content)
 
         # Check for nested JSON if this is JSON content
