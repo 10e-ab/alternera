@@ -1,6 +1,6 @@
-defmodule AliveProxyWeb.Components.ProxyRequestComponents do
+defmodule AliveProxyWeb.Components.HttpExchangeComponents do
   @moduledoc """
-  Shared components for displaying proxy requests and responses.
+  Shared components for displaying HTTP exchanges (requests and responses).
   Used by both ProxyMonitorLive and SearchLive to maintain consistency.
   """
   use Phoenix.Component

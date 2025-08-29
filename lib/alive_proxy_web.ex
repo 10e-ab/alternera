@@ -86,8 +86,8 @@ defmodule AliveProxyWeb do
       import Phoenix.HTML
       # Core UI components
       use AliveProxyWeb.Components.MishkaComponents
-      # Proxy request/response components
-      import AliveProxyWeb.Components.ProxyRequestComponents
+      # HTTP exchange components
+      import AliveProxyWeb.Components.HttpExchangeComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

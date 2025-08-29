@@ -11,7 +11,7 @@ defmodule AliveProxyWeb.Components.MockDetailsComponents do
   # Import all Mishka components including icon and badge
   use AliveProxyWeb.Components.MishkaComponents
 
-  import AliveProxyWeb.Components.ProxyRequestComponents,
+  import AliveProxyWeb.Components.HttpExchangeComponents,
     only: [
       method_badge: 1,
       status_badge: 1,
