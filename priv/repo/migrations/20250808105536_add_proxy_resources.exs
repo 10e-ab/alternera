@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddProxyResources do
+defmodule ReactiveProxy.Repo.Migrations.AddProxyResources do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

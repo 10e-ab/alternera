@@ -1,7 +1,7 @@
 # Script to create an API key for testing MCP
 # Run with: mix run create_api_key.exs
 
-alias AliveProxy.Accounts.{User, ApiKey}
+alias ReactiveProxy.Accounts.{User, ApiKey}
 require Ash.Query
 
 # First, check if we have any users

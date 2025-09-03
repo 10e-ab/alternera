@@ -76,7 +76,7 @@ defmodule TestDataCleanup do
       hostname: "localhost",
       username: "postgres",
       password: "postgres",
-      database: "alive_proxy_dev",
+      database: "reactive_proxy_dev",
       port: 5432
     ]
     

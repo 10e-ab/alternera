@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddQueryParamsToProxyRequests do
+defmodule ReactiveProxy.Repo.Migrations.AddQueryParamsToProxyRequests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

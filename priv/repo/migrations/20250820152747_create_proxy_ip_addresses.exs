@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.CreateProxyIpAddresses do
+defmodule ReactiveProxy.Repo.Migrations.CreateProxyIpAddresses do
   use Ecto.Migration
 
   def change do

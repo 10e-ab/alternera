@@ -3,13 +3,13 @@
 # Simple test to verify delete functionality
 
 # Start the application
-{:ok, _} = Application.ensure_all_started(:alive_proxy)
+{:ok, _} = Application.ensure_all_started(:reactive_proxy)
 
 IO.puts("\n=== Testing Delete All Exchanges Functionality ===\n")
 
 # Count existing exchanges
 try do
-  exchanges = AliveProxy.Proxy.HttpExchange |> Ash.read!()
+  exchanges = ReactiveProxy.Proxy.HttpExchange |> Ash.read!()
   count = Enum.count(exchanges)
   IO.puts("Current exchange count: #{count}")
   

@@ -6,7 +6,7 @@
 
 # Check if any users exist
 existing_users =
-  AliveProxy.Accounts.User
+  ReactiveProxy.Accounts.User
   |> Ash.read!(authorize?: false)
 
 if Enum.empty?(existing_users) do
@@ -21,7 +21,7 @@ if Enum.empty?(existing_users) do
   # Seed the user using Ash.Seed - this bypasses actions and validations
   # including email sending, while still working within the Ash framework
   user =
-    Ash.Seed.seed!(AliveProxy.Accounts.User, %{
+    Ash.Seed.seed!(ReactiveProxy.Accounts.User, %{
       email: email,
       hashed_password: hashed_password,
       confirmed_at: DateTime.utc_now()

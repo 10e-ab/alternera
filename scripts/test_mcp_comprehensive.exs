@@ -1,7 +1,7 @@
 #!/usr/bin/env elixir
 
 # Comprehensive MCP Tool Testing Script
-# This script tests the AliveProxy MCP tool implementation
+# This script tests the ReactiveProxy MCP tool implementation
 
 defmodule MCPTest do
   def run do
@@ -106,7 +106,7 @@ defmodule MCPTest do
       }
     ]
 
-    IO.puts("\n🚀 AliveProxy MCP Tool Test Suite")
+    IO.puts("\n🚀 ReactiveProxy MCP Tool Test Suite")
     IO.puts("=" <> String.duplicate("=", 79))
 
     for test <- tests do

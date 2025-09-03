@@ -2,7 +2,7 @@ import Config
 config :ash, policies: [show_policy_breakdowns?: true]
 
 # Configure ignored hosts for passthrough (no SSL interception or recording)
-config :alive_proxy,
+config :reactive_proxy,
   ignored_hosts: [
     # Example hosts that should be passed through without interception
     # "example.com",
@@ -10,11 +10,11 @@ config :alive_proxy,
   ]
 
 # Configure your database
-config :alive_proxy, AliveProxy.Repo,
+config :reactive_proxy, ReactiveProxy.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "alive_proxy_dev",
+  database: "reactive_proxy_dev",
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
@@ -25,7 +25,7 @@ config :alive_proxy, AliveProxy.Repo,
 # The watchers configuration can be used to run external
 # watchers to your application. For example, we can use it
 # to bundle .js and .css sources.
-config :alive_proxy, AliveProxyWeb.Endpoint,
+config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   # Binding to loopback ipv4 address prevents access from other machines.
   # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
   http: [ip: {127, 0, 0, 1}, port: String.to_integer(System.get_env("PORT") || "4000")],
@@ -34,8 +34,8 @@ config :alive_proxy, AliveProxyWeb.Endpoint,
   debug_errors: true,
   secret_key_base: "iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM",
   watchers: [
-    esbuild: {Esbuild, :install_and_run, [:alive_proxy, ~w(--sourcemap=inline --watch)]},
-    tailwind: {Tailwind, :install_and_run, [:alive_proxy, ~w(--watch)]}
+    esbuild: {Esbuild, :install_and_run, [:reactive_proxy, ~w(--sourcemap=inline --watch)]},
+    tailwind: {Tailwind, :install_and_run, [:reactive_proxy, ~w(--watch)]}
   ]
 
 # ## SSL Support
@@ -62,15 +62,15 @@ config :alive_proxy, AliveProxyWeb.Endpoint,
 # different ports.
 
 # Watch static and templates for browser reloading.
-config :alive_proxy, AliveProxyWeb.Endpoint,
+config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   live_reload: [
     web_console_logger: true,
     patterns: [
       ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"priv/gettext/.*(po)$",
-      ~r"lib/alive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
+      ~r"lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
       # Add patterns to watch all lib files including proxy code
-      ~r"lib/alive_proxy/.*(ex)$",
+      ~r"lib/reactive_proxy/.*(ex)$",
       # Watch config files
       ~r"config/.*(exs)$",
       # Watch mix files
@@ -79,7 +79,7 @@ config :alive_proxy, AliveProxyWeb.Endpoint,
   ]
 
 # Enable dev routes for dashboard and mailbox
-config :alive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
+config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
 # Configure logger with file backends
 config :logger,
@@ -105,7 +105,7 @@ config :logger, :debug_log,
 
 # Info log file configuration
 config :logger, :info_log,
-  path: "logs/alive_proxy.log",
+  path: "logs/reactive_proxy.log",
   level: :info,
   format: "$time [$level] $message\n",
   metadata: [:request_id]

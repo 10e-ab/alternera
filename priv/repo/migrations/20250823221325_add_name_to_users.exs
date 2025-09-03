@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddNameToUsers do
+defmodule ReactiveProxy.Repo.Migrations.AddNameToUsers do
   use Ecto.Migration
 
   def change do

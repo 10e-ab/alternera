@@ -1,12 +1,12 @@
-defmodule AliveProxyWeb do
+defmodule ReactiveProxyWeb do
   @moduledoc """
   The entrypoint for defining your web interface, such
   as controllers, components, channels, and so on.
 
   This can be used in your application as:
 
-      use AliveProxyWeb, :controller
-      use AliveProxyWeb, :html
+      use ReactiveProxyWeb, :controller
+      use ReactiveProxyWeb, :html
 
   The definitions below will be executed for every controller,
   component, etc, so keep them short and clean, focused
@@ -40,7 +40,7 @@ defmodule AliveProxyWeb do
     quote do
       use Phoenix.Controller, formats: [:html, :json]
 
-      use Gettext, backend: AliveProxyWeb.Gettext
+      use Gettext, backend: ReactiveProxyWeb.Gettext
 
       import Plug.Conn
 
@@ -80,18 +80,18 @@ defmodule AliveProxyWeb do
   defp html_helpers do
     quote do
       # Translation
-      use Gettext, backend: AliveProxyWeb.Gettext
+      use Gettext, backend: ReactiveProxyWeb.Gettext
 
       # HTML escaping functionality
       import Phoenix.HTML
       # Core UI components
-      use AliveProxyWeb.Components.MishkaComponents
+      use ReactiveProxyWeb.Components.MishkaComponents
       # HTTP exchange components
-      import AliveProxyWeb.Components.HttpExchangeComponents
+      import ReactiveProxyWeb.Components.HttpExchangeComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS
-      alias AliveProxyWeb.Layouts
+      alias ReactiveProxyWeb.Layouts
 
       # Routes generation with the ~p sigil
       unquote(verified_routes())
@@ -101,9 +101,9 @@ defmodule AliveProxyWeb do
   def verified_routes do
     quote do
       use Phoenix.VerifiedRoutes,
-        endpoint: AliveProxyWeb.Endpoint,
-        router: AliveProxyWeb.Router,
-        statics: AliveProxyWeb.static_paths()
+        endpoint: ReactiveProxyWeb.Endpoint,
+        router: ReactiveProxyWeb.Router,
+        statics: ReactiveProxyWeb.static_paths()
     end
   end
 

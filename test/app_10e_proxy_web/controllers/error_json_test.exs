@@ -1,12 +1,12 @@
-defmodule AliveProxyWeb.ErrorJSONTest do
-  use AliveProxyWeb.ConnCase, async: true
+defmodule ReactiveProxyWeb.ErrorJSONTest do
+  use ReactiveProxyWeb.ConnCase, async: true
 
   test "renders 404" do
-    assert AliveProxyWeb.ErrorJSON.render("404.json", %{}) == %{errors: %{detail: "Not Found"}}
+    assert ReactiveProxyWeb.ErrorJSON.render("404.json", %{}) == %{errors: %{detail: "Not Found"}}
   end
 
   test "renders 500" do
-    assert AliveProxyWeb.ErrorJSON.render("500.json", %{}) ==
+    assert ReactiveProxyWeb.ErrorJSON.render("500.json", %{}) ==
              %{errors: %{detail: "Internal Server Error"}}
   end
 end

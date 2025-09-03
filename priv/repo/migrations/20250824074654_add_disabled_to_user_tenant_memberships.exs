@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddDisabledToUserTenantMemberships do
+defmodule ReactiveProxy.Repo.Migrations.AddDisabledToUserTenantMemberships do
   use Ecto.Migration
 
   def change do

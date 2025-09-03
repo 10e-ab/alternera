@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.InitializeAndAddAuthenticationResourcesAndAddPasswordAuthenticationAndAddPasswordAuth do
+defmodule ReactiveProxy.Repo.Migrations.InitializeAndAddAuthenticationResourcesAndAddPasswordAuthenticationAndAddPasswordAuth do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

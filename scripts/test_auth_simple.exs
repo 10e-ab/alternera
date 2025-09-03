@@ -1,7 +1,7 @@
 # Simple test to check API key authentication
 # Run with: iex -S mix run test_auth_simple.exs
 
-alias AliveProxy.Accounts.{User, ApiKey}
+alias ReactiveProxy.Accounts.{User, ApiKey}
 require Ash.Query
 
 IO.puts("\n" <> String.duplicate("=", 60))

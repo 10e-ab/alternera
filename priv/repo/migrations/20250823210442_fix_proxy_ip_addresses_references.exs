@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.FixProxyIpAddressesReferences do
+defmodule ReactiveProxy.Repo.Migrations.FixProxyIpAddressesReferences do
   use Ecto.Migration
 
   def up do

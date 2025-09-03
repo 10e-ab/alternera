@@ -69,10 +69,10 @@ config :spark,
     ]
   ]
 
-config :alive_proxy,
-  ecto_repos: [AliveProxy.Repo],
+config :reactive_proxy,
+  ecto_repos: [ReactiveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [AliveProxy.Accounts, AliveProxy.Proxy, AliveProxy.Mcp],
+  ash_domains: [ReactiveProxy.Accounts, ReactiveProxy.Proxy, ReactiveProxy.Mcp],
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
   # Storage paths - can be overridden in runtime.exs or environment variables
@@ -110,14 +110,14 @@ config :alive_proxy,
   ]
 
 # Configures the endpoint
-config :alive_proxy, AliveProxyWeb.Endpoint,
+config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
   render_errors: [
-    formats: [html: AliveProxyWeb.ErrorHTML, json: AliveProxyWeb.ErrorJSON],
+    formats: [html: ReactiveProxyWeb.ErrorHTML, json: ReactiveProxyWeb.ErrorJSON],
     layout: false
   ],
-  pubsub_server: AliveProxy.PubSub,
+  pubsub_server: ReactiveProxy.PubSub,
   live_view: [signing_salt: "CRkBk+h4"]
 
 # Configures the mailer
@@ -127,12 +127,12 @@ config :alive_proxy, AliveProxyWeb.Endpoint,
 #
 # For production it's recommended to configure a different adapter
 # at the `config/runtime.exs`.
-config :alive_proxy, AliveProxy.Mailer, adapter: Swoosh.Adapters.Local
+config :reactive_proxy, ReactiveProxy.Mailer, adapter: Swoosh.Adapters.Local
 
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",
-  alive_proxy: [
+  reactive_proxy: [
     args:
       ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
@@ -142,7 +142,7 @@ config :esbuild,
 # Configure tailwind (the version is required)
 config :tailwind,
   version: "4.1.7",
-  alive_proxy: [
+  reactive_proxy: [
     args: ~w(
       --input=assets/css/app.css
       --output=priv/static/assets/css/app.css

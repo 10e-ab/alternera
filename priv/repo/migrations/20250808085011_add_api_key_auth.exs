@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddApiKeyAuth do
+defmodule ReactiveProxy.Repo.Migrations.AddApiKeyAuth do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

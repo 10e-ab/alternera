@@ -1,6 +1,6 @@
 # Test redaction feature
-alias AliveProxy.Proxy.Settings
-alias AliveProxy.DataRedactor
+alias ReactiveProxy.Proxy.Settings
+alias ReactiveProxy.DataRedactor
 
 # First, let's create or update settings with redaction configuration
 settings_attrs = %{
@@ -19,7 +19,7 @@ settings_attrs = %{
 end
 
 # Refresh the cache
-AliveProxy.SettingsCache.refresh()
+ReactiveProxy.SettingsCache.refresh()
 
 # Give it a moment to refresh
 Process.sleep(100)
@@ -77,7 +77,7 @@ IO.puts(redacted_json)
 # Test with redaction disabled
 IO.puts("\n\n=== Testing with redaction disabled ===")
 Settings.update(settings, %{redaction_enabled: false})
-AliveProxy.SettingsCache.refresh()
+ReactiveProxy.SettingsCache.refresh()
 Process.sleep(100)
 
 IO.puts("Redaction enabled: #{DataRedactor.redaction_enabled?()}")

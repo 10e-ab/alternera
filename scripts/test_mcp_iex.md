@@ -9,8 +9,8 @@ iex -S mix
 
 ```elixir
 # Alias the modules for easier access
-alias AliveProxy.Mcp.ProxyTools
-alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse}
+alias ReactiveProxy.Mcp.ProxyTools
+alias ReactiveProxy.Proxy.{ProxyRequest, ProxyResponse}
 
 # Test 1: Get all recent requests
 {:ok, results} = ProxyTools.get_proxy_requests(%{limit: 5}, %{})

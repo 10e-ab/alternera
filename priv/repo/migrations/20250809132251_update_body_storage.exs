@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.UpdateBodyStorage do
+defmodule ReactiveProxy.Repo.Migrations.UpdateBodyStorage do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

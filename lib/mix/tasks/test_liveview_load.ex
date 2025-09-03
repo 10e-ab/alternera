@@ -82,7 +82,7 @@ defmodule Mix.Tasks.TestLiveviewLoad do
         case Process.info(pid, :dictionary) do
           {:dictionary, dict} ->
             # Check if this is a LiveView process
-            Keyword.get(dict, :"$initial_call") == {AliveProxyWeb.ProxyMonitorLive, :mount, 3} ||
+            Keyword.get(dict, :"$initial_call") == {ReactiveProxyWeb.ProxyMonitorLive, :mount, 3} ||
               Keyword.get(dict, :"$initial_call") == {Phoenix.LiveView.Channel, :init, 1}
 
           _ ->
@@ -111,15 +111,15 @@ defmodule Mix.Tasks.TestLiveviewLoad do
     IO.puts("\n3. Checking database...")
 
     recent_count =
-      AliveProxy.Repo.one(
-        from r in AliveProxy.Proxy.ProxyRequest,
+      ReactiveProxy.Repo.one(
+        from r in ReactiveProxy.Proxy.ProxyRequest,
           where: r.requested_at > ago(1, "minute"),
           select: count(r.id)
       )
 
     total_count =
-      AliveProxy.Repo.one(
-        from r in AliveProxy.Proxy.ProxyRequest,
+      ReactiveProxy.Repo.one(
+        from r in ReactiveProxy.Proxy.ProxyRequest,
           select: count(r.id)
       )
 
@@ -172,7 +172,7 @@ defmodule Mix.Tasks.TestLiveviewLoad do
     end
 
     # Check proxy server status
-    status = AliveProxy.Proxy.HttpProxyServer.get_status()
+    status = ReactiveProxy.Proxy.HttpProxyServer.get_status()
     IO.puts("\nProxy Server Status:")
     IO.puts("  #{inspect(status)}")
   end

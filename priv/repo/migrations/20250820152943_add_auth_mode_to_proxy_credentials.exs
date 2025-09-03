@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddAuthModeToProxyCredentials do
+defmodule ReactiveProxy.Repo.Migrations.AddAuthModeToProxyCredentials do
   use Ecto.Migration
 
   def change do

@@ -1,8 +1,8 @@
 # Run this in iex -S mix
 # Creates an API key for MCP authentication
 
-alias AliveProxy.Accounts
-alias AliveProxy.Accounts.User
+alias ReactiveProxy.Accounts
+alias ReactiveProxy.Accounts.User
 
 email = "mcp@aliveproxy.local"
 
@@ -34,7 +34,7 @@ hashed_key = Bcrypt.hash_pwd_salt(raw_key)
 
 # Create API key
 api_key =
-  AliveProxy.Accounts.ApiKey
+  ReactiveProxy.Accounts.ApiKey
   |> Ash.Changeset.for_create(:create, %{
     user_id: user.id,
     key: hashed_key,

@@ -1,5 +1,5 @@
 # Create test data for MCP filter testing
-{:ok, _} = Application.ensure_all_started(:alive_proxy)
+{:ok, _} = Application.ensure_all_started(:reactive_proxy)
 
 IO.puts("Creating test proxy requests...")
 
@@ -41,7 +41,7 @@ test_requests = [
 ]
 
 Enum.each(test_requests, fn req_attrs ->
-  case AliveProxy.Proxy.ProxyRequest.create(req_attrs, actor: :system, authorize?: false) do
+  case ReactiveProxy.Proxy.ProxyRequest.create(req_attrs, actor: :system, authorize?: false) do
     {:ok, request} ->
       IO.puts("✓ Created request: #{request.method} #{request.url}")
 
@@ -58,7 +58,7 @@ Enum.each(test_requests, fn req_attrs ->
           responded_at: DateTime.utc_now()
         }
 
-        case AliveProxy.Proxy.ProxyResponse.create(response_attrs,
+        case ReactiveProxy.Proxy.ProxyResponse.create(response_attrs,
                actor: :system,
                authorize?: false
              ) do

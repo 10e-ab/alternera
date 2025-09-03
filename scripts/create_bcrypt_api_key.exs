@@ -1,5 +1,5 @@
 # Create an API key with bcrypt hashing (what AshAuthentication expects)
-alias AliveProxy.Accounts.{User, ApiKey}
+alias ReactiveProxy.Accounts.{User, ApiKey}
 require Ash.Query
 
 IO.puts("Creating API key with bcrypt hashing...")
@@ -26,7 +26,7 @@ uuid = Ecto.UUID.generate()
 {:ok, binary_user_id} = Ecto.UUID.dump(user.id)
 
 result =
-  AliveProxy.Repo.insert_all(
+  ReactiveProxy.Repo.insert_all(
     "api_keys",
     [
       %{

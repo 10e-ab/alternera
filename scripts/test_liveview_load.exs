@@ -77,7 +77,7 @@ liveview_procs =
     case Process.info(pid, :dictionary) do
       {:dictionary, dict} ->
         # Check if this is a LiveView process
-        Keyword.get(dict, :"$initial_call") == {AliveProxyWeb.ProxyMonitorLive, :mount, 3} ||
+        Keyword.get(dict, :"$initial_call") == {ReactiveProxyWeb.ProxyMonitorLive, :mount, 3} ||
           Keyword.get(dict, :"$initial_call") == {Phoenix.LiveView.Channel, :init, 1}
 
       _ ->
@@ -103,7 +103,7 @@ end)
 IO.puts("\n3. Checking database...")
 
 # Use Ecto directly without import
-recent_count = AliveProxy.Repo.aggregate(AliveProxy.Proxy.ProxyRequest, :count, :id)
+recent_count = ReactiveProxy.Repo.aggregate(ReactiveProxy.Proxy.ProxyRequest, :count, :id)
 total_count = recent_count
 
 IO.puts("Requests in last minute: #{recent_count}")

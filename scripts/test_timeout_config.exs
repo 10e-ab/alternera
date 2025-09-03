@@ -6,7 +6,7 @@ IO.puts("\n📊 Testing Proxy Timeout Configuration")
 IO.puts("=" <> String.duplicate("=", 50))
 
 # Get default timeouts
-default_timeouts = Application.get_env(:alive_proxy, :timeouts, [])
+default_timeouts = Application.get_env(:reactive_proxy, :timeouts, [])
 
 IO.puts("\n📋 Current timeout configuration:")
 IO.puts("  Initial Request: #{Keyword.get(default_timeouts, :initial_request, 30_000)}ms")
@@ -23,13 +23,13 @@ IO.puts("  Connection Idle: #{Keyword.get(default_timeouts, :connection_idle, 60
 IO.puts("\n🧪 Testing timeout override...")
 
 # Save original config
-original_config = Application.get_env(:alive_proxy, :timeouts, [])
+original_config = Application.get_env(:reactive_proxy, :timeouts, [])
 
 # Override with shorter timeout
 test_timeouts = Keyword.put(original_config, :upstream_response, 5_000)
-Application.put_env(:alive_proxy, :timeouts, test_timeouts)
+Application.put_env(:reactive_proxy, :timeouts, test_timeouts)
 
-new_upstream_timeout = Application.get_env(:alive_proxy, :timeouts, [])
+new_upstream_timeout = Application.get_env(:reactive_proxy, :timeouts, [])
   |> Keyword.get(:upstream_response, 600_000)
 
 if new_upstream_timeout == 5_000 do
@@ -39,6 +39,6 @@ else
 end
 
 # Restore original config
-Application.put_env(:alive_proxy, :timeouts, original_config)
+Application.put_env(:reactive_proxy, :timeouts, original_config)
 
 IO.puts("\n✅ Timeout configuration test complete!")

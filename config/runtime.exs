@@ -12,12 +12,12 @@ import Config
 # If you use `mix release`, you need to explicitly enable the server
 # by passing the PHX_SERVER=true when you start it:
 #
-#     PHX_SERVER=true bin/alive_proxy start
+#     PHX_SERVER=true bin/reactive_proxy start
 #
 # Alternatively, you can use `mix phx.gen.release` to generate a `bin/server`
 # script that automatically sets the env var above.
 if System.get_env("PHX_SERVER") do
-  config :alive_proxy, AliveProxyWeb.Endpoint, server: true
+  config :reactive_proxy, ReactiveProxyWeb.Endpoint, server: true
 end
 
 # Storage path configuration from environment variables
@@ -25,27 +25,27 @@ end
 storage_paths = [
   ssl_certs_dir:
     System.get_env("SSL_CERTS_DIR") ||
-      Application.get_env(:alive_proxy, :storage_paths)[:ssl_certs_dir],
+      Application.get_env(:reactive_proxy, :storage_paths)[:ssl_certs_dir],
   ca_cert_file:
     System.get_env("CA_CERT_FILE") ||
-      Application.get_env(:alive_proxy, :storage_paths)[:ca_cert_file],
+      Application.get_env(:reactive_proxy, :storage_paths)[:ca_cert_file],
   ca_serial_file:
     System.get_env("CA_SERIAL_FILE") ||
-      Application.get_env(:alive_proxy, :storage_paths)[:ca_serial_file],
+      Application.get_env(:reactive_proxy, :storage_paths)[:ca_serial_file],
   ca_serial_backup_file:
     System.get_env("CA_SERIAL_BACKUP_FILE") ||
-      Application.get_env(:alive_proxy, :storage_paths)[:ca_serial_backup_file],
+      Application.get_env(:reactive_proxy, :storage_paths)[:ca_serial_backup_file],
   body_storage_dir:
     System.get_env("BODY_STORAGE_DIR") ||
-      Application.get_env(:alive_proxy, :storage_paths)[:body_storage_dir]
+      Application.get_env(:reactive_proxy, :storage_paths)[:body_storage_dir]
 ]
 
-config :alive_proxy, storage_paths: storage_paths
+config :reactive_proxy, storage_paths: storage_paths
 
 # PROXY protocol configuration
 # Set PROXY_PROTOCOL_ENABLED=true to enable PROXY protocol v1 header parsing
 # This is typically needed when running behind a load balancer like Fly.io's proxy
-config :alive_proxy,
+config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
 if config_env() == :prod do
@@ -58,7 +58,7 @@ if config_env() == :prod do
 
   maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
 
-  config :alive_proxy, AliveProxy.Repo,
+  config :reactive_proxy, ReactiveProxy.Repo,
     # ssl: true,
     url: database_url,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
@@ -81,9 +81,9 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "example.com"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
-  config :alive_proxy, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+  config :reactive_proxy, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
-  config :alive_proxy, AliveProxyWeb.Endpoint,
+  config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [
       # Enable IPv6 and bind on all interfaces.
@@ -95,7 +95,7 @@ if config_env() == :prod do
     ],
     secret_key_base: secret_key_base
 
-  config :alive_proxy,
+  config :reactive_proxy,
     token_signing_secret:
       System.get_env("TOKEN_SIGNING_SECRET") ||
         raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")
@@ -105,7 +105,7 @@ if config_env() == :prod do
   # To get SSL working, you will need to add the `https` key
   # to your endpoint configuration:
   #
-  #     config :alive_proxy, AliveProxyWeb.Endpoint,
+  #     config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   #       https: [
   #         ...,
   #         port: 443,
@@ -127,7 +127,7 @@ if config_env() == :prod do
   # We also recommend setting `force_ssl` in your config/prod.exs,
   # ensuring no data is ever sent via http, always redirecting to https:
   #
-  #     config :alive_proxy, AliveProxyWeb.Endpoint,
+  #     config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   #       force_ssl: [hsts: true]
   #
   # Check `Plug.SSL` for all available options in `force_ssl`.
@@ -137,7 +137,7 @@ if config_env() == :prod do
   # In production you need to configure the mailer to use a different adapter.
   # Here is an example configuration for Mailgun:
   #
-  #     config :alive_proxy, AliveProxy.Mailer,
+  #     config :reactive_proxy, ReactiveProxy.Mailer,
   #       adapter: Swoosh.Adapters.Mailgun,
   #       api_key: System.get_env("MAILGUN_API_KEY"),
   #       domain: System.get_env("MAILGUN_DOMAIN")
@@ -152,7 +152,7 @@ if config_env() == :prod do
 
   # SMTP Email configuration
   if System.get_env("SMTP_RELAY") do
-    config :alive_proxy, AliveProxy.Mailer,
+    config :reactive_proxy, ReactiveProxy.Mailer,
       adapter: Swoosh.Adapters.SMTP,
       relay: System.get_env("SMTP_RELAY"),
       port: String.to_integer(System.get_env("SMTP_PORT") || "587"),

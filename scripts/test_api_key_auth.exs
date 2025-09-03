@@ -1,7 +1,7 @@
 # Test API key authentication
 # Run with: mix run test_api_key_auth.exs
 
-alias AliveProxy.Accounts.{User, ApiKey}
+alias ReactiveProxy.Accounts.{User, ApiKey}
 require Ash.Query
 
 IO.puts("Testing API key authentication...")

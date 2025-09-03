@@ -5,7 +5,7 @@
 IO.puts("\n=== Connection Handling Test ===\n")
 
 # Get proxy status
-status = AliveProxy.Proxy.HttpProxyServer.get_status()
+status = ReactiveProxy.Proxy.HttpProxyServer.get_status()
 IO.puts("Proxy status: #{inspect(status)}")
 
 # Test concurrent connections
@@ -88,7 +88,7 @@ end
 # Check proxy status after load
 IO.puts("\n2. Checking proxy status after load...")
 Process.sleep(1000)
-final_status = AliveProxy.Proxy.HttpProxyServer.get_status()
+final_status = ReactiveProxy.Proxy.HttpProxyServer.get_status()
 IO.puts("Final status: #{inspect(final_status)}")
 
 # Test connection limit

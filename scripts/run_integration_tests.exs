@@ -1,6 +1,6 @@
 #!/usr/bin/env elixir
 
-# Integration test suite for AliveProxy
+# Integration test suite for ReactiveProxy
 # Requires the proxy server to be running on port 8080
 
 Mix.install([{:req, "~> 0.5"}])
@@ -9,7 +9,7 @@ defmodule IntegrationTests do
   @proxy_opts [proxy: {:http, "127.0.0.1", 8080, []}]
   
   def run do
-    IO.puts("\n🧪 AliveProxy Integration Test Suite")
+    IO.puts("\n🧪 ReactiveProxy Integration Test Suite")
     IO.puts("=" <> String.duplicate("=", 50))
     
     results = [

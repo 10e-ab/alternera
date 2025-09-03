@@ -1,5 +1,5 @@
 # Test bcrypt comparison directly
-alias AliveProxy.Accounts.{User, ApiKey}
+alias ReactiveProxy.Accounts.{User, ApiKey}
 require Ash.Query
 
 token = "aliveproxy_qXTTirhQWTtHLn7RFQTKmTf4CvhV32p66pwPxxslNEg"

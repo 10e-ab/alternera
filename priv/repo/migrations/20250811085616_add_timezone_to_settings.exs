@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddTimezoneToSettings do
+defmodule ReactiveProxy.Repo.Migrations.AddTimezoneToSettings do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

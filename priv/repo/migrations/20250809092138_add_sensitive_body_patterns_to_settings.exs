@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddSensitiveBodyPatternsToSettings do
+defmodule ReactiveProxy.Repo.Migrations.AddSensitiveBodyPatternsToSettings do
   use Ecto.Migration
 
   def change do

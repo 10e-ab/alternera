@@ -1,7 +1,7 @@
 # Direct test of MCP tool action
 # Run with: mix run test_mcp_direct.exs
 
-alias AliveProxy.Mcp.ProxyTools
+alias ReactiveProxy.Mcp.ProxyTools
 
 IO.puts("Testing MCP Tool directly...")
 IO.puts("=" <> String.duplicate("=", 50))
@@ -21,7 +21,7 @@ IO.puts("\nRunning action directly...")
 
 # The action's run function expects input and context
 case action.run.(
-       %{arguments: input, context: %{otp_app: :alive_proxy}},
+       %{arguments: input, context: %{otp_app: :reactive_proxy}},
        %{}
      ) do
   {:ok, results} ->
@@ -53,7 +53,7 @@ input_filtered = %{
 }
 
 case action.run.(
-       %{arguments: input_filtered, context: %{otp_app: :alive_proxy}},
+       %{arguments: input_filtered, context: %{otp_app: :reactive_proxy}},
        %{}
      ) do
   {:ok, results} ->

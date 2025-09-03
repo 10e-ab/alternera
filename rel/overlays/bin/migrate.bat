@@ -1,1 +1,1 @@
-call "%~dp0\alive_proxy" eval AliveProxy.Release.migrate
+call "%~dp0\reactive_proxy" eval AliveProxy.Release.migrate

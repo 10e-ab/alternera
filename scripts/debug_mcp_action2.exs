@@ -1,4 +1,4 @@
-alias AliveProxy.Mcp.ProxyTools
+alias ReactiveProxy.Mcp.ProxyTools
 require Ash.Query
 
 # Get the action
@@ -11,7 +11,7 @@ fun = Keyword.get(opts, :fun)
 IO.puts("Function found: #{inspect(fun)}")
 
 # Try to run the action directly
-input = %{arguments: %{limit: 3}, context: %{otp_app: :alive_proxy}}
+input = %{arguments: %{limit: 3}, context: %{otp_app: :reactive_proxy}}
 context = %{}
 
 IO.puts("\nTrying to run action...")

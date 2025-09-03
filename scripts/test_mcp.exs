@@ -1,8 +1,8 @@
 # Test script for MCP tool
 # Run with: mix run test_mcp.exs
 
-alias AliveProxy.Mcp.ProxyTools
-alias AliveProxy.Proxy.{ProxyRequest, ProxyResponse}
+alias ReactiveProxy.Mcp.ProxyTools
+alias ReactiveProxy.Proxy.{ProxyRequest, ProxyResponse}
 
 # First, let's create some test data if needed
 IO.puts("Creating test proxy data...")

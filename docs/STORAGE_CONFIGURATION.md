@@ -1,6 +1,6 @@
 # Storage Configuration
 
-AliveProxy allows you to configure where certificates and large request/response bodies are stored. By default, these are stored under the `priv` directory, but you can customize the locations for production deployments.
+ReactiveProxy allows you to configure where certificates and large request/response bodies are stored. By default, these are stored under the `priv` directory, but you can customize the locations for production deployments.
 
 ## Configuration Options
 
@@ -11,20 +11,20 @@ Storage paths can be configured in two ways:
 In your `config/config.exs` or `config/runtime.exs`:
 
 ```elixir
-config :alive_proxy,
+config :reactive_proxy,
   storage_paths: [
     # Directory for storing SSL certificates
-    ssl_certs_dir: "/var/lib/alive_proxy/ssl/certs",
+    ssl_certs_dir: "/var/lib/reactive_proxy/ssl/certs",
     
     # CA certificate file
-    ca_cert_file: "/var/lib/alive_proxy/ssl/ca-cert.pem",
+    ca_cert_file: "/var/lib/reactive_proxy/ssl/ca-cert.pem",
     
     # CA serial number file
-    ca_serial_file: "/var/lib/alive_proxy/ssl/ca-cert.srl",
-    ca_serial_backup_file: "/var/lib/alive_proxy/ssl/ca-cert.srl.backup",
+    ca_serial_file: "/var/lib/reactive_proxy/ssl/ca-cert.srl",
+    ca_serial_backup_file: "/var/lib/reactive_proxy/ssl/ca-cert.srl.backup",
     
     # Directory for storing large request/response bodies
-    body_storage_dir: "/var/lib/alive_proxy/body_storage"
+    body_storage_dir: "/var/lib/reactive_proxy/body_storage"
   ]
 ```
 
@@ -40,11 +40,11 @@ You can override the configuration using environment variables:
 
 Example:
 ```bash
-export SSL_CERTS_DIR="/data/alive_proxy/ssl/certs"
-export CA_CERT_FILE="/data/alive_proxy/ssl/ca-cert.pem"
-export CA_SERIAL_FILE="/data/alive_proxy/ssl/ca-cert.srl"
-export CA_SERIAL_BACKUP_FILE="/data/alive_proxy/ssl/ca-cert.srl.backup"
-export BODY_STORAGE_DIR="/data/alive_proxy/bodies"
+export SSL_CERTS_DIR="/data/reactive_proxy/ssl/certs"
+export CA_CERT_FILE="/data/reactive_proxy/ssl/ca-cert.pem"
+export CA_SERIAL_FILE="/data/reactive_proxy/ssl/ca-cert.srl"
+export CA_SERIAL_BACKUP_FILE="/data/reactive_proxy/ssl/ca-cert.srl.backup"
+export BODY_STORAGE_DIR="/data/reactive_proxy/bodies"
 ```
 
 ## Default Paths
@@ -90,8 +90,8 @@ For production deployments:
 5. **Docker/Kubernetes**: Mount volumes for storage directories to persist data across container restarts:
    ```yaml
    volumes:
-     - /host/path/ssl:/var/lib/alive_proxy/ssl
-     - /host/path/bodies:/var/lib/alive_proxy/body_storage
+     - /host/path/ssl:/var/lib/reactive_proxy/ssl
+     - /host/path/bodies:/var/lib/reactive_proxy/body_storage
    ```
 
 ## Migration from Default Paths
@@ -106,13 +106,13 @@ If you have an existing installation and want to move storage to a different loc
 Example:
 ```bash
 # Stop the application
-systemctl stop alive_proxy
+systemctl stop reactive_proxy
 
 # Copy existing data
-cp -r priv/ssl /var/lib/alive_proxy/
-cp -r priv/body_storage /var/lib/alive_proxy/
+cp -r priv/ssl /var/lib/reactive_proxy/
+cp -r priv/body_storage /var/lib/reactive_proxy/
 
 # Update configuration (see above)
 # Restart the application
-systemctl start alive_proxy
+systemctl start reactive_proxy
 ```

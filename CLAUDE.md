@@ -33,6 +33,12 @@ If there is a bug or an optimization done you can include a little longer descri
   - Add "Generated with Claude Code" lines
   - Add Co-Authored-By lines
 
+  ## IMPORTANT: Git Commits
+  - NEVER commit changes automatically
+  - ONLY commit when explicitly asked with phrases like "commit this" or "git commit"
+  - Always wait for explicit permission before committing
+
+
 Always run mix format before committing your changes.
 When asked to commit ALWAYS run `mix format` first, then run `mix precommit` to check for any issues.
 

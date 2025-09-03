@@ -1,0 +1,1270 @@
+defmodule ReactiveProxyWeb.SearchLive do
+  @moduledoc """
+  LiveView for searching historical proxy requests and responses.
+  """
+
+  use ReactiveProxyWeb, :live_view
+  require Logger
+  alias ReactiveProxyWeb.Components.JsonFormatter
+  import ReactiveProxyWeb.NotificationHelpers
+
+  on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
+
+  @impl true
+  def mount(_params, _session, socket) do
+    # Get current user and their tenant
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Load tenant settings for masking
+    tenant_settings =
+      if tenant_id do
+        ReactiveProxy.SettingsCache.get_settings(tenant_id)
+      else
+        ReactiveProxy.SettingsCache.get_settings()
+      end
+
+    # Use user-level timezone setting
+    timezone = (current_user && current_user.timezone) || "UTC"
+    mask_headers = Map.get(tenant_settings, :mask_headers, [])
+    mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
+
+    # Initialize filters
+    initial_filters = %{
+      "all" => "",
+      "methods" => [],
+      "status" => "",
+      "url" => "",
+      "query_params" => "",
+      "headers" => "",
+      "body" => "",
+      "response_time_min" => "",
+      "response_time_max" => "",
+      "request_body_size" => "",
+      "response_body_size" => "",
+      "row_limit" => "100",
+      "time_range" => "",
+      "date_from" => "",
+      "date_to" => ""
+    }
+
+    # Initialize with empty data
+    socket =
+      socket
+      |> assign(:page_title, "Search History")
+      |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_tenant_id, tenant_id)
+      |> assign(:total_count, 0)
+      |> assign(:displayed_count, 0)
+      |> assign(:timezone, timezone)
+      |> assign(:filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:active_filter_count, 0)
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:current_page, 1)
+      |> assign(:per_page, get_row_limit(initial_filters))
+      |> assign(:total_pages, 0)
+      |> assign(:masking_enabled, true)
+      |> assign(:mask_headers, mask_headers)
+      |> assign(:mask_query_params, mask_query_params)
+      |> stream(:http_exchanges, [], reset: true)
+
+    # Don't auto-load data, wait for user to click Search
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("search", _params, socket) do
+    try do
+      socket =
+        socket
+        # Clear expanded rows and reset to page 1 on new search
+        |> assign(:expanded_rows, MapSet.new())
+        |> assign(:current_page, 1)
+        |> load_and_filter_data()
+
+      {:noreply, socket}
+    rescue
+      e ->
+        Logger.error("[Search] Error during search: #{inspect(e)}")
+        Logger.error("[Search] Stacktrace: #{inspect(__STACKTRACE__)}")
+
+        socket =
+          socket
+          |> notify_error("An error occurred during search. Please try again.")
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_filters", %{"filters" => filters}, socket) do
+    # Update filter count
+    active_count = count_active_filters(filters)
+
+    # Check if page size changed
+    old_page_size = get_row_limit(socket.assigns.filters)
+    new_page_size = get_row_limit(filters)
+
+    socket =
+      socket
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:active_filter_count, active_count)
+      |> then(fn s ->
+        # Update page size if it changed
+        if old_page_size != new_page_size do
+          s |> assign(:per_page, new_page_size)
+        else
+          s
+        end
+      end)
+
+    # Don't auto-search, wait for user to click Search button
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_filters", _params, socket) do
+    initial_filters = %{
+      "all" => "",
+      "methods" => [],
+      "status" => "",
+      "url" => "",
+      "query_params" => "",
+      "headers" => "",
+      "body" => "",
+      "response_time_min" => "",
+      "response_time_max" => "",
+      "request_body_size" => "",
+      "response_body_size" => "",
+      "row_limit" => "100",
+      "time_range" => "",
+      "date_from" => "",
+      "date_to" => ""
+    }
+
+    socket =
+      socket
+      |> assign(:filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:active_filter_count, 0)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    updated_rows = MapSet.put(expanded_rows, row_id)
+
+    socket =
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> maybe_fetch_row_details(row_id)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("time_range_changed", %{"filters" => filters}, socket) do
+    # When time range changes, clear custom date fields if not custom
+    updated_filters =
+      if filters["time_range"] != "custom" do
+        filters
+        |> Map.put("date_from", "")
+        |> Map.put("date_to", "")
+      else
+        filters
+      end
+
+    socket =
+      socket
+      |> assign(:filters, updated_filters)
+      |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("next_page", _params, socket) do
+    new_page = min(socket.assigns.current_page + 1, socket.assigns.total_pages)
+
+    socket =
+      socket
+      |> assign(:current_page, new_page)
+      |> load_and_filter_data()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("prev_page", _params, socket) do
+    new_page = max(socket.assigns.current_page - 1, 1)
+
+    socket =
+      socket
+      |> assign(:current_page, new_page)
+      |> load_and_filter_data()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("goto_page", %{"page" => page_str}, socket) do
+    case Integer.parse(page_str) do
+      {page, _} ->
+        new_page = page |> max(1) |> min(socket.assigns.total_pages)
+
+        socket =
+          socket
+          |> assign(:current_page, new_page)
+          |> load_and_filter_data()
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    updated_rows = MapSet.delete(expanded_rows, row_id)
+
+    # Update the stream item with collapsed state
+    socket =
+      case get_pair_from_db(row_id, socket) do
+        {:ok, exchange} ->
+          # Mark as collapsed
+          socket
+          |> stream_insert(:http_exchanges, Map.merge(exchange, %{id: row_id, expanded: false}))
+
+        _ ->
+          socket
+      end
+
+    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+  end
+
+  def handle_event("prettify_body", params, socket) do
+    # Handle both formats
+    body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
+    record_type = params["record_type"] || params["record-type"]
+
+    # Find the record to get the full content
+    record = find_record_by_id_and_type(record_id, record_type, socket)
+
+    case record do
+      nil ->
+        {:noreply, socket}
+
+      _ ->
+        # Get the displayable content
+        case ReactiveProxy.DataMasker.get_displayable_body_content(
+               record,
+               socket.assigns.current_user.current_tenant_id,
+               nil
+             ) do
+          {:ok, :text, content} ->
+            # Try to prettify as JSON
+            case JsonFormatter.prettify_json_colored(content) do
+              {:ok, prettified} ->
+                # Check if the JSON actually has nested JSON
+                actual_has_nested =
+                  case Jason.decode(content) do
+                    {:ok, json} -> JsonFormatter.has_nested_json?(json)
+                    _ -> false
+                  end
+
+                # Push event to update the display client-side
+                socket =
+                  push_event(socket, "update_body_display", %{
+                    "body_id" => body_id,
+                    "content" => prettified,
+                    "is_prettified" => true,
+                    "has_nested" => actual_has_nested
+                  })
+
+                {:noreply, socket}
+
+              :error ->
+                # Not JSON or prettification failed
+                {:noreply, socket}
+            end
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("show_raw_body", params, socket) do
+    # Handle both old hyphenated and new underscore formats
+    body_id = params["body_id"] || params["body-id"]
+
+    # Simply push event to restore raw content
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_prettified" => false
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    # Handle both formats  
+    body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
+    record_type = params["record_type"] || params["record-type"]
+
+    # Find the record to get the full content
+    record = find_record_by_id_and_type(record_id, record_type, socket)
+
+    case record do
+      nil ->
+        {:noreply, socket}
+
+      _ ->
+        # Get the displayable content
+        case ReactiveProxy.DataMasker.get_displayable_body_content(
+               record,
+               socket.assigns.current_user.current_tenant_id,
+               nil
+             ) do
+          {:ok, :text, content} ->
+            # Try to prettify with nested expansion
+            case JsonFormatter.prettify_json_with_nested(content, true) do
+              {:ok, expanded} ->
+                # Push event to update the display client-side
+                socket =
+                  push_event(socket, "update_body_display", %{
+                    "body_id" => body_id,
+                    "content" => expanded,
+                    "is_expanded" => true,
+                    "is_prettified" => true
+                  })
+
+                {:noreply, socket}
+
+              :error ->
+                # If expansion fails, show error
+                socket = notify_error(socket, "Failed to expand nested JSON")
+                {:noreply, socket}
+            end
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("collapse_nested_json", params, socket) do
+    # Handle both old hyphenated and new underscore formats
+    body_id = params["body_id"] || params["body-id"]
+
+    # Push event to collapse back to prettified state
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_collapsed" => true
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Load the exchange with all its data
+    case ReactiveProxy.Proxy.HttpExchange
+         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        # Check if the exchange has a response (status_code present)
+        if exchange.status_code do
+          # Create mock from exchange data
+          mock_params = %{
+            tenant_id: tenant_id,
+            name: nil,
+            description: nil,
+            enabled: true,
+            method: exchange.method,
+            url: exchange.url,
+            request_headers: exchange.request_headers,
+            query_params: exchange.query_params,
+            request_text_body: exchange.request_text_body,
+            request_binary_body: exchange.request_binary_body,
+            request_body_file_path: exchange.request_body_file_path,
+            request_content_type: exchange.request_content_type,
+            request_body_size: exchange.request_body_size,
+            request_storage_type: exchange.request_storage_type,
+            request_is_truncated: exchange.request_is_truncated,
+            status_code: exchange.status_code,
+            response_headers: exchange.response_headers,
+            response_text_body: exchange.response_text_body,
+            response_binary_body: exchange.response_binary_body,
+            response_body_file_path: exchange.response_body_file_path,
+            response_content_type: exchange.response_content_type,
+            response_body_size: exchange.response_body_size,
+            response_storage_type: exchange.response_storage_type,
+            response_is_truncated: exchange.response_is_truncated,
+            response_time_ms: exchange.response_time_ms,
+            client_ip: exchange.client_ip,
+            user_agent: exchange.user_agent,
+            created_from_request_id: exchange.id
+          }
+
+          case ReactiveProxy.Proxy.Mock.create(mock_params,
+                 actor: current_user,
+                 tenant: tenant_id
+               ) do
+            {:ok, _mock} ->
+              socket = notify_success(socket, "Mock created successfully")
+              {:noreply, socket}
+
+            {:error, _changeset} ->
+              socket = notify_error(socket, "Failed to create mock")
+              {:noreply, socket}
+          end
+        else
+          socket = notify_error(socket, "No response available for this request")
+          {:noreply, socket}
+        end
+
+      {:error, _} ->
+        socket = notify_error(socket, "Request not found")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
+    # Find the record directly from database
+    record = find_record_by_id_and_type(record_id, type, socket)
+
+    case record do
+      nil ->
+        {:noreply, socket}
+
+      %{storage_type: :file, body_file_path: file_path, content_type: content_type}
+      when is_binary(file_path) ->
+        # File-stored body - read from disk
+        case File.read(file_path) do
+          {:ok, content} ->
+            filename = generate_download_filename(record, type)
+
+            socket =
+              socket
+              |> push_event("download", %{
+                "content" => Base.encode64(content),
+                "filename" => filename,
+                "content_type" => content_type || "application/octet-stream"
+              })
+
+            {:noreply, socket}
+
+          {:error, _reason} ->
+            socket = notify_error(socket, "Failed to read body file from disk")
+            {:noreply, socket}
+        end
+
+      %{storage_type: storage_type, content_type: content_type}
+      when storage_type in [:inline_text, :inline_binary] ->
+        # Inline-stored body
+        content =
+          case storage_type do
+            :inline_text -> record.text_body || ""
+            :inline_binary -> record.binary_body || ""
+          end
+
+        if is_binary(content) and byte_size(content) > 0 do
+          filename = generate_download_filename(record, type)
+
+          socket =
+            socket
+            |> push_event("download", %{
+              "content" => Base.encode64(content),
+              "filename" => filename,
+              "content_type" => content_type || "application/octet-stream"
+            })
+
+          {:noreply, socket}
+        else
+          socket = notify_error(socket, "No body content to download")
+          {:noreply, socket}
+        end
+
+      _ ->
+        socket = notify_error(socket, "Cannot download body content")
+        {:noreply, socket}
+    end
+  end
+
+  defp load_and_filter_data(socket) do
+    # Get page size from row_limit filter
+    per_page = get_row_limit(socket.assigns.filters)
+
+    # Calculate date range from filters
+    date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
+
+    # Get current page offset
+    current_page = socket.assigns.current_page
+    offset = (current_page - 1) * per_page
+
+    # Build query with all filters applied at database level
+    query = build_filtered_query(socket.assigns.filters, date_range)
+
+    # Get current tenant from socket
+    current_tenant = socket.assigns[:current_tenant]
+    current_user = socket.assigns[:current_user]
+    # Get the tenant_id for Ash queries
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Get total count (without pagination)
+    total_count =
+      case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 30_000) do
+        {:ok, count} ->
+          count
+
+        {:error, error} ->
+          Logger.error("[Search] Failed to count results: #{inspect(error)}")
+          0
+      end
+
+    # Get paginated results - need to load proxy_user relationship
+    paginated_query =
+      query
+      |> Ash.Query.limit(per_page)
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.load(:proxy_user)
+
+    exchanges =
+      case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
+        {:ok, results} ->
+          results
+          |> Enum.map(fn exchange ->
+            # Pass the exchange directly, just add proxy_user_name and expanded state
+            exchange
+            |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
+            |> Map.put(:expanded, false)
+          end)
+          # Apply filters that can't be done in database
+          |> apply_complex_filters(socket.assigns.filters)
+
+        {:error, error} ->
+          Logger.error("[Search] Failed to load requests: #{inspect(error)}")
+          []
+      end
+
+    Logger.info(
+      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count})"
+    )
+
+    # Calculate pagination
+    total_pages = max(1, div(total_count + per_page - 1, per_page))
+    current_page = min(current_page, total_pages)
+
+    socket
+    |> stream(:http_exchanges, exchanges, reset: true)
+    |> assign(:total_count, total_count)
+    |> assign(:displayed_count, length(exchanges))
+    |> assign(:current_page, current_page)
+    |> assign(:total_pages, total_pages)
+    |> assign(:per_page, per_page)
+  end
+
+  # Build a filtered query with all search filters applied at the database level
+  defp build_filtered_query(filters, date_range) do
+    import Ash.Query
+
+    # Base fields always needed for display
+    base_fields = [
+      :id,
+      :method,
+      :url,
+      :requested_at,
+      :request_body_size,
+      :request_storage_type,
+      :request_is_truncated,
+      :status_code,
+      :response_time_ms,
+      :responded_at,
+      :response_body_size,
+      :response_storage_type,
+      :response_is_truncated,
+      :retry_count
+    ]
+
+    # Add fields needed for filtering
+    fields =
+      if needs_extra_fields_for_filters?(filters) do
+        base_fields ++
+          [
+            :request_headers,
+            :response_headers,
+            :query_params,
+            :request_text_body,
+            :response_text_body
+          ]
+      else
+        base_fields
+      end
+
+    query =
+      ReactiveProxy.Proxy.HttpExchange
+      |> apply_date_filter(date_range)
+      |> sort(requested_at: :desc)
+      |> select(fields)
+
+    # Apply database-level filters where possible
+    query =
+      case filters["methods"] do
+        methods when is_list(methods) and methods != [] ->
+          filter(query, method in ^methods)
+
+        _ ->
+          query
+      end
+
+    # Apply URL filter
+    query =
+      case filters["url"] do
+        url when is_binary(url) and url != "" ->
+          # Use ilike for case-insensitive partial matching
+          filter(query, ilike(url, ^"%#{url}%"))
+
+        _ ->
+          query
+      end
+
+    # Apply status filter directly on the status_code field
+    query =
+      case filters["status"] do
+        status when is_binary(status) and status != "" ->
+          case Integer.parse(status) do
+            {status_code, ""} ->
+              # Filter directly on the status_code field
+              filter(query, status_code == ^status_code)
+
+            _ ->
+              # Skip non-integer status filters
+              query
+          end
+
+        _ ->
+          query
+      end
+
+    # Apply response time filters
+    query =
+      query
+      |> apply_response_time_filter(filters["response_time_min"], filters["response_time_max"])
+
+    # Apply request body size filter
+    query =
+      case parse_body_size(filters["request_body_size"]) do
+        {:ok, operator, size} ->
+          apply_size_filter(query, :request_body_size, operator, size)
+
+        _ ->
+          query
+      end
+
+    # Apply response body size filter
+    query =
+      case parse_body_size(filters["response_body_size"]) do
+        {:ok, operator, size} ->
+          # Filter directly on response_body_size field
+          case operator do
+            :gt -> filter(query, response_body_size > ^size)
+            :lt -> filter(query, response_body_size < ^size)
+            :eq -> filter(query, response_body_size == ^size)
+            _ -> query
+          end
+
+        _ ->
+          query
+      end
+
+    # Apply text search filters using PostgreSQL features
+    query =
+      query
+      |> apply_headers_filter(filters["headers"])
+      |> apply_query_params_filter(filters["query_params"])
+      |> apply_body_filter(filters["body"])
+      |> apply_all_filter(filters["all"])
+
+    query
+  end
+
+  # Apply response time filtering at database level
+  defp apply_response_time_filter(query, nil, nil), do: query
+  defp apply_response_time_filter(query, "", ""), do: query
+
+  defp apply_response_time_filter(query, min_str, max_str) do
+    import Ash.Query
+
+    min_ms =
+      case min_str do
+        nil ->
+          nil
+
+        "" ->
+          nil
+
+        str ->
+          case Integer.parse(str) do
+            {ms, _} -> ms
+            _ -> nil
+          end
+      end
+
+    max_ms =
+      case max_str do
+        nil ->
+          nil
+
+        "" ->
+          nil
+
+        str ->
+          case Integer.parse(str) do
+            {ms, _} -> ms
+            _ -> nil
+          end
+      end
+
+    query =
+      if min_ms do
+        filter(query, response_time_ms >= ^min_ms)
+      else
+        query
+      end
+
+    if max_ms do
+      filter(query, response_time_ms <= ^max_ms)
+    else
+      query
+    end
+  end
+
+  # Parse body size filter string (e.g., ">100KB", "<1MB", "500B")
+  defp parse_body_size(nil), do: :error
+  defp parse_body_size(""), do: :error
+
+  defp parse_body_size(size_str) do
+    import Ash.Query
+
+    case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
+      [_, op, num_str, unit] ->
+        case Float.parse(num_str) do
+          {num, _} ->
+            multiplier =
+              case String.upcase(unit || "B") do
+                "B" -> 1
+                "KB" -> 1024
+                "MB" -> 1024 * 1024
+                "GB" -> 1024 * 1024 * 1024
+                _ -> 1
+              end
+
+            size_bytes = round(num * multiplier)
+
+            operator =
+              case op do
+                ">" -> :gt
+                "<" -> :lt
+                _ -> :eq
+              end
+
+            {:ok, operator, size_bytes}
+
+          _ ->
+            :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  # Apply size filter at database level
+  defp apply_size_filter(query, :body_size, operator, size) do
+    import Ash.Query
+
+    case operator do
+      :gt -> filter(query, body_size > ^size)
+      :lt -> filter(query, body_size < ^size)
+      :eq -> filter(query, body_size == ^size)
+      _ -> query
+    end
+  end
+
+  # Database-level filter for headers (JSON search)
+  defp apply_headers_filter(query, nil), do: query
+  defp apply_headers_filter(query, ""), do: query
+
+  defp apply_headers_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    # Search both request and response headers
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{String.downcase(term)}%"
+      import Ash.Query
+      # Search in both request_headers and response_headers fields
+      filter(
+        acc_query,
+        fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    end)
+  end
+
+  # Database-level filter for query params (JSON search)
+  defp apply_query_params_filter(query, nil), do: query
+  defp apply_query_params_filter(query, ""), do: query
+
+  defp apply_query_params_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{String.downcase(term)}%"
+      import Ash.Query
+      # Similar issue - JSONB text casting doesn't use GIN index well
+      filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    end)
+  end
+
+  # Database-level filter for body content
+  defp apply_body_filter(query, nil), do: query
+  defp apply_body_filter(query, ""), do: query
+
+  defp apply_body_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{term}%"
+      import Ash.Query
+      # Search in both request and response bodies
+      filter(
+        acc_query,
+        fragment(
+          "(? ILIKE ? OR ? ILIKE ?)",
+          request_text_body,
+          ^pattern,
+          response_text_body,
+          ^pattern
+        )
+      )
+    end)
+  end
+
+  # Database-level "all" filter using full-text search
+  defp apply_all_filter(query, nil), do: query
+  defp apply_all_filter(query, ""), do: query
+
+  defp apply_all_filter(query, search_str) do
+    # Parse search terms for OR logic
+    search_terms = parse_or_terms(search_str)
+
+    if search_terms != [] do
+      import Ash.Query
+      # Build a combined OR filter for all search terms
+      Enum.reduce(search_terms, query, fn term, acc_query ->
+        pattern = "%#{term}%"
+        # Search across multiple fields
+        filter(
+          acc_query,
+          fragment(
+            "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
+            method,
+            ^pattern,
+            url,
+            ^pattern,
+            request_headers,
+            ^pattern,
+            response_headers,
+            ^pattern,
+            request_text_body,
+            ^pattern,
+            response_text_body,
+            ^pattern
+          )
+        )
+      end)
+    else
+      query
+    end
+  end
+
+  # Now we only need minimal in-memory filtering for edge cases
+  defp apply_complex_filters(exchanges, _filters) do
+    # All filters are now handled at database level
+    exchanges
+  end
+
+  # Check if any filter needs extra fields to be loaded
+  defp needs_extra_fields_for_filters?(filters) do
+    filters["headers"] not in [nil, ""] or
+      filters["query_params"] not in [nil, ""] or
+      filters["body"] not in [nil, ""] or
+      filters["all"] not in [nil, ""]
+  end
+
+  defp get_proxy_user_name(exchange) do
+    case exchange.proxy_user do
+      %{display_name: display_name} when is_binary(display_name) -> display_name
+      %{username: username} when is_binary(username) -> username
+      _ -> "Unknown"
+    end
+  end
+
+  defp get_settings do
+    case ReactiveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
+      {:ok, [settings]} -> settings
+      {:ok, [settings | _]} -> settings
+      {:ok, []} -> %{}
+      _ -> %{}
+    end
+  end
+
+  defp get_timezone(settings) do
+    case settings do
+      %{timezone: tz} when is_binary(tz) -> tz
+      _ -> "UTC"
+    end
+  end
+
+  @impl true
+
+  # Pagination helper to generate page links
+  defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
+    1..total_pages |> Enum.to_list()
+  end
+
+  defp pagination_links(current_page, total_pages) do
+    # Show first page, last page, current page, and 2 pages on each side
+    # Always show page 1
+    pages = [1]
+
+    # Add ellipsis if needed
+    pages =
+      if current_page > 4 do
+        pages ++ ["..."]
+      else
+        pages
+      end
+
+    # Add pages around current page
+    start_page = max(2, current_page - 2)
+    end_page = min(total_pages - 1, current_page + 2)
+
+    pages = pages ++ (start_page..end_page |> Enum.to_list())
+
+    # Add ellipsis if needed
+    pages =
+      if current_page < total_pages - 3 do
+        pages ++ ["..."]
+      else
+        pages
+      end
+
+    # Always show last page
+    if total_pages > 1 do
+      pages ++ [total_pages]
+    else
+      pages
+    end
+  end
+
+  # Filter helper functions - get page size from row_limit filter
+  defp get_row_limit(filters) do
+    case Integer.parse(filters["row_limit"] || "100") do
+      {limit, _} when limit in [20, 50, 100, 200, 500] -> limit
+      {limit, _} when limit > 0 and limit <= 1000 -> limit
+      _ -> 100
+    end
+  end
+
+  # Calculate date range from filters
+  defp calculate_date_range(filters, timezone) do
+    case filters["time_range"] do
+      "custom" ->
+        # Use custom date range
+        from_date = parse_datetime(filters["date_from"], timezone)
+        to_date = parse_datetime(filters["date_to"], timezone)
+        {from_date, to_date}
+
+      "" ->
+        # No date filter
+        {nil, nil}
+
+      nil ->
+        # No date filter
+        {nil, nil}
+
+      time_range ->
+        # Calculate relative time range
+        now = DateTime.utc_now()
+        from_date = calculate_relative_time(now, time_range)
+        {from_date, now}
+    end
+  end
+
+  # Parse datetime string from HTML datetime-local input
+  defp parse_datetime("", _timezone), do: nil
+  defp parse_datetime(nil, _timezone), do: nil
+
+  defp parse_datetime(datetime_str, timezone) do
+    case NaiveDateTime.from_iso8601(datetime_str <> ":00") do
+      {:ok, naive_dt} ->
+        # Convert from local timezone to UTC
+        case DateTime.from_naive(naive_dt, timezone) do
+          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Calculate relative time from now
+  defp calculate_relative_time(now, time_range) do
+    case parse_time_range(time_range) do
+      {amount, :minutes} ->
+        DateTime.add(now, -amount * 60, :second)
+
+      {amount, :hours} ->
+        DateTime.add(now, -amount * 3600, :second)
+
+      {amount, :days} ->
+        DateTime.add(now, -amount * 86400, :second)
+
+      _ ->
+        nil
+    end
+  end
+
+  # Parse time range string like "5m", "1h", "3d"
+  defp parse_time_range(time_range) do
+    case Regex.run(~r/^(\d+)([mhd])$/, time_range) do
+      [_, amount_str, unit] ->
+        amount = String.to_integer(amount_str)
+
+        unit_atom =
+          case unit do
+            "m" -> :minutes
+            "h" -> :hours
+            "d" -> :days
+          end
+
+        {amount, unit_atom}
+
+      _ ->
+        nil
+    end
+  end
+
+  # Apply date filter to query
+  defp apply_date_filter(query, {nil, nil}), do: query
+
+  defp apply_date_filter(query, {from_date, to_date}) do
+    import Ash.Query
+
+    query
+    |> then(fn q ->
+      if from_date do
+        # Use Ash filter macro syntax
+        filter(q, requested_at >= ^from_date)
+      else
+        q
+      end
+    end)
+    |> then(fn q ->
+      if to_date do
+        # Use Ash filter macro syntax
+        filter(q, requested_at <= ^to_date)
+      else
+        q
+      end
+    end)
+  end
+
+  defp count_active_filters(filters) do
+    filters
+    |> Enum.count(fn
+      {"methods", methods} -> methods != nil and methods != []
+      {"row_limit", _} -> false
+      {_, value} -> value != nil and value != ""
+    end)
+  end
+
+  # Helper functions for filters
+  defp parse_or_terms(query) do
+    query
+    |> String.split("|")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  # Helper function to find record by ID and type
+  defp find_record_by_id_and_type(record_id, type, socket \\ nil) do
+    # Get tenant from socket if provided, otherwise skip tenant filtering
+    # This is used for body display which may not always have socket context
+    current_tenant = if socket, do: socket.assigns[:current_tenant], else: nil
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+    actor = if socket, do: socket.assigns[:current_user], else: :system
+
+    opts =
+      if tenant_id do
+        [actor: actor, tenant: tenant_id]
+      else
+        [actor: :system, authorize?: false]
+      end
+
+    case ReactiveProxy.Proxy.HttpExchange |> Ash.get(record_id, opts) do
+      {:ok, exchange} ->
+        # Return the appropriate part based on type
+        case type do
+          "request" ->
+            %{
+              id: exchange.id,
+              text_body: exchange.request_text_body,
+              binary_body: exchange.request_binary_body,
+              body_file_path: exchange.request_body_file_path,
+              content_type: exchange.request_content_type,
+              body_size: exchange.request_body_size,
+              storage_type: exchange.request_storage_type,
+              is_truncated: exchange.request_is_truncated
+            }
+
+          "response" ->
+            %{
+              id: exchange.id,
+              text_body: exchange.response_text_body,
+              binary_body: exchange.response_binary_body,
+              body_file_path: exchange.response_body_file_path,
+              content_type: exchange.response_content_type,
+              body_size: exchange.response_body_size,
+              storage_type: exchange.response_storage_type,
+              is_truncated: exchange.response_is_truncated
+            }
+
+          _ ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Generate download filename
+  defp generate_download_filename(record, type) do
+    timestamp = DateTime.utc_now() |> DateTime.to_unix()
+    "#{type}_#{record.id}_#{timestamp}.dat"
+  end
+
+  # Helper to get a pair from the database
+  defp get_pair_from_db(exchange_id, socket) do
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} ->
+        # Load the proxy_user relationship
+        {:ok, exchange} = Ash.load(exchange, :proxy_user, actor: current_user, tenant: tenant_id)
+        # Convert HttpExchange to the format expected by the UI
+        request = %{
+          id: exchange.id,
+          method: exchange.method,
+          url: exchange.url,
+          requested_at: exchange.requested_at,
+          body_size: exchange.request_body_size || 0,
+          storage_type: exchange.request_storage_type,
+          is_truncated: exchange.request_is_truncated || false,
+          proxy_user_name: get_proxy_user_name(exchange)
+        }
+
+        response =
+          if exchange.status_code do
+            %{
+              id: exchange.id,
+              status_code: exchange.status_code,
+              response_time_ms: exchange.response_time_ms,
+              responded_at: exchange.responded_at,
+              body_size: exchange.response_body_size || 0,
+              storage_type: exchange.response_storage_type,
+              is_truncated: exchange.response_is_truncated || false,
+              retry_count: exchange.retry_count || 0
+            }
+          else
+            nil
+          end
+
+        {:ok,
+         %{
+           id: exchange.id,
+           request: request,
+           response: response
+         }}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  # Helper function to fetch full details for an expanded row
+  defp maybe_fetch_row_details(socket, exchange_id) do
+    # Get tenant context from socket
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Fetch full details for the exchange with tenant context
+    case ReactiveProxy.Proxy.HttpExchange
+         |> Ash.get(exchange_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        # Load proxy_user and all body fields explicitly
+        case Ash.load(
+               exchange,
+               [
+                 :proxy_user,
+                 :request_text_body,
+                 :request_binary_body,
+                 :response_text_body,
+                 :response_binary_body,
+                 :request_headers,
+                 :response_headers,
+                 :query_params
+               ],
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, loaded_exchange} ->
+            # Pass the exchange directly, just add expanded state and proxy_user_name
+            detailed_exchange =
+              loaded_exchange
+              |> Map.put(:expanded, true)
+              |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+
+            # Update the stream item with the detailed data
+            socket
+            |> stream_insert(:http_exchanges, detailed_exchange)
+
+          {:error, _} ->
+            socket
+        end
+
+      {:error, _} ->
+        socket
+    end
+  end
+end

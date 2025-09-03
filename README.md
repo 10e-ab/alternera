@@ -1,4 +1,4 @@
-# AliveProxy
+# ReactiveProxy
 
 ## Initial Setup
 
@@ -20,7 +20,7 @@ Ready to run in production? Please [check our deployment guides](https://hexdocs
 
 ### Proxy Timeouts
 
-AliveProxy supports configurable timeouts for different phases of request processing. By default, the proxy allows up to 10 minutes for upstream responses while using shorter timeouts for client connections.
+ReactiveProxy supports configurable timeouts for different phases of request processing. By default, the proxy allows up to 10 minutes for upstream responses while using shorter timeouts for client connections.
 
 Key timeout settings:
 - **Client timeouts**: 30s for initial request, 60s for body upload

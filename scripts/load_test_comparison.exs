@@ -18,7 +18,7 @@ defmodule LoadTestComparison do
   @proxy_opts [proxy: {:http, "127.0.0.1", @proxy_port, []}]
   
   def run(use_external_server \\ false) do
-    IO.puts("\n🚀 AliveProxy Load Test Comparison")
+    IO.puts("\n🚀 ReactiveProxy Load Test Comparison")
     IO.puts(String.duplicate("=", 60))
     
     # Start or check mock server

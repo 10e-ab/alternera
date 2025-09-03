@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddMultitenancySupport do
+defmodule ReactiveProxy.Repo.Migrations.AddMultitenancySupport do
   use Ecto.Migration
 
   def change do

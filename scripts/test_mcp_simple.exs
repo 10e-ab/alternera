@@ -1,7 +1,7 @@
 # Simple test for MCP tool
 # Run with: mix run test_mcp_simple.exs
 
-alias AliveProxy.Mcp.ProxyTools
+alias ReactiveProxy.Mcp.ProxyTools
 
 IO.puts("Testing MCP Tool Actions...")
 IO.puts("=" <> String.duplicate("=", 50))

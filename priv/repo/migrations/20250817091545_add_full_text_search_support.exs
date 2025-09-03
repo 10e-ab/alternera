@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddFullTextSearchSupport do
+defmodule ReactiveProxy.Repo.Migrations.AddFullTextSearchSupport do
   use Ecto.Migration
 
   def up do

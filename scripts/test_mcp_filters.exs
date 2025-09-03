@@ -4,7 +4,7 @@
 IO.puts("Testing MCP Proxy Tools with updated filters...")
 
 # Start required applications
-{:ok, _} = Application.ensure_all_started(:alive_proxy)
+{:ok, _} = Application.ensure_all_started(:reactive_proxy)
 
 # Test different filter combinations
 test_cases = [
@@ -83,7 +83,7 @@ Enum.each(test_cases, fn test_case ->
 
   try do
     result =
-      AliveProxy.Mcp.ProxyTools.get_proxy_requests!(test_case.args,
+      ReactiveProxy.Mcp.ProxyTools.get_proxy_requests!(test_case.args,
         actor: :system,
         authorize?: false
       )

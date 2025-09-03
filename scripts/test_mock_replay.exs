@@ -5,7 +5,7 @@ IO.puts("Testing Mock/Replay Functionality...")
 IO.puts("=" <> String.duplicate("=", 50))
 
 # Start the application
-{:ok, _} = Application.ensure_all_started(:alive_proxy)
+{:ok, _} = Application.ensure_all_started(:reactive_proxy)
 
 # Test with the request ID you provided
 test_request_id = "3e0ab82a-5952-4f67-907c-266cfff9a551"
@@ -14,7 +14,7 @@ IO.puts("\n1. Testing with existing request ID: #{test_request_id}")
 IO.puts("-" <> String.duplicate("-", 50))
 
 # Test the MockReplay module directly
-case AliveProxy.Proxy.MockReplay.get_mocked_response(test_request_id) do
+case ReactiveProxy.Proxy.MockReplay.get_mocked_response(test_request_id) do
   {:ok, mock_response} ->
     IO.puts("✅ Successfully retrieved mocked response!")
     IO.puts("   Status Code: #{mock_response.status_code}")
@@ -60,7 +60,7 @@ IO.puts("-" <> String.duplicate("-", 50))
 
 fake_id = "00000000-0000-0000-0000-000000000000"
 
-case AliveProxy.Proxy.MockReplay.get_mocked_response(fake_id) do
+case ReactiveProxy.Proxy.MockReplay.get_mocked_response(fake_id) do
   {:ok, _} ->
     IO.puts("❓ Unexpectedly found a response for fake ID")
 
@@ -83,7 +83,7 @@ test_headers = [
 ]
 
 Enum.each(test_headers, fn headers ->
-  case AliveProxy.Proxy.MockReplay.check_mock_header(headers) do
+  case ReactiveProxy.Proxy.MockReplay.check_mock_header(headers) do
     {:mock, request_id} ->
       IO.puts("✅ Found mock header with ID: #{request_id}")
 
@@ -111,7 +111,7 @@ test_request_attrs = %{
   user_agent: "MockReplayTest/1.0"
 }
 
-case AliveProxy.Proxy.ProxyRequest.create(test_request_attrs, actor: :system, authorize?: false) do
+case ReactiveProxy.Proxy.ProxyRequest.create(test_request_attrs, actor: :system, authorize?: false) do
   {:ok, request} ->
     IO.puts("✅ Created test request with ID: #{request.id}")
 
@@ -129,7 +129,7 @@ case AliveProxy.Proxy.ProxyRequest.create(test_request_attrs, actor: :system, au
       responded_at: DateTime.utc_now()
     }
 
-    case AliveProxy.Proxy.ProxyResponse.create(test_response_attrs,
+    case ReactiveProxy.Proxy.ProxyResponse.create(test_response_attrs,
            actor: :system,
            authorize?: false
          ) do
@@ -139,14 +139,14 @@ case AliveProxy.Proxy.ProxyRequest.create(test_request_attrs, actor: :system, au
         # Now test retrieving it
         IO.puts("\n   Testing retrieval of newly created mock data...")
 
-        case AliveProxy.Proxy.MockReplay.get_mocked_response(request.id) do
+        case ReactiveProxy.Proxy.MockReplay.get_mocked_response(request.id) do
           {:ok, mock_response} ->
             IO.puts("   ✅ Successfully retrieved mock response!")
             IO.puts("      Status: #{mock_response.status_code}")
             IO.puts("      Body: #{mock_response.body}")
 
             # Test creating Req.Response
-            req_response = AliveProxy.Proxy.MockReplay.create_req_response(mock_response)
+            req_response = ReactiveProxy.Proxy.MockReplay.create_req_response(mock_response)
             IO.puts("   ✅ Successfully created Req.Response struct")
             IO.puts("      Req.Response status: #{req_response.status}")
 

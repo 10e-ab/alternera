@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.CheckGenerated do
+defmodule ReactiveProxy.Repo.Migrations.CheckGenerated do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

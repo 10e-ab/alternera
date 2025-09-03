@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.UpdateAutoPauseDefault do
+defmodule ReactiveProxy.Repo.Migrations.UpdateAutoPauseDefault do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

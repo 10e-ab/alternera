@@ -1,4 +1,4 @@
-defmodule AliveProxy.Repo.Migrations.AddTimestampsToApiKeys do
+defmodule ReactiveProxy.Repo.Migrations.AddTimestampsToApiKeys do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

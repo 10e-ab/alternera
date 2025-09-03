@@ -1,2 +1,2 @@
 ExUnit.start()
-Ecto.Adapters.SQL.Sandbox.mode(AliveProxy.Repo, :manual)
+Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :manual)

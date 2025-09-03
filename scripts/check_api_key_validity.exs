@@ -1,5 +1,5 @@
 # Check API key validity
-alias AliveProxy.Accounts.{User, ApiKey}
+alias ReactiveProxy.Accounts.{User, ApiKey}
 require Ash.Query
 
 # Check the API key expiration

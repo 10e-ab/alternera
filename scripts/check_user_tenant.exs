@@ -7,7 +7,7 @@ require Logger
 require Ash.Query
 
 # Get the first user (or you can specify an email)
-case AliveProxy.Accounts.User.read(actor: :system) do
+case ReactiveProxy.Accounts.User.read(actor: :system) do
   {:ok, users} when users != [] ->
     user = List.first(users)
     IO.puts("\n=== User Information ===")
@@ -20,7 +20,7 @@ case AliveProxy.Accounts.User.read(actor: :system) do
     IO.puts("\n=== Checking Tenant Memberships ===")
     
     query = 
-      AliveProxy.Accounts.UserTenantMembership
+      ReactiveProxy.Accounts.UserTenantMembership
       |> Ash.Query.filter(user_id: user.id)
       |> Ash.Query.load([:tenant])
     
@@ -36,13 +36,13 @@ case AliveProxy.Accounts.User.read(actor: :system) do
         IO.puts("\n=== Creating Default Tenant Membership ===")
         
         # Get or create default tenant
-        case AliveProxy.Accounts.Tenant.read(actor: :system) do
+        case ReactiveProxy.Accounts.Tenant.read(actor: :system) do
           {:ok, [tenant | _]} ->
             IO.puts("Found existing tenant: #{tenant.name}")
             
             # Create membership
             case Ash.create(
-              AliveProxy.Accounts.UserTenantMembership,
+              ReactiveProxy.Accounts.UserTenantMembership,
               %{
                 user_id: user.id,
                 tenant_id: tenant.id,
@@ -75,7 +75,7 @@ case AliveProxy.Accounts.User.read(actor: :system) do
             IO.puts("No tenants found! Creating default tenant...")
             
             case Ash.create(
-              AliveProxy.Accounts.Tenant,
+              ReactiveProxy.Accounts.Tenant,
               %{name: "Default Organization"},
               actor: :system
             ) do
@@ -84,7 +84,7 @@ case AliveProxy.Accounts.User.read(actor: :system) do
                 
                 # Now create membership
                 case Ash.create(
-                  AliveProxy.Accounts.UserTenantMembership,
+                  ReactiveProxy.Accounts.UserTenantMembership,
                   %{
                     user_id: user.id,
                     tenant_id: tenant.id,

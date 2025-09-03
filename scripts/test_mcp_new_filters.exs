@@ -58,7 +58,7 @@ IO.puts("""
 To use these filters with the MCP server:
 
 1. Via Elixir code:
-   result = AliveProxy.Mcp.ProxyTools.get_proxy_requests!(
+   result = ReactiveProxy.Mcp.ProxyTools.get_proxy_requests!(
      %{
        request_id: "specific-id",
        date_from: "2024-01-01T00:00:00Z",

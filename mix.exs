@@ -1,9 +1,9 @@
-defmodule AliveProxy.MixProject do
+defmodule ReactiveProxy.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :alive_proxy,
+      app: :reactive_proxy,
       version: "0.1.0",
       elixir: "~> 1.15",
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -21,7 +21,7 @@ defmodule AliveProxy.MixProject do
   # Type `mix help compile.app` for more information.
   def application do
     [
-      mod: {AliveProxy.Application, []},
+      mod: {ReactiveProxy.Application, []},
       extra_applications: [:logger, :runtime_tools, :observer, :wx, :os_mon]
     ]
   end
@@ -108,10 +108,10 @@ defmodule AliveProxy.MixProject do
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ash.setup --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["tailwind alive_proxy", "esbuild alive_proxy"],
+      "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy"],
       "assets.deploy": [
-        "tailwind alive_proxy --minify",
-        "esbuild alive_proxy --minify",
+        "tailwind reactive_proxy --minify",
+        "esbuild reactive_proxy --minify",
         "phx.digest"
       ],
       precommit: ["compile --warning-as-errors", "deps.unlock --unused", "format", "test"]
