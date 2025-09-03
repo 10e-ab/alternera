@@ -55,7 +55,7 @@ When asked to commit ALWAYS run `mix format` first, then run `mix precommit` to 
 **IMPORTANT:** Always run integration tests after making changes and before committing your code.
 
 To run integration tests for the proxy:
-1. Ensure the proxy server is running on port 8080: `mix phx.server`
+1. Ensure the proxy server is running on port 8888: `mix phx.server`
 2. Run the integration test suite: `elixir scripts/run_integration_tests.exs`
 
 The integration tests verify:

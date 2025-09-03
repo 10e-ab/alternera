@@ -165,6 +165,6 @@ end
 IO.puts("\n" <> String.duplicate("=", 50))
 IO.puts("Testing complete!")
 IO.puts("\nTo test with curl:")
-IO.puts("curl -X GET -H \"TIONDE-MOCK-REQUESTID: <request-id>\" http://localhost:8080/any-url")
+IO.puts("curl -X GET -H \"TIONDE-MOCK-REQUESTID: <request-id>\" http://localhost:8888/any-url")
 IO.puts("\nExample with the test request ID:")
-IO.puts("curl -X GET -H \"TIONDE-MOCK-REQUESTID: #{test_request_id}\" http://localhost:8080/test")
+IO.puts("curl -X GET -H \"TIONDE-MOCK-REQUESTID: #{test_request_id}\" http://localhost:8888/test")

@@ -15,7 +15,7 @@ tasks =
     Task.async(fn ->
       try do
         # Create a test request via the proxy
-        case :gen_tcp.connect(~c"localhost", 8080, [:binary, active: false], 5000) do
+        case :gen_tcp.connect(~c"localhost", 8888, [:binary, active: false], 5000) do
           {:ok, socket} ->
             # Send different types of requests
             request =

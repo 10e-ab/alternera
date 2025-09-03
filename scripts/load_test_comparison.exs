@@ -12,7 +12,7 @@ defmodule LoadTestComparison do
   """
   
   # Configuration
-  @proxy_port 8080
+  @proxy_port 8888
   @mock_server_port 9999
   # Proxy configuration for Req
   @proxy_opts [proxy: {:http, "127.0.0.1", @proxy_port, []}]

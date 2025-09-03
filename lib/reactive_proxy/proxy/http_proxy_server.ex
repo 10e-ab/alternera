@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   require Logger
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
 
-  @default_port 8080
+  @default_port 8888
   @default_backlog 1024
   @default_max_connections 5000
   @default_accept_workers 10

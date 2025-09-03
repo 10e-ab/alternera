@@ -1,12 +1,12 @@
 #!/usr/bin/env elixir
 
 # Integration test suite for ReactiveProxy
-# Requires the proxy server to be running on port 8080
+# Requires the proxy server to be running on port 8888
 
 Mix.install([{:req, "~> 0.5"}])
 
 defmodule IntegrationTests do
-  @proxy_opts [proxy: {:http, "127.0.0.1", 8080, []}]
+  @proxy_opts [proxy: {:http, "127.0.0.1", 8888, []}]
   
   def run do
     IO.puts("\n🧪 ReactiveProxy Integration Test Suite")
@@ -251,14 +251,14 @@ defmodule IntegrationTests do
 end
 
 # Check if proxy is accessible
-IO.puts("\n🔍 Checking proxy server on port 8080...")
-case :gen_tcp.connect(~c"127.0.0.1", 8080, [:binary, active: false], 1000) do
+IO.puts("\n🔍 Checking proxy server on port 8888...")
+case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do
   {:ok, socket} ->
     :gen_tcp.close(socket)
     IO.puts("✅ Proxy server is running")
     
   {:error, reason} ->
-    IO.puts("❌ Cannot connect to proxy on port 8080: #{reason}")
+    IO.puts("❌ Cannot connect to proxy on port 8888: #{reason}")
     IO.puts("\nPlease start the proxy server with:")
     IO.puts("  mix phx.server")
     System.halt(1)
