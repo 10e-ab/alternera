@@ -121,8 +121,17 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         # Subscribe to tenant-specific PubSub channels for real-time updates
         # Require tenant_id for proper isolation
         if tenant_id do
-          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id}:requests")
-          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id}:responses")
+          # Ensure tenant_id is a string (convert from binary UUID if needed)
+          tenant_id_str =
+            case tenant_id do
+              <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+              str when is_binary(str) -> str
+            end
+
+          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id_str}:requests")
+          Phoenix.PubSub.subscribe(AliveProxy.PubSub, "proxy:#{tenant_id_str}:responses")
+
+          Logger.info("[ProxyMonitor] Subscribed to topics for tenant #{tenant_id_str}")
         else
           # Log warning if no tenant_id - this shouldn't happen in production
           Logger.warning(
@@ -286,10 +295,16 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
         end
 
       if request do
+        # Create a minimal exchange object with request data only
+        # This will be replaced when the full exchange arrives
         new_exchange = %{
           id: request.id,
-          request: request,
-          response: nil,
+          method: request.method,
+          url: request.url,
+          requested_at: request.requested_at,
+          client_ip: request.client_ip,
+          # Mark that we only have request data (no response yet)
+          status_code: nil,
           # Default to collapsed
           expanded: false
         }
@@ -321,152 +336,115 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # Handle new format with request data included in broadcast
-  def handle_info({:new_response, request_id, request_data, response, _user_id}, socket)
+  # DEPRECATED: Old response handler - we only use :new_exchange messages now
+  def handle_info({:new_response, request_id, _request_data, _response, _user_id}, socket)
       when is_binary(request_id) do
-    # Update message counter for rate calculation
-    socket = update(socket, :message_count, &(&1 + 1))
-
-    # Handle individual response
-    if socket.assigns.paused do
-      # When paused, completely ignore messages to prevent process overload
-      {:noreply, socket}
-    else
-      try do
-        # Use the request data from the broadcast - no database query needed!
-        request = request_data
-
-        if request do
-          # Preserve expanded state if the row was expanded
-          is_expanded = MapSet.member?(socket.assigns.expanded_rows, request.id)
-
-          # Ensure response has the minimal fields we need for display
-          # The response comes from broadcast as a full struct, extract what we need
-          display_response =
-            if response do
-              try do
-                %{
-                  id: response.id,
-                  status_code: response.status_code,
-                  response_time_ms: response.response_time_ms,
-                  responded_at: response.responded_at,
-                  body_size: response.body_size,
-                  storage_type: response.storage_type,
-                  is_truncated: response.is_truncated,
-                  retry_count: Map.get(response, :retry_count, 0)
-                }
-              rescue
-                e ->
-                  Logger.error("[ProxyMonitor] Error extracting response fields: #{inspect(e)}")
-                  # Just use the whole response if field extraction fails
-                  response
-              end
-            else
-              nil
-            end
-
-          updated_exchange = %{
-            id: request.id,
-            request: request,
-            response: display_response,
-            timestamp: request.requested_at,
-            # Preserve the expanded state
-            expanded: is_expanded
-          }
-
-          if passes_all_filters(updated_exchange, socket.assigns.filters) do
-            Logger.debug(
-              "[ProxyMonitor] Response passed filters, updating stream for request #{request.id}"
-            )
-
-            # Use stream_insert with the same ID to update the existing item
-            socket =
-              socket
-              |> stream_insert(:http_exchanges, updated_exchange)
-
-            {:noreply, socket}
-          else
-            Logger.debug(
-              "[ProxyMonitor] Response did not pass filters, removing from stream for request #{request.id}"
-            )
-
-            socket =
-              socket
-              |> stream_delete(:http_exchanges, %{id: request.id})
-              |> update(:displayed_count, &max(0, &1 - 1))
-
-            {:noreply, socket}
-          end
-        else
-          # Request not found in database - just ignore this response
-          # This can happen if the request was filtered out or if there's a race condition
-          Logger.debug(
-            "[ProxyMonitor] Request #{request_id} not found in database, ignoring response"
-          )
-
-          {:noreply, socket}
-        end
-      rescue
-        error ->
-          # If stream operation fails, log it and drop the message
-          Logger.error("[ProxyMonitor] Error handling new_response: #{inspect(error)}")
-          {:noreply, socket}
-      end
-    end
+    Logger.debug("[ProxyMonitor] Ignoring :new_response message - using :new_exchange only")
+    {:noreply, socket}
   end
 
-  # Handle old format (for backward compatibility - if any old messages are still in flight)
-  def handle_info({:new_response, request_id, response, user_id}, socket)
+  # DEPRECATED: Old response handler - we only use :new_exchange messages now
+  def handle_info({:new_response, request_id, _response, _user_id}, socket)
       when is_binary(request_id) do
-    # Old format without request data - need to fetch from DB
+    Logger.debug("[ProxyMonitor] Ignoring old :new_response message - using :new_exchange only")
+    {:noreply, socket}
+  end
 
-    # Old format - try to get from HttpExchange
-    tenant_id = socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
-    actor = socket.assigns[:current_user] || :system
+  @impl true
+  # Handler for new requests (pending - no response yet)
+  def handle_info({:new_request, request}, socket) do
+    Logger.info("[ProxyMonitor] Received :new_request message: #{inspect(request)}")
+    # Update message counter
+    socket = update(socket, :message_count, &(&1 + 1))
 
-    opts = [
-      actor: actor,
-      authorize?: socket.assigns[:current_user] != nil
-    ]
-
-    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
-
-    request =
-      case Ash.get(HttpExchange, request_id, opts) do
-        {:ok, exchange} ->
-          # Convert to request format
-          %{
-            id: exchange.id,
-            method: exchange.method,
-            url: exchange.url,
-            requested_at: exchange.requested_at,
-            client_ip: exchange.client_ip,
-            user_agent: exchange.user_agent
-          }
-
-        _ ->
-          nil
-      end
-
-    if request do
-      # Convert to new format with request data
-      request_data = %{
+    if socket.assigns.paused do
+      {:noreply, socket}
+    else
+      # Create a pending exchange entry with only request data
+      pending_exchange = %{
         id: request.id,
         method: request.method,
         url: request.url,
         requested_at: request.requested_at,
-        body_size: Map.get(request, :body_size, 0),
-        headers: Map.get(request, :headers, %{}),
-        query_params: Map.get(request, :query_params, %{})
+        client_ip: request.client_ip,
+        # Mark as pending (no status code yet)
+        status_code: nil,
+        response_time_ms: nil,
+        responded_at: nil,
+        # Empty body sizes for now
+        request_body_size: 0,
+        response_body_size: 0,
+        # Mark as expanded if it was previously expanded
+        expanded: MapSet.member?(socket.assigns.expanded_rows, request.id)
       }
 
-      handle_info({:new_response, request_id, request_data, response, user_id}, socket)
-    else
-      {:noreply, socket}
+      if passes_all_filters(pending_exchange, socket.assigns.filters) do
+        socket =
+          socket
+          |> stream_insert(:http_exchanges, pending_exchange, at: 0)
+          |> update(:displayed_count, &(&1 + 1))
+
+        {:noreply, socket}
+      else
+        {:noreply, socket}
+      end
     end
   end
 
   @impl true
+  # Handler for pending request messages - shows request immediately when it starts
+  def handle_info({:new_request, request}, socket) do
+    Logger.info("[ProxyMonitor] Received :new_request message: #{inspect(request)}")
+
+    # Don't process if paused
+    if socket.assigns.paused do
+      {:noreply, socket}
+    else
+      # Create a pending exchange entry with ALL required fields
+      pending_exchange = %{
+        id: request.id,
+        method: request.method,
+        url: request.url,
+        requested_at: request.requested_at,
+        client_ip: request.client_ip,
+        # Mark as pending - nil means pending
+        status_code: nil,
+        response_time_ms: nil,
+        responded_at: nil,
+        request_headers: %{},
+        response_headers: %{},
+        query_params: %{},
+        request_text_body: nil,
+        response_text_body: nil,
+        request_binary_body: nil,
+        response_binary_body: nil,
+        request_body_size: 0,
+        response_body_size: 0,
+        request_storage_type: nil,
+        response_storage_type: nil,
+        request_body_file_path: nil,
+        response_body_file_path: nil,
+        request_content_type: nil,
+        response_content_type: nil,
+        request_is_truncated: false,
+        response_is_truncated: false,
+        user_agent: nil,
+        proxy_user_id: nil,
+        tenant_id: socket.assigns.current_tenant_id,
+        auth_method: nil,
+        auth_ip: nil,
+        retry_count: 0,
+        # Add expanded state
+        expanded: false
+      }
+
+      # Stream insert the pending request at the top
+      socket = stream_insert(socket, :http_exchanges, pending_exchange, at: 0)
+
+      {:noreply, socket}
+    end
+  end
+
   # Handler for the new combined exchange message from HttpExchangeRecorder
   def handle_info({:new_exchange, temp_request_id, exchange}, socket) do
     # Update message counter
@@ -475,47 +453,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     if socket.assigns.paused do
       {:noreply, socket}
     else
-      # Convert the exchange to the format expected by the UI
-      request_data = %{
-        id: exchange.id,
-        method: exchange.method,
-        url: exchange.url,
-        requested_at: exchange.requested_at,
-        body_size: exchange.request_body_size || 0,
-        storage_type: exchange.request_storage_type,
-        is_truncated: exchange.request_is_truncated || false,
-        headers: exchange.request_headers || %{},
-        query_params: exchange.query_params || %{},
-        client_ip: exchange.client_ip,
-        user_agent: exchange.user_agent
-      }
-
-      response_data =
-        if exchange.status_code do
-          %{
-            # Use same ID as exchange
-            id: exchange.id,
-            status_code: exchange.status_code,
-            response_time_ms: exchange.response_time_ms,
-            responded_at: exchange.responded_at,
-            body_size: exchange.response_body_size || 0,
-            storage_type: exchange.response_storage_type,
-            is_truncated: exchange.response_is_truncated || false,
-            retry_count: exchange.retry_count || 0
-          }
-        else
-          nil
-        end
-
-      # Find and update the existing exchange or create new one
-      updated_exchange = %{
-        # Use the real exchange ID
-        id: exchange.id,
-        request: request_data,
-        response: response_data,
-        timestamp: exchange.requested_at,
-        expanded: MapSet.member?(socket.assigns.expanded_rows, temp_request_id)
-      }
+      # Pass the exchange directly without conversion
+      # Just add the expanded state
+      updated_exchange =
+        exchange
+        |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
 
       if passes_all_filters(updated_exchange, socket.assigns.filters) do
         # First, remove the temporary request if it exists
@@ -1640,7 +1582,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp get_last_request_id([]), do: nil
-  defp get_last_request_id([%{request: %{id: id}} | _]), do: id
+  defp get_last_request_id([%{id: id} | _]), do: id
 
   # Removed unused batch_stream_operations function
 
@@ -1666,51 +1608,10 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp build_exchanges_from_table(exchanges) do
     Enum.map(exchanges, fn exchange ->
-      # Convert HttpExchange to the format expected by the UI
-      request = %{
-        id: exchange.id,
-        method: exchange.method,
-        url: exchange.url,
-        requested_at: exchange.requested_at,
-        body_size: exchange.request_body_size || 0,
-        storage_type: exchange.request_storage_type,
-        is_truncated: exchange.request_is_truncated || false,
-        headers: exchange.request_headers || %{},
-        query_params: exchange.query_params || %{},
-        client_ip: exchange.client_ip,
-        user_agent: exchange.user_agent,
-        text_body: Map.get(exchange, :request_text_body),
-        binary_body: Map.get(exchange, :request_binary_body),
-        proxy_user: Map.get(exchange, :proxy_user),
-        proxy_user_name: get_proxy_user_name(exchange)
-      }
-
-      response =
-        if exchange.status_code do
-          %{
-            id: exchange.id,
-            status_code: exchange.status_code,
-            response_time_ms: exchange.response_time_ms,
-            responded_at: exchange.responded_at,
-            body_size: exchange.response_body_size || 0,
-            storage_type: exchange.response_storage_type,
-            is_truncated: exchange.response_is_truncated || false,
-            headers: Map.get(exchange, :response_headers, %{}),
-            text_body: Map.get(exchange, :response_text_body),
-            binary_body: Map.get(exchange, :response_binary_body),
-            retry_count: exchange.retry_count || 0
-          }
-        else
-          nil
-        end
-
-      %{
-        id: exchange.id,
-        request: request,
-        response: response,
-        timestamp: exchange.requested_at,
-        expanded: false
-      }
+      # Pass the exchange directly, just add expanded state and proxy_user_name
+      exchange
+      |> Map.put(:expanded, false)
+      |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
     end)
   end
 
@@ -1743,20 +1644,20 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
       searchable_content =
         [
           # Request fields
-          exchange.request.method,
-          exchange.request.url,
-          headers_to_searchable_string(Map.get(exchange.request, :headers)),
-          map_to_searchable_string(Map.get(exchange.request, :query_params)),
-          get_body_content(exchange.request),
-          value_to_string(Map.get(exchange.request, :user_agent)),
-          value_to_string(Map.get(exchange.request, :client_ip)),
+          exchange.method,
+          exchange.url,
+          headers_to_searchable_string(Map.get(exchange, :request_headers)),
+          map_to_searchable_string(Map.get(exchange, :query_params)),
+          get_body_content_from_exchange(exchange, :request),
+          value_to_string(Map.get(exchange, :user_agent)),
+          value_to_string(Map.get(exchange, :client_ip)),
 
           # Response fields (if present)
-          if exchange.response do
+          if exchange.status_code do
             [
-              to_string(exchange.response.status_code),
-              headers_to_searchable_string(Map.get(exchange.response, :headers)),
-              get_body_content(exchange.response)
+              to_string(exchange.status_code),
+              headers_to_searchable_string(Map.get(exchange, :response_headers)),
+              get_body_content_from_exchange(exchange, :response)
             ]
           else
             []
@@ -1833,7 +1734,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp filter_by_methods(exchanges, methods) when is_list(methods) do
     Enum.filter(exchanges, fn exchange ->
-      exchange.request.method in methods
+      exchange.method in methods
     end)
   end
 
@@ -1842,26 +1743,26 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
   defp filter_by_status(exchanges, status_filter) do
     Enum.filter(exchanges, fn exchange ->
-      case {status_filter, exchange.response} do
+      case {status_filter, exchange.status_code} do
         {_, nil} ->
           false
 
-        {"0", %{status_code: 0}} ->
+        {"0", 0} ->
           true
 
-        {"2xx", %{status_code: code}} ->
+        {"2xx", code} ->
           code >= 200 and code < 300
 
-        {"3xx", %{status_code: code}} ->
+        {"3xx", code} ->
           code >= 300 and code < 400
 
-        {"4xx", %{status_code: code}} ->
+        {"4xx", code} ->
           code >= 400 and code < 500
 
-        {"5xx", %{status_code: code}} ->
+        {"5xx", code} ->
           code >= 500 and code < 600
 
-        {filter, %{status_code: code}} ->
+        {filter, code} ->
           case Integer.parse(filter) do
             {parsed_code, ""} -> code == parsed_code
             _ -> false
@@ -1877,7 +1778,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(url_filter)
 
     Enum.filter(exchanges, fn exchange ->
-      lowercase_url = String.downcase(exchange.request.url)
+      lowercase_url = String.downcase(exchange.url)
 
       Enum.any?(search_terms, fn term ->
         String.contains?(lowercase_url, term)
@@ -1892,7 +1793,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(query_filter)
 
     Enum.filter(exchanges, fn exchange ->
-      search_structured_query_params(Map.get(exchange.request, :query_params), search_terms)
+      search_structured_query_params(Map.get(exchange, :query_params), search_terms)
     end)
   end
 
@@ -1930,12 +1831,13 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
     Enum.filter(exchanges, fn exchange ->
       request_match =
-        search_headers_map_with_terms(Map.get(exchange.request, :headers), search_terms)
+        search_headers_map_with_terms(Map.get(exchange, :request_headers), search_terms)
 
       response_match =
-        case exchange.response do
-          nil -> false
-          response -> search_headers_map_with_terms(Map.get(response, :headers), search_terms)
+        if exchange.status_code do
+          search_headers_map_with_terms(Map.get(exchange, :response_headers), search_terms)
+        else
+          false
         end
 
       request_match or response_match
@@ -1972,12 +1874,15 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(body_search)
 
     Enum.filter(exchanges, fn exchange ->
-      request_match = search_body_content_new(exchange.request, search_terms)
+      # For request body search, pass the exchange with request type
+      request_match = search_body_content_exchange(exchange, :request, search_terms)
 
+      # For response body search, pass the exchange with response type
       response_match =
-        case exchange.response do
-          nil -> false
-          response -> search_body_content_new(response, search_terms)
+        if exchange.status_code do
+          search_body_content_exchange(exchange, :response, search_terms)
+        else
+          false
         end
 
       request_match or response_match
@@ -2000,6 +1905,88 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
   end
 
   defp search_body_content_new(_, _search_terms), do: false
+
+  # Helper to get body content from exchange based on type
+  defp get_body_content_from_exchange(exchange, :request) do
+    cond do
+      is_binary(exchange.request_text_body) ->
+        exchange.request_text_body
+
+      is_binary(exchange.request_binary_body) ->
+        case String.valid?(exchange.request_binary_body) do
+          true -> exchange.request_binary_body
+          false -> ""
+        end
+
+      true ->
+        ""
+    end
+  end
+
+  defp get_body_content_from_exchange(exchange, :response) do
+    cond do
+      is_binary(exchange.response_text_body) ->
+        exchange.response_text_body
+
+      is_binary(exchange.response_binary_body) ->
+        case String.valid?(exchange.response_binary_body) do
+          true -> exchange.response_binary_body
+          false -> ""
+        end
+
+      true ->
+        ""
+    end
+  end
+
+  # Helper for body search on exchange
+  defp search_body_content_exchange(exchange, :request, search_terms) do
+    search_body =
+      cond do
+        is_binary(exchange.request_text_body) ->
+          exchange.request_text_body
+
+        is_binary(exchange.request_binary_body) && String.valid?(exchange.request_binary_body) ->
+          exchange.request_binary_body
+
+        true ->
+          ""
+      end
+
+    if search_body != "" do
+      lowercase_body = String.downcase(search_body)
+
+      Enum.any?(search_terms, fn search_term ->
+        String.contains?(lowercase_body, search_term)
+      end)
+    else
+      false
+    end
+  end
+
+  defp search_body_content_exchange(exchange, :response, search_terms) do
+    search_body =
+      cond do
+        is_binary(exchange.response_text_body) ->
+          exchange.response_text_body
+
+        is_binary(exchange.response_binary_body) && String.valid?(exchange.response_binary_body) ->
+          exchange.response_binary_body
+
+        true ->
+          ""
+      end
+
+    if search_body != "" do
+      lowercase_body = String.downcase(search_body)
+
+      Enum.any?(search_terms, fn search_term ->
+        String.contains?(lowercase_body, search_term)
+      end)
+    else
+      false
+    end
+  end
 
   # Legacy function for backward compatibility (can be removed later)
 
@@ -2024,10 +2011,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     case Integer.parse(min_str) do
       {min, ""} ->
         Enum.filter(exchanges, fn exchange ->
-          case exchange.response do
+          case exchange.response_time_ms do
             nil -> false
-            %{response_time_ms: nil} -> false
-            %{response_time_ms: time} -> time >= min
+            time -> time >= min
           end
         end)
 
@@ -2043,10 +2029,9 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     case Integer.parse(max_str) do
       {max, ""} ->
         Enum.filter(exchanges, fn exchange ->
-          case exchange.response do
+          case exchange.response_time_ms do
             nil -> false
-            %{response_time_ms: nil} -> false
-            %{response_time_ms: time} -> time <= max
+            time -> time <= max
           end
         end)
 
@@ -2064,7 +2049,7 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     case parse_size_filter(size_filter) do
       {:ok, operator, size_bytes, unit} ->
         Enum.filter(exchanges, fn exchange ->
-          request_size = get_body_size(exchange.request)
+          request_size = Map.get(exchange, :request_body_size, 0) || 0
           apply_size_filter(request_size, operator, size_bytes, unit)
         end)
 
@@ -2080,13 +2065,11 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
     case parse_size_filter(size_filter) do
       {:ok, operator, size_bytes, unit} ->
         Enum.filter(exchanges, fn exchange ->
-          case exchange.response do
-            nil ->
-              false
-
-            response ->
-              response_size = get_body_size(response)
-              apply_size_filter(response_size, operator, size_bytes, unit)
+          if exchange.status_code do
+            response_size = Map.get(exchange, :response_body_size, 0) || 0
+            apply_size_filter(response_size, operator, size_bytes, unit)
+          else
+            false
           end
         end)
 
@@ -2738,60 +2721,50 @@ defmodule AliveProxyWeb.ProxyMonitorLive do
 
         load_opts = if tenant_id, do: Keyword.put(load_opts, :tenant, tenant_id), else: load_opts
 
-        case Ash.load(exchange, [:proxy_user], load_opts) do
+        # Load proxy_user and all body fields explicitly
+        case Ash.load(
+               exchange,
+               [
+                 :proxy_user,
+                 :request_text_body,
+                 :request_binary_body,
+                 :response_text_body,
+                 :response_binary_body,
+                 :request_headers,
+                 :response_headers,
+                 :query_params
+               ],
+               load_opts
+             ) do
           {:ok, loaded_exchange} ->
-            # Convert exchange to the format expected by the UI
-            request_data = %{
-              id: loaded_exchange.id,
-              method: loaded_exchange.method,
-              url: loaded_exchange.url,
-              requested_at: loaded_exchange.requested_at,
-              body_size: loaded_exchange.request_body_size || 0,
-              storage_type: loaded_exchange.request_storage_type,
-              is_truncated: loaded_exchange.request_is_truncated || false,
-              headers: loaded_exchange.request_headers || %{},
-              query_params: loaded_exchange.query_params || %{},
-              client_ip: loaded_exchange.client_ip,
-              user_agent: loaded_exchange.user_agent,
-              text_body: loaded_exchange.request_text_body,
-              binary_body: loaded_exchange.request_binary_body,
-              content_type: loaded_exchange.request_content_type,
-              proxy_user: loaded_exchange.proxy_user,
-              proxy_user_name: get_proxy_user_name(loaded_exchange),
-              # Keep for legacy support
-              user: loaded_exchange.user
-            }
+            # Debug logging to see what's actually loaded
+            require Logger
 
-            response_data =
-              if loaded_exchange.status_code do
-                %{
-                  id: loaded_exchange.id,
-                  status_code: loaded_exchange.status_code,
-                  response_time_ms: loaded_exchange.response_time_ms,
-                  responded_at: loaded_exchange.responded_at,
-                  body_size: loaded_exchange.response_body_size || 0,
-                  storage_type: loaded_exchange.response_storage_type,
-                  is_truncated: loaded_exchange.response_is_truncated || false,
-                  headers: loaded_exchange.response_headers || %{},
-                  text_body: loaded_exchange.response_text_body,
-                  binary_body: loaded_exchange.response_binary_body,
-                  content_type: loaded_exchange.response_content_type,
-                  retry_count: loaded_exchange.retry_count || 0
-                }
-              else
-                nil
-              end
+            req_body = Map.get(loaded_exchange, :request_text_body)
 
-            # Store the detailed data with expanded state
-            detailed_exchange = %{
-              id: loaded_exchange.id,
-              request: request_data,
-              response: response_data,
-              # Include the full exchange for body_display component
-              exchange: loaded_exchange,
-              # Mark as expanded so the template renders it correctly
-              expanded: true
-            }
+            req_body_preview =
+              if is_binary(req_body), do: String.slice(req_body, 0, 100), else: inspect(req_body)
+
+            resp_body = Map.get(loaded_exchange, :response_text_body)
+
+            resp_body_preview =
+              if is_binary(resp_body),
+                do: String.slice(resp_body, 0, 100),
+                else: inspect(resp_body)
+
+            Logger.debug("""
+            [ProxyMonitor] Loaded exchange #{loaded_exchange.id}:
+              request_text_body: #{req_body_preview}
+              request_storage_type: #{inspect(loaded_exchange.request_storage_type)}
+              response_text_body: #{resp_body_preview}
+              response_storage_type: #{inspect(loaded_exchange.response_storage_type)}
+            """)
+
+            # Pass the exchange directly, just add expanded state
+            detailed_exchange =
+              loaded_exchange
+              |> Map.put(:expanded, true)
+              |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
 
             # Update the stream item with the detailed data
             socket

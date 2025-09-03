@@ -54,7 +54,18 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       raise ArgumentError, "tenant_id is required for broadcasting requests"
     end
 
-    tenant_topic = "proxy:#{tenant_id}:requests"
+    # Ensure tenant_id is a string (convert from binary UUID if needed)
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    tenant_topic = "proxy:#{tenant_id_str}:requests"
+
+    Logger.info(
+      "[HttpExchangeRecorder] Broadcasting :new_request to topic #{tenant_topic} (tenant_id: #{tenant_id_str})"
+    )
 
     Phoenix.PubSub.broadcast(
       AliveProxy.PubSub,
@@ -475,7 +486,14 @@ defmodule AliveProxy.Proxy.HttpExchangeRecorder do
       raise ArgumentError, "tenant_id is required for broadcasting exchange responses"
     end
 
-    tenant_topic = "proxy:#{tenant_id}:responses"
+    # Ensure tenant_id is a string (convert from binary UUID if needed)
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    tenant_topic = "proxy:#{tenant_id_str}:responses"
 
     Phoenix.PubSub.broadcast(
       AliveProxy.PubSub,

@@ -70,12 +70,12 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
             class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
           >
             <tr
-              :for={{dom_id, pair} <- @stream}
+              :for={{dom_id, exchange} <- @stream}
               id={dom_id}
-              data-row-id={pair.id}
+              data-row-id={exchange.id}
               class={[
                 "group transition-all duration-150",
-                if(Map.get(pair, :expanded, false),
+                if(Map.get(exchange, :expanded, false),
                   do:
                     "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
                   else:
@@ -87,37 +87,55 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
                   <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
-                    {format_timestamp(pair.request.requested_at, @timezone)}
+                    {format_timestamp(exchange.requested_at, @timezone)}
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
-                    <.method_badge method={pair.request.method} />
+                    <.method_badge method={exchange.method} />
                   </div>
                   <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
                     <div class="truncate">
-                      <span class="cursor-help" title={pair.request.url}>
-                        {pair.request.url}
+                      <span class="cursor-help" title={exchange.url}>
+                        {exchange.url}
                       </span>
                     </div>
                   </div>
                   <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
-                    <.status_badge :if={pair.response} status_code={pair.response.status_code} />
-                    <span :if={!pair.response} class="text-gray-400 text-sm">-</span>
+                    <.status_badge
+                      :if={Map.get(exchange, :status_code)}
+                      status_code={Map.get(exchange, :status_code)}
+                    />
+                    <span
+                      :if={!Map.get(exchange, :status_code)}
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
+                    >
+                      Pending
+                    </span>
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                    <span :if={pair.response && pair.response.response_time_ms}>
-                      {format_duration(pair.response.response_time_ms)}
+                    <span :if={Map.get(exchange, :response_time_ms)}>
+                      {format_duration(Map.get(exchange, :response_time_ms))}
                     </span>
-                    <span :if={!pair.response || !pair.response.response_time_ms}>-</span>
+                    <span
+                      :if={!Map.get(exchange, :response_time_ms) && !Map.get(exchange, :status_code)}
+                      class="text-yellow-600 dark:text-yellow-400"
+                    >
+                      <span class="inline-block animate-spin">⏳</span>
+                    </span>
+                    <span :if={
+                      !Map.get(exchange, :response_time_ms) && Map.get(exchange, :status_code)
+                    }>
+                      -
+                    </span>
                   </div>
                   <div class="table-cell w-52 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                    {body_sizes_display(pair)}
+                    {body_sizes_display(exchange)}
                   </div>
                 </div>
                 
     <!-- Expanded details (render based on server state) -->
                 <div
                   class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
-                  style={"display: #{if Map.get(pair, :expanded, false), do: "block", else: "none"};"}
+                  style={"display: #{if Map.get(exchange, :expanded, false), do: "block", else: "none"};"}
                 >
                   <!-- Collapse header -->
                   <div class="flex items-center mb-4">
@@ -135,8 +153,8 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                     </h3>
                   </div>
                   <!-- Existing details -->
-                  <.row_details
-                    pair={pair}
+                  <.http_exchange_details
+                    exchange={exchange}
                     timezone={@timezone}
                     show_ignore_buttons={@show_ignore_buttons}
                     masking_enabled={@masking_enabled}
@@ -159,9 +177,9 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  Renders the detailed view of a request/response pair.
+  Renders the detailed view of an HTTP exchange (request/response pair).
   """
-  attr :pair, :map, required: true
+  attr :exchange, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
   attr :masking_enabled, :boolean, default: true
@@ -169,21 +187,22 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
 
-  def row_details(assigns) do
-    # Check if we have full details loaded including body fields
-    # Check if we have the full exchange with body fields loaded
-    has_full_details =
-      case assigns.pair do
-        %{exchange: %{request_text_body: _}} ->
-          # Full exchange with body fields is loaded (can be nil, that's fine)
-          true
+  def http_exchange_details(assigns) do
+    # Normalize the exchange data structure
+    # It can come in two formats:
+    # 1. From LiveView: %{request: %{...}, response: %{...}, exchange: <HttpExchange>}
+    # 2. Direct HttpExchange struct with flat fields
+    normalized = normalize_exchange_data(assigns.exchange)
 
-        _ ->
-          # Body fields are not loaded from database yet
-          false
-      end
+    # Check if we have full details loaded
+    has_full_details = normalized.has_full_details
 
-    assigns = assign(assigns, :has_full_details, has_full_details)
+    assigns =
+      assigns
+      |> assign(:has_full_details, has_full_details)
+      |> assign(:request, normalized.request)
+      |> assign(:response, normalized.response)
+      |> assign(:full_exchange, normalized.full_exchange)
 
     ~H"""
     <%= if !@has_full_details do %>
@@ -202,11 +221,11 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
         <div class="space-y-4">
           <div class="flex items-center justify-between">
             <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
-            <div :if={@pair.response} class="flex gap-2 pb-2">
+            <div :if={@response} class="flex gap-2 pb-2">
               <button
                 type="button"
                 phx-click="add_to_mocks"
-                phx-value-request-id={@pair.request.id}
+                phx-value-request-id={@request.id}
                 class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
                 title="Add this request/response to mocks"
               >
@@ -224,7 +243,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                   <button
                     type="button"
                     phx-click="add_host_to_ignore"
-                    phx-value-url={@pair.request.url}
+                    phx-value-url={@request.url}
                     class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
                     title="Add exact host to ignore list"
                     data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
@@ -235,7 +254,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                   <button
                     type="button"
                     phx-click="ignore_domain"
-                    phx-value-url={@pair.request.url}
+                    phx-value-url={@request.url}
                     class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
                     title="Add entire domain to ignore list (includes all subdomains)"
                     data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
@@ -247,13 +266,13 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
               </div>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
-                  {@pair.request.url}
+                  {@request.url}
                 </p>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-url-#{@pair.request.id}"}
-                  data-copy-text={@pair.request.url}
+                  id={"copy-url-#{@request.id}"}
+                  data-copy-text={@request.url}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy URL to clipboard"
                 >
@@ -266,52 +285,52 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Requested At:</span>
               <div class="mt-1">
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
-                  {format_timestamp(@pair.request.requested_at, @timezone)}
+                  {format_timestamp(@request.requested_at, @timezone)}
                 </p>
               </div>
             </div>
 
-            <div :if={@pair.request.client_ip}>
+            <div :if={@request.client_ip}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP:</span>
               <div class="mt-1">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@pair.request.client_ip}
+                  {@request.client_ip}
                 </p>
               </div>
             </div>
 
-            <div :if={Map.get(@pair.request, :proxy_user_name)}>
+            <div :if={Map.get(@request, :proxy_user_name)}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
               <div class="mt-1">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@pair.request.proxy_user_name}
+                  {@request.proxy_user_name}
                 </p>
               </div>
             </div>
 
             <div :if={
-              Map.has_key?(@pair.request, :user) && @pair.request.user &&
-                not match?(%Ash.NotLoaded{}, @pair.request.user)
+              Map.has_key?(@request, :user) && @request.user &&
+                not match?(%Ash.NotLoaded{}, @request.user)
             }>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">User:</span>
               <div class="mt-1">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@pair.request.user.email}
+                  {@request.user.email}
                 </p>
               </div>
             </div>
 
-            <div :if={@pair.request.id}>
+            <div :if={@request.id}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange Id:</span>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@pair.request.id}
+                  {@request.id}
                 </p>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-request-id-#{@pair.request.id}"}
-                  data-copy-text={@pair.request.id}
+                  id={"copy-request-id-#{@request.id}"}
+                  data-copy-text={@request.id}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy exchange ID to clipboard"
                 >
@@ -321,18 +340,18 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
             </div>
 
             <div :if={
-              Map.has_key?(@pair.request, :headers) &&
-                not match?(%Ash.NotLoaded{}, @pair.request.headers) &&
-                @pair.request.headers &&
-                map_size(@pair.request.headers) > 0
+              Map.has_key?(@request, :headers) &&
+                not match?(%Ash.NotLoaded{}, @request.headers) &&
+                @request.headers &&
+                map_size(@request.headers) > 0
             }>
               <div class="flex items-center justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-request-headers-#{@pair.request.id}"}
-                  data-copy-text={format_headers_for_copy(@pair.request.headers)}
+                  id={"copy-request-headers-#{@request.id}"}
+                  data-copy-text={format_headers_for_copy(@request.headers)}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy all headers to clipboard"
                 >
@@ -341,7 +360,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
               </div>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data_with_list(@pair.request.headers, @masking_enabled, @mask_headers, :headers) do %>
+                  <%= for {key, value} <- mask_sensitive_data_with_list(@request.headers, @masking_enabled, @mask_headers, :headers) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values --%>
                       <%= for single_value <- value do %>
@@ -381,10 +400,10 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
             </div>
 
             <div :if={
-              Map.has_key?(@pair.request, :query_params) &&
-                not match?(%Ash.NotLoaded{}, @pair.request.query_params) &&
-                @pair.request.query_params &&
-                map_size(@pair.request.query_params) > 0
+              Map.has_key?(@request, :query_params) &&
+                not match?(%Ash.NotLoaded{}, @request.query_params) &&
+                @request.query_params &&
+                map_size(@request.query_params) > 0
             }>
               <div class="flex items-center justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -393,8 +412,8 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-query-params-#{@pair.request.id}"}
-                  data-copy-text={format_query_params_for_copy(@pair.request.query_params)}
+                  id={"copy-query-params-#{@request.id}"}
+                  data-copy-text={format_query_params_for_copy(@request.query_params)}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy all query parameters to clipboard"
                 >
@@ -407,7 +426,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                     :for={
                       {key, value} <-
                         mask_sensitive_data_with_list(
-                          @pair.request.query_params,
+                          @request.query_params,
                           @masking_enabled,
                           @mask_query_params,
                           :query_params
@@ -432,16 +451,16 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
             </div>
 
             <div
-              :if={DataMasker.record_has_body?(@pair.request)}
-              id={"request-body-container-#{@pair.request.id}"}
+              :if={has_request_body?(@full_exchange)}
+              id={"request-body-container-#{@request.id}"}
             >
               <div class="flex items-start justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-request-body-#{@pair.request.id}"}
-                  data-container-id={"request-body-container-#{@pair.request.id}"}
+                  id={"copy-request-body-#{@request.id}"}
+                  data-container-id={"request-body-container-#{@request.id}"}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy body to clipboard"
                 >
@@ -449,7 +468,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                 </button>
               </div>
               <.body_display
-                record={@pair.exchange || @pair}
+                record={@full_exchange}
                 tenant_id={@tenant_id}
                 body_type="request"
               />
@@ -461,12 +480,12 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
         <div class="space-y-4">
           <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
 
-          <div :if={@pair.response} class="space-y-3">
+          <div :if={@response} class="space-y-3">
             <div class="grid grid-cols-1 gap-4">
               <div>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
                 <div class="mt-1">
-                  <.status_badge status_code={@pair.response.status_code} />
+                  <.status_badge status_code={@response.status_code} />
                 </div>
               </div>
               <div>
@@ -475,7 +494,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                 </span>
                 <div class="mt-1">
                   <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
-                    {format_timestamp(@pair.response.responded_at, @timezone)}
+                    {format_timestamp(@response.responded_at, @timezone)}
                   </p>
                 </div>
               </div>
@@ -485,28 +504,28 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                 </span>
                 <div class="mt-1">
                   <p class="text-sm text-gray-900 dark:text-white">
-                    {format_response_time(@pair.response.response_time_ms)}
+                    {format_response_time(@response.response_time_ms)}
                   </p>
                 </div>
               </div>
             </div>
 
             <div :if={
-              @pair.response &&
-                Map.has_key?(@pair.response, :retry_count) &&
-                not match?(%Ash.NotLoaded{}, @pair.response.retry_count) &&
-                @pair.response.retry_count > 0
+              @response &&
+                Map.has_key?(@response, :retry_count) &&
+                not match?(%Ash.NotLoaded{}, @response.retry_count) &&
+                @response.retry_count > 0
             }>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries:</span>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@pair.response.retry_count}
+                  {@response.retry_count}
                 </p>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-retry-count-#{@pair.response.id || @pair.request.id}"}
-                  data-copy-text={to_string(@pair.response.retry_count)}
+                  id={"copy-retry-count-#{@response.id || @request.id}"}
+                  data-copy-text={to_string(@response.retry_count)}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy retry count to clipboard"
                 >
@@ -516,19 +535,19 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
             </div>
 
             <div :if={
-              @pair.response &&
-                Map.has_key?(@pair.response, :headers) &&
-                not match?(%Ash.NotLoaded{}, @pair.response.headers) &&
-                @pair.response.headers &&
-                map_size(@pair.response.headers) > 0
+              @response &&
+                Map.has_key?(@response, :headers) &&
+                not match?(%Ash.NotLoaded{}, @response.headers) &&
+                @response.headers &&
+                map_size(@response.headers) > 0
             }>
               <div class="flex items-center justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-response-headers-#{@pair.response.id || @pair.request.id}"}
-                  data-copy-text={format_headers_for_copy(@pair.response.headers)}
+                  id={"copy-response-headers-#{@response.id || @request.id}"}
+                  data-copy-text={format_headers_for_copy(@response.headers)}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy all headers to clipboard"
                 >
@@ -537,7 +556,7 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
               </div>
               <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data_with_list(@pair.response.headers, @masking_enabled, @mask_headers, :headers) do %>
+                  <%= for {key, value} <- mask_sensitive_data_with_list(@response.headers, @masking_enabled, @mask_headers, :headers) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values (like Set-Cookie) --%>
                       <%= for single_value <- value do %>
@@ -579,16 +598,16 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
             </div>
 
             <div
-              :if={DataMasker.record_has_body?(@pair.response)}
-              id={"response-body-container-#{@pair.response.id || @pair.request.id}"}
+              :if={has_response_body?(@full_exchange)}
+              id={"response-body-container-#{@response.id || @request.id}"}
             >
               <div class="flex items-start justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-response-body-#{@pair.response.id || @pair.request.id}"}
-                  data-container-id={"response-body-container-#{@pair.response.id || @pair.request.id}"}
+                  id={"copy-response-body-#{@response.id || @request.id}"}
+                  data-container-id={"response-body-container-#{@response.id || @request.id}"}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy body to clipboard"
                 >
@@ -596,14 +615,14 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
                 </button>
               </div>
               <.body_display
-                record={@pair.exchange || @pair}
+                record={@full_exchange}
                 tenant_id={@tenant_id}
                 body_type="response"
               />
             </div>
           </div>
 
-          <div :if={!@pair.response} class="flex items-center justify-center py-8">
+          <div :if={!@response} class="flex items-center justify-center py-8">
             <div class="text-center">
               <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2">
               </div>
@@ -1136,21 +1155,21 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_size(_), do: "-"
 
-  defp body_sizes_display(pair) do
-    # For minimal data, just check if body_size field exists and is > 0
+  defp body_sizes_display(exchange) do
+    # For HttpExchange, check request_body_size and response_body_size fields
     request_display =
-      if Map.get(pair.request, :body_size, 0) > 0 do
-        size = Map.get(pair.request, :body_size, 0)
-        truncated = if Map.get(pair.request, :is_truncated, false), do: "✂️", else: ""
+      if Map.get(exchange, :request_body_size, 0) > 0 do
+        size = Map.get(exchange, :request_body_size, 0)
+        truncated = if Map.get(exchange, :request_is_truncated, false), do: "✂️", else: ""
         "⬆️ #{format_file_size(size)}#{truncated}"
       else
         nil
       end
 
     response_display =
-      if pair.response && Map.get(pair.response, :body_size, 0) > 0 do
-        size = Map.get(pair.response, :body_size, 0)
-        truncated = if Map.get(pair.response, :is_truncated, false), do: "✂️", else: ""
+      if Map.get(exchange, :status_code) && Map.get(exchange, :response_body_size, 0) > 0 do
+        size = Map.get(exchange, :response_body_size, 0)
+        truncated = if Map.get(exchange, :response_is_truncated, false), do: "✂️", else: ""
         "⬇️ #{format_file_size(size)}#{truncated}"
       else
         nil
@@ -1311,4 +1330,116 @@ defmodule AliveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp is_json_content?(_, _), do: false
+
+  # Helper function to normalize exchange data structure
+  defp normalize_exchange_data(exchange) do
+    case exchange do
+      # Format from LiveView with nested structure
+      %{request: request, response: response, exchange: full_exchange} ->
+        %{
+          request: request,
+          response: response,
+          full_exchange: full_exchange,
+          has_full_details: match?(%{request_text_body: _}, full_exchange)
+        }
+
+      # Direct HttpExchange struct - need to build request/response maps
+      %{method: _, url: _, request_text_body: _} = full_exchange ->
+        request = %{
+          id: full_exchange.id,
+          method: full_exchange.method,
+          url: full_exchange.url,
+          requested_at: full_exchange.requested_at,
+          client_ip: full_exchange.client_ip,
+          user_agent: full_exchange.user_agent,
+          headers: full_exchange.request_headers || %{},
+          query_params: full_exchange.query_params || %{},
+          body_size: full_exchange.request_body_size || 0,
+          storage_type: full_exchange.request_storage_type,
+          is_truncated: full_exchange.request_is_truncated || false,
+          proxy_user_name: get_proxy_user_name(full_exchange),
+          user: Map.get(full_exchange, :user)
+        }
+
+        response =
+          if full_exchange.status_code do
+            %{
+              id: full_exchange.id,
+              status_code: full_exchange.status_code,
+              response_time_ms: full_exchange.response_time_ms,
+              responded_at: full_exchange.responded_at,
+              headers: full_exchange.response_headers || %{},
+              body_size: full_exchange.response_body_size || 0,
+              storage_type: full_exchange.response_storage_type,
+              is_truncated: full_exchange.response_is_truncated || false,
+              retry_count: full_exchange.retry_count || 0
+            }
+          else
+            nil
+          end
+
+        %{
+          request: request,
+          response: response,
+          full_exchange: full_exchange,
+          has_full_details: true
+        }
+
+      # Minimal data without body fields
+      _ ->
+        %{
+          request: Map.get(exchange, :request, %{}),
+          response: Map.get(exchange, :response),
+          full_exchange: exchange,
+          has_full_details: false
+        }
+    end
+  end
+
+  defp get_proxy_user_name(%{proxy_user: %{name: name}}) when is_binary(name), do: name
+  defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
+  defp get_proxy_user_name(_), do: nil
+
+  # Helper functions to check for body content in HttpExchange
+  defp has_request_body?(exchange) when is_map(exchange) do
+    case Map.get(exchange, :request_storage_type) do
+      :inline_text ->
+        is_binary(Map.get(exchange, :request_text_body)) and
+          byte_size(Map.get(exchange, :request_text_body, "")) > 0
+
+      :inline_binary ->
+        is_binary(Map.get(exchange, :request_binary_body)) and
+          byte_size(Map.get(exchange, :request_binary_body, "")) > 0
+
+      :file ->
+        is_binary(Map.get(exchange, :request_body_file_path)) and
+          (Map.get(exchange, :request_body_size, 0) || 0) > 0
+
+      _ ->
+        false
+    end
+  end
+
+  defp has_request_body?(_), do: false
+
+  defp has_response_body?(exchange) when is_map(exchange) do
+    case Map.get(exchange, :response_storage_type) do
+      :inline_text ->
+        is_binary(Map.get(exchange, :response_text_body)) and
+          byte_size(Map.get(exchange, :response_text_body, "")) > 0
+
+      :inline_binary ->
+        is_binary(Map.get(exchange, :response_binary_body)) and
+          byte_size(Map.get(exchange, :response_binary_body, "")) > 0
+
+      :file ->
+        is_binary(Map.get(exchange, :response_body_file_path)) and
+          (Map.get(exchange, :response_body_size, 0) || 0) > 0
+
+      _ ->
+        false
+    end
+  end
+
+  defp has_response_body?(_), do: false
 end
