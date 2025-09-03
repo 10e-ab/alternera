@@ -172,7 +172,8 @@ defmodule ReactiveProxy.Proxy.MockReplay do
       "X-Reactive-Mock-Usage-Count" => to_string(mock_response.metadata.mock_usage_count),
       "X-Reactive-Original-Request-Id" =>
         to_string(mock_response.metadata.original_request_id || ""),
-      "X-Reactive-Original-Timestamp" => to_string(mock_response.metadata.original_timestamp || ""),
+      "X-Reactive-Original-Timestamp" =>
+        to_string(mock_response.metadata.original_timestamp || ""),
       "X-Reactive-Original-Method" => mock_response.metadata.original_method || "",
       "X-Reactive-Original-Url" => mock_response.metadata.original_url || "",
       "X-Reactive-Mocked-At" => to_string(mock_response.metadata.mocked_at)

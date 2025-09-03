@@ -101,29 +101,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   </div>
                   <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
                     <.status_badge
-                      :if={Map.get(exchange, :status_code)}
-                      status_code={Map.get(exchange, :status_code)}
+                      :if={exchange.status_code}
+                      status_code={exchange.status_code}
                     />
                     <span
-                      :if={!Map.get(exchange, :status_code)}
+                      :if={!exchange.status_code}
                       class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
                     >
                       Pending
                     </span>
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                    <span :if={Map.get(exchange, :response_time_ms)}>
-                      {format_duration(Map.get(exchange, :response_time_ms))}
+                    <span :if={exchange.response_time_ms}>
+                      {format_duration(exchange.response_time_ms)}
                     </span>
                     <span
-                      :if={!Map.get(exchange, :response_time_ms) && !Map.get(exchange, :status_code)}
+                      :if={!exchange.response_time_ms && !exchange.status_code}
                       class="text-yellow-600 dark:text-yellow-400"
                     >
                       <span class="inline-block animate-spin">⏳</span>
                     </span>
-                    <span :if={
-                      !Map.get(exchange, :response_time_ms) && Map.get(exchange, :status_code)
-                    }>
+                    <span :if={!exchange.response_time_ms && exchange.status_code}>
                       -
                     </span>
                   </div>
@@ -1147,21 +1145,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_size(_), do: "-"
 
   defp body_sizes_display(exchange) do
-    # For HttpExchange, check request_body_size and response_body_size fields
+    # Use flat fields directly from HttpExchange struct
+    request_body_size = Map.get(exchange, :request_body_size, 0)
+    request_is_truncated = Map.get(exchange, :request_is_truncated, false)
+    response_body_size = Map.get(exchange, :response_body_size, 0)
+    response_is_truncated = Map.get(exchange, :response_is_truncated, false)
+    status_code = Map.get(exchange, :status_code)
+
     request_display =
-      if Map.get(exchange, :request_body_size, 0) > 0 do
-        size = Map.get(exchange, :request_body_size, 0)
-        truncated = if Map.get(exchange, :request_is_truncated, false), do: "✂️", else: ""
-        "⬆️ #{format_file_size(size)}#{truncated}"
+      if request_body_size > 0 do
+        truncated = if request_is_truncated, do: "✂️", else: ""
+        "⬆️ #{format_file_size(request_body_size)}#{truncated}"
       else
         nil
       end
 
     response_display =
-      if Map.get(exchange, :status_code) && Map.get(exchange, :response_body_size, 0) > 0 do
-        size = Map.get(exchange, :response_body_size, 0)
-        truncated = if Map.get(exchange, :response_is_truncated, false), do: "✂️", else: ""
-        "⬇️ #{format_file_size(size)}#{truncated}"
+      if status_code && response_body_size > 0 do
+        truncated = if response_is_truncated, do: "✂️", else: ""
+        "⬇️ #{format_file_size(response_body_size)}#{truncated}"
       else
         nil
       end

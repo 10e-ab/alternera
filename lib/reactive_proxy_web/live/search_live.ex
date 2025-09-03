@@ -228,7 +228,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     # Update the stream item with collapsed state
     socket =
-      case get_pair_from_db(row_id, socket) do
+      case get_exchange_from_db(row_id, socket) do
         {:ok, exchange} ->
           # Mark as collapsed
           socket
@@ -1144,8 +1144,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     "#{type}_#{record.id}_#{timestamp}.dat"
   end
 
-  # Helper to get a pair from the database
-  defp get_pair_from_db(exchange_id, socket) do
+  # Helper to get an exchange from the database
+  defp get_exchange_from_db(exchange_id, socket) do
     current_user = socket.assigns[:current_user]
     current_tenant = socket.assigns[:current_tenant]
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -1157,40 +1157,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       {:ok, exchange} ->
         # Load the proxy_user relationship
         {:ok, exchange} = Ash.load(exchange, :proxy_user, actor: current_user, tenant: tenant_id)
-        # Convert HttpExchange to the format expected by the UI
-        request = %{
-          id: exchange.id,
-          method: exchange.method,
-          url: exchange.url,
-          requested_at: exchange.requested_at,
-          body_size: exchange.request_body_size || 0,
-          storage_type: exchange.request_storage_type,
-          is_truncated: exchange.request_is_truncated || false,
-          proxy_user_name: get_proxy_user_name(exchange)
-        }
-
-        response =
-          if exchange.status_code do
-            %{
-              id: exchange.id,
-              status_code: exchange.status_code,
-              response_time_ms: exchange.response_time_ms,
-              responded_at: exchange.responded_at,
-              body_size: exchange.response_body_size || 0,
-              storage_type: exchange.response_storage_type,
-              is_truncated: exchange.response_is_truncated || false,
-              retry_count: exchange.retry_count || 0
-            }
-          else
-            nil
-          end
-
-        {:ok,
-         %{
-           id: exchange.id,
-           request: request,
-           response: response
-         }}
+        # Return the flat exchange structure directly
+        {:ok, exchange}
 
       _ ->
         {:error, :not_found}

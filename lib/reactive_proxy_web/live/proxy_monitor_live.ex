@@ -2425,47 +2425,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             _ -> exchange
           end
 
-        # Convert exchange to expected format
-        request_data = %{
-          id: exchange.id,
-          method: exchange.method,
-          url: exchange.url,
-          requested_at: exchange.requested_at,
-          body_size: exchange.request_body_size || 0,
-          storage_type: exchange.request_storage_type,
-          is_truncated: exchange.request_is_truncated || false,
-          headers: exchange.request_headers || %{},
-          query_params: exchange.query_params || %{},
-          client_ip: exchange.client_ip,
-          user_agent: exchange.user_agent,
-          proxy_user: Map.get(exchange, :proxy_user),
-          proxy_user_name: get_proxy_user_name(exchange)
-        }
-
-        response_data =
-          if exchange.status_code do
-            %{
-              id: exchange.id,
-              status_code: exchange.status_code,
-              response_time_ms: exchange.response_time_ms,
-              responded_at: exchange.responded_at,
-              body_size: exchange.response_body_size || 0,
-              storage_type: exchange.response_storage_type,
-              is_truncated: exchange.response_is_truncated || false,
-              headers: exchange.response_headers || %{},
-              retry_count: exchange.retry_count || 0
-            }
-          else
-            nil
-          end
-
-        {:ok,
-         %{
-           id: exchange.id,
-           request: request_data,
-           response: response_data,
-           timestamp: exchange.requested_at
-         }}
+        # Return the flat exchange structure directly
+        {:ok, exchange}
 
       _ ->
         {:error, :not_found}
