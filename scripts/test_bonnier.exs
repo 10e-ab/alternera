@@ -4,7 +4,7 @@
 # Run with: elixir test_bonnier.exs
 
 defmodule ProxyTest do
-  def test_connection(host, proxy_port \\ 8080) do
+  def test_connection(host, proxy_port \\ 8888) do
     IO.puts("\n=== Testing connection to #{host} ===\n")
 
     # Test 1: Plain HTTP request through proxy
@@ -221,9 +221,9 @@ defmodule ProxyTest do
 end
 
 # First ensure the proxy is running
-IO.puts("Checking if proxy is running on port 8080...")
+IO.puts("Checking if proxy is running on port 8888...")
 
-case :gen_tcp.connect(~c"localhost", 8080, [], 1000) do
+case :gen_tcp.connect(~c"localhost", 8888, [], 1000) do
   {:ok, socket} ->
     :gen_tcp.close(socket)
     IO.puts("✓ Proxy is running\n")
@@ -237,6 +237,6 @@ case :gen_tcp.connect(~c"localhost", 8080, [], 1000) do
     ProxyTest.test_connection("httpbin.dev")
 
   {:error, _} ->
-    IO.puts("✗ Proxy is not running on port 8080")
+    IO.puts("✗ Proxy is not running on port 8888")
     IO.puts("Please start the proxy with: mix phx.server")
 end

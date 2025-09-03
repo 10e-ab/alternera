@@ -12,7 +12,7 @@ IO.puts("Proxy status: #{inspect(status)}")
 IO.puts("\n1. Testing concurrent connections...")
 
 num_connections = 100
-port = 8080
+port = 8888
 
 tasks =
   for i <- 1..num_connections do
