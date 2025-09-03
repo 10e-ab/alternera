@@ -76,9 +76,9 @@ IO.puts("\n3. Testing header detection")
 IO.puts("-" <> String.duplicate("-", 50))
 
 test_headers = [
-  %{"tionde-mock-requestid" => "test-id-1"},
-  %{"TIONDE-MOCK-REQUESTID" => "test-id-2"},
-  %{"Tionde-Mock-RequestId" => "test-id-3"},
+  %{"reactive-mock-requestid" => "test-id-1"},
+  %{"REACTIVE-MOCK-REQUESTID" => "test-id-2"},
+  %{"Reactive-Mock-RequestId" => "test-id-3"},
   %{"other-header" => "value"}
 ]
 
@@ -165,6 +165,6 @@ end
 IO.puts("\n" <> String.duplicate("=", 50))
 IO.puts("Testing complete!")
 IO.puts("\nTo test with curl:")
-IO.puts("curl -X GET -H \"TIONDE-MOCK-REQUESTID: <request-id>\" http://localhost:8888/any-url")
+IO.puts("curl -X GET -H \"REACTIVE-MOCK-REQUESTID: <request-id>\" http://localhost:8888/any-url")
 IO.puts("\nExample with the test request ID:")
-IO.puts("curl -X GET -H \"TIONDE-MOCK-REQUESTID: #{test_request_id}\" http://localhost:8888/test")
+IO.puts("curl -X GET -H \"REACTIVE-MOCK-REQUESTID: #{test_request_id}\" http://localhost:8888/test")

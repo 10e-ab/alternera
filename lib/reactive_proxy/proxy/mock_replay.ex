@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.MockReplay do
   @moduledoc """
   Handles mock/replay functionality for the proxy.
-  When a request contains the TIONDE-MOCK-REQUESTID header, this module
+  When a request contains the REACTIVE-MOCK-REQUESTID header, this module
   retrieves the mocked response from the mocks table or the original response
   from the database and returns it instead of forwarding the request to the upstream server.
   """
@@ -10,8 +10,8 @@ defmodule ReactiveProxy.Proxy.MockReplay do
   alias ReactiveProxy.Proxy.Mock
   alias ReactiveProxy.BodyStorage
 
-  @mock_header "tionde-mock-id"
-  @mock_header_uppercase "TIONDE-MOCK-ID"
+  @mock_header "reactive-mock-id"
+  @mock_header_uppercase "REACTIVE-MOCK-ID"
 
   @doc """
   Checks if a request has the mock header.
@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Proxy.MockReplay do
     mock_id =
       Map.get(headers, @mock_header) ||
         Map.get(headers, @mock_header_uppercase) ||
-        Map.get(headers, "Tionde-Mock-Id")
+        Map.get(headers, "Reactive-Mock-Id")
 
     if mock_id do
       {:mock, mock_id}
@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Proxy.MockReplay do
       status: status_code,
       headers: %{
         "Content-Type" => ["application/json"],
-        "X-Tionde-Mock-Error" => ["true"]
+        "X-Reactive-Mock-Error" => ["true"]
       },
       body: body
     }
@@ -167,27 +167,27 @@ defmodule ReactiveProxy.Proxy.MockReplay do
 
     # Add mock metadata headers
     metadata_headers = %{
-      "X-Tionde-Mocked" => "true",
-      "X-Tionde-Mock-Id" => to_string(mock_response.metadata.mock_id),
-      "X-Tionde-Mock-Usage-Count" => to_string(mock_response.metadata.mock_usage_count),
-      "X-Tionde-Original-Request-Id" =>
+      "X-Reactive-Mocked" => "true",
+      "X-Reactive-Mock-Id" => to_string(mock_response.metadata.mock_id),
+      "X-Reactive-Mock-Usage-Count" => to_string(mock_response.metadata.mock_usage_count),
+      "X-Reactive-Original-Request-Id" =>
         to_string(mock_response.metadata.original_request_id || ""),
-      "X-Tionde-Original-Timestamp" => to_string(mock_response.metadata.original_timestamp || ""),
-      "X-Tionde-Original-Method" => mock_response.metadata.original_method || "",
-      "X-Tionde-Original-Url" => mock_response.metadata.original_url || "",
-      "X-Tionde-Mocked-At" => to_string(mock_response.metadata.mocked_at)
+      "X-Reactive-Original-Timestamp" => to_string(mock_response.metadata.original_timestamp || ""),
+      "X-Reactive-Original-Method" => mock_response.metadata.original_method || "",
+      "X-Reactive-Original-Url" => mock_response.metadata.original_url || "",
+      "X-Reactive-Mocked-At" => to_string(mock_response.metadata.mocked_at)
     }
 
     # Add mock name if present
     metadata_headers =
-      maybe_put_header(metadata_headers, "X-Tionde-Mock-Name", mock_response.metadata.mock_name)
+      maybe_put_header(metadata_headers, "X-Reactive-Mock-Name", mock_response.metadata.mock_name)
 
     # Add original response time if available
     metadata_headers =
       if mock_response.metadata.original_response_time_ms do
         Map.put(
           metadata_headers,
-          "X-Tionde-Original-Response-Time-Ms",
+          "X-Reactive-Original-Response-Time-Ms",
           to_string(mock_response.metadata.original_response_time_ms)
         )
       else
