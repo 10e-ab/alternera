@@ -112,14 +112,14 @@ defmodule Mix.Tasks.TestLiveviewLoad do
 
     recent_count =
       ReactiveProxy.Repo.one(
-        from r in ReactiveProxy.Proxy.ProxyRequest,
+        from r in ReactiveProxy.Proxy.HttpExchange,
           where: r.requested_at > ago(1, "minute"),
           select: count(r.id)
       )
 
     total_count =
       ReactiveProxy.Repo.one(
-        from r in ReactiveProxy.Proxy.ProxyRequest,
+        from r in ReactiveProxy.Proxy.HttpExchange,
           select: count(r.id)
       )
 

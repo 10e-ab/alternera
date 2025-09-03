@@ -991,15 +991,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         </div>
         """
 
-      {:ok, :masked} ->
-        ~H"""
-        <div class="mt-1 bg-red-50 dark:bg-red-900/20 rounded p-3 text-xs">
-          <span class="text-red-600 dark:text-red-400 font-mono">
-            [CONTENT MASKED]
-          </span>
-        </div>
-        """
-
       {:ok, :empty, _} ->
         ~H"""
         <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
@@ -1183,25 +1174,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  # Get body size from record based on storage type
-  defp get_body_size(record) do
-    case Map.get(record, :storage_type) do
-      :inline_text ->
-        text_body = Map.get(record, :text_body, "")
-        if is_binary(text_body), do: byte_size(text_body), else: 0
-
-      :inline_binary ->
-        binary_body = Map.get(record, :binary_body, <<>>)
-        if is_binary(binary_body), do: byte_size(binary_body), else: 0
-
-      :file ->
-        Map.get(record, :body_size, 0) || 0
-
-      _ ->
-        0
-    end
-  end
-
   defp format_file_size(bytes) when is_integer(bytes) do
     cond do
       bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
@@ -1212,32 +1184,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp format_file_size(_), do: "0 bytes"
-
-  # Format memory size for display
-  defp format_memory(bytes) when is_integer(bytes) do
-    cond do
-      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
-      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
-      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      true -> "#{bytes} B"
-    end
-  end
-
-  defp format_memory(_), do: "0 KB"
-
-  # Parse memory value in MB from string like "50.5 MB"
-  defp parse_memory_mb(memory_str) do
-    case Regex.run(~r/^([\d.]+)\s*MB/, memory_str) do
-      [_, value] ->
-        case Float.parse(value) do
-          {num, _} -> num
-          _ -> 0.0
-        end
-
-      _ ->
-        0.0
-    end
-  end
 
   defp get_timezone_abbreviation("America/New_York"), do: "EST/EDT"
   defp get_timezone_abbreviation("America/Chicago"), do: "CST/CDT"
@@ -1274,34 +1220,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp mask_sensitive_data_with_list(data, _, _, _), do: data
 
-  # Keep the old functions for backwards compatibility
-  defp mask_sensitive_data(data, true, :headers) when is_map(data) do
-    # When masking is enabled for headers, use DataMasker
-    DataMasker.mask_headers(data)
-  end
-
-  defp mask_sensitive_data(data, true, :query_params) when is_map(data) do
-    # When masking is enabled for query params, use DataMasker
-    DataMasker.mask_query_params(data)
-  end
-
-  defp mask_sensitive_data(data, false, _type) when is_map(data) do
-    # When masking is disabled, return data as-is
-    data
-  end
-
-  defp mask_sensitive_data(data, _, _), do: data
-
   defp is_masked_value?(value) do
     value == DataMasker.mask_value()
-  end
-
-  defp mask_headers(headers) do
-    ReactiveProxy.DataMasker.mask_headers(headers)
-  end
-
-  defp mask_query_params(query_params) do
-    ReactiveProxy.DataMasker.mask_query_params(query_params)
   end
 
   defp is_json_content?(content_type, content)

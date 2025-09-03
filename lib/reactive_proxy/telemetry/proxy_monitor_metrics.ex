@@ -331,8 +331,4 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     # =================================================
     # """)
   end
-
-  defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} B"
-  defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{Float.round(bytes / 1024, 2)} KB"
-  defp format_bytes(bytes), do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
 end

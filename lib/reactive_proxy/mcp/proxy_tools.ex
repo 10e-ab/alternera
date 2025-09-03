@@ -460,7 +460,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Format results for MCP response
-  defp format_results(exchanges, tenant_id \\ nil) do
+  defp format_results(exchanges, tenant_id) do
     Enum.map(exchanges, fn exchange ->
       # Get masked data
       masked_headers = DataMasker.mask_headers(exchange.request_headers, tenant_id)

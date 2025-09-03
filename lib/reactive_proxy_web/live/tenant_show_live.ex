@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           socket =
             socket
             |> notify_error("Tenant not found")
-            |> redirect(to: ~p"/tenants")
+            |> redirect(to: ~p"/admin")
 
           {:ok, socket}
       end
@@ -257,20 +257,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     membership = Enum.find(socket.assigns.members, &(&1.user_id == user_id))
 
     if membership && membership.user do
-      case resend_user_invitation(membership.user) do
-        :ok ->
-          socket =
-            notify_info(
-              socket,
-              "Invitation email has been resent to #{membership.user.email}"
-            )
+      resend_user_invitation(membership.user)
 
-          {:noreply, socket}
+      socket =
+        notify_info(
+          socket,
+          "Invitation email has been resent to #{membership.user.email}"
+        )
 
-        {:error, _reason} ->
-          socket = notify_error(socket, "Failed to resend invitation")
-          {:noreply, socket}
-      end
+      {:noreply, socket}
     else
       socket = notify_error(socket, "User not found")
       {:noreply, socket}
@@ -930,7 +925,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
              return_errors?: true,
              return_records?: false
            ) do
-        %Ash.BulkResult{status: :success} = result ->
+        %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted exchanges for tenant #{tenant.id}")
 
           {:noreply,

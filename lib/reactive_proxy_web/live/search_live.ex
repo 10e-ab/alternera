@@ -661,7 +661,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     query =
       case parse_body_size(filters["request_body_size"]) do
         {:ok, operator, size} ->
-          apply_size_filter(query, :request_body_size, operator, size)
+          # Filter directly on request_body_size field
+          case operator do
+            :gt -> filter(query, request_body_size > ^size)
+            :lt -> filter(query, request_body_size < ^size)
+            :eq -> filter(query, request_body_size == ^size)
+            _ -> query
+          end
 
         _ ->
           query
@@ -782,18 +788,6 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       _ ->
         :error
-    end
-  end
-
-  # Apply size filter at database level
-  defp apply_size_filter(query, :body_size, operator, size) do
-    import Ash.Query
-
-    case operator do
-      :gt -> filter(query, body_size > ^size)
-      :lt -> filter(query, body_size < ^size)
-      :eq -> filter(query, body_size == ^size)
-      _ -> query
     end
   end
 
@@ -920,24 +914,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       _ -> "Unknown"
     end
   end
-
-  defp get_settings do
-    case ReactiveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
-      {:ok, [settings]} -> settings
-      {:ok, [settings | _]} -> settings
-      {:ok, []} -> %{}
-      _ -> %{}
-    end
-  end
-
-  defp get_timezone(settings) do
-    case settings do
-      %{timezone: tz} when is_binary(tz) -> tz
-      _ -> "UTC"
-    end
-  end
-
-  @impl true
 
   # Pagination helper to generate page links
   defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
@@ -1111,7 +1087,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Helper function to find record by ID and type
-  defp find_record_by_id_and_type(record_id, type, socket \\ nil) do
+  defp find_record_by_id_and_type(record_id, type, socket) do
     # Get tenant from socket if provided, otherwise skip tenant filtering
     # This is used for body display which may not always have socket context
     current_tenant = if socket, do: socket.assigns[:current_tenant], else: nil

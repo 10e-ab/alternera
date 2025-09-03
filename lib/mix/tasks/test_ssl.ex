@@ -42,7 +42,7 @@ defmodule Mix.Tasks.TestSsl do
   defp test_certificate_generation(host) do
     # Initialize certificate manager
     case ReactiveProxy.SSL.CertificateManager.init() do
-      {:ok, _} -> IO.puts("   ✓ Certificate manager initialized")
+      :ok -> IO.puts("   ✓ Certificate manager initialized")
       error -> IO.puts("   ✗ Failed to init cert manager: #{inspect(error)}")
     end
 

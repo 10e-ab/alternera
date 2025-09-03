@@ -39,10 +39,10 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [x] Add support for searching in all text fields. That is request url, request body, response body, request headers, response headers, method, status code, etc.
 - [X] Make components for the table view and request/response view
 - [ ] Add some sort of rate limiting to the UI
-- [ ] Add some sort of rate limiting to the Proxy. 
+- [ ] Add some sort of rate limiting to the Proxy.
 - [ ] Add fallback to pass through mode if the proxy is receiving to many requests
 - [ ] Add support for http2
-- [ ] Investigate search performance and posibly redesign the table structure. 
+- [ ] Investigate search performance and posibly redesign the table structure.
 - [ ] Should we save the query params and headers as text or json?
 - [ ] The logic for searching should be shared between the Search and the MCP tool
 - [x] Add Redact support
@@ -83,7 +83,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Add a unified search search input and use that all over the place. Then have an "Show advenced search" link that shows you to the advanced search page
 - [ ] SHould we combine the search and monitor page?
 - [X] Add button under Tenants to delete all Exchanges/requests/Responses for a tenant
-- [ ] Create new api key is broken 
+- [ ] Create new api key is broken
 - [ ] Raw/prettify toggle is not working
 - [ ] Change to async for the proxy request/response recordings
 - [ ] Can we have different certificates for different tenants?
@@ -91,8 +91,11 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Flip the order so that default is not to record request/response body
 - [ ] Flip the order so that default is not to save large payloads
 - [ ] We need to add passthrough/bypass logging or aggregate stats to the UI
+- [ ] JsonFormatter is not a component
+- [ ] We have a lot of similar code i search and monitor, can we reuse it somehow
+- [ ] We have client_expanded_row and expand_row event handlers, do we need both
 
-  
+
 
 - [ ] Add default values for mask parameters in settings page
   - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token
@@ -101,7 +104,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 
 - [x] Add regex-based body filtering for data masking
   - ✅ Added mask_body_patterns field to Settings schema
-  - ✅ Implemented regex pattern matching in DataMasker module  
+  - ✅ Implemented regex pattern matching in DataMasker module
   - ✅ Added UI for configuring regex patterns in settings page
   - ✅ Applied masking to all body displays (request/response, collapsible and modal views)
   - ✅ Protected search functionality from searching on masked body content

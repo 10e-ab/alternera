@@ -352,98 +352,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   @impl true
   # Handler for new requests (pending - no response yet)
-  def handle_info({:new_request, request}, socket) do
-    Logger.info("[ProxyMonitor] Received :new_request message: #{inspect(request)}")
-    # Update message counter
-    socket = update(socket, :message_count, &(&1 + 1))
-
-    if socket.assigns.paused do
-      {:noreply, socket}
-    else
-      # Create a pending exchange entry with only request data
-      pending_exchange = %{
-        id: request.id,
-        method: request.method,
-        url: request.url,
-        requested_at: request.requested_at,
-        client_ip: request.client_ip,
-        # Mark as pending (no status code yet)
-        status_code: nil,
-        response_time_ms: nil,
-        responded_at: nil,
-        # Empty body sizes for now
-        request_body_size: 0,
-        response_body_size: 0,
-        # Mark as expanded if it was previously expanded
-        expanded: MapSet.member?(socket.assigns.expanded_rows, request.id)
-      }
-
-      if passes_all_filters(pending_exchange, socket.assigns.filters) do
-        socket =
-          socket
-          |> stream_insert(:http_exchanges, pending_exchange, at: 0)
-          |> update(:displayed_count, &(&1 + 1))
-
-        {:noreply, socket}
-      else
-        {:noreply, socket}
-      end
-    end
-  end
-
-  @impl true
-  # Handler for pending request messages - shows request immediately when it starts
-  def handle_info({:new_request, request}, socket) do
-    Logger.info("[ProxyMonitor] Received :new_request message: #{inspect(request)}")
-
-    # Don't process if paused
-    if socket.assigns.paused do
-      {:noreply, socket}
-    else
-      # Create a pending exchange entry with ALL required fields
-      pending_exchange = %{
-        id: request.id,
-        method: request.method,
-        url: request.url,
-        requested_at: request.requested_at,
-        client_ip: request.client_ip,
-        # Mark as pending - nil means pending
-        status_code: nil,
-        response_time_ms: nil,
-        responded_at: nil,
-        request_headers: %{},
-        response_headers: %{},
-        query_params: %{},
-        request_text_body: nil,
-        response_text_body: nil,
-        request_binary_body: nil,
-        response_binary_body: nil,
-        request_body_size: 0,
-        response_body_size: 0,
-        request_storage_type: nil,
-        response_storage_type: nil,
-        request_body_file_path: nil,
-        response_body_file_path: nil,
-        request_content_type: nil,
-        response_content_type: nil,
-        request_is_truncated: false,
-        response_is_truncated: false,
-        user_agent: nil,
-        proxy_user_id: nil,
-        tenant_id: socket.assigns.current_tenant_id,
-        auth_method: nil,
-        auth_ip: nil,
-        retry_count: 0,
-        # Add expanded state
-        expanded: false
-      }
-
-      # Stream insert the pending request at the top
-      socket = stream_insert(socket, :http_exchanges, pending_exchange, at: 0)
-
-      {:noreply, socket}
-    end
-  end
 
   # Handler for the new combined exchange message from HttpExchangeRecorder
   def handle_info({:new_exchange, temp_request_id, exchange}, socket) do
@@ -1381,61 +1289,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  def handle_event("expand_nested_json", params, socket) do
-    # Handle both formats
-    body_id = params["body_id"] || params["body-id"]
-    record_id = params["record_id"] || params["record-id"]
-    record_type = params["record_type"] || params["record-type"]
-
-    # Extract body_type from body_id (e.g., "body-request-..." -> "request")
-    body_type =
-      cond do
-        String.contains?(body_id || "", "request") -> "request"
-        String.contains?(body_id || "", "response") -> "response"
-        true -> nil
-      end
-
-    # Get the full record and its content
-    case find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user]) do
-      nil ->
-        {:noreply, socket}
-
-      record ->
-        case ReactiveProxy.DataMasker.get_displayable_body_content(
-               record,
-               socket.assigns.current_user.current_tenant_id,
-               body_type
-             ) do
-          {:ok, :text, content} ->
-            # Expand nested JSON using prettify_json_with_nested with expand flag
-            case JsonFormatter.prettify_json_with_nested(content, true) do
-              {:ok, expanded} ->
-                # Colorize the expanded JSON
-                colored = JsonFormatter.colorize_json(expanded, true)
-
-                # Push event to update the display client-side
-                socket =
-                  push_event(socket, "update_body_display", %{
-                    "body_id" => body_id,
-                    "content" => colored,
-                    "is_expanded" => true,
-                    "is_prettified" => true
-                  })
-
-                {:noreply, socket}
-
-              :error ->
-                # If expansion fails, show error
-                socket = notify_error(socket, "Failed to expand nested JSON")
-                {:noreply, socket}
-            end
-
-          _ ->
-            {:noreply, socket}
-        end
-    end
-  end
-
   defp apply_filters_immediately(socket, filters) do
     apply_filters_immediately(socket, filters, true)
   end
@@ -1500,8 +1353,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Define default arguments once
-  defp load_http_exchanges(limit, filters \\ %{}, current_user \\ nil)
-
   defp load_http_exchanges(limit, filters, current_user) do
     # Load recent HTTP exchanges from the new combined table
     # Dynamically load fields based on active filters
@@ -1715,23 +1566,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp map_to_searchable_string(_), do: ""
 
-  defp get_body_content(nil), do: ""
-
-  defp get_body_content(%{text_body: %Ash.NotLoaded{}}), do: ""
-  defp get_body_content(%{text_body: text}) when is_binary(text), do: text
-
-  defp get_body_content(%{binary_body: %Ash.NotLoaded{}}), do: ""
-
-  defp get_body_content(%{binary_body: binary}) when is_binary(binary) do
-    # Try to convert binary to string if possible
-    case String.valid?(binary) do
-      true -> binary
-      false -> ""
-    end
-  end
-
-  defp get_body_content(_), do: ""
-
   defp filter_by_methods(exchanges, nil), do: exchanges
   defp filter_by_methods(exchanges, []), do: exchanges
 
@@ -1891,23 +1725,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       request_match or response_match
     end)
   end
-
-  defp search_body_content_new(record, search_terms) when is_map(record) do
-    # Use new DataMasker function for body search
-    search_body = DataMasker.get_body_for_search(record)
-
-    if search_body != "" do
-      lowercase_body = String.downcase(search_body)
-
-      Enum.any?(search_terms, fn search_term ->
-        String.contains?(lowercase_body, search_term)
-      end)
-    else
-      false
-    end
-  end
-
-  defp search_body_content_new(_, _search_terms), do: false
 
   # Helper to get body content from exchange based on type
   defp get_body_content_from_exchange(exchange, :request) do
@@ -2431,30 +2248,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp get_settings(current_user \\ nil)
-
-  defp get_settings(current_user) do
-    # For now, still use the legacy Settings until we fully migrate to user-level settings
-    # TODO: Update to use current_user.auto_pause_on_expand and current_user.timezone
-    if current_user do
-      %{
-        auto_pause_on_expand: current_user.auto_pause_on_expand || false,
-        timezone: current_user.timezone || "UTC"
-      }
-    else
-      # Fallback to legacy Settings
-      case ReactiveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
-        {:ok, [settings]} -> settings
-        # Use first if multiple exist
-        {:ok, [settings | _rest]} -> settings
-        # Default if no settings exist
-        {:ok, []} -> %{auto_pause_on_expand: false, timezone: "UTC"}
-        # Default on error
-        {:error, _} -> %{auto_pause_on_expand: false, timezone: "UTC"}
-      end
-    end
-  end
-
   # Format memory size for display
   defp format_memory(bytes) when is_integer(bytes) do
     cond do
@@ -2482,28 +2275,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Get body size from record based on storage type
-  defp get_body_size(record) do
-    case Map.get(record, :storage_type) do
-      :inline_text ->
-        text_body = Map.get(record, :text_body, "")
-        if is_binary(text_body), do: byte_size(text_body), else: 0
-
-      :inline_binary ->
-        binary_body = Map.get(record, :binary_body, <<>>)
-        if is_binary(binary_body), do: byte_size(binary_body), else: 0
-
-      :file ->
-        Map.get(record, :body_size, 0) || 0
-
-      _ ->
-        0
-    end
-  end
 
   # Helper functions for download functionality
-
-  # Define default argument once
-  defp find_record_by_id_and_type_from_db(record_id, type, current_user \\ nil)
 
   defp find_record_by_id_and_type_from_db(record_id, "request", current_user) do
     # Try to get from HttpExchange table
@@ -2630,8 +2403,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Helper to get an exchange from the database
-  defp get_exchange_from_db(row_id, current_user \\ nil)
-
   defp get_exchange_from_db(row_id, current_user) do
     tenant_id = current_user && current_user.current_tenant_id
     actor = current_user || :system

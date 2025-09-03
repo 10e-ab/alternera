@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
-  alias ReactiveProxy.Accounts.{User, UserTenantMembership}
+  alias ReactiveProxy.Accounts.User
   require Ash.Query
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}

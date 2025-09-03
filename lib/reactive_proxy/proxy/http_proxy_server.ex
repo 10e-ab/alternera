@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   @default_accept_workers 10
 
   # Helper to get timeout configuration
-  defp get_timeout(key, default \\ 30_000) do
+  defp get_timeout(key, default) do
     Application.get_env(:reactive_proxy, :timeouts, [])
     |> Keyword.get(key, default)
   end
@@ -654,7 +654,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_passthrough_connect(socket, host, port, _user_id, _auth_info, request_data \\ %{}) do
+  defp handle_passthrough_connect(socket, host, port, _user_id, _auth_info, request_data) do
     Logger.info("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
 
     # Connect to upstream server first
@@ -841,8 +841,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          key_file,
          cert_file,
          user_id,
-         auth_info \\ %{},
-         real_client_ip \\ nil
+         auth_info,
+         real_client_ip
        ) do
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
@@ -924,8 +924,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          cert_file,
          mock_mock_id,
          _user_id,
-         _auth_info \\ %{},
-         real_client_ip \\ nil
+         _auth_info,
+         real_client_ip
        ) do
     Logger.info(
       "🎭 Starting SSL termination for MOCKED connection to #{host} - NO upstream connection"
@@ -984,7 +984,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Perform the actual SSL server handshake with multiple approaches
 
-  defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id \\ nil, auth_info \\ %{}) do
+  defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info) do
     case parse_ssl_request(ssl_socket, client_ip) do
       {:ok, request_data} ->
         # Check for mock/replay header first
@@ -1776,7 +1776,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:           }
   # UNUSED:       end
   # UNUSED: 
-  # UNUSED:     case ReactiveProxy.Proxy.ProxyRequest.create(attrs) do
+  # UNUSED:     case ReactiveProxy.Proxy.HttpExchange.create(attrs) do
   # UNUSED:       {:ok, request} ->
   # UNUSED:         # Broadcast only the fields needed for table display
   # UNUSED:         # Avoid broadcasting the full request to prevent association loading
@@ -2096,30 +2096,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       value -> String.to_integer(value)
     end
   end
-
-  defp extract_query_params_and_clean_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{query: nil} = uri ->
-        clean_url = URI.to_string(%{uri | query: nil, fragment: nil})
-        {%{}, clean_url}
-
-      %URI{query: query} = uri when is_binary(query) ->
-        query_params =
-          try do
-            URI.decode_query(query)
-          rescue
-            _error -> %{}
-          end
-
-        clean_url = URI.to_string(%{uri | query: nil, fragment: nil})
-        {query_params, clean_url}
-
-      _other ->
-        {%{}, url}
-    end
-  end
-
-  defp extract_query_params_and_clean_url(_url), do: {%{}, ""}
 
   # SSL-specific helper functions
 
@@ -2471,130 +2447,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     "https://#{host}:#{port}#{path}"
   end
 
-  defp record_decrypted_request(request_data, host, port, user_id \\ nil, auth_info \\ %{}) do
-    # Handle URI tuple properly for URL building
-    path =
-      case request_data.uri do
-        {:abs_path, path} -> path
-        {:absoluteURI, _scheme, _host, _port, path} -> path
-        uri when is_binary(uri) -> uri
-        other -> to_string(other)
-      end
-
-    url = "https://#{host}:#{port}#{path}"
-
-    # Extract query parameters from URL and get clean URL
-    {query_params, clean_url} = extract_query_params_and_clean_url(url)
-
-    # Apply redaction to headers and query params before storage
-    redacted_headers = ReactiveProxy.DataRedactor.redact_headers(request_data.headers)
-    redacted_query_params = ReactiveProxy.DataRedactor.redact_query_params(query_params)
-
-    # Create a unique record ID for body storage
-    record_id = Ecto.UUID.generate()
-
-    # Handle body storage using the new system
-    body_storage_result =
-      case request_data.body do
-        nil ->
-          create_empty_body_storage_result()
-
-        "" ->
-          create_empty_body_storage_result()
-
-        body when is_binary(body) ->
-          # Apply redaction to body before storage
-          redacted_body = ReactiveProxy.DataRedactor.redact_body(body)
-
-          content_type =
-            ReactiveProxy.ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
-
-          ReactiveProxy.BodyStorage.store_body(
-            redacted_body,
-            content_type,
-            record_id,
-            redacted_headers
-          )
-
-        other ->
-          # Convert other types to string
-          body_string = inspect(other)
-          ReactiveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
-      end
-
-    attrs =
-      case body_storage_result do
-        {:ok, storage_result} ->
-          storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-
-          %{
-            method: request_data.method,
-            url: clean_url,
-            headers: redacted_headers,
-            query_params: redacted_query_params,
-            # Use real client IP from request_data
-            client_ip: request_data.client_ip,
-            user_agent: Map.get(request_data.headers, "User-Agent"),
-            requested_at: DateTime.utc_now(),
-            user_id: user_id,
-            auth_method: Map.get(auth_info, :method),
-            auth_ip: Map.get(auth_info, :ip)
-          }
-          |> Map.merge(storage_attrs)
-
-        {:error, reason} ->
-          # Fallback to empty body if storage fails
-          Logger.error("Body storage failed for decrypted request: #{inspect(reason)}")
-
-          %{
-            method: request_data.method,
-            url: clean_url,
-            headers: redacted_headers,
-            query_params: redacted_query_params,
-            text_body: "[Body storage error: #{inspect(reason)}]",
-            binary_body: nil,
-            body_file_path: nil,
-            content_type: "text/plain",
-            body_size: 0,
-            storage_type: :inline_text,
-            is_truncated: false,
-            # Use real client IP from request_data
-            client_ip: request_data.client_ip,
-            user_agent: Map.get(redacted_headers, "User-Agent"),
-            requested_at: DateTime.utc_now(),
-            user_id: user_id,
-            auth_method: Map.get(auth_info, :method),
-            auth_ip: Map.get(auth_info, :ip)
-          }
-      end
-
-    case ReactiveProxy.Proxy.ProxyRequest.create(attrs) do
-      {:ok, request} ->
-        # Broadcast only the fields needed for table display
-        # Avoid broadcasting the full request to prevent association loading
-        request_for_broadcast = %{
-          id: request.id,
-          method: request.method,
-          url: request.url,
-          requested_at: request.requested_at,
-          body_size: Map.get(request, :body_size, 0),
-          storage_type: Map.get(request, :storage_type),
-          is_truncated: Map.get(request, :is_truncated, false)
-        }
-
-        Phoenix.PubSub.broadcast(
-          ReactiveProxy.PubSub,
-          "proxy:requests",
-          {:new_request, request_for_broadcast}
-        )
-
-        {:ok, request}
-
-      error ->
-        error
-    end
-  end
-
   defp send_ssl_response_to_client(ssl_socket, %Req.Response{} = response) do
     # Send status line
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
@@ -2723,55 +2575,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp get_status_text(_), do: "Unknown"
 
   # Helper functions for body storage conversion
-
-  defp create_empty_body_storage_result do
-    {:ok,
-     %{
-       storage_type: :inline_text,
-       content: "",
-       file_path: nil,
-       content_type: "text/plain",
-       size: 0,
-       is_truncated: false
-     }}
-  end
-
-  defp convert_storage_result_to_db_attrs(storage_result) do
-    case storage_result.storage_type do
-      :inline_text ->
-        %{
-          text_body: storage_result.content,
-          binary_body: nil,
-          body_file_path: storage_result.file_path,
-          content_type: storage_result.content_type,
-          body_size: storage_result.size,
-          storage_type: storage_result.storage_type,
-          is_truncated: storage_result.is_truncated
-        }
-
-      :inline_binary ->
-        %{
-          text_body: nil,
-          binary_body: storage_result.content,
-          body_file_path: storage_result.file_path,
-          content_type: storage_result.content_type,
-          body_size: storage_result.size,
-          storage_type: storage_result.storage_type,
-          is_truncated: storage_result.is_truncated
-        }
-
-      :file ->
-        %{
-          text_body: nil,
-          binary_body: nil,
-          body_file_path: storage_result.file_path,
-          content_type: storage_result.content_type,
-          body_size: storage_result.size,
-          storage_type: storage_result.storage_type,
-          is_truncated: storage_result.is_truncated
-        }
-    end
-  end
 
   # Helper functions for ignored hosts
 
