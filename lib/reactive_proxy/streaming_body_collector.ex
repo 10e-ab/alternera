@@ -15,6 +15,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   defstruct [
     :record_id,
+    :tenant_id,
     :content_type,
     :expected_size,
     :current_size,
@@ -27,6 +28,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   @type t :: %__MODULE__{
           record_id: String.t(),
+          tenant_id: String.t() | nil,
           content_type: String.t() | nil,
           expected_size: non_neg_integer() | nil,
           current_size: non_neg_integer(),
@@ -43,11 +45,13 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   ## Options
   - `:content_length` - Expected content length if known
   - `:content_type` - Content type header value
+  - `:tenant_id` - Tenant ID for storage organization
   """
   @spec start_collection(String.t(), keyword()) :: t()
   def start_collection(record_id, opts \\ []) do
     content_length = Keyword.get(opts, :content_length)
     content_type = Keyword.get(opts, :content_type)
+    tenant_id = Keyword.get(opts, :tenant_id)
 
     storage_mode =
       case content_length do
@@ -57,6 +61,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
     %__MODULE__{
       record_id: record_id,
+      tenant_id: tenant_id,
       content_type: content_type,
       expected_size: content_length,
       current_size: 0,
@@ -105,7 +110,12 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     content_type = collector.content_type || "application/octet-stream"
 
     # Use BodyStorage to determine final storage
-    case ReactiveProxy.BodyStorage.store_body(content, content_type, collector.record_id) do
+    case ReactiveProxy.BodyStorage.store_body(
+           content,
+           content_type,
+           collector.record_id,
+           collector.tenant_id
+         ) do
       {:ok, result} -> {:ok, result}
       {:error, reason} -> {:error, reason}
     end
@@ -118,7 +128,12 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
       # Store using BodyStorage (it will handle the final file placement)
       result =
-        case ReactiveProxy.BodyStorage.store_body(content, content_type, collector.record_id) do
+        case ReactiveProxy.BodyStorage.store_body(
+               content,
+               content_type,
+               collector.record_id,
+               collector.tenant_id
+             ) do
           {:ok, storage_result} ->
             # Clean up temp file
             File.rm(temp_path)

@@ -53,10 +53,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             |> assign(:add_ip_error, nil)
             |> assign(:show_delete_exchanges_modal, false)
             |> assign(:exchanges_count, 0)
+            |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
+            |> assign(:show_cleanup_confirmation, false)
             |> load_tenant_stats(tenant)
             |> load_tenant_users(tenant)
             |> load_proxy_users(tenant)
             |> load_api_keys(tenant)
+            |> load_storage_stats(tenant)
 
           {:ok, socket}
 
@@ -794,6 +797,55 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  def handle_event("refresh_storage_stats", _params, socket) do
+    socket = load_storage_stats(socket, socket.assigns.tenant)
+    {:noreply, notify_success(socket, "Storage stats refreshed")}
+  end
+
+  def handle_event("show_cleanup_confirmation", _params, socket) do
+    {:noreply, assign(socket, :show_cleanup_confirmation, true)}
+  end
+
+  def handle_event("cancel_cleanup", _params, socket) do
+    {:noreply, assign(socket, :show_cleanup_confirmation, false)}
+  end
+
+  def handle_event("confirm_cleanup", _params, socket) do
+    tenant = socket.assigns.tenant
+    Logger.info("Cleaning up storage for tenant: #{inspect(tenant.id)}")
+
+    # Ensure tenant_id is a string
+    tenant_id =
+      case tenant.id do
+        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
+        id when is_binary(id) -> id
+        _ -> to_string(tenant.id)
+      end
+
+    case ReactiveProxy.BodyStorage.cleanup_tenant_files(tenant_id) do
+      {:ok, file_count} ->
+        Logger.info("Successfully cleaned up #{file_count} files for tenant #{tenant_id}")
+
+        socket =
+          socket
+          |> assign(:show_cleanup_confirmation, false)
+          |> load_storage_stats(tenant)
+          |> notify_success("Cleaned up #{file_count} files successfully")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to cleanup storage for tenant #{tenant_id}: #{inspect(reason)}")
+
+        socket =
+          socket
+          |> assign(:show_cleanup_confirmation, false)
+          |> notify_error("Failed to cleanup storage: #{inspect(reason)}")
+
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("delete_tenant", _params, socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
@@ -1087,6 +1139,16 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     assign(socket, :proxy_users, proxy_users)
   end
 
+  defp load_storage_stats(socket, tenant) do
+    case ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id) do
+      {:ok, stats} ->
+        assign(socket, :storage_stats, stats)
+
+      {:error, _} ->
+        assign(socket, :storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
+    end
+  end
+
   defp load_api_keys(socket, tenant) do
     Logger.info("Loading API keys for tenant: #{tenant.id}")
 
@@ -1210,6 +1272,19 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         :ok
     end
   end
+
+  defp format_bytes(bytes) when is_integer(bytes) do
+    bytes
+    |> Integer.to_string()
+    |> String.graphemes()
+    |> Enum.reverse()
+    |> Enum.chunk_every(3)
+    |> Enum.map(&Enum.reverse/1)
+    |> Enum.reverse()
+    |> Enum.join(",")
+  end
+
+  defp format_bytes(_), do: "0"
 
   defp format_role(:tenant_admin), do: "Administrator"
   defp format_role(:mock_admin), do: "Mock Admin"
@@ -1452,6 +1527,19 @@ defmodule ReactiveProxyWeb.TenantShowLive do
                 end}
             >
               Proxy Users
+            </button>
+
+            <button
+              phx-click="switch_tab"
+              phx-value-tab="storage"
+              class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
+                if @active_tab == "storage" do
+                  "border-blue-500 text-blue-600 dark:text-blue-400"
+                else
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+                end}
+            >
+              Storage
             </button>
           </nav>
         </div>
@@ -2432,6 +2520,79 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               </div>
             </div>
           <% end %>
+
+          <%!-- Storage Tab --%>
+          <%= if @active_tab == "storage" do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                  Storage Management
+                </h3>
+
+                <%!-- Storage Statistics --%>
+                <div class="mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                    Storage Usage
+                  </h4>
+                  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Total Files
+                      </dt>
+                      <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                        {Map.get(@storage_stats, :file_count, 0)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Storage Used
+                      </dt>
+                      <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                        {Map.get(@storage_stats, :total_size_mb, 0)} MB
+                      </dd>
+                    </div>
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Total Bytes
+                      </dt>
+                      <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                        {format_bytes(Map.get(@storage_stats, :total_size_bytes, 0))}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <%!-- Cleanup Actions --%>
+                <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                    Storage Cleanup
+                  </h4>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                    Remove all stored HTTP request and response bodies for this organization.
+                    This action cannot be undone.
+                  </p>
+
+                  <div class="flex items-center gap-3">
+                    <button
+                      type="button"
+                      phx-click="show_cleanup_confirmation"
+                      class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                    >
+                      <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Clean Up Storage
+                    </button>
+
+                    <button
+                      type="button"
+                      phx-click="refresh_storage_stats"
+                      class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                    >
+                      <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          <% end %>
         </div>
       </div>
 
@@ -2803,6 +2964,53 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           </button>
         </div>
       </.modal>
+
+      <%!-- Storage Cleanup Confirmation Modal --%>
+      <%= if @show_cleanup_confirmation do %>
+        <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+          <div class="flex items-center justify-center min-h-screen p-4">
+            <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+              <div class="sm:flex sm:items-start">
+                <div class="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-red-100 sm:mx-0 sm:h-10 sm:w-10">
+                  <.icon name="hero-trash" class="h-6 w-6 text-red-600" />
+                </div>
+                <div class="mt-3 text-center sm:ml-4 sm:mt-0 sm:text-left">
+                  <h3 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
+                    Clean Up Storage
+                  </h3>
+                  <div class="mt-2">
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      Are you sure you want to delete all stored body files for {@tenant.name}?
+                      This will permanently remove
+                      <span class="font-semibold">{Map.get(@storage_stats, :file_count, 0)}</span>
+                      files totaling <span class="font-semibold">{Map.get(@storage_stats, :total_size_mb, 0)} MB</span>.
+                    </p>
+                    <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
+                      This action cannot be undone. HTTP exchange metadata will be preserved, but the body content will be lost.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-5 sm:mt-4 sm:flex sm:flex-row-reverse">
+                <button
+                  type="button"
+                  phx-click="confirm_cleanup"
+                  class="inline-flex w-full justify-center rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 sm:ml-3 sm:w-auto"
+                >
+                  Delete All Files
+                </button>
+                <button
+                  type="button"
+                  phx-click="cancel_cleanup"
+                  class="mt-3 inline-flex w-full justify-center rounded-md bg-white dark:bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-900 dark:text-gray-200 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 sm:mt-0 sm:w-auto"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      <% end %>
     </Layouts.app>
     """
   end

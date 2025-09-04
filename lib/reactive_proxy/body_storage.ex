@@ -30,18 +30,21 @@ defmodule ReactiveProxy.BodyStorage do
 
   @doc """
   Stores body content, choosing appropriate storage method based on size and type.
+  Tenant ID is required for proper folder organization.
   """
-  @spec store_body(binary(), String.t(), String.t()) :: {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id) when is_binary(body) do
-    store_body(body, content_type, record_id, %{})
+  @spec store_body(binary(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, storage_result()} | {:error, term()}
+  def store_body(body, content_type, record_id, tenant_id) when is_binary(body) do
+    store_body(body, content_type, record_id, tenant_id, %{})
   end
 
   @doc """
   Stores body content with optional headers to check for compression.
+  Tenant ID is required for proper folder organization.
   """
-  @spec store_body(binary(), String.t(), String.t(), map()) ::
+  @spec store_body(binary(), String.t(), String.t(), String.t() | nil, map()) ::
           {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id, headers) when is_binary(body) do
+  def store_body(body, content_type, record_id, tenant_id, headers) when is_binary(body) do
     size = byte_size(body)
 
     cond do
@@ -52,7 +55,7 @@ defmodule ReactiveProxy.BodyStorage do
         store_inline(body, content_type, size, headers)
 
       true ->
-        store_to_file(body, content_type, record_id, size)
+        store_to_file(body, content_type, record_id, tenant_id, size)
     end
   end
 
@@ -167,6 +170,91 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
+  @doc """
+  Cleanup all files for a specific tenant.
+  This removes all stored body files for the given tenant ID.
+  Returns the number of files deleted.
+  """
+  @spec cleanup_tenant_files(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def cleanup_tenant_files(tenant_id) when is_binary(tenant_id) do
+    tenant_folder = "tenant_#{tenant_id}"
+    tenant_path = Path.join(storage_dir(), tenant_folder)
+
+    case File.rm_rf(tenant_path) do
+      {:ok, files_and_dirs} ->
+        # Count only files, not directories
+        file_count =
+          files_and_dirs
+          |> Enum.filter(&(Path.extname(&1) == ".bin"))
+          |> length()
+
+        Logger.info("Cleaned up #{file_count} files for tenant #{tenant_id}")
+        {:ok, file_count}
+
+      {:error, reason, _file} ->
+        Logger.error("Failed to cleanup tenant files: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Get storage statistics for a specific tenant.
+  Returns the number of files and total size in bytes.
+  """
+  @spec get_tenant_storage_stats(String.t()) :: {:ok, map()} | {:error, term()}
+  def get_tenant_storage_stats(tenant_id) when is_binary(tenant_id) do
+    tenant_folder = "tenant_#{tenant_id}"
+    tenant_path = Path.join(storage_dir(), tenant_folder)
+
+    case File.exists?(tenant_path) do
+      false ->
+        {:ok, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0}}
+
+      true ->
+        stats = collect_directory_stats(tenant_path)
+        {:ok, stats}
+    end
+  end
+
+  defp collect_directory_stats(path) do
+    case File.ls(path) do
+      {:ok, entries} ->
+        entries
+        |> Enum.reduce(%{file_count: 0, total_size_bytes: 0}, fn entry, acc ->
+          full_path = Path.join(path, entry)
+
+          case File.stat(full_path) do
+            {:ok, %File.Stat{type: :regular, size: size}} ->
+              %{
+                file_count: acc.file_count + 1,
+                total_size_bytes: acc.total_size_bytes + size
+              }
+
+            {:ok, %File.Stat{type: :directory}} ->
+              sub_stats = collect_directory_stats(full_path)
+
+              %{
+                file_count: acc.file_count + sub_stats.file_count,
+                total_size_bytes: acc.total_size_bytes + sub_stats.total_size_bytes
+              }
+
+            _ ->
+              acc
+          end
+        end)
+        |> then(fn stats ->
+          Map.put(
+            stats,
+            :total_size_mb,
+            Float.round(Map.get(stats, :total_size_bytes, 0) / 1_048_576, 2)
+          )
+        end)
+
+      {:error, _} ->
+        %{file_count: 0, total_size_bytes: 0, total_size_mb: 0}
+    end
+  end
+
   # Private functions
 
   defp store_inline(body, content_type, size, headers) do
@@ -214,9 +302,9 @@ defmodule ReactiveProxy.BodyStorage do
     {:ok, result}
   end
 
-  defp store_to_file(body, content_type, record_id, size) do
+  defp store_to_file(body, content_type, record_id, tenant_id, size) do
     with :ok <- ensure_storage_dir(),
-         file_path <- generate_file_path(record_id),
+         file_path <- generate_file_path(record_id, tenant_id),
          :ok <- File.write(file_path, body) do
       # File-stored content is always considered truncated for UI display purposes
       # since we only show a preview of large files in the interface
@@ -235,15 +323,51 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  defp generate_file_path(record_id) do
-    # Create date-based directory structure
+  defp generate_file_path(record_id, tenant_id) do
+    # Create tenant-based directory structure with date subdirectories
     date = Date.utc_today()
     year = to_string(date.year)
     month = date.month |> to_string() |> String.pad_leading(2, "0")
     day = date.day |> to_string() |> String.pad_leading(2, "0")
 
-    dir = Path.join([storage_dir(), year, month, day])
-    File.mkdir_p!(dir)
+    # Organize by tenant first, then date
+    # If no tenant_id, use "no_tenant" folder
+    # Convert binary UUID to string if necessary
+    tenant_folder =
+      case tenant_id do
+        nil -> "no_tenant"
+        <<_::128>> = uuid -> "tenant_#{Ecto.UUID.cast!(uuid)}"
+        id when is_binary(id) -> "tenant_#{id}"
+        _ -> "no_tenant"
+      end
+
+    dir = Path.join([storage_dir(), tenant_folder, year, month, day])
+
+    # Create directory with better error handling
+    case File.mkdir_p(dir) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to create directory #{dir}: #{inspect(reason)}")
+        # Try to create parent directories one by one
+        storage_base = storage_dir()
+        tenant_dir = Path.join(storage_base, tenant_folder)
+        year_dir = Path.join(tenant_dir, year)
+        month_dir = Path.join(year_dir, month)
+
+        with :ok <- File.mkdir_p(storage_base),
+             :ok <- File.mkdir_p(tenant_dir),
+             :ok <- File.mkdir_p(year_dir),
+             :ok <- File.mkdir_p(month_dir),
+             :ok <- File.mkdir_p(dir) do
+          :ok
+        else
+          {:error, err} ->
+            Logger.error("Failed to create storage directory structure: #{inspect(err)}")
+            raise "Cannot create storage directory: #{dir}"
+        end
+    end
 
     filename = "#{record_id}.bin"
     Path.join(dir, filename)
