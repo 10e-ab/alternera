@@ -121,32 +121,6 @@ defmodule ReactiveProxy.DataMasker do
   defp mask_map_values_with_empty_strings(data_map, _mask_keys), do: data_map
 
   @doc """
-  Check if a given field name should be masked.
-  Case-insensitive comparison.
-  """
-  def is_masked_header?(header_name, settings \\ nil) do
-    actual_settings = settings || get_settings()
-    normalized_header = String.downcase(to_string(header_name))
-
-    Enum.any?(actual_settings.mask_headers, fn mask_header ->
-      String.downcase(mask_header) == normalized_header
-    end)
-  end
-
-  @doc """
-  Check if a given query parameter name should be masked.
-  Case-insensitive comparison.
-  """
-  def is_masked_query_param?(param_name, settings \\ nil) do
-    actual_settings = settings || get_settings()
-    normalized_param = String.downcase(to_string(param_name))
-
-    Enum.any?(actual_settings.mask_query_params, fn mask_param ->
-      String.downcase(mask_param) == normalized_param
-    end)
-  end
-
-  @doc """
   Mask data in request/response bodies based on regex patterns.
 
   ## Examples
