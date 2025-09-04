@@ -1139,13 +1139,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_storage_stats(socket, tenant) do
-    case ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id) do
-      {:ok, stats} ->
-        assign(socket, :storage_stats, stats)
-
-      {:error, _} ->
-        assign(socket, :storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
-    end
+    {:ok, stats} = ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id)
+    assign(socket, :storage_stats, stats)
   end
 
   defp load_api_keys(socket, tenant) do

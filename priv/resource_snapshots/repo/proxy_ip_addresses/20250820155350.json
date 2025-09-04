@@ -131,7 +131,7 @@
     "global": null,
     "strategy": null
   },
-  "repo": "Elixir.AliveProxy.Repo",
+  "repo": "Elixir.ReactiveProxy.Repo",
   "schema": null,
   "table": "proxy_ip_addresses"
 }

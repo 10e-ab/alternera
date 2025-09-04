@@ -1,4 +1,4 @@
-defmodule AliveProxy.Test.EchoServer do
+defmodule ReactiveProxy.Test.EchoServer do
   @moduledoc """
   A simple HTTP echo server for integration testing.
   Uses Bandit which is already included in the project dependencies.

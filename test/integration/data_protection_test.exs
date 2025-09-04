@@ -1,4 +1,4 @@
-defmodule AliveProxy.Integration.DataProtectionTest do
+defmodule ReactiveProxy.Integration.DataProtectionTest do
   @moduledoc """
   Integration tests for data masking and redaction features.
   Tests that sensitive data is properly masked in the UI and
@@ -8,9 +8,9 @@ defmodule AliveProxy.Integration.DataProtectionTest do
   use ExUnit.Case, async: false
   require Logger
 
-  alias AliveProxy.Test.IntegrationTestHelper
-  alias AliveProxy.DataMasker
-  alias AliveProxy.DataRedactor
+  alias ReactiveProxy.Test.IntegrationTestHelper
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.DataRedactor
 
   setup_all do
     # Start the resource tracker

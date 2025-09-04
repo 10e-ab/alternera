@@ -155,7 +155,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AliveProxy.Repo",
+  "repo": "Elixir.ReactiveProxy.Repo",
   "schema": null,
   "table": "proxy_users"
 }

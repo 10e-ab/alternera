@@ -1,4 +1,4 @@
-defmodule AliveProxy.Integration.MultitenancyTest do
+defmodule ReactiveProxy.Integration.MultitenancyTest do
   @moduledoc """
   Integration tests for multi-tenant isolation.
   Verifies that data, settings, and authentication are properly
@@ -8,8 +8,8 @@ defmodule AliveProxy.Integration.MultitenancyTest do
   use ExUnit.Case, async: false
   require Logger
 
-  alias AliveProxy.Test.IntegrationTestHelper
-  alias AliveProxy.DataMasker
+  alias ReactiveProxy.Test.IntegrationTestHelper
+  alias ReactiveProxy.DataMasker
 
   setup_all do
     # Start the resource tracker
@@ -324,7 +324,7 @@ defmodule AliveProxy.Integration.MultitenancyTest do
       IntegrationTestHelper.add_test_ip_address(user_b, "127.0.0.1")
 
       # Clear auth cache to ensure IPs are loaded
-      AliveProxy.Proxy.Authenticator.clear_cache()
+      ReactiveProxy.Proxy.Authenticator.clear_cache()
       Process.sleep(100)
 
       # Make request from the IP

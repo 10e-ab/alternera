@@ -1,4 +1,4 @@
-defmodule AliveProxy.Integration.ProxyAuthTest do
+defmodule ReactiveProxy.Integration.ProxyAuthTest do
   @moduledoc """
   Integration tests for proxy authentication mechanisms.
   Tests Basic auth, IP auth, combined auth, and authentication failures.
@@ -7,8 +7,8 @@ defmodule AliveProxy.Integration.ProxyAuthTest do
   use ExUnit.Case, async: false
   require Logger
 
-  alias AliveProxy.Test.IntegrationTestHelper
-  alias AliveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Test.IntegrationTestHelper
+  alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
     # Start the resource tracker
@@ -96,7 +96,7 @@ defmodule AliveProxy.Integration.ProxyAuthTest do
       response = IntegrationTestHelper.make_proxy_request(to: "http://localhost:9999/echo")
 
       assert response.status == 407
-      assert response.headers["proxy-authenticate"] == ["Basic realm=\"AliveProxy\""]
+      assert response.headers["proxy-authenticate"] == ["Basic realm=\"ReactiveProxy\""]
     end
 
     test "caches valid credentials for performance" do

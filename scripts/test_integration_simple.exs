@@ -7,7 +7,7 @@ Mix.install([{:req, "~> 0.5"}])
 
 defmodule SimpleIntegrationTest do
   def run do
-    IO.puts("\n🧪 Simple AliveProxy Integration Test")
+    IO.puts("\n🧪 Simple ReactiveProxy Integration Test")
     IO.puts("=" <> String.duplicate("=", 50))
     
     # Check if proxy is running

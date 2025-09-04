@@ -1,4 +1,4 @@
-defmodule AliveProxy.Test.IntegrationTestHelper do
+defmodule ReactiveProxy.Test.IntegrationTestHelper do
   @moduledoc """
   Helper functions for integration tests. Provides utilities for creating
   test data (tenants, users, proxy users) and cleaning up after tests.
@@ -8,10 +8,10 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
 
   require Logger
   require Ash.Query
-  alias AliveProxy.Accounts
-  alias AliveProxy.Accounts.{Tenant, User, ProxyUser, ProxyIpAddress}
-  alias AliveProxy.Proxy.HttpExchange
-  alias AliveProxy.Proxy.Mock
+  alias ReactiveProxy.Accounts
+  alias ReactiveProxy.Accounts.{Tenant, User, ProxyUser, ProxyIpAddress}
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.Mock
 
   @test_prefix "test_"
   @proxy_base_url "http://127.0.0.1:8888"
@@ -182,12 +182,12 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   """
   def update_test_tenant_settings(tenant, settings) do
     # Get existing settings or create new ones
-    case AliveProxy.Proxy.Settings
+    case ReactiveProxy.Proxy.Settings
          |> Ash.Query.filter(tenant_id == ^tenant.id)
          |> Ash.read(authorize?: false, tenant: tenant.id) do
       {:ok, [existing_settings]} ->
         {:ok, updated} =
-          AliveProxy.Proxy.Settings.update(
+          ReactiveProxy.Proxy.Settings.update(
             existing_settings,
             settings,
             authorize?: false,
@@ -195,7 +195,7 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
           )
 
         # Clear settings cache to ensure changes take effect
-        AliveProxy.SettingsCache.refresh_cache(tenant.id)
+        ReactiveProxy.SettingsCache.refresh_cache(tenant.id)
 
         Logger.info("Updated settings for tenant #{tenant.id}")
         updated
@@ -205,14 +205,14 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
         settings_with_tenant = Map.put(settings, :tenant_id, tenant.id)
 
         {:ok, created} =
-          AliveProxy.Proxy.Settings.create(
+          ReactiveProxy.Proxy.Settings.create(
             settings_with_tenant,
             authorize?: false,
             tenant: tenant.id
           )
 
         # Clear settings cache to ensure changes take effect
-        AliveProxy.SettingsCache.refresh_cache(tenant.id)
+        ReactiveProxy.SettingsCache.refresh_cache(tenant.id)
 
         Logger.info("Created settings for tenant #{tenant.id}")
         created
@@ -340,7 +340,7 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
 
     # Delete settings
     {:ok, _} =
-      AliveProxy.Proxy.Settings
+      ReactiveProxy.Proxy.Settings
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
         authorize?: false,
@@ -440,7 +440,7 @@ defmodule AliveProxy.Test.IntegrationTestHelper do
   Start the echo server for testing.
   """
   def start_echo_server(port \\ 9999) do
-    case AliveProxy.Test.EchoServer.start_link(port: port) do
+    case ReactiveProxy.Test.EchoServer.start_link(port: port) do
       {:ok, pid} ->
         Logger.info("Echo server started on port #{port}")
         {:ok, pid}

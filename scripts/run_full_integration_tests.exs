@@ -1,6 +1,6 @@
 #!/usr/bin/env elixir
 
-# Full integration test runner for AliveProxy
+# Full integration test runner for ReactiveProxy
 # This script runs all integration tests and generates a comprehensive report
 
 Mix.install([
@@ -16,7 +16,7 @@ defmodule IntegrationTestRunner do
   ]
   
   def run do
-    IO.puts("\n🧪 AliveProxy Comprehensive Integration Test Suite")
+    IO.puts("\n🧪 ReactiveProxy Comprehensive Integration Test Suite")
     IO.puts("=" <> String.duplicate("=", 60))
     IO.puts("Starting at: #{DateTime.utc_now()}")
     IO.puts("")
@@ -93,7 +93,7 @@ defmodule IntegrationTestRunner do
     try do
       # Try to query the database
       result = Ecto.Adapters.SQL.query(
-        AliveProxy.Repo,
+        ReactiveProxy.Repo,
         "SELECT 1",
         []
       )
@@ -145,7 +145,7 @@ defmodule IntegrationTestRunner do
       Code.require_file("test/support/echo_server.ex")
       
       # Start the server
-      {:ok, _} = AliveProxy.Test.EchoServer.start_link(port: 9999)
+      {:ok, _} = ReactiveProxy.Test.EchoServer.start_link(port: 9999)
       
       # Keep the process alive
       Process.sleep(:infinity)
@@ -171,7 +171,7 @@ defmodule IntegrationTestRunner do
       Code.require_file("test/support/integration_test_helper.ex")
       
       # Clean up abandoned test data
-      AliveProxy.Test.IntegrationTestHelper.cleanup_abandoned_test_data()
+      ReactiveProxy.Test.IntegrationTestHelper.cleanup_abandoned_test_data()
       IO.puts("  Cleanup complete")
     rescue
       error ->

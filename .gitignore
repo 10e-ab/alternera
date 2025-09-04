@@ -44,3 +44,4 @@ priv/body_storage/
 # Fly.io deployment configuration
 fly.toml
 FLY.md
+.elixir_ls/
