@@ -11,12 +11,24 @@ defmodule AliveProxy.Test.EchoServer do
 
     Logger.info("Starting EchoServer on port #{port}")
 
-    # Start a simple Bandit server with a basic handler
-    Bandit.start_link(
-      plug: __MODULE__,
-      port: port,
-      scheme: :http
-    )
+    # Check if a server is already running on this port
+    case :gen_tcp.listen(port, [:binary, active: false, reuseaddr: true]) do
+      {:ok, socket} ->
+        # Port is free, close the test socket and start Bandit
+        :gen_tcp.close(socket)
+        
+        # Start a simple Bandit server with a basic handler
+        Bandit.start_link(
+          plug: __MODULE__,
+          port: port,
+          scheme: :http
+        )
+        
+      {:error, :eaddrinuse} ->
+        # Port is already in use, assume echo server is running
+        Logger.info("Port #{port} already in use, assuming echo server is running")
+        {:error, {:already_started, self()}}
+    end
   end
 
   def child_spec(opts) do
