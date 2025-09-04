@@ -1955,50 +1955,47 @@ defmodule ReactiveProxyWeb.SettingsLive do
           
     <!-- Data Tab -->
           <%= if @active_tab == "data" && @can_edit_tenant do %>
-            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-              <div class="px-4 py-5 sm:p-6">
-                <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                  Data Management
-                </h3>
-                
-    <!-- Storage Statistics -->
-                <div class="mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
-                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-                    Storage Usage
-                  </h4>
-                  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div>
-                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                        Total Files
-                      </dt>
-                      <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                        {Map.get(@storage_stats, :file_count, 0)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                        Storage Used
-                      </dt>
-                      <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                        {Map.get(@storage_stats, :total_size_mb, 0)} MB
-                      </dd>
-                    </div>
-                    <div>
-                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                        Total Bytes
-                      </dt>
-                      <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                        {format_bytes(Map.get(@storage_stats, :total_size_bytes, 0))}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-                
-    <!-- Cleanup Actions -->
-                <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
-                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+            <div class="space-y-6">
+              <!-- Storage Section -->
+              <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+                <div class="px-4 py-5 sm:p-6">
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
                     Storage Cleanup
-                  </h4>
+                  </h3>
+                  
+    <!-- Storage Statistics -->
+                  <div class="mb-6">
+                    <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                      Storage Usage
+                    </h4>
+                    <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+                      <div>
+                        <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                          Total Files
+                        </dt>
+                        <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                          {Map.get(@storage_stats, :file_count, 0)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                          Storage Used
+                        </dt>
+                        <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                          {Map.get(@storage_stats, :total_size_mb, 0)} MB
+                        </dd>
+                      </div>
+                      <div>
+                        <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                          Total Bytes
+                        </dt>
+                        <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                          {format_bytes(Map.get(@storage_stats, :total_size_bytes, 0))}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
                   <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
                     Remove all stored HTTP request and response bodies for this organization.
                     This action cannot be undone.
@@ -2020,12 +2017,14 @@ defmodule ReactiveProxyWeb.SettingsLive do
                     </button>
                   </div>
                 </div>
-                
+              </div>
+              
     <!-- HTTP Exchanges Section -->
-                <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
-                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+              <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+                <div class="px-4 py-5 sm:p-6">
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
                     HTTP Exchanges
-                  </h4>
+                  </h3>
                   <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
                     Delete all HTTP exchange records for this organization. This will remove all request and response data including metadata.
                     This action cannot be undone.
