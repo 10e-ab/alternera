@@ -53,6 +53,7 @@ defmodule ReactiveProxy.MixProject do
       {:tidewave, "~> 0.3.2", only: [:dev]},
       {:mishka_chelekom, "~> 0.0", only: [:dev]},
       {:live_debugger, "~> 0.3", only: [:dev]},
+      {:kino, "~> 0.14", only: [:dev]},
       {:ash_admin, "~> 0.13"},
       {:ash_authentication_phoenix, "~> 2.0"},
       {:ash_authentication, "~> 4.0"},

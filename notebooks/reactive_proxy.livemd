@@ -1,0 +1,442 @@
+# ReactiveProxy with Kino - Attached Mode
+
+## Setup Instructions
+
+### Step 1: Recompile your Phoenix app with Kino
+
+Since we just added Kino, you need to restart your Phoenix app:
+
+```bash
+# Stop your current Phoenix server (Ctrl+C)
+# Then start it with a node name:
+iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
+```
+
+### Step 2: Connect this notebook
+
+1. Click **Runtime settings** (⚙️) in the sidebar
+2. Select **"Attached node"**
+3. Enter:
+   * Name: `reactive_proxy@127.0.0.1`
+   * Cookie: `reactive_proxy_secret`
+4. Click **Connect**
+
+## Import Modules
+
+```elixir
+import Ecto.Query, warn: false
+alias ReactiveProxy.Repo
+```
+
+## Database Query Builder
+
+Build database queries interactively using actual tables from your database:
+
+```elixir
+# First, fetch all available tables from the database
+tables_query = """
+SELECT table_name 
+FROM information_schema.tables 
+WHERE table_schema = 'public' 
+ORDER BY table_name
+"""
+
+# Get the tables and create select options
+table_options = case Repo.query(tables_query) do
+  {:ok, %{rows: rows}} ->
+    # Create options for the select input
+    # Use table name for both label and value
+    Enum.map(rows, fn [table_name] -> 
+      {table_name, table_name}
+    end)
+    
+  {:error, _err} ->
+    # Fallback options if query fails
+    [
+      {"schema_migrations", "schema_migrations"}
+    ]
+end
+
+# Display how many tables were found
+IO.puts("📊 Found #{length(table_options)} tables in database")
+IO.inspect(table_options, label: "Available tables")
+
+# Create the select input with dynamic options
+table_select = Kino.Input.select("Select table:", table_options)
+limit_input = Kino.Input.number("Limit:", default: 10)
+
+# Display the inputs
+Kino.render(table_select)
+Kino.render(limit_input)
+:ok   # <- prevents implicit render of last value
+```
+
+````elixir
+# Execute query based on inputs
+table = Kino.Input.read(table_select)
+limit = Kino.Input.read(limit_input)
+
+query = """
+SELECT * FROM #{table}
+LIMIT #{limit}
+"""
+
+case Repo.query(query) do
+  {:ok, result} ->
+    # Convert to a format Kino can display with proper formatting
+    data = Enum.map(result.rows, fn row ->
+      result.columns
+      |> Enum.zip(row)
+      |> Map.new(fn {col, val} ->
+        # Format the value based on its type
+        formatted_val = case val do
+          # Handle binary UUIDs (exactly 16 bytes)
+          <<_::binary-size(16)>> = uuid ->
+            uuid
+            |> Base.encode16(case: :lower)
+            |> String.replace(~r/(.{8})(.{4})(.{4})(.{4})(.{12})/, "\\1-\\2-\\3-\\4-\\5")
+          
+          # Handle other binary data - try to display as string if valid UTF-8
+          <<_::binary>> = bin ->
+            case String.valid?(bin) do
+              true -> 
+                # It's a valid string, display it
+                bin
+              false -> 
+                # It's actual binary data, show size
+                "<<binary:#{byte_size(bin)} bytes>>"
+            end
+          
+          # Handle timestamps
+          %NaiveDateTime{} = dt ->
+            NaiveDateTime.to_string(dt)
+          
+          %DateTime{} = dt ->
+            DateTime.to_string(dt)
+          
+          # Handle nil
+          nil -> 
+            ""
+          
+          # Keep other values as-is
+          other -> 
+            other
+        end
+        
+        {col, formatted_val}
+      end)
+    end)
+    
+    Kino.DataTable.new(data)
+    
+  {:error, err} ->
+    Kino.Markdown.new("### ❌ Query Error\n\n```\n#{inspect(err)}\n```")
+end
+````
+
+## Interactive Proxy Tester
+
+```elixir
+form = Kino.Control.form(
+  [
+    url: Kino.Input.text("URL to test:"),
+    method: Kino.Input.select("Method:", [
+      {"GET", "GET"},
+      {"POST", "POST"},
+      {"PUT", "PUT"},
+      {"DELETE", "DELETE"}
+    ]),
+    use_proxy: Kino.Input.checkbox("Use proxy", default: true),
+    proxy_port: Kino.Input.number("Proxy port:", default: 8888)
+  ],
+  submit: "Send Request"
+)
+```
+
+````elixir
+# Frame to display results
+result_frame = Kino.Frame.new()
+
+# Listen for form submissions
+Kino.listen(form, fn event ->
+  url = event.data.url
+  method = event.data.method
+  use_proxy = event.data.use_proxy
+  proxy_port = event.data.proxy_port
+  
+  # Prepare request options
+  req_opts = if use_proxy do
+    [connect_options: [proxy: {:http, "localhost", proxy_port, []}]]
+  else
+    []
+  end
+  
+  # Make the request
+  result = try do
+    start_time = System.monotonic_time(:millisecond)
+    
+    response = case method do
+      "GET" -> Req.get!(url, req_opts)
+      "POST" -> Req.post!(url, [json: %{test: "data"}] ++ req_opts)
+      "PUT" -> Req.put!(url, [json: %{test: "data"}] ++ req_opts)
+      "DELETE" -> Req.delete!(url, req_opts)
+    end
+    
+    duration = System.monotonic_time(:millisecond) - start_time
+    
+    # Create a nice display
+    Kino.Markdown.new("""
+    ## ✅ Request Successful!
+    
+    **URL:** `#{url}`  
+    **Method:** `#{method}`  
+    **Status:** `#{response.status}`  
+    **Duration:** `#{duration}ms`  
+    **Proxy:** #{if use_proxy, do: "Yes (port #{proxy_port})", else: "No"}
+    
+    ### Response Headers:
+    ```elixir
+    #{response.headers |> Enum.take(10) |> inspect(pretty: true)}
+    ```
+    
+    ### Body Preview:
+    ```
+    #{response.body |> inspect() |> String.slice(0..500)}
+    ```
+    """)
+  rescue
+    error ->
+      Kino.Markdown.new("""
+      ## ❌ Request Failed
+      
+      **Error:** `#{Exception.message(error)}`
+      
+      **Details:**
+      ```elixir
+      #{inspect(error, pretty: true)}
+      ```
+      """)
+  end
+  
+  Kino.Frame.render(result_frame, result)
+end)
+
+# Display the form and result frame
+Kino.Layout.grid([form, result_frame], columns: 1, gap: 16, boxed: true)
+````
+
+```elixir
+# Create a dashboard that updates every second
+frame = Kino.Frame.new()
+
+# Function to get system stats
+get_stats = fn ->
+  memory = :erlang.memory()
+  process_count = length(Process.list())
+  
+  # Try to get database pool info
+  db_info = try do
+    # This depends on your Ecto configuration
+    pool_size = Repo.config()[:pool_size] || "N/A"
+    "Pool size: #{pool_size}"
+  rescue
+    _ -> "Database info unavailable"
+  end
+  
+  # Get scheduler info safely
+  scheduler_info = case :erlang.statistics(:scheduler_wall_time) do
+    :undefined -> 
+      # Enable scheduler wall time if not enabled
+      :erlang.system_flag(:scheduler_wall_time, true)
+      "#{:erlang.system_info(:schedulers)} schedulers"
+    wall_time when is_list(wall_time) ->
+      "#{length(wall_time)} schedulers active"
+  end
+  
+  %{
+    "Metric" => [
+      "Total Memory",
+      "Process Memory", 
+      "ETS Memory",
+      "Process Count",
+      "Scheduler Info",
+      "Database"
+    ],
+    "Value" => [
+      "#{div(memory[:total], 1024 * 1024)} MB",
+      "#{div(memory[:processes], 1024 * 1024)} MB",
+      "#{div(memory[:ets], 1024 * 1024)} MB",
+      "#{process_count}",
+      scheduler_info,
+      db_info
+    ]
+  }
+end
+
+# Initial render
+Kino.Frame.render(frame, Kino.DataTable.new(get_stats.()))
+
+# Button to refresh
+refresh_button = Kino.Control.button("Refresh Stats")
+
+Kino.listen(refresh_button, fn _event ->
+  Kino.Frame.render(frame, Kino.DataTable.new(get_stats.()))
+end)
+
+Kino.Layout.grid([
+  Kino.Markdown.new("### 📊 System Monitor"),
+  refresh_button,
+  frame
+], boxed: true)
+
+```
+
+```elixir
+# Generate test traffic and show progress
+urls = [
+  "https://httpbin.dev/get",
+  "https://httpbin.dev/json", 
+  "https://httpbin.dev/status/200",
+  "https://httpbin.dev/headers",
+  "https://httpbin.dev/user-agent"
+]
+
+progress_frame = Kino.Frame.new()
+results_frame = Kino.Frame.new()
+
+generate_button = Kino.Control.button("Generate Traffic")
+
+Kino.listen(generate_button, fn _event ->
+  # Clear previous results
+  Kino.Frame.render(progress_frame, Kino.Markdown.new("🔄 Testing..."))
+  
+  results = urls
+  |> Enum.with_index()
+  |> Enum.map(fn {url, index} ->
+    # Update progress
+    Kino.Frame.render(progress_frame, 
+      Kino.Markdown.new("🔄 Testing #{index + 1}/#{length(urls)}: #{url}")
+    )
+    
+    # Make request
+    result = try do
+      start = System.monotonic_time(:millisecond)
+      response = Req.get!(url, 
+        connect_options: [proxy: {:http, "localhost", 8888, []}],
+        retry: false
+      )
+      duration = System.monotonic_time(:millisecond) - start
+      
+      %{
+        "URL" => url |> String.split("/") |> List.last(),
+        "Status" => response.status,
+        "Duration" => "#{duration}ms",
+        "Result" => "✅"
+      }
+    rescue
+      _ ->
+        %{
+          "URL" => url |> String.split("/") |> List.last(),
+          "Status" => "---",
+          "Duration" => "---",
+          "Result" => "❌"
+        }
+    end
+    
+    # Small delay for visual effect
+    Process.sleep(100)
+    result
+  end)
+  
+  # Show results
+  Kino.Frame.render(progress_frame, Kino.Markdown.new("✅ Complete!"))
+  Kino.Frame.render(results_frame, Kino.DataTable.new(results))
+end)
+
+Kino.Layout.grid([
+  Kino.Markdown.new("### 🚦 Traffic Generator\n\nTest multiple endpoints through your proxy:"),
+  generate_button,
+  progress_frame,
+  results_frame
+], boxed: true)
+```
+
+```elixir
+# Create sample data for visualization
+data = [
+  %{status: "2xx", count: 145, percentage: 72.5},
+  %{status: "3xx", count: 30, percentage: 15.0},
+  %{status: "4xx", count: 20, percentage: 10.0},
+  %{status: "5xx", count: 5, percentage: 2.5}
+]
+
+# Display as a nice table with color coding
+html = Kino.HTML.new("""
+<div style="font-family: system-ui; max-width: 600px;">
+  <h3 style="margin-bottom: 20px;">📊 Response Status Distribution</h3>
+  
+  <div style="display: flex; flex-direction: column; gap: 10px;">
+    #{Enum.map_join(data, "\n", fn item ->
+      color = case item.status do
+        "2xx" -> "#10b981"
+        "3xx" -> "#3b82f6"
+        "4xx" -> "#f59e0b"
+        "5xx" -> "#ef4444"
+        _ -> "#6b7280"
+      end
+      
+      """
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <div style="width: 50px; font-weight: bold;">#{item.status}</div>
+        <div style="flex: 1; background: #f3f4f6; border-radius: 4px; overflow: hidden;">
+          <div style="width: #{item.percentage}%; background: #{color}; height: 30px; display: flex; align-items: center; padding-left: 10px; color: white; font-weight: 500;">
+            #{item.count} (#{item.percentage}%)
+          </div>
+        </div>
+      </div>
+      """
+    end)}
+  </div>
+  
+  <div style="margin-top: 20px; padding: 10px; background: #f9fafb; border-radius: 6px;">
+    <strong>Total Requests:</strong> #{Enum.sum(Enum.map(data, & &1.count))}
+  </div>
+</div>
+""")
+
+html
+```
+
+```elixir
+# Generate a diagram of your proxy flow
+mermaid = Kino.Mermaid.new("""
+graph LR
+    Client[Client] --> Proxy[ReactiveProxy<br/>:8888]
+    Proxy --> SSL{SSL?}
+    SSL -->|Yes| Intercept[SSL Intercept]
+    SSL -->|No| Direct[Direct Forward]
+    Intercept --> Target[Target Server]
+    Direct --> Target
+    Target --> Response[Response]
+    Response --> Proxy
+    Proxy --> Log[(Log to DB)]
+    Proxy --> Client
+    
+    style Proxy fill:#667eea,color:#fff
+    style Log fill:#48bb78,color:#fff
+    style SSL fill:#f6ad55,color:#fff
+""")
+
+mermaid
+```
+
+* Kino works perfectly in attached mode when added as a dev dependency
+* All widgets are interactive and update in real-time
+* You can build complex dashboards mixing Phoenix data with Kino visualizations
+* Remember to restart your Phoenix app after adding Kino to pick up the dependency
+
+If Kino is not available:
+
+1. Make sure you ran `mix deps.get` after adding Kino
+2. Restart your Phoenix server with the node name
+3. Reconnect the notebook to the attached node
