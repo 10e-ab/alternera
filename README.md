@@ -43,16 +43,16 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Add fallback to pass through mode if the proxy is receiving to many requests
 - [ ] Add support for http2
 - [ ] Investigate search performance and posibly redesign the table structure.
-- [ ] Should we save the query params and headers as text or json?
+- [x] Should we save the query params and headers as text or json?
 - [ ] The logic for searching should be shared between the Search and the MCP tool
 - [x] Add Redact support
-- [ ] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
+- [x] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
 - [x] Check if we have a truncated column in the database, if so we should not display it in the UI and expose it in the MCP tool
 - [ ] Add support to MCP to get/download large payloads/files(if possible)
-- [ ] Make app multitenant
+- [x] Make app multitenant
 - [X] Support for proxy authentication
 - [ ] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
-- [ ] Rename simple_server to something more descriptive
+- [x] Rename simple_server to something more descriptive
 - [ ] Use module attributes for the common settings
 - [x] Investigate select queries on receiving requests/responses
 - [x] When LiveView is rendering the table in /monitor it should not load the details of the request/response. Only the content of the table. The details should be loaded when the user clicks on a row.
@@ -60,18 +60,18 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] We should support chunked responses from the proxy
 - [ ] Investigate live view memory usage, it seems to high
 - [X] Don't insert on request, only on response. But keep the broadcast on request.
-- [ ] The top part of the UI should be fixed when scrolling
+- [x] The top part of the UI should be fixed when scrolling -- No its good enough that we have the notifications fixed
 - [ ] The proxy authentication it not showing up in the UI if there is proxy authentication created
 - [ ] Add support for showing ssl error messages in the UI
 - [ ] Show then bypass/proxy mode gets triggerg in the UI
 - [ ] Maybe even log all the bypass requests/reponses?
 - [ ] Add support for mlts authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
-- [ ] The flash need to be more visible in the UI
+- [x] The flash need to be more visible in the UI
 - [ ] Why do we have authorize?: false all over the place?
 - [ ] When a user enable Enable permanent data redaction we should show the input fields for the redaction parameters immediately, not after save settings and reload
 - [ ] Add action menu on the details view for "Add to mock" "Ignore host" ...
-- [ ] There should be a visual difference between the header and the hover state of the table
+- [X] There should be a visual difference between the header and the hover state of the table
 - [ ] Rename "Monitor" to "Live Monitor" or "Live Traffic" or "Live"
 - [ ] Add more stats to the monitor page
 - [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
@@ -83,10 +83,10 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Add a unified search search input and use that all over the place. Then have an "Show advenced search" link that shows you to the advanced search page
 - [ ] SHould we combine the search and monitor page?
 - [X] Add button under Tenants to delete all Exchanges/requests/Responses for a tenant
-- [ ] Rename to Reactive Proxy? Or Active Proxy? Tag line (Inspect • Assert • Mock • Simulate)
+- [x] Rename to Reactive Proxy? Or Active Proxy? Tag line (Inspect • Assert • Mock • Simulate)
 - [ ] Create new api key is broken
-- [ ] Raw/prettify toggle is not working
-- [ ] Change to async for the proxy request/response recordings
+- [X] Raw/prettify toggle is not working
+- [X] Change to async for the proxy request/response recordings
 - [ ] Can we have different certificates for different tenants?
 - [ ] Use different folders for saving data for different tenants
 - [ ] Flip the order so that default is not to record request/response body

@@ -10,7 +10,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.Accounts.ApiKey
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
-  import ReactiveProxyWeb.Components.Modal
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -1399,14 +1398,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
                   </button>
 
                   <button
-                    phx-click="delete_all_exchanges"
-                    data-confirm="Are you sure you want to delete all HTTP exchanges? This action cannot be undone."
-                    class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2"
-                  >
-                    <.icon name="hero-trash" class="w-4 h-4" /> Delete All Exchanges
-                  </button>
-
-                  <button
                     phx-click="delete_tenant"
                     data-confirm="Are you sure you want to delete this tenant? This action cannot be undone."
                     class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2"
@@ -1531,15 +1522,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
             <button
               phx-click="switch_tab"
-              phx-value-tab="storage"
+              phx-value-tab="data"
               class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "storage" do
+                if @active_tab == "data" do
                   "border-blue-500 text-blue-600 dark:text-blue-400"
                 else
                   "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
                 end}
             >
-              Storage
+              Data
             </button>
           </nav>
         </div>
@@ -2521,12 +2512,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             </div>
           <% end %>
 
-          <%!-- Storage Tab --%>
-          <%= if @active_tab == "storage" do %>
+          <%!-- Data Tab --%>
+          <%= if @active_tab == "data" do %>
             <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
               <div class="px-4 py-5 sm:p-6">
                 <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                  Storage Management
+                  Data Management
                 </h3>
 
                 <%!-- Storage Statistics --%>
@@ -2589,6 +2580,24 @@ defmodule ReactiveProxyWeb.TenantShowLive do
                       <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
                     </button>
                   </div>
+                </div>
+
+                <%!-- HTTP Exchanges Section --%>
+                <div class="border-t border-gray-200 dark:border-gray-700 pt-6">
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                    HTTP Exchanges
+                  </h4>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                    Delete all HTTP exchange records for this organization. This will remove all request and response data including metadata.
+                    This action cannot be undone.
+                  </p>
+                  <button
+                    type="button"
+                    phx-click="show_delete_exchanges_modal"
+                    class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Exchanges
+                  </button>
                 </div>
               </div>
             </div>
@@ -2920,50 +2929,53 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           </div>
         </div>
       <% end %>
-      
-    <!-- Delete Exchanges Confirmation Modal -->
-      <.modal
-        id="delete-exchanges-modal"
-        show={@show_delete_exchanges_modal}
-        on_cancel={JS.push("cancel_delete_exchanges")}
-      >
-        <div class="sm:flex sm:items-start">
-          <div class="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-red-100 sm:mx-0 sm:h-10 sm:w-10">
-            <.icon name="hero-exclamation-triangle" class="h-6 w-6 text-red-600" />
-          </div>
-          <div class="mt-3 text-center sm:ml-4 sm:mt-0 sm:text-left">
-            <h3 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
-              Delete All HTTP Exchanges
-            </h3>
-            <div class="mt-2">
-              <p class="text-sm text-gray-500 dark:text-gray-400">
-                Are you sure you want to delete all HTTP exchange records for {@tenant.name}?
-                This will permanently remove <span class="font-semibold">{@exchanges_count}</span>
-                records.
-              </p>
-              <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
-                This action cannot be undone.
-              </p>
+
+      <%!-- Delete Exchanges Confirmation Modal --%>
+      <%= if @show_delete_exchanges_modal do %>
+        <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+          <div class="flex items-center justify-center min-h-screen p-4">
+            <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+              <div class="sm:flex sm:items-start">
+                <div class="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-red-100 sm:mx-0 sm:h-10 sm:w-10">
+                  <.icon name="hero-exclamation-triangle" class="h-6 w-6 text-red-600" />
+                </div>
+                <div class="mt-3 text-center sm:ml-4 sm:mt-0 sm:text-left">
+                  <h3 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
+                    Delete All HTTP Exchanges
+                  </h3>
+                  <div class="mt-2">
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      Are you sure you want to delete all HTTP exchange records for {@tenant.name}?
+                      This will permanently remove
+                      <span class="font-semibold">{@exchanges_count}</span>
+                      records.
+                    </p>
+                    <p class="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
+                      This action cannot be undone. All request and response data including metadata will be lost.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-5 sm:mt-4 sm:flex sm:flex-row-reverse">
+                <button
+                  type="button"
+                  phx-click="confirm_delete_exchanges"
+                  class="inline-flex w-full justify-center rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 sm:ml-3 sm:w-auto"
+                >
+                  Delete All Records
+                </button>
+                <button
+                  type="button"
+                  phx-click="cancel_delete_exchanges"
+                  class="mt-3 inline-flex w-full justify-center rounded-md bg-white dark:bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-900 dark:text-gray-200 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 sm:mt-0 sm:w-auto"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           </div>
         </div>
-        <div class="mt-5 sm:mt-4 sm:flex sm:flex-row-reverse">
-          <button
-            type="button"
-            phx-click={JS.push("confirm_delete_exchanges")}
-            class="inline-flex w-full justify-center rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 sm:ml-3 sm:w-auto"
-          >
-            Delete All Records
-          </button>
-          <button
-            type="button"
-            phx-click={JS.push("cancel_delete_exchanges")}
-            class="mt-3 inline-flex w-full justify-center rounded-md bg-white dark:bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-900 dark:text-gray-200 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 sm:mt-0 sm:w-auto"
-          >
-            Cancel
-          </button>
-        </div>
-      </.modal>
+      <% end %>
 
       <%!-- Storage Cleanup Confirmation Modal --%>
       <%= if @show_cleanup_confirmation do %>

@@ -16,14 +16,14 @@ defmodule AliveProxy.Test.EchoServer do
       {:ok, socket} ->
         # Port is free, close the test socket and start Bandit
         :gen_tcp.close(socket)
-        
+
         # Start a simple Bandit server with a basic handler
         Bandit.start_link(
           plug: __MODULE__,
           port: port,
           scheme: :http
         )
-        
+
       {:error, :eaddrinuse} ->
         # Port is already in use, assume echo server is running
         Logger.info("Port #{port} already in use, assuming echo server is running")

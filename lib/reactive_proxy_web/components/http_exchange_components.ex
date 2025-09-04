@@ -112,16 +112,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     </span>
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                    <span :if={exchange.response_time_ms}>
+                    <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
                       {format_duration(exchange.response_time_ms)}
                     </span>
                     <span
-                      :if={!exchange.response_time_ms && !exchange.status_code}
+                      :if={!Map.has_key?(exchange, :response_time_ms) && !exchange.status_code}
                       class="text-yellow-600 dark:text-yellow-400"
                     >
                       <span class="inline-block animate-spin">⏳</span>
                     </span>
-                    <span :if={!exchange.response_time_ms && exchange.status_code}>
+                    <span :if={!Map.get(exchange, :response_time_ms) && exchange.status_code}>
                       -
                     </span>
                   </div>
