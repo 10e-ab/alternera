@@ -1,0 +1,11 @@
+defmodule ReactiveProxy.SSL do
+  @moduledoc """
+  Domain for SSL certificate management.
+  """
+
+  use Ash.Domain, otp_app: :reactive_proxy
+
+  resources do
+    resource ReactiveProxy.SSL.TenantCertificate
+  end
+end

@@ -98,6 +98,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:active_tab, "user")
       |> assign(:can_edit_tenant, can_edit_tenant_settings?(membership))
       |> assign(:can_manage_proxy, can_manage_proxy_users?(membership))
+      |> assign(:can_manage_certificates, can_manage_certificates?(current_user, membership))
       |> assign(:is_super_admin, current_user.is_super_admin || false)
       # IP address management state
       |> assign(:managing_ip_user, nil)
@@ -825,6 +826,11 @@ defmodule ReactiveProxyWeb.SettingsLive do
     membership.role in [:tenant_admin]
   end
 
+  # Allow super admins to access certificates even without tenant_admin role
+  defp can_manage_certificates?(user, membership) do
+    (user && user.is_super_admin) || can_edit_tenant_settings?(membership)
+  end
+
   defp can_manage_proxy_users?(nil), do: false
 
   defp can_manage_proxy_users?(membership) do
@@ -1235,6 +1241,15 @@ defmodule ReactiveProxyWeb.SettingsLive do
               >
                 Proxy Users
               </button>
+            <% end %>
+
+            <%= if @can_manage_certificates do %>
+              <.link
+                navigate={~p"/certificates"}
+                class="whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+              >
+                SSL Certificates
+              </.link>
             <% end %>
 
             <%= if @can_edit_tenant do %>

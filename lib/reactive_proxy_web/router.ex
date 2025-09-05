@@ -65,6 +65,7 @@ defmodule ReactiveProxyWeb.Router do
       live "/search", SearchLive, :index
       live "/mocks", MocksLive, :index
       live "/settings", SettingsLive, :index
+      live "/certificates", CertificatesLive, :index
       live "/admin", AdminLive, :index
       live "/tenants/:id", TenantShowLive, :show
       live "/users/:id", UserShowLive, :show

@@ -113,30 +113,70 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Uses wildcard certificates for subdomains to reduce certificate count
   Includes in-memory caching to avoid repeated disk reads
   """
-  def get_certificate_for_domain(hostname) do
+  def get_certificate_for_domain(hostname, tenant_id \\ nil) do
     # Use GenServer for coordinated access
-    GenServer.call(__MODULE__, {:get_certificate, hostname}, 30_000)
+    GenServer.call(__MODULE__, {:get_certificate, hostname, tenant_id}, 30_000)
   end
 
   # GenServer callback for certificate retrieval
-  def handle_call({:get_certificate, hostname}, _from, state) do
+  def handle_call({:get_certificate, hostname, tenant_id}, _from, state) do
     cert_name = get_cert_name_for_host(hostname)
 
-    # Check cache first
-    case get_from_cache(cert_name) do
+    # First determine if we should use tenant or system certificates
+    # and what the appropriate cache key should be
+    {cert_dir, cache_key} =
+      if tenant_id do
+        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+        active_path = Path.join(ssl_base_dir, "tenants/#{tenant_id}/active")
+
+        # Only use tenant cert if active symlink exists and points to a valid certificate
+        if File.exists?(active_path) do
+          case File.lstat(active_path) do
+            {:ok, %{type: :symlink}} ->
+              # Active is a symlink, use tenant certificate
+              tenant_cert_dir = Path.join(active_path, "domains")
+              File.mkdir_p!(tenant_cert_dir)
+              tenant_cache_key = "#{tenant_id}_#{cert_name}"
+              {tenant_cert_dir, tenant_cache_key}
+
+            _ ->
+              # Active exists but is not a symlink (old structure or misconfigured)
+              # Fall back to system cert directory
+              Logger.warning(
+                "Active path exists but is not a symlink for tenant #{tenant_id}, falling back to system certs"
+              )
+
+              {certs_dir(), cert_name}
+          end
+        else
+          # No active certificate, fall back to system cert directory
+          Logger.debug(
+            "No active certificate for tenant #{tenant_id}, using system cert directory"
+          )
+
+          {certs_dir(), cert_name}
+        end
+      else
+        # No tenant, use system cert directory
+        {certs_dir(), cert_name}
+      end
+
+    # Now check cache with the correct cache key
+    case get_from_cache(cache_key) do
       {:ok, cached_cert} ->
-        Logger.debug("Certificate cache HIT for #{cert_name}")
+        Logger.debug("Certificate cache HIT for #{cache_key}")
         {:reply, {:ok, cached_cert}, state}
 
       :not_found ->
-        Logger.debug("Certificate cache MISS for cert: #{cert_name}")
-        cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
-        key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
+        Logger.debug("Certificate cache MISS for cert: #{cache_key}")
+
+        cert_file = Path.join(cert_dir, "#{cert_name}.pem")
+        key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
 
         result =
           if File.exists?(cert_file) and File.exists?(key_file) do
             # Certificate exists, load it
-            load_and_cache_certificate(cert_name)
+            load_and_cache_certificate(cert_name, cache_key, cert_dir)
           else
             # Use atomics for locking certificate generation
             # This prevents multiple processes from generating the same cert
@@ -147,12 +187,13 @@ defmodule ReactiveProxy.SSL.CertificateManager do
               :ok ->
                 # We got the lock, generate the certificate
                 try do
-                  result = generate_domain_certificate_for_name(hostname, cert_name)
+                  result =
+                    generate_domain_certificate_for_name(hostname, cert_name, tenant_id, state)
 
                   # Cache the result if successful
                   case result do
                     {:ok, cert_data} ->
-                      put_in_cache(cert_name, cert_data)
+                      put_in_cache(cache_key, cert_data)
                       result
 
                     error ->
@@ -169,11 +210,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
                 # Check if certificate now exists
                 if File.exists?(cert_file) and File.exists?(key_file) do
-                  load_and_cache_certificate(cert_name)
+                  load_and_cache_certificate(cert_name, cache_key, cert_dir)
                 else
                   # Wait a bit more and try loading again
                   Process.sleep(500)
-                  load_and_cache_certificate(cert_name)
+                  load_and_cache_certificate(cert_name, cache_key, cert_dir)
                 end
             end
           end
@@ -182,19 +223,28 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
+  # Handle cleanup of temporary files
+  def handle_info({:cleanup_temp_files, files}, state) do
+    Enum.each(files, &File.rm/1)
+    {:noreply, state}
+  end
+
   # Helper function to load and cache certificate
-  defp load_and_cache_certificate(cert_name) do
-    cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
-    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
+  defp load_and_cache_certificate(cert_name, cache_key, cert_dir) do
+    # Use cache_key if provided, otherwise use cert_name
+    cache_key = cache_key || cert_name
+    cert_dir = cert_dir || certs_dir()
+    cert_file = Path.join(cert_dir, "#{cert_name}.pem")
+    key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
 
     try do
       if File.exists?(cert_file) and File.exists?(key_file) do
-        result = load_domain_certificate(cert_name)
+        result = load_domain_certificate(cert_name, cert_dir)
 
         case result do
           {:ok, cert_data} ->
             # Cache the successfully loaded certificate
-            put_in_cache(cert_name, cert_data)
+            put_in_cache(cache_key, cert_data)
             result
 
           error ->
@@ -210,8 +260,10 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         File.rm_rf(cert_file)
         File.rm_rf(key_file)
 
-        # Clear from cache
-        :ets.delete(@cert_cache_table, cert_name)
+        # Clear from cache if table exists
+        if :ets.info(@cert_cache_table) != :undefined do
+          :ets.delete(@cert_cache_table, cert_name)
+        end
 
         {:error, "Certificate loading failed: #{e.message}"}
     catch
@@ -312,17 +364,25 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Clear the certificate cache (useful for testing or forced reload)
   """
   def clear_cache do
-    :ets.delete_all_objects(@cert_cache_table)
-    Logger.info("Certificate cache cleared")
+    if :ets.whereis(@cert_cache_table) != :undefined do
+      :ets.delete_all_objects(@cert_cache_table)
+      Logger.info("Certificate cache cleared")
+    else
+      Logger.info("Certificate cache table does not exist, nothing to clear")
+    end
   end
 
   @doc """
   Get cache statistics
   """
   def cache_stats do
-    size = :ets.info(@cert_cache_table, :size)
-    memory = :ets.info(@cert_cache_table, :memory)
-    %{size: size, memory_words: memory}
+    if :ets.whereis(@cert_cache_table) != :undefined do
+      size = :ets.info(@cert_cache_table, :size)
+      memory = :ets.info(@cert_cache_table, :memory)
+      %{size: size, memory_words: memory}
+    else
+      %{size: 0, memory_words: 0, status: "cache table not initialized"}
+    end
   end
 
   # Private functions
@@ -471,27 +531,220 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   # Removed unused atomic_write_serial function
 
   defp get_from_cache(cert_name) do
-    case :ets.lookup(@cert_cache_table, cert_name) do
-      [{^cert_name, cert_data, expiry}] ->
-        now = System.monotonic_time(:millisecond)
+    # Check if table exists first
+    if :ets.whereis(@cert_cache_table) == :undefined do
+      :not_found
+    else
+      case :ets.lookup(@cert_cache_table, cert_name) do
+        [{^cert_name, cert_data, expiry}] ->
+          now = System.monotonic_time(:millisecond)
 
-        if now < expiry do
-          {:ok, cert_data}
-        else
-          # Expired, remove from cache
-          :ets.delete(@cert_cache_table, cert_name)
+          if now < expiry do
+            {:ok, cert_data}
+          else
+            # Expired, remove from cache
+            :ets.delete(@cert_cache_table, cert_name)
+            :not_found
+          end
+
+        [] ->
           :not_found
-        end
-
-      [] ->
-        :not_found
+      end
     end
   end
 
   defp put_in_cache(cert_name, cert_data) do
-    expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
-    :ets.insert(@cert_cache_table, {cert_name, cert_data, expiry})
+    # Only cache if table exists
+    if :ets.whereis(@cert_cache_table) != :undefined do
+      expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
+      :ets.insert(@cert_cache_table, {cert_name, cert_data, expiry})
+    end
+
     :ok
+  end
+
+  defp clear_tenant_cache(tenant_id) do
+    # Clear all cache entries for this tenant
+    # They all start with the tenant_id prefix
+    # Check if the ETS table exists first
+    if :ets.whereis(@cert_cache_table) != :undefined do
+      all_entries = :ets.tab2list(@cert_cache_table)
+
+      Enum.each(all_entries, fn {key, _cert_data, _expiry} ->
+        if String.starts_with?(to_string(key), tenant_id) do
+          :ets.delete(@cert_cache_table, key)
+        end
+      end)
+
+      Logger.debug("Cleared certificate cache for tenant #{tenant_id}")
+    else
+      Logger.debug(
+        "Certificate cache table does not exist, skipping cache clear for tenant #{tenant_id}"
+      )
+    end
+  end
+
+  @doc """
+  Activates a tenant certificate by creating/updating the active symlink.
+  This is called when a certificate is activated via the UI.
+  """
+  def activate_tenant_certificate(tenant_id, certificate_id) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+    tenant_base_dir = Path.join(ssl_base_dir, "tenants/#{tenant_id}")
+    certificates_dir = Path.join(tenant_base_dir, "certificates")
+    cert_dir = Path.join(certificates_dir, "cert-#{certificate_id}")
+    active_symlink = Path.join(tenant_base_dir, "active")
+
+    Logger.info("Activating certificate #{certificate_id} for tenant #{tenant_id}")
+
+    # First, get the certificate from the database to write its files
+    case ReactiveProxy.SSL.TenantCertificate.get_by_id(%{id: certificate_id}, authorize?: false) do
+      {:ok, tenant_cert} when not is_nil(tenant_cert) ->
+        # Ensure certificate directory exists and write files
+        File.mkdir_p!(cert_dir)
+
+        ca_cert_path = Path.join(cert_dir, "ca.pem")
+        ca_key_path = Path.join(cert_dir, "ca-key.pem")
+        serial_file_path = Path.join(cert_dir, "ca-cert.srl")
+
+        # Write certificate files
+        File.write!(ca_cert_path, tenant_cert.ca_cert_pem)
+
+        # Decrypt and write key
+        tenant_iding = tenant_id
+
+        {:ok, decrypted_key} =
+          ReactiveProxy.SSL.CertificateHelper.decrypt_private_key(
+            tenant_cert.ca_key_pem_encrypted,
+            tenant_iding
+          )
+
+        File.write!(ca_key_path, decrypted_key)
+        File.chmod!(ca_key_path, 0o600)
+
+        # Reset serial number file
+        File.write!(serial_file_path, "01\n")
+
+        # Update the active symlink
+        update_active_symlink(active_symlink, cert_dir, certificate_id)
+
+        # Clear cache for this tenant
+        clear_tenant_cache(tenant_id)
+
+        Logger.info(
+          "Successfully activated certificate #{certificate_id} for tenant #{tenant_id}"
+        )
+
+        :ok
+
+      _ ->
+        Logger.error("Certificate #{certificate_id} not found for tenant #{tenant_id}")
+        {:error, "Certificate not found"}
+    end
+  end
+
+  @doc """
+  Deactivates a tenant certificate by removing the active symlink.
+  Certificate files are kept on disk for potential reactivation.
+  """
+  def deactivate_tenant_certificate(tenant_id) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+    tenant_base_dir = Path.join(ssl_base_dir, "tenants/#{tenant_id}")
+    active_symlink = Path.join(tenant_base_dir, "active")
+
+    Logger.info("Deactivating certificate for tenant #{tenant_id}")
+
+    # Remove the active symlink (but keep all certificate files)
+    if File.exists?(active_symlink) do
+      case File.lstat(active_symlink) do
+        {:ok, %{type: :symlink}} ->
+          case File.rm(active_symlink) do
+            :ok ->
+              Logger.info("Successfully removed active symlink for tenant #{tenant_id}")
+
+            {:error, reason} ->
+              Logger.error("Failed to remove active symlink: #{inspect(reason)}")
+          end
+
+        {:ok, %{type: :directory}} ->
+          # Old directory structure exists - just log it, user will handle manually
+          Logger.warning(
+            "Active path at #{active_symlink} is a directory (old structure). Manual migration required."
+          )
+
+        _ ->
+          Logger.warning("Active path exists but is not a symlink")
+      end
+    else
+      Logger.info("No active symlink found for tenant #{tenant_id}")
+    end
+
+    # Clear the cache for this tenant (system will fall back to system CA)
+    clear_tenant_cache(tenant_id)
+
+    Logger.info(
+      "Tenant certificate deactivated for tenant #{tenant_id}. Certificate files preserved on disk."
+    )
+  end
+
+  @doc """
+  Permanently deletes a tenant certificate from disk.
+  This removes the certificate files and updates the active symlink if needed.
+  """
+  def delete_tenant_certificate(tenant_id, certificate_id) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+    tenant_base_dir = Path.join(ssl_base_dir, "tenants/#{tenant_id}")
+    certificates_dir = Path.join(tenant_base_dir, "certificates")
+    cert_dir = Path.join(certificates_dir, "cert-#{certificate_id}")
+    active_symlink = Path.join(tenant_base_dir, "active")
+
+    Logger.info("Permanently deleting certificate #{certificate_id} for tenant #{tenant_id}")
+
+    # Check if the certificate directory exists
+    if File.exists?(cert_dir) do
+      Logger.info("Found certificate directory, removing: #{cert_dir}")
+
+      case File.rm_rf(cert_dir) do
+        {:ok, _} ->
+          Logger.info("Successfully removed certificate files for #{certificate_id}")
+
+        {:error, reason, _} ->
+          Logger.error("Failed to remove certificate files: #{inspect(reason)}")
+          raise "Failed to delete certificate #{certificate_id}: #{inspect(reason)}"
+      end
+    else
+      Logger.warning("Certificate directory does not exist: #{cert_dir}")
+    end
+
+    # Check if the active symlink points to the deleted certificate
+    if File.exists?(active_symlink) do
+      case File.lstat(active_symlink) do
+        {:ok, %{type: :symlink}} ->
+          case File.read_link(active_symlink) do
+            {:ok, target} ->
+              # Convert relative path to absolute for comparison
+              absolute_target = Path.expand(target, Path.dirname(active_symlink))
+              absolute_cert_dir = Path.expand(cert_dir)
+
+              if absolute_target == absolute_cert_dir do
+                Logger.info("Active symlink points to deleted certificate, removing symlink")
+                File.rm!(active_symlink)
+              end
+
+            {:error, reason} ->
+              Logger.warning("Could not read active symlink target: #{inspect(reason)}")
+          end
+
+        _ ->
+          # Not a symlink or doesn't exist, nothing to do
+          :ok
+      end
+    end
+
+    # Clear the cache for this tenant
+    clear_tenant_cache(tenant_id)
+
+    Logger.info("Permanently deleted certificate #{certificate_id} for tenant #{tenant_id}")
   end
 
   @doc """
@@ -610,13 +863,63 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     load_ca_certificate()
   end
 
-  defp generate_domain_certificate_for_name(hostname, cert_name) do
+  defp generate_domain_certificate_for_name(hostname, cert_name, tenant_id, state) do
+    # Get CA certificate and key for signing
+    {_ca_key, _ca_cert, ca_cert_file, ca_key_file} = get_ca_for_tenant(tenant_id, state)
+
+    generate_domain_certificate_with_ca(hostname, cert_name, ca_cert_file, ca_key_file, tenant_id)
+  end
+
+  defp generate_domain_certificate_with_ca(
+         hostname,
+         cert_name,
+         ca_cert_file_val,
+         ca_key_file_val,
+         tenant_id
+       ) do
     Logger.debug("Generating certificate '#{cert_name}' for domain: #{hostname}")
 
-    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
-    cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
-    csr_file = Path.join(certs_dir(), "#{cert_name}.csr")
-    config_file = Path.join(certs_dir(), "#{cert_name}.conf")
+    # Store domain certificates in tenant-specific directory if tenant_id is provided
+    cert_dir =
+      if tenant_id do
+        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+        active_path = Path.join(ssl_base_dir, "tenants/#{tenant_id}/active")
+
+        # Only create domain cert directory if active symlink exists and points to a valid certificate
+        if File.exists?(active_path) do
+          case File.lstat(active_path) do
+            {:ok, %{type: :symlink}} ->
+              # Active is a symlink, safe to create domains directory
+              tenant_cert_dir = Path.join(active_path, "domains")
+              File.mkdir_p!(tenant_cert_dir)
+              tenant_cert_dir
+
+            _ ->
+              # Active exists but is not a symlink (old structure or misconfigured)
+              # Fall back to system cert directory
+              Logger.warning(
+                "Active path exists but is not a symlink for tenant #{tenant_id}, falling back to system certs"
+              )
+
+              certs_dir()
+          end
+        else
+          # No active certificate, fall back to system cert directory
+          Logger.debug(
+            "No active certificate for tenant #{tenant_id}, using system cert directory"
+          )
+
+          certs_dir()
+        end
+      else
+        # Fall back to system cert directory if no tenant
+        certs_dir()
+      end
+
+    key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
+    cert_file = Path.join(cert_dir, "#{cert_name}.pem")
+    csr_file = Path.join(cert_dir, "#{cert_name}.csr")
+    config_file = Path.join(cert_dir, "#{cert_name}.conf")
 
     # Determine the SAN entries based on cert_name
     san_entries =
@@ -681,11 +984,41 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     ])
 
     # Sign certificate with CA (with serial file protection)
-    # Backup serial file before use
-    backup_serial_file()
+    # Use tenant-specific serial file only if tenant has an active certificate
+    serial_file_path =
+      if tenant_id do
+        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+        active_path = Path.join(ssl_base_dir, "tenants/#{tenant_id}/active")
 
-    # Always use serial file (it's validated/created in init)
-    serial_args = ["-CAserial", serial_file()]
+        # Only use tenant serial if active symlink exists
+        if File.exists?(active_path) do
+          case File.lstat(active_path) do
+            {:ok, %{type: :symlink}} ->
+              tenant_serial_file = Path.join(active_path, "ca-cert.srl")
+              # Ensure serial file exists for tenant
+              unless File.exists?(tenant_serial_file) do
+                File.write!(tenant_serial_file, "01\n")
+              end
+
+              tenant_serial_file
+
+            _ ->
+              # Active exists but is not a symlink, use system serial
+              backup_serial_file()
+              serial_file()
+          end
+        else
+          # No active certificate, use system serial
+          backup_serial_file()
+          serial_file()
+        end
+      else
+        # Use system serial file
+        backup_serial_file()
+        serial_file()
+      end
+
+    serial_args = ["-CAserial", serial_file_path]
 
     {output, exit_code} =
       System.cmd(
@@ -696,9 +1029,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
           "-in",
           csr_file,
           "-CA",
-          ca_cert_file(),
+          ca_cert_file_val,
           "-CAkey",
-          ca_key_file()
+          ca_key_file_val
         ] ++
           serial_args ++
           [
@@ -757,7 +1090,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     Logger.debug("Generated certificate '#{cert_name}' for #{hostname}")
 
-    load_domain_certificate(cert_name)
+    load_domain_certificate(cert_name, cert_dir)
   end
 
   defp load_ca_certificate do
@@ -800,11 +1133,203 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     {ca_key, ca_cert}
   end
 
+  # Get CA certificate for a tenant, falling back to system CA if needed
+  defp get_ca_for_tenant(nil, state) do
+    # No tenant, use system CA
+    Logger.debug("No tenant_id provided, using system CA")
+    {state.ca_key, state.ca_cert, ca_cert_file(), ca_key_file()}
+  end
+
+  defp get_ca_for_tenant(tenant_id, state) do
+    # Expect tenant_id to already be in UUID string format with dashes
+    Logger.info("Checking for active certificate for tenant: #{inspect(tenant_id)}")
+
+    case ReactiveProxy.SSL.TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+           authorize?: false
+         ) do
+      {:ok, tenant_cert} when not is_nil(tenant_cert) ->
+        # Use tenant's certificate
+        Logger.info("✅ Using tenant-specific certificate: #{tenant_cert.name}")
+        use_tenant_certificate(tenant_cert, tenant_id)
+
+      error ->
+        # No active tenant certificate, use system CA
+        Logger.debug(
+          "No active tenant certificate found, using system CA. Error: #{inspect(error)}"
+        )
+
+        {state.ca_key, state.ca_cert, ca_cert_file(), ca_key_file()}
+    end
+  end
+
+  defp use_tenant_certificate(tenant_cert, tenant_id) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+
+    # New structure: certificates stored in individual directories
+    tenant_base_dir = Path.join(ssl_base_dir, "tenants/#{tenant_id}")
+    certificates_dir = Path.join(tenant_base_dir, "certificates")
+    cert_dir = Path.join(certificates_dir, "cert-#{tenant_cert.id}")
+    active_symlink = Path.join(tenant_base_dir, "active")
+
+    # Ensure certificate directory exists
+    File.mkdir_p!(cert_dir)
+
+    # Check if we need to migrate existing active directory
+    migrate_existing_active_directory_if_needed(tenant_base_dir, certificates_dir)
+
+    ca_cert_path = Path.join(cert_dir, "ca.pem")
+    ca_key_path = Path.join(cert_dir, "ca-key.pem")
+    serial_file_path = Path.join(cert_dir, "ca-cert.srl")
+
+    # Write certificate files to the certificate-specific directory
+    File.write!(ca_cert_path, tenant_cert.ca_cert_pem)
+
+    # Decrypt and write key
+    tenant_iding = tenant_id
+
+    {:ok, decrypted_key} =
+      ReactiveProxy.SSL.CertificateHelper.decrypt_private_key(
+        tenant_cert.ca_key_pem_encrypted,
+        tenant_iding
+      )
+
+    File.write!(ca_key_path, decrypted_key)
+    File.chmod!(ca_key_path, 0o600)
+
+    # Reset serial number file for this certificate
+    File.write!(serial_file_path, "01\n")
+
+    # Update the active symlink to point to this certificate
+    update_active_symlink(active_symlink, cert_dir, tenant_cert.id)
+
+    # Clean up old domain certificates when switching to a new CA
+    # (they were signed by the old CA and are no longer valid)
+    domains_dir = Path.join(cert_dir, "domains")
+
+    if File.exists?(domains_dir) do
+      Logger.info("Cleaning up old domain certificates for certificate #{tenant_cert.id}")
+      File.rm_rf!(domains_dir)
+    end
+
+    # Clear the cache for this tenant
+    clear_tenant_cache(tenant_id)
+
+    Logger.info(
+      "Activated certificate #{tenant_cert.id} (#{tenant_cert.name}) for tenant #{tenant_id}"
+    )
+
+    # Return the paths and loaded certificate data (use symlinked paths for compatibility)
+    active_ca_cert_path = Path.join(active_symlink, "ca.pem")
+    active_ca_key_path = Path.join(active_symlink, "ca-key.pem")
+
+    {:ok, ca_key_pem} = File.read(active_ca_key_path)
+    {:ok, ca_cert_pem} = File.read(active_ca_cert_path)
+
+    ca_key = decode_key(ca_key_pem)
+    ca_cert = decode_cert(ca_cert_pem)
+
+    {ca_key, ca_cert, active_ca_cert_path, active_ca_key_path}
+  end
+
+  defp update_active_symlink(active_symlink, cert_dir, cert_id) do
+    # Remove existing symlink if it exists
+    if File.exists?(active_symlink) do
+      case File.lstat(active_symlink) do
+        {:ok, %{type: :symlink}} ->
+          File.rm!(active_symlink)
+          Logger.debug("Removed existing active symlink")
+
+        {:ok, %{type: :directory}} ->
+          Logger.warning(
+            "Active path is a directory, not a symlink. This should have been migrated."
+          )
+
+        _ ->
+          Logger.warning("Active path exists but is neither symlink nor directory")
+      end
+    end
+
+    # Create relative path for the symlink (more portable)
+    relative_cert_path = Path.relative_to(cert_dir, Path.dirname(active_symlink))
+
+    # Create new symlink
+    case File.ln_s(relative_cert_path, active_symlink) do
+      :ok ->
+        Logger.info("Created active symlink pointing to certificate #{cert_id}")
+
+      {:error, reason} ->
+        Logger.error("Failed to create active symlink: #{inspect(reason)}")
+        raise "Failed to create active symlink for certificate #{cert_id}: #{inspect(reason)}"
+    end
+  end
+
+  defp migrate_existing_active_directory_if_needed(tenant_base_dir, certificates_dir) do
+    active_path = Path.join(tenant_base_dir, "active")
+
+    # Check if active exists and is a directory (old structure)
+    case File.lstat(active_path) do
+      {:ok, %{type: :directory}} ->
+        Logger.info("Migrating existing active directory to new symlink structure")
+
+        # Create certificates directory if it doesn't exist
+        File.mkdir_p!(certificates_dir)
+
+        # Move the active directory to a certificate directory
+        # We'll use a temporary ID since we don't have the actual cert ID here
+        migration_cert_dir =
+          Path.join(certificates_dir, "cert-migrated-#{:os.system_time(:second)}")
+
+        case File.rename(active_path, migration_cert_dir) do
+          :ok ->
+            Logger.info("Migrated active directory to #{migration_cert_dir}")
+
+          # Note: The symlink will be created when use_tenant_certificate is called
+          {:error, reason} ->
+            Logger.error("Failed to migrate active directory: #{inspect(reason)}")
+        end
+
+      {:ok, %{type: :symlink}} ->
+        # Already a symlink, nothing to do
+        :ok
+
+      {:error, :enoent} ->
+        # Doesn't exist, nothing to do
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Could not check active path: #{inspect(reason)}")
+    end
+  end
+
+  defp decode_key(key_pem) do
+    case :public_key.pem_decode(key_pem) do
+      [{:RSAPrivateKey, key_der, _}] ->
+        :public_key.der_decode(:RSAPrivateKey, key_der)
+
+      [{:PrivateKeyInfo, key_der, _}] ->
+        :public_key.der_decode(:PrivateKeyInfo, key_der)
+
+      _ ->
+        raise "Unsupported key format"
+    end
+  end
+
+  defp decode_cert(cert_pem) do
+    case :public_key.pem_decode(cert_pem) do
+      [{:Certificate, cert_der, _}] ->
+        :public_key.pkix_decode_cert(cert_der, :otp)
+
+      _ ->
+        raise "Unsupported certificate format"
+    end
+  end
+
   # Removed unused generate_domain_certificate backward compatibility wrapper
 
-  defp load_domain_certificate(cert_name) do
-    cert_file = Path.join(certs_dir(), "#{cert_name}.pem")
-    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
+  defp load_domain_certificate(cert_name, cert_dir) do
+    cert_dir = cert_dir || certs_dir()
+    cert_file = Path.join(cert_dir, "#{cert_name}.pem")
+    key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
 
     # Load private key (handle both RSA and PKCS#8 formats)
     {:ok, key_pem} = File.read(key_file)
@@ -843,6 +1368,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # Return both the private key and the DER-encoded certificate
     # The DER format is what SSL expects for the cert option if passing data directly
     # But since we're using file paths, we return this for compatibility
-    {:ok, {private_key, cert_der}}
+    # Also return the file paths for the proxy server to use
+    {:ok, {private_key, cert_der, cert_file, key_file}}
   end
 end

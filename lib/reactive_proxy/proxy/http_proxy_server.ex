@@ -709,9 +709,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Generate certificate for this domain
     Logger.info("[CONNECT] Getting certificate for #{host}...")
+    tenant_id = Map.get(auth_info, :tenant_id)
 
-    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
-      {:ok, {_private_key, _certificate}} ->
+    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host, tenant_id) do
+      {:ok, {_private_key, _certificate, cert_file, key_file}} ->
         Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
 
         # Send 200 Connection established
@@ -725,17 +726,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # Set socket to raw mode for SSL and ensure we control it
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
-
-            # Use file paths with wildcard cert names
-            # We need to get the cert_name that was used to generate the certificate
-            cert_name = ReactiveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
-
-            certs_dir =
-              Application.get_env(:reactive_proxy, :storage_paths, [])[:ssl_certs_dir] ||
-                "priv/ssl/certs"
-
-            cert_file = Path.join(certs_dir, "#{cert_name}.pem")
-            key_file = Path.join(certs_dir, "#{cert_name}-key.pem")
 
             handle_ssl_termination(
               socket,
@@ -778,8 +768,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Generate certificate for this domain
     Logger.info("[CONNECT] Getting certificate for mocked #{host}...")
+    tenant_id = Map.get(auth_info, :tenant_id)
 
-    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
+    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host, tenant_id) do
       {:ok, {_private_key, _certificate}} ->
         Logger.info(
           "[CONNECT] Got certificate for #{host}, setting up SSL termination for mocked requests"

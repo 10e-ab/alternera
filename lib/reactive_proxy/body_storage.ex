@@ -4,6 +4,7 @@ defmodule ReactiveProxy.BodyStorage do
 
   For small bodies (< 64KB), stores inline in the database.
   For large bodies (>= 64KB), stores on disk and saves file path in database.
+
   """
 
   require Logger

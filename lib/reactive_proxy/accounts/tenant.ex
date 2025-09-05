@@ -193,6 +193,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :http_exchanges, ReactiveProxy.Proxy.HttpExchange
     has_many :mocks, ReactiveProxy.Proxy.Mock
     has_many :api_keys, ReactiveProxy.Accounts.ApiKey
+    has_many :certificates, ReactiveProxy.SSL.TenantCertificate
 
     # For AshAuthentication API key strategy
     has_many :valid_api_keys, ReactiveProxy.Accounts.ApiKey do

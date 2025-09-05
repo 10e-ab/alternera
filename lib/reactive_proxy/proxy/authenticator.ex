@@ -319,11 +319,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         where: ip.active == true and pu.active == true,
         select: %{
           ip_address: ip.ip_address,
-          proxy_user_id: ip.proxy_user_id,
+          proxy_user_id: type(ip.proxy_user_id, Ecto.UUID),
           proxy_user_username: pu.username,
           proxy_user_display_name: pu.display_name,
           proxy_user_auth_mode: pu.auth_mode,
-          tenant_id: ip.tenant_id
+          tenant_id: type(ip.tenant_id, Ecto.UUID)
         }
 
     case ReactiveProxy.Repo.all(query) do
