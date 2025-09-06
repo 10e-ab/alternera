@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
         |> assign(:current_tenant, tenant)
         |> assign(:current_membership, membership)
         |> assign(:certificates, certificates)
+        |> assign(:has_certificates, length(certificates) > 0)
         |> assign(:can_edit_tenant, can_edit_tenant)
         |> assign(:can_manage_proxy, can_manage_proxy)
         |> assign(:user_tenants, user_tenants)
@@ -163,7 +164,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
               </div>
             </div>
 
-            <%= if @certificates == [] do %>
+            <%= if not @has_certificates do %>
               <div class="text-center py-12">
                 <svg
                   class="mx-auto h-12 w-12 text-gray-400"
@@ -209,7 +210,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
                   </thead>
                   <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
                     <%= for cert <- @certificates do %>
-                      <tr>
+                      <tr id={"cert-#{cert.id}"}>
                         <td class="px-6 py-4 whitespace-nowrap">
                           <div>
                             <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
@@ -675,6 +676,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   end
 
   def handle_event("view_details", %{"id" => id}, socket) do
+    # Find certificate from assigns
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
     {:noreply, assign(socket, :selected_certificate, cert)}
   end
@@ -690,11 +692,14 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     case generate_and_save_certificate(params, tenant.id) do
       {:ok, cert} ->
         Logger.info("Certificate generated successfully: #{inspect(cert.id)}")
-        certificates = load_tenant_certificates(tenant.id)
+
+        # Add to certificates list at the beginning
+        updated_certificates = [cert | socket.assigns.certificates]
 
         socket =
           socket
-          |> assign(:certificates, certificates)
+          |> assign(:certificates, updated_certificates)
+          |> assign(:has_certificates, true)
           |> assign(:show_generate_form, false)
           |> put_flash(:info, "Certificate generated successfully")
 
@@ -711,12 +716,14 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     tenant = socket.assigns.current_tenant
 
     case upload_and_save_certificate(params, tenant.id) do
-      {:ok, _cert} ->
-        certificates = load_tenant_certificates(tenant.id)
+      {:ok, cert} ->
+        # Add to certificates list at the beginning
+        updated_certificates = [cert | socket.assigns.certificates]
 
         socket =
           socket
-          |> assign(:certificates, certificates)
+          |> assign(:certificates, updated_certificates)
+          |> assign(:has_certificates, true)
           |> assign(:show_upload_form, false)
           |> put_flash(:info, "Certificate uploaded successfully")
 
@@ -729,39 +736,126 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   end
 
   def handle_event("activate", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    Logger.info("Activating certificate with id: #{id}")
+    tenant_id = socket.assigns.current_tenant.id
+
+    # Get all certificates from assigns
+    all_certs = socket.assigns.certificates
+    cert = Enum.find(all_certs, &(&1.id == id))
 
     if cert do
-      # First deactivate any other active certificates for this tenant
-      socket.assigns.certificates
-      |> Enum.filter(&(&1.active && &1.id != cert.id))
-      |> Enum.each(fn active_cert ->
-        TenantCertificate.deactivate(active_cert, authorize?: false)
-      end)
+      Logger.info("Found certificate: #{cert.name}, current active status: #{cert.active}")
 
-      # Now activate the selected certificate
-      case TenantCertificate.activate(cert, authorize?: false) do
-        {:ok, _} ->
-          # Also create the symlink on disk
-          ReactiveProxy.SSL.CertificateManager.activate_tenant_certificate(
-            socket.assigns.current_tenant.id,
-            cert.id
-          )
+      # Check if certificate is already active
+      if cert.active do
+        Logger.info("Certificate #{cert.id} is already active")
+        {:noreply, put_flash(socket, :info, "Certificate is already active")}
+      else
+        # Find any currently active certificates
+        active_certs =
+          all_certs
+          |> Enum.filter(&(&1.active && &1.id != cert.id))
 
-          certificates = load_tenant_certificates(socket.assigns.current_tenant.id)
+        Logger.info("Found #{length(active_certs)} active certificates to deactivate")
 
-          socket =
-            socket
-            |> assign(:certificates, certificates)
-            |> put_flash(:info, "Certificate activated")
+        # Deactivate all currently active certificates in the database
+        deactivation_results =
+          active_certs
+          |> Enum.map(fn active_cert ->
+            Logger.info("Deactivating certificate: #{active_cert.id}")
+            result = TenantCertificate.deactivate(active_cert, authorize?: false)
+            Logger.info("Deactivation result for #{active_cert.id}: #{inspect(result)}")
+            result
+          end)
 
+        # Check if all deactivations succeeded
+        all_deactivations_succeeded =
+          Enum.all?(deactivation_results, fn
+            {:ok, _} -> true
+            _ -> false
+          end)
+
+        if not all_deactivations_succeeded do
+          Logger.error("Failed to deactivate some certificates")
+          socket = put_flash(socket, :error, "Failed to deactivate existing certificate")
           {:noreply, socket}
+        else
+          Logger.info("All deactivations succeeded, now activating certificate #{cert.id}")
 
-        {:error, _} ->
-          socket = put_flash(socket, :error, "Failed to activate certificate")
-          {:noreply, socket}
+          # Activate the selected certificate in the database
+          case TenantCertificate.activate(cert, authorize?: false) do
+            {:ok, updated_cert} ->
+              Logger.info(
+                "Certificate #{cert.id} activated in database: active=#{updated_cert.active}"
+              )
+
+              # Update the filesystem and clear cache
+              # This function handles removing old symlink and creating new one
+              case ReactiveProxy.SSL.CertificateManager.activate_tenant_certificate(
+                     tenant_id,
+                     cert.id
+                   ) do
+                :ok ->
+                  Logger.info(
+                    "Certificate #{cert.id} activated successfully on disk and cache cleared"
+                  )
+
+                  # Update certificates in assigns only - maintain original order
+                  updated_certificates =
+                    all_certs
+                    |> Enum.map(fn c ->
+                      cond do
+                        c.id == cert.id -> %{c | active: true}
+                        c.active -> %{c | active: false}
+                        true -> c
+                      end
+                    end)
+
+                  socket =
+                    socket
+                    |> assign(:certificates, updated_certificates)
+                    |> put_flash(:info, "Certificate activated successfully")
+
+                  {:noreply, socket}
+
+                {:error, reason} ->
+                  Logger.error("Failed to activate certificate on disk: #{inspect(reason)}")
+                  # Rollback the database change
+                  TenantCertificate.deactivate(updated_cert, authorize?: false)
+
+                  socket =
+                    put_flash(
+                      socket,
+                      :error,
+                      "Failed to activate certificate on disk: #{inspect(reason)}"
+                    )
+
+                  {:noreply, socket}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to activate certificate in database: #{inspect(error)}")
+
+              error_message =
+                case error do
+                  %Ash.Error.Invalid{errors: errors} ->
+                    errors
+                    |> Enum.map(fn e -> Map.get(e, :message, "Unknown error") end)
+                    |> Enum.join(", ")
+
+                  _ ->
+                    inspect(error)
+                end
+
+              socket =
+                put_flash(socket, :error, "Failed to activate certificate: #{error_message}")
+
+              {:noreply, socket}
+          end
+        end
       end
     else
+      Logger.error("Certificate not found with id: #{id}")
       {:noreply, put_flash(socket, :error, "Certificate not found")}
     end
   end
@@ -769,51 +863,74 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   def handle_event("deactivate", %{"id" => id}, socket) do
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
 
-    case TenantCertificate.deactivate(cert, authorize?: false) do
-      {:ok, _} ->
-        # Clean up certificate files and cache for this tenant
-        ReactiveProxy.SSL.CertificateManager.deactivate_tenant_certificate(
-          socket.assigns.current_tenant.id
-        )
+    if cert do
+      case TenantCertificate.deactivate(cert, authorize?: false) do
+        {:ok, _} ->
+          # Clean up certificate files and cache for this tenant
+          ReactiveProxy.SSL.CertificateManager.deactivate_tenant_certificate(
+            socket.assigns.current_tenant.id
+          )
 
-        certificates = load_tenant_certificates(socket.assigns.current_tenant.id)
+          # Update certificates in assigns only - maintain original order
+          updated_certificates =
+            socket.assigns.certificates
+            |> Enum.map(fn c ->
+              if c.id == cert.id do
+                %{c | active: false}
+              else
+                c
+              end
+            end)
 
-        socket =
-          socket
-          |> assign(:certificates, certificates)
-          |> put_flash(:info, "Certificate deactivated")
+          socket =
+            socket
+            |> assign(:certificates, updated_certificates)
+            |> put_flash(:info, "Certificate deactivated")
 
-        {:noreply, socket}
+          {:noreply, socket}
 
-      {:error, _} ->
-        socket = put_flash(socket, :error, "Failed to deactivate certificate")
-        {:noreply, socket}
+        {:error, _} ->
+          socket = put_flash(socket, :error, "Failed to deactivate certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Certificate not found")}
     end
   end
 
   def handle_event("delete", %{"id" => id}, socket) do
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
 
-    case TenantCertificate.destroy(cert, authorize?: false) do
-      {:ok, _} ->
-        # Clean up certificate files from disk
-        ReactiveProxy.SSL.CertificateManager.delete_tenant_certificate(
-          socket.assigns.current_tenant.id,
-          cert.id
-        )
+    if cert do
+      case TenantCertificate.destroy(cert, authorize?: false) do
+        {:ok, _} ->
+          # Clean up certificate files from disk
+          ReactiveProxy.SSL.CertificateManager.delete_tenant_certificate(
+            socket.assigns.current_tenant.id,
+            cert.id
+          )
 
-        certificates = load_tenant_certificates(socket.assigns.current_tenant.id)
+          # Remove certificate from assigns
+          updated_certificates =
+            socket.assigns.certificates
+            |> Enum.filter(fn c -> c.id != cert.id end)
 
-        socket =
-          socket
-          |> assign(:certificates, certificates)
-          |> put_flash(:info, "Certificate deleted")
+          has_more = length(updated_certificates) > 0
 
-        {:noreply, socket}
+          socket =
+            socket
+            |> assign(:certificates, updated_certificates)
+            |> assign(:has_certificates, has_more)
+            |> put_flash(:info, "Certificate deleted")
 
-      {:error, _} ->
-        socket = put_flash(socket, :error, "Failed to delete certificate")
-        {:noreply, socket}
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = put_flash(socket, :error, "Failed to delete certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Certificate not found")}
     end
   end
 
@@ -891,6 +1008,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       TenantCertificate
       |> Ash.Query.for_read(:read)
       |> Ash.Query.filter(tenant_id: tenant_id)
+      |> Ash.Query.sort(inserted_at: :desc)
 
     case Ash.read(query, authorize?: false) do
       {:ok, certs} -> certs

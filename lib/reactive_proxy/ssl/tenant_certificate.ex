@@ -260,6 +260,6 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
   end
 
   identities do
-    identity :unique_active_per_tenant, [:tenant_id, :active]
+    identity :unique_active_per_tenant, [:tenant_id], where: expr(active == true)
   end
 end

@@ -37,6 +37,18 @@ defmodule ReactiveProxy.SettingsCache do
     GenServer.call(__MODULE__, {:get_ignored_hosts, normalized_id})
   end
 
+  @doc """
+  Get the active certificate ID for a specific tenant from cached settings.
+  Returns nil if no active certificate, or :no_active_cert as a sentinel value
+  to avoid repeated database queries.
+  Handles both binary and string UUID formats.
+  """
+  def get_active_certificate_id(tenant_id) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_active_certificate_id, normalized_id})
+  end
+
   # Helper function to normalize tenant_id to string format
   defp normalize_tenant_id(nil), do: nil
 
@@ -84,13 +96,8 @@ defmodule ReactiveProxy.SettingsCache do
       if tenant_id do
         tenant_settings = Map.get(state.tenant_settings, tenant_id, %{})
 
-        Logger.debug(
-          "SettingsCache.get_settings for tenant #{inspect(tenant_id)}: #{inspect(tenant_settings)}"
-        )
-
         tenant_settings
       else
-        Logger.debug("SettingsCache.get_settings for nil tenant: returning empty settings")
         %{}
       end
 
@@ -110,6 +117,19 @@ defmodule ReactiveProxy.SettingsCache do
     {:reply, ignored_hosts, state}
   end
 
+  @impl true
+  def handle_call({:get_active_certificate_id, tenant_id}, _from, state) do
+    active_cert_id =
+      if tenant_id do
+        settings = Map.get(state.tenant_settings, tenant_id, %{})
+        Map.get(settings, :active_certificate_id)
+      else
+        nil
+      end
+
+    {:reply, active_cert_id, state}
+  end
+
   # Support legacy calls without tenant_id - return empty settings
   @impl true
   def handle_call(:get_settings, _from, state) do
@@ -123,7 +143,6 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def handle_cast(:refresh, state) do
-    Logger.debug("Refreshing settings cache from database")
     tenant_settings = load_tenant_settings()
 
     Logger.info("Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants")
@@ -133,7 +152,6 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def handle_info(:scheduled_refresh, state) do
-    Logger.debug("Performing scheduled settings cache refresh")
     tenant_settings = load_tenant_settings()
     schedule_refresh()
     {:noreply, %{state | tenant_settings: tenant_settings}}
@@ -163,6 +181,9 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   defp tenant_to_settings_map(tenant) do
+    # Get active certificate ID for this tenant
+    active_certificate_id = get_active_certificate_id_for_tenant(tenant.id)
+
     %{
       ignored_hosts: tenant.ignored_hosts || [],
       mask_headers: tenant.mask_headers || [],
@@ -173,6 +194,7 @@ defmodule ReactiveProxy.SettingsCache do
       redact_headers: tenant.redact_headers || [],
       redact_query_params: tenant.redact_query_params || [],
       redact_body_patterns: tenant.redact_body_patterns || [],
+      active_certificate_id: active_certificate_id,
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,
       timezone: "UTC"
@@ -181,5 +203,19 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp schedule_refresh do
     Process.send_after(self(), :scheduled_refresh, @refresh_interval)
+  end
+
+  # Helper function to get active certificate ID from database for a specific tenant
+  defp get_active_certificate_id_for_tenant(tenant_id) do
+    case ReactiveProxy.SSL.TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+           authorize?: false
+         ) do
+      {:ok, tenant_cert} when not is_nil(tenant_cert) ->
+        tenant_cert.id
+
+      _ ->
+        # Use :no_active_cert as sentinel value to avoid repeated DB queries
+        :no_active_cert
+    end
   end
 end

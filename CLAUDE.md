@@ -51,6 +51,19 @@ When asked to commit ALWAYS run `mix format` first, then run `mix precommit` to 
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
 
+## Connecting to Running Instance
+When the Phoenix server is started with `iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
+
+```bash
+# Run a command via RPC
+elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret -e ':rpc.call(:"reactive_proxy@127.0.0.1", ModuleName, :function_name, [args])'
+
+# Example: Clear the certificate cache
+elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret -e ':rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.SSL.CertificateManager, :clear_cache, [])'
+```
+
+This is useful for running maintenance commands or debugging without restarting the server.
+
 ## Integration Testing
 **IMPORTANT:** Always run integration tests after making changes and before committing your code.
 
