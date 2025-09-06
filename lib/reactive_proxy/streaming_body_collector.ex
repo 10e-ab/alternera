@@ -110,11 +110,16 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     content_type = collector.content_type || "application/octet-stream"
 
     # Use BodyStorage to determine final storage
+    # Note: StreamingBodyCollector doesn't have URL information, so we pass "streaming"
     case ReactiveProxy.BodyStorage.store_body(
            content,
            content_type,
            collector.record_id,
-           collector.tenant_id
+           collector.tenant_id,
+           # No headers available in streaming context
+           %{},
+           # Default URL for streaming context
+           "streaming"
          ) do
       {:ok, result} -> {:ok, result}
       {:error, reason} -> {:error, reason}
@@ -127,12 +132,17 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       content_type = collector.content_type || "application/octet-stream"
 
       # Store using BodyStorage (it will handle the final file placement)
+      # Note: StreamingBodyCollector doesn't have URL information, so we pass "streaming"
       result =
         case ReactiveProxy.BodyStorage.store_body(
                content,
                content_type,
                collector.record_id,
-               collector.tenant_id
+               collector.tenant_id,
+               # No headers available in streaming context
+               %{},
+               # Default URL for streaming context
+               "streaming"
              ) do
           {:ok, storage_result} ->
             # Clean up temp file

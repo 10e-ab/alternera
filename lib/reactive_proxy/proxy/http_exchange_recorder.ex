@@ -149,7 +149,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     request_storage = store_request_body(prepared_request, record_id, tenant_id)
 
     # Handle response body storage
-    response_storage = store_response_body(response, record_id, tenant_id)
+    response_storage = store_response_body(response, record_id, tenant_id, prepared_request.url)
 
     # Build attributes for the exchange
     attrs =
@@ -203,7 +203,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     # Use provided error body or generate default one
     final_error_body = error_body || format_error_body(error_reason)
-    error_storage = store_error_body(final_error_body, record_id, content_type, tenant_id)
+
+    error_storage =
+      store_error_body(final_error_body, record_id, content_type, tenant_id, prepared_request.url)
 
     # Build attributes for the failed exchange
     attrs =
@@ -250,7 +252,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                content_type,
                record_id,
                tenant_id,
-               prepared_request.headers
+               prepared_request.headers,
+               prepared_request.url
              ) do
           {:ok, result} -> result
           {:error, _} -> create_empty_storage_result()
@@ -261,7 +264,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_response_body(response, record_id, tenant_id) do
+  defp store_response_body(response, record_id, tenant_id, url) do
     # Normalize response headers
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
@@ -282,7 +285,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                content_type,
                record_id,
                tenant_id,
-               redacted_headers
+               redacted_headers,
+               url
              ) do
           {:ok, result} -> result
           {:error, _} -> create_empty_storage_result()
@@ -293,8 +297,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_error_body(error_body, record_id, content_type, tenant_id) do
-    case BodyStorage.store_body(error_body, content_type, record_id, tenant_id, %{}) do
+  defp store_error_body(error_body, record_id, content_type, tenant_id, url) do
+    case BodyStorage.store_body(error_body, content_type, record_id, tenant_id, %{}, url) do
       {:ok, result} ->
         Logger.debug("Error body storage result: #{inspect(result)}")
         result

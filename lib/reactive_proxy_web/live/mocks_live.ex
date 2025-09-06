@@ -682,6 +682,21 @@ defmodule ReactiveProxyWeb.MocksLive do
   # Generate download filename for mock body
   defp generate_download_filename(mock, type) do
     timestamp = DateTime.utc_now() |> DateTime.to_unix()
-    "mock_#{type}_#{mock.id}_#{timestamp}.dat"
+
+    # Import the helper functions from BodyStorage
+    alias ReactiveProxy.BodyStorage
+
+    # Get URL pattern from mock
+    url = Map.get(mock, :url_pattern)
+
+    # Extract endpoint name from URL pattern
+    endpoint = if url, do: BodyStorage.extract_endpoint_from_url(url), else: "unknown"
+
+    # Get file extension based on content type - mocks have response_content_type
+    content_type = Map.get(mock, :response_content_type, "application/octet-stream")
+    extension = BodyStorage.content_type_to_extension(content_type)
+
+    # Format: mock_<type>_<endpoint>_<timestamp>.<extension>
+    "mock_#{type}_#{endpoint}_#{timestamp}#{extension}"
   end
 end

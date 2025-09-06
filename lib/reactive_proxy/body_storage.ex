@@ -30,22 +30,14 @@ defmodule ReactiveProxy.BodyStorage do
         }
 
   @doc """
-  Stores body content, choosing appropriate storage method based on size and type.
+  Stores body content with headers and URL for better file naming.
   Tenant ID is required for proper folder organization.
+  URL is required for meaningful file naming.
   """
-  @spec store_body(binary(), String.t(), String.t(), String.t() | nil) ::
+  @spec store_body(binary(), String.t(), String.t(), String.t() | nil, map(), String.t()) ::
           {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id, tenant_id) when is_binary(body) do
-    store_body(body, content_type, record_id, tenant_id, %{})
-  end
-
-  @doc """
-  Stores body content with optional headers to check for compression.
-  Tenant ID is required for proper folder organization.
-  """
-  @spec store_body(binary(), String.t(), String.t(), String.t() | nil, map()) ::
-          {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id, tenant_id, headers) when is_binary(body) do
+  def store_body(body, content_type, record_id, tenant_id, headers, url)
+      when is_binary(body) and is_binary(url) do
     size = byte_size(body)
 
     cond do
@@ -56,7 +48,7 @@ defmodule ReactiveProxy.BodyStorage do
         store_inline(body, content_type, size, headers)
 
       true ->
-        store_to_file(body, content_type, record_id, tenant_id, size)
+        store_to_file(body, content_type, record_id, tenant_id, size, url)
     end
   end
 
@@ -178,8 +170,8 @@ defmodule ReactiveProxy.BodyStorage do
   """
   @spec cleanup_tenant_files(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def cleanup_tenant_files(tenant_id) when is_binary(tenant_id) do
-    tenant_folder = "tenant_#{tenant_id}"
-    tenant_path = Path.join(storage_dir(), tenant_folder)
+    # Use new path structure: /tenants/<tenant_id>/
+    tenant_path = Path.join([storage_dir(), "tenants", tenant_id])
 
     case File.rm_rf(tenant_path) do
       {:ok, files_and_dirs} ->
@@ -204,8 +196,8 @@ defmodule ReactiveProxy.BodyStorage do
   """
   @spec get_tenant_storage_stats(String.t()) :: {:ok, map()} | {:error, term()}
   def get_tenant_storage_stats(tenant_id) when is_binary(tenant_id) do
-    tenant_folder = "tenant_#{tenant_id}"
-    tenant_path = Path.join(storage_dir(), tenant_folder)
+    # Use new path structure: /tenants/<tenant_id>/
+    tenant_path = Path.join([storage_dir(), "tenants", tenant_id])
 
     case File.exists?(tenant_path) do
       false ->
@@ -303,9 +295,9 @@ defmodule ReactiveProxy.BodyStorage do
     {:ok, result}
   end
 
-  defp store_to_file(body, content_type, record_id, tenant_id, size) do
+  defp store_to_file(body, content_type, record_id, tenant_id, size, url) do
     with :ok <- ensure_storage_dir(),
-         file_path <- generate_file_path(record_id, tenant_id),
+         file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
       # File-stored content is always considered truncated for UI display purposes
       # since we only show a preview of large files in the interface
@@ -324,7 +316,7 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  defp generate_file_path(record_id, tenant_id) do
+  defp generate_file_path(record_id, tenant_id, url, content_type) do
     # Create tenant-based directory structure with date subdirectories
     date = Date.utc_today()
     year = to_string(date.year)
@@ -332,17 +324,19 @@ defmodule ReactiveProxy.BodyStorage do
     day = date.day |> to_string() |> String.pad_leading(2, "0")
 
     # Organize by tenant first, then date
-    # If no tenant_id, use "no_tenant" folder
+    # Using /tenants/<id>/body_storage/... structure (similar to certificate storage)
+    # If no tenant_id, use "system" folder
     # Convert binary UUID to string if necessary
-    tenant_folder =
+    tenant_id_str =
       case tenant_id do
-        nil -> "no_tenant"
-        <<_::128>> = uuid -> "tenant_#{Ecto.UUID.cast!(uuid)}"
-        id when is_binary(id) -> "tenant_#{id}"
-        _ -> "no_tenant"
+        nil -> "system"
+        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
+        id when is_binary(id) -> id
+        _ -> "system"
       end
 
-    dir = Path.join([storage_dir(), tenant_folder, year, month, day])
+    # Build path: /tenants/<tenant_id>/year/month/day/
+    dir = Path.join([storage_dir(), "tenants", tenant_id_str, year, month, day])
 
     # Create directory with better error handling
     case File.mkdir_p(dir) do
@@ -353,11 +347,13 @@ defmodule ReactiveProxy.BodyStorage do
         Logger.error("Failed to create directory #{dir}: #{inspect(reason)}")
         # Try to create parent directories one by one
         storage_base = storage_dir()
-        tenant_dir = Path.join(storage_base, tenant_folder)
+        tenants_dir = Path.join(storage_base, "tenants")
+        tenant_dir = Path.join(tenants_dir, tenant_id_str)
         year_dir = Path.join(tenant_dir, year)
         month_dir = Path.join(year_dir, month)
 
         with :ok <- File.mkdir_p(storage_base),
+             :ok <- File.mkdir_p(tenants_dir),
              :ok <- File.mkdir_p(tenant_dir),
              :ok <- File.mkdir_p(year_dir),
              :ok <- File.mkdir_p(month_dir),
@@ -370,7 +366,13 @@ defmodule ReactiveProxy.BodyStorage do
         end
     end
 
-    filename = "#{record_id}.bin"
+    # Generate filename with endpoint and proper extension
+    endpoint = extract_endpoint_from_url(url)
+    extension = content_type_to_extension(content_type)
+
+    # Format: <record_id>_<endpoint>.<extension>
+    # The record_id ensures uniqueness, endpoint provides context
+    filename = "#{record_id}_#{endpoint}#{extension}"
     Path.join(dir, filename)
   end
 
@@ -465,4 +467,88 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   defp is_compressed_content?(_), do: false
+
+  @doc """
+  Maps content type to file extension.
+  """
+  def content_type_to_extension(content_type) when is_binary(content_type) do
+    # Extract the main type without parameters (e.g., "text/html; charset=utf-8" -> "text/html")
+    main_type =
+      content_type
+      |> String.split(";")
+      |> List.first()
+      |> String.trim()
+      |> String.downcase()
+
+    case main_type do
+      "application/json" -> ".json"
+      "text/plain" -> ".txt"
+      "text/html" -> ".html"
+      "application/xml" -> ".xml"
+      "text/xml" -> ".xml"
+      "application/pdf" -> ".pdf"
+      "image/png" -> ".png"
+      "image/jpeg" -> ".jpg"
+      "image/jpg" -> ".jpg"
+      "image/gif" -> ".gif"
+      "image/svg+xml" -> ".svg"
+      "text/css" -> ".css"
+      "application/javascript" -> ".js"
+      "text/javascript" -> ".js"
+      "application/x-www-form-urlencoded" -> ".txt"
+      "application/octet-stream" -> ".bin"
+      "application/zip" -> ".zip"
+      "application/gzip" -> ".gz"
+      "text/csv" -> ".csv"
+      "application/vnd.ms-excel" -> ".xls"
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> ".xlsx"
+      _ -> ".dat"
+    end
+  end
+
+  def content_type_to_extension(_), do: ".dat"
+
+  @doc """
+  Extracts a safe filename from a URL endpoint.
+  """
+  def extract_endpoint_from_url(url) when is_binary(url) do
+    try do
+      # Parse the URL
+      uri = URI.parse(url)
+
+      # Get the path, default to root if empty
+      path = uri.path || "/"
+
+      # Split path and get the last segment
+      segments = String.split(path, "/", trim: true)
+
+      last_segment =
+        case segments do
+          [] -> "root"
+          list -> List.last(list)
+        end
+
+      # Remove any file extension from the segment
+      base_name =
+        last_segment
+        |> String.split(".")
+        |> List.first()
+
+      # Sanitize for filesystem (remove special characters, limit length)
+      sanitized =
+        base_name
+        |> String.replace(~r/[^a-zA-Z0-9_-]/, "_")
+        # Limit length to prevent overly long filenames
+        |> String.slice(0, 50)
+
+      # Return sanitized name or "unknown" if empty
+      if sanitized == "" do
+        "unknown"
+      else
+        sanitized
+      end
+    rescue
+      _ -> "unknown"
+    end
+  end
 end

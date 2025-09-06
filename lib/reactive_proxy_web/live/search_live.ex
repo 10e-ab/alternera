@@ -448,7 +448,8 @@ defmodule ReactiveProxyWeb.SearchLive do
         # File-stored body - read from disk
         case File.read(file_path) do
           {:ok, content} ->
-            filename = generate_download_filename(record, type)
+            # Use the actual filename from disk
+            filename = Path.basename(file_path)
 
             socket =
               socket
@@ -465,31 +466,11 @@ defmodule ReactiveProxyWeb.SearchLive do
             {:noreply, socket}
         end
 
-      %{storage_type: storage_type, content_type: content_type}
+      %{storage_type: storage_type}
       when storage_type in [:inline_text, :inline_binary] ->
-        # Inline-stored body
-        content =
-          case storage_type do
-            :inline_text -> record.text_body || ""
-            :inline_binary -> record.binary_body || ""
-          end
-
-        if is_binary(content) and byte_size(content) > 0 do
-          filename = generate_download_filename(record, type)
-
-          socket =
-            socket
-            |> push_event("download", %{
-              "content" => Base.encode64(content),
-              "filename" => filename,
-              "content_type" => content_type || "application/octet-stream"
-            })
-
-          {:noreply, socket}
-        else
-          socket = notify_error(socket, "No body content to download")
-          {:noreply, socket}
-        end
+        # Inline content doesn't have download support in the UI
+        socket = notify_error(socket, "Download not available for inline content")
+        {:noreply, socket}
 
       _ ->
         socket = notify_error(socket, "Cannot download body content")
@@ -1136,12 +1117,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       _ ->
         nil
     end
-  end
-
-  # Generate download filename
-  defp generate_download_filename(record, type) do
-    timestamp = DateTime.utc_now() |> DateTime.to_unix()
-    "#{type}_#{record.id}_#{timestamp}.dat"
   end
 
   # Helper to get an exchange from the database

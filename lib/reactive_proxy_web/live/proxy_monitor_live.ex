@@ -1030,7 +1030,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # File-stored body - read from disk
         case File.read(file_path) do
           {:ok, content} ->
-            filename = generate_download_filename(record, type)
+            # Use the actual filename from disk
+            filename = Path.basename(file_path)
 
             socket =
               socket
@@ -1047,31 +1048,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             {:noreply, socket}
         end
 
-      %{storage_type: storage_type, content_type: content_type}
+      %{storage_type: storage_type}
       when storage_type in [:inline_text, :inline_binary] ->
-        # Inline-stored body
-        content =
-          case storage_type do
-            :inline_text -> record.text_body || ""
-            :inline_binary -> record.binary_body || ""
-          end
-
-        if is_binary(content) and byte_size(content) > 0 do
-          filename = generate_download_filename(record, type)
-
-          socket =
-            socket
-            |> push_event("download", %{
-              "content" => Base.encode64(content),
-              "filename" => filename,
-              "content_type" => content_type || "application/octet-stream"
-            })
-
-          {:noreply, socket}
-        else
-          socket = notify_error(socket, "No body content to download")
-          {:noreply, socket}
-        end
+        # Inline content doesn't have download support in the UI
+        socket = notify_error(socket, "Download not available for inline content")
+        {:noreply, socket}
 
       _ ->
         socket = notify_error(socket, "Cannot download body content")
@@ -2376,30 +2357,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> filter_by_request_body_size(filters["request_body_size"])
     |> filter_by_response_body_size(filters["response_body_size"])
     |> length() > 0
-  end
-
-  defp generate_download_filename(record, type) do
-    # Create a timestamp for uniqueness
-    timestamp = DateTime.utc_now() |> DateTime.to_unix()
-
-    # Get file extension based on content type
-    extension =
-      case Map.get(record, :content_type) do
-        "application/json" -> ".json"
-        "text/plain" -> ".txt"
-        "text/html" -> ".html"
-        "application/xml" -> ".xml"
-        "text/xml" -> ".xml"
-        "application/javascript" -> ".js"
-        "text/css" -> ".css"
-        "image/png" -> ".png"
-        "image/jpeg" -> ".jpg"
-        "image/gif" -> ".gif"
-        "application/pdf" -> ".pdf"
-        _ -> ".bin"
-      end
-
-    "#{type}_body_#{timestamp}#{extension}"
   end
 
   # Helper to get an exchange from the database
