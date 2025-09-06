@@ -41,20 +41,20 @@ defmodule ReactiveProxy.DataRedactor do
 
   def redact_headers(headers, tenant_id) when is_map(headers) do
     require Logger
-    Logger.debug("DataRedactor.redact_headers called with tenant_id: #{inspect(tenant_id)}")
-    Logger.debug("Headers to redact: #{inspect(headers)}")
+    # Logger.debug("DataRedactor.redact_headers called with tenant_id: #{inspect(tenant_id)}")
+    # Logger.debug("Headers to redact: #{inspect(headers)}")
 
     if redaction_enabled?(tenant_id) do
       settings = get_settings(tenant_id)
-      Logger.debug("Redaction enabled for tenant #{inspect(tenant_id)}")
-      Logger.debug("Settings: #{inspect(settings)}")
-      Logger.debug("Headers to redact list: #{inspect(settings[:redact_headers])}")
+      # Logger.debug("Redaction enabled for tenant #{inspect(tenant_id)}")
+      # Logger.debug("Settings: #{inspect(settings)}")
+      # Logger.debug("Headers to redact list: #{inspect(settings[:redact_headers])}")
 
       result = redact_map_values(headers, settings[:redact_headers] || [])
-      Logger.debug("Redacted headers result: #{inspect(result)}")
+      # Logger.debug("Redacted headers result: #{inspect(result)}")
       result
     else
-      Logger.debug("Redaction not enabled for tenant #{inspect(tenant_id)}")
+      # Logger.debug("Redaction not enabled for tenant #{inspect(tenant_id)}")
       headers
     end
   end
@@ -159,19 +159,19 @@ defmodule ReactiveProxy.DataRedactor do
     require Logger
     # Normalize redact keys to lowercase for case-insensitive comparison
     normalized_redact_keys = Enum.map(redact_keys, &String.downcase/1)
-    Logger.debug("Normalized redact keys: #{inspect(normalized_redact_keys)}")
+    # Logger.debug("Normalized redact keys: #{inspect(normalized_redact_keys)}")
 
     Enum.reduce(data_map, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
       normalized_key = String.downcase(key_str)
 
-      Logger.debug(
-        "Checking key '#{key_str}' (normalized: '#{normalized_key}') against redact list"
-      )
+      # Logger.debug(
+      #   "Checking key '#{key_str}' (normalized: '#{normalized_key}') against redact list"
+      # )
 
       redacted_value =
         if normalized_key in normalized_redact_keys do
-          Logger.debug("Key '#{key_str}' MATCHES redact list - will redact value")
+          # Logger.debug("Key '#{key_str}' MATCHES redact list - will redact value")
           # For list values (like Set-Cookie headers), redact each value
           case value do
             values when is_list(values) ->
@@ -181,7 +181,7 @@ defmodule ReactiveProxy.DataRedactor do
               @redacted_value
           end
         else
-          Logger.debug("Key '#{key_str}' does not match redact list - keeping original value")
+          # Logger.debug("Key '#{key_str}' does not match redact list - keeping original value")
           value
         end
 
