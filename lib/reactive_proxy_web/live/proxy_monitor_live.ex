@@ -34,7 +34,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     )
 
     # Load user settings for auto-pause configuration and timezone
-    current_user = socket.assigns[:current_user]
+    current_user = socket.assigns.current_user
     auto_pause_enabled = (current_user && current_user.auto_pause_on_expand) || false
     timezone = (current_user && current_user.timezone) || "UTC"
 
@@ -72,7 +72,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Load initial data with filter-based limit
     limit = get_row_limit(filters)
-    all_exchanges = load_http_exchanges(limit, filters, socket.assigns[:current_user])
+    all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
 
     # Apply filters to initial data
     filtered_exchanges = apply_filters(all_exchanges, filters)
@@ -85,7 +85,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(:page_title, "Proxy Monitor")
-      |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:last_request_id, get_last_request_id(all_exchanges))
       |> assign(:expanded_rows, MapSet.new())
@@ -210,7 +210,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       # Apply the new filters - reload and restream
       limit = get_row_limit(filters)
-      all_exchanges = load_http_exchanges(limit, filters, socket.assigns[:current_user])
+      all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
       filtered_exchanges = apply_filters(all_exchanges, filters)
       active_count = count_active_filters(filters)
 
@@ -1299,7 +1299,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Reload data and apply filters
     limit = get_row_limit(filters)
-    all_exchanges = load_http_exchanges(limit, filters, socket.assigns[:current_user])
+    all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
     filtered_exchanges = apply_filters(all_exchanges, filters)
     active_count = count_active_filters(filters)
 

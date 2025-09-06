@@ -92,15 +92,33 @@ defmodule ReactiveProxyWeb.Layouts do
               <.keyboard class="ml-2 text-xs opacity-70">S</.keyboard>
             </.link>
           </li>
-          <%= if @current_user && @current_user.is_super_admin do %>
-            <li>
-              <.link
-                navigate="/admin"
-                class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              >
-                <.icon name="hero-shield-check" class="w-4 h-4 inline-block mr-1" /> Admin
-              </.link>
-            </li>
+          <%= if @current_user do %>
+            <%= cond do %>
+              <% @current_user.is_super_admin -> %>
+                <%!-- Super admins always see the Admin link to the main admin panel --%>
+                <li>
+                  <.link
+                    navigate="/admin"
+                    class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+                  >
+                    <.icon name="hero-shield-check" class="w-4 h-4 inline-block mr-1" /> Admin
+                  </.link>
+                </li>
+              <% @current_user.current_tenant_id -> %>
+                <%!-- Users with a current tenant see Admin link to their tenant page --%>
+                <%!-- The tenant page itself will check if they have proper permissions --%>
+                <li>
+                  <.link
+                    navigate={"/tenants/#{@current_user.current_tenant_id}"}
+                    class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+                  >
+                    <.icon name="hero-shield-check" class="w-4 h-4 inline-block mr-1" /> Admin
+                  </.link>
+                </li>
+              <% true -> %>
+                <%!-- No admin link for users without any tenant selected --%>
+                <%!-- They need to select a tenant first from the tenant switcher --%>
+            <% end %>
           <% end %>
           <%= if @current_scope do %>
             <li>

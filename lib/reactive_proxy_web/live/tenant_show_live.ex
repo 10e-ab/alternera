@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.SSL.{TenantCertificate, CertificateHelper}
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
 
@@ -17,66 +18,84 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   def mount(%{"id" => tenant_id}, _session, socket) do
     current_user = socket.assigns.current_user
 
-    # Check if user is a super admin
-    if current_user.is_super_admin do
-      case load_tenant(tenant_id) do
-        {:ok, tenant} ->
-          socket =
-            socket
-            |> assign(:page_title, "Tenant: #{tenant.name}")
-            |> assign(:current_scope, current_user)
-            |> assign(:current_user, current_user)
-            |> assign(:tenant, tenant)
-            |> assign(:active_tab, "settings")
-            |> assign(:editing_section, nil)
-            |> assign(:form_data, %{})
-            |> assign(:error, nil)
-            |> assign(:editing_member_id, nil)
-            |> assign(:editing_member_role, nil)
-            |> assign(:show_add_member_modal, false)
-            |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
-            |> assign(:add_member_error, nil)
-            |> assign(:new_proxy_user, nil)
-            |> assign(:show_proxy_password, false)
-            |> assign(:managing_ip_user, nil)
-            |> assign(:managing_ip_addresses, [])
-            |> assign(:show_add_api_key_modal, false)
-            |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
-            |> assign(:add_api_key_error, nil)
-            |> assign(:api_key_credentials, nil)
-            |> assign(:editing_proxy_user_id, nil)
-            |> assign(:show_proxy_ip_modal, false)
-            |> assign(:selected_proxy_user, nil)
-            |> assign(:proxy_ip_addresses, [])
-            |> assign(:add_ip_form, %{"ip_address" => "", "description" => ""})
-            |> assign(:add_ip_error, nil)
-            |> assign(:show_delete_exchanges_modal, false)
-            |> assign(:exchanges_count, 0)
-            |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
-            |> assign(:show_cleanup_confirmation, false)
-            |> load_tenant_stats(tenant)
-            |> load_tenant_users(tenant)
-            |> load_proxy_users(tenant)
-            |> load_api_keys(tenant)
-            |> load_storage_stats(tenant)
+    # Check if user is a super admin or tenant admin for this specific tenant
+    cond do
+      current_user.is_super_admin ->
+        mount_tenant_page(tenant_id, current_user, socket, true)
 
-          {:ok, socket}
+      is_tenant_admin_for?(current_user, tenant_id) ->
+        mount_tenant_page(tenant_id, current_user, socket, false)
 
-        {:error, _} ->
-          socket =
-            socket
-            |> notify_error("Tenant not found")
-            |> redirect(to: ~p"/admin")
+      true ->
+        socket =
+          socket
+          |> notify_error("You don't have permission to access this tenant page")
+          |> redirect(to: ~p"/")
 
-          {:ok, socket}
-      end
-    else
-      socket =
-        socket
-        |> notify_error("You must be a super admin to access this page")
-        |> redirect(to: ~p"/")
+        {:ok, socket}
+    end
+  end
 
-      {:ok, socket}
+  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin) do
+    case load_tenant(tenant_id) do
+      {:ok, tenant} ->
+        socket =
+          socket
+          |> assign(:page_title, "Tenant: #{tenant.name}")
+          |> assign(:current_scope, current_user)
+          |> assign(:current_user, current_user)
+          |> assign(:tenant, tenant)
+          |> assign(:is_super_admin, is_super_admin)
+          |> assign(:active_tab, "settings")
+          |> assign(:editing_section, nil)
+          |> assign(:form_data, %{})
+          |> assign(:error, nil)
+          |> assign(:editing_member_id, nil)
+          |> assign(:editing_member_role, nil)
+          |> assign(:show_add_member_modal, false)
+          |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
+          |> assign(:add_member_error, nil)
+          |> assign(:new_proxy_user, nil)
+          |> assign(:show_proxy_password, false)
+          |> assign(:managing_ip_user, nil)
+          |> assign(:managing_ip_addresses, [])
+          |> assign(:show_add_api_key_modal, false)
+          |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
+          |> assign(:add_api_key_error, nil)
+          |> assign(:api_key_credentials, nil)
+          |> assign(:editing_proxy_user_id, nil)
+          |> assign(:show_proxy_ip_modal, false)
+          |> assign(:selected_proxy_user, nil)
+          |> assign(:proxy_ip_addresses, [])
+          |> assign(:add_ip_form, %{"ip_address" => "", "description" => ""})
+          |> assign(:add_ip_error, nil)
+          |> assign(:show_delete_exchanges_modal, false)
+          |> assign(:exchanges_count, 0)
+          |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
+          |> assign(:show_cleanup_confirmation, false)
+          |> assign(:certificates, [])
+          |> assign(:has_certificates, false)
+          |> assign(:show_generate_cert_form, false)
+          |> assign(:show_upload_cert_form, false)
+          |> assign(:selected_certificate, nil)
+          |> load_tenant_stats(tenant)
+          |> load_tenant_users(tenant)
+          |> load_proxy_users(tenant)
+          |> load_api_keys(tenant)
+          |> load_certificates(tenant)
+          |> load_storage_stats(tenant)
+
+        {:ok, socket}
+
+      {:error, _} ->
+        redirect_path = if is_super_admin, do: ~p"/admin", else: ~p"/"
+
+        socket =
+          socket
+          |> notify_error("Tenant not found")
+          |> redirect(to: redirect_path)
+
+        {:ok, socket}
     end
   end
 
@@ -1042,8 +1061,201 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  # Certificate Management Events
+  def handle_event("show_generate_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_generate_cert_form, true)}
+  end
+
+  def handle_event("hide_generate_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_generate_cert_form, false)}
+  end
+
+  def handle_event("show_upload_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_upload_cert_form, true)}
+  end
+
+  def handle_event("hide_upload_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_upload_cert_form, false)}
+  end
+
+  def handle_event("view_cert_details", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    {:noreply, assign(socket, :selected_certificate, cert)}
+  end
+
+  def handle_event("close_cert_details", _params, socket) do
+    {:noreply, assign(socket, :selected_certificate, nil)}
+  end
+
+  def handle_event("generate_certificate", %{"certificate" => params}, socket) do
+    tenant = socket.assigns.tenant
+    Logger.info("Generating certificate with params: #{inspect(params)}")
+
+    case generate_and_save_certificate(params, tenant.id) do
+      {:ok, cert} ->
+        Logger.info("Certificate generated successfully: #{inspect(cert.id)}")
+
+        socket =
+          socket
+          |> load_certificates(tenant)
+          |> assign(:show_generate_cert_form, false)
+          |> notify_success("Certificate generated successfully")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to generate certificate: #{inspect(reason)}")
+        socket = notify_error(socket, "Failed to generate certificate: #{inspect(reason)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("upload_certificate", %{"certificate" => params}, socket) do
+    tenant = socket.assigns.tenant
+
+    case upload_and_save_certificate(params, tenant.id) do
+      {:ok, _cert} ->
+        socket =
+          socket
+          |> load_certificates(tenant)
+          |> assign(:show_upload_cert_form, false)
+          |> notify_success("Certificate uploaded successfully")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        socket = notify_error(socket, "Failed to upload certificate: #{reason}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("activate_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    tenant_id = socket.assigns.tenant.id
+
+    if cert do
+      # Deactivate any currently active certificates
+      Enum.each(socket.assigns.certificates, fn c ->
+        if c.active && c.id != cert.id do
+          TenantCertificate.deactivate(c, authorize?: false)
+        end
+      end)
+
+      # Activate the selected certificate
+      case TenantCertificate.activate(cert, authorize?: false) do
+        {:ok, _} ->
+          # Update filesystem and clear cache
+          ReactiveProxy.SSL.CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
+
+          socket =
+            socket
+            |> load_certificates(socket.assigns.tenant)
+            |> notify_success("Certificate activated successfully")
+
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = notify_error(socket, "Failed to activate certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, notify_error(socket, "Certificate not found")}
+    end
+  end
+
+  def handle_event("deactivate_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+
+    if cert do
+      case TenantCertificate.deactivate(cert, authorize?: false) do
+        {:ok, _} ->
+          # Clean up certificate files and cache
+          ReactiveProxy.SSL.CertificateManager.deactivate_tenant_certificate(
+            socket.assigns.tenant.id
+          )
+
+          socket =
+            socket
+            |> load_certificates(socket.assigns.tenant)
+            |> notify_success("Certificate deactivated")
+
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = notify_error(socket, "Failed to deactivate certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, notify_error(socket, "Certificate not found")}
+    end
+  end
+
+  def handle_event("delete_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+
+    if cert do
+      case TenantCertificate.destroy(cert, authorize?: false) do
+        {:ok, _} ->
+          # Clean up certificate files from disk
+          ReactiveProxy.SSL.CertificateManager.delete_tenant_certificate(
+            socket.assigns.tenant.id,
+            cert.id
+          )
+
+          socket =
+            socket
+            |> load_certificates(socket.assigns.tenant)
+            |> notify_success("Certificate deleted")
+
+          {:noreply, socket}
+
+        {:error, _} ->
+          socket = notify_error(socket, "Failed to delete certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, notify_error(socket, "Certificate not found")}
+    end
+  end
+
+  def handle_event("download_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+
+    if cert && cert.ca_cert_pem do
+      # Base64 encode the certificate content for the DownloadHook
+      content_base64 = Base.encode64(cert.ca_cert_pem)
+
+      socket =
+        socket
+        |> push_event("download", %{
+          content: content_base64,
+          filename: "#{cert.name |> String.replace(" ", "_") |> String.downcase()}_ca.crt",
+          content_type: "application/x-x509-ca-cert"
+        })
+
+      {:noreply, socket}
+    else
+      socket = notify_error(socket, "Certificate not found")
+      {:noreply, socket}
+    end
+  end
+
   defp load_tenant(tenant_id) do
     Ash.get(Tenant, tenant_id, actor: :system, authorize?: false)
+  end
+
+  defp is_tenant_admin_for?(user, tenant_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(
+        user_id == ^user.id and tenant_id == ^tenant_id and role == :tenant_admin
+      )
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, authorize?: false) do
+      {:ok, [_membership]} -> true
+      _ -> false
+    end
   end
 
   defp disable_tenant_cascade(tenant_id) do
@@ -1338,7 +1550,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
+    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
       <div class="max-w-6xl mx-auto">
         <%!-- Header --%>
         <div class="mb-6">
@@ -1361,14 +1573,16 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               </p>
             </div>
             <div class="flex items-center gap-3">
-              <.link
-                navigate="/admin"
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-              >
-                <.icon name="hero-arrow-left" class="w-4 h-4 inline mr-1" /> Back to Admin
-              </.link>
+              <%= if @is_super_admin do %>
+                <.link
+                  navigate="/admin"
+                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                >
+                  <.icon name="hero-arrow-left" class="w-4 h-4 inline mr-1" /> Back to Admin
+                </.link>
+              <% end %>
 
-              <%= if @current_user.is_super_admin do %>
+              <%= if @is_super_admin do %>
                 <div class="flex items-center gap-3">
                   <button
                     phx-click="toggle_tenant_disabled"
@@ -1515,6 +1729,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               Proxy Users
             </button>
 
+            <button
+              phx-click="switch_tab"
+              phx-value-tab="certificates"
+              class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
+                if @active_tab == "certificates" do
+                  "border-blue-500 text-blue-600 dark:text-blue-400"
+                else
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+                end}
+            >
+              Certificates
+            </button>
             <button
               phx-click="switch_tab"
               phx-value-tab="data"
@@ -2507,6 +2733,165 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             </div>
           <% end %>
 
+          <%!-- Certificates Tab --%>
+          <%= if @active_tab == "certificates" do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <div class="flex justify-between items-center mb-6">
+                  <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100">
+                    SSL Certificates
+                  </h2>
+                  <div class="flex space-x-3">
+                    <button
+                      phx-click="show_generate_cert_form"
+                      class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+                    >
+                      Generate New
+                    </button>
+                    <button
+                      phx-click="show_upload_cert_form"
+                      class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                    >
+                      Upload Existing
+                    </button>
+                  </div>
+                </div>
+
+                <%= if not @has_certificates do %>
+                  <div class="text-center py-12">
+                    <svg
+                      class="mx-auto h-12 w-12 text-gray-400"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+                      />
+                    </svg>
+                    <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+                      No certificates
+                    </h3>
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                      Get started by generating or uploading a certificate.
+                    </p>
+                  </div>
+                <% else %>
+                  <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+                    <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+                      <thead class="bg-gray-50 dark:bg-gray-900">
+                        <tr>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Name
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Type
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Valid Until
+                          </th>
+                          <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            Status
+                          </th>
+                          <th class="relative px-6 py-3">
+                            <span class="sr-only">Actions</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                        <%= for cert <- @certificates do %>
+                          <tr id={"cert-#{cert.id}"}>
+                            <td class="px-6 py-4 whitespace-nowrap">
+                              <div>
+                                <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+                                  {cert.name}
+                                </div>
+                                <%= if cert.description do %>
+                                  <div class="text-sm text-gray-500 dark:text-gray-400">
+                                    {cert.description}
+                                  </div>
+                                <% end %>
+                              </div>
+                            </td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                              {String.capitalize(to_string(cert.cert_type))}
+                            </td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                              <%= if cert.valid_until do %>
+                                {Calendar.strftime(cert.valid_until, "%B %d, %Y")}
+                              <% else %>
+                                -
+                              <% end %>
+                            </td>
+                            <td class="px-6 py-4 whitespace-nowrap">
+                              <%= if cert.active do %>
+                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                  Active
+                                </span>
+                              <% else %>
+                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                                  Inactive
+                                </span>
+                              <% end %>
+                            </td>
+                            <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                              <div class="flex justify-end space-x-2">
+                                <button
+                                  phx-click="view_cert_details"
+                                  phx-value-id={cert.id}
+                                  class="text-blue-600 hover:text-blue-900"
+                                >
+                                  Details
+                                </button>
+                                <%= if not cert.active do %>
+                                  <button
+                                    phx-click="activate_cert"
+                                    phx-value-id={cert.id}
+                                    class="text-green-600 hover:text-green-900"
+                                  >
+                                    Activate
+                                  </button>
+                                <% else %>
+                                  <button
+                                    phx-click="deactivate_cert"
+                                    phx-value-id={cert.id}
+                                    class="text-yellow-600 hover:text-yellow-900"
+                                  >
+                                    Deactivate
+                                  </button>
+                                <% end %>
+                                <button
+                                  phx-click="download_cert"
+                                  phx-value-id={cert.id}
+                                  class="text-gray-600 hover:text-gray-900"
+                                >
+                                  Download
+                                </button>
+                                <%= if not cert.active do %>
+                                  <button
+                                    phx-click="delete_cert"
+                                    phx-value-id={cert.id}
+                                    data-confirm="Are you sure you want to delete this certificate?"
+                                    class="text-red-600 hover:text-red-900"
+                                  >
+                                    Delete
+                                  </button>
+                                <% end %>
+                              </div>
+                            </td>
+                          </tr>
+                        <% end %>
+                      </tbody>
+                    </table>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+
           <%!-- Data Tab --%>
           <%= if @active_tab == "data" do %>
             <div class="space-y-6">
@@ -3019,5 +3404,115 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       <% end %>
     </Layouts.app>
     """
+  end
+
+  # Certificate helper functions
+  defp load_certificates(socket, tenant) do
+    query =
+      TenantCertificate
+      |> Ash.Query.for_read(:read)
+      |> Ash.Query.filter(tenant_id: tenant.id)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    certificates =
+      case Ash.read(query, authorize?: false) do
+        {:ok, certs} -> certs
+        _ -> []
+      end
+
+    socket
+    |> assign(:certificates, certificates)
+    |> assign(:has_certificates, length(certificates) > 0)
+  end
+
+  defp generate_and_save_certificate(params, tenant_id) do
+    # Generate the certificate
+    gen_params = %{
+      organization: params["organization"],
+      common_name: params["common_name"] || "#{params["organization"]} Root CA",
+      country: params["country"],
+      state: params["state"],
+      city: params["city"],
+      validity_days: String.to_integer(params["validity_days"]),
+      key_size: String.to_integer(params["key_size"])
+    }
+
+    Logger.info("Generating certificate with params: #{inspect(gen_params)}")
+
+    case CertificateHelper.generate_ca_certificate(gen_params) do
+      {:ok, %{cert_pem: cert_pem, key_pem: key_pem, metadata: metadata}} ->
+        Logger.info("Certificate generated, encrypting key...")
+        # Encrypt the private key
+        encrypted_key = CertificateHelper.encrypt_private_key(key_pem, tenant_id)
+
+        # Save to database
+        TenantCertificate.create(
+          %{
+            tenant_id: tenant_id,
+            name: params["name"],
+            description: params["description"],
+            cert_type: :generated,
+            ca_cert_pem: cert_pem,
+            ca_key_pem_encrypted: encrypted_key,
+            organization: params["organization"],
+            common_name: gen_params.common_name,
+            country: params["country"],
+            state: params["state"],
+            city: params["city"],
+            validity_days: gen_params.validity_days,
+            key_size: gen_params.key_size,
+            subject_info: metadata.subject_info,
+            issuer_info: metadata.issuer_info,
+            valid_from: metadata.valid_from,
+            valid_until: metadata.valid_until,
+            fingerprint: metadata.fingerprint,
+            serial_number: metadata.serial_number
+          },
+          authorize?: false
+        )
+
+      error ->
+        error
+    end
+  end
+
+  defp upload_and_save_certificate(params, tenant_id) do
+    cert_pem = params["cert_pem"]
+    key_pem = params["key_pem"]
+
+    # Validate the certificate and key
+    case CertificateHelper.validate_certificate_pair(cert_pem, key_pem) do
+      {:ok, metadata} ->
+        # Encrypt the private key
+        encrypted_key = CertificateHelper.encrypt_private_key(key_pem, tenant_id)
+
+        # Save to database
+        TenantCertificate.create(
+          %{
+            tenant_id: tenant_id,
+            name: params["name"],
+            description: params["description"],
+            cert_type: :uploaded,
+            ca_cert_pem: cert_pem,
+            ca_key_pem_encrypted: encrypted_key,
+            subject_info: metadata.subject_info,
+            issuer_info: metadata.issuer_info,
+            valid_from: metadata.valid_from,
+            valid_until: metadata.valid_until,
+            fingerprint: metadata.fingerprint,
+            serial_number: metadata.serial_number
+          },
+          authorize?: false
+        )
+
+      error ->
+        error
+    end
+  end
+
+  defp format_cert_date(nil), do: "-"
+
+  defp format_cert_date(date) do
+    Calendar.strftime(date, "%B %d, %Y")
   end
 end
