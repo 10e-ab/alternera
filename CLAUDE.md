@@ -39,8 +39,12 @@ If there is a bug or an optimization done you can include a little longer descri
   - Always wait for explicit permission before committing
 
 
-Always run mix format before committing your changes.
-When asked to commit ALWAYS run `mix format` first, then run `mix precommit` to check for any issues.
+## Formatting Guidelines
+- DO NOT run `mix format` automatically after every change
+- ONLY run `mix format` when:
+  1. Explicitly asked by the user
+  2. Before committing changes (when asked to commit)
+- When asked to commit, ALWAYS run `mix format` first, then run `mix precommit` to check for any issues
 
 # Development Guidelines
 * The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
