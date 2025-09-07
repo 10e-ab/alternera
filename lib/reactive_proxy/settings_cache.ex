@@ -73,6 +73,13 @@ defmodule ReactiveProxy.SettingsCache do
     GenServer.cast(__MODULE__, :refresh)
   end
 
+  @doc """
+  Update settings for a specific tenant. Called when tenant settings are updated.
+  """
+  def update_tenant_settings(tenant_id, tenant) do
+    GenServer.cast(__MODULE__, {:update_tenant, tenant_id, tenant})
+  end
+
   # Server Callbacks
 
   @impl true
@@ -151,6 +158,19 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
+  def handle_cast({:update_tenant, tenant_id, tenant}, state) do
+    # Update the specific tenant's settings in the cache
+    updated_settings = tenant_to_settings_map(tenant)
+    updated_tenant_settings = Map.put(state.tenant_settings, tenant_id, updated_settings)
+
+    Logger.debug(
+      "Updated cache for tenant #{tenant_id} with settings: #{inspect(updated_settings)}"
+    )
+
+    {:noreply, %{state | tenant_settings: updated_tenant_settings}}
+  end
+
+  @impl true
   def handle_info(:scheduled_refresh, state) do
     tenant_settings = load_tenant_settings()
     schedule_refresh()
@@ -194,6 +214,7 @@ defmodule ReactiveProxy.SettingsCache do
       redact_headers: tenant.redact_headers || [],
       redact_query_params: tenant.redact_query_params || [],
       redact_body_patterns: tenant.redact_body_patterns || [],
+      save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
       active_certificate_id: active_certificate_id,
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,

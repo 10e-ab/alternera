@@ -663,17 +663,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         :if={@is_truncated}
         class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200"
       >
-        📄 Large content stored as file - Total size: {format_size(@body_size)}
-        <span :if={@storage_type == :file} class="ml-2">
-          <button
-            class="underline hover:no-underline"
-            phx-click="download_body"
-            phx-value-record-id={@record_id}
-            phx-value-type={@record_type}
-          >
-            Download full content
-          </button>
-        </span>
+        <%= if @storage_type == :file do %>
+          📄 Large content stored as file - Total size: {format_size(@body_size)}
+          <span class="ml-2">
+            <button
+              class="underline hover:no-underline"
+              phx-click="download_body"
+              phx-value-record-id={@record_id}
+              phx-value-type={@record_type}
+            >
+              Download full content
+            </button>
+          </span>
+        <% else %>
+          ⚠️ Large content truncated to 64KB - Original size: {format_size(@body_size)}
+          <span class="ml-2 text-xs">
+            (Domain not configured for file storage)
+          </span>
+        <% end %>
       </div>
 
       <div class="relative">

@@ -731,6 +731,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n")
           }
 
+        "file_storage" ->
+          %{
+            "save_large_payload_to_file_domains" =>
+              Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
+          }
+
         _ ->
           %{}
       end
@@ -788,12 +794,21 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             ignored_hosts: parse_list_field(form_params["ignored_hosts"])
           }
 
+        "file_storage" ->
+          %{
+            save_large_payload_to_file_domains:
+              parse_list_field(form_params["save_large_payload_to_file_domains"])
+          }
+
         _ ->
           %{}
       end
 
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
+        # Update the settings cache with the new tenant data
+        ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+
         socket =
           socket
           |> assign(:tenant, updated_tenant)
@@ -2207,6 +2222,97 @@ defmodule ReactiveProxyWeb.TenantShowLive do
                               <%= for host <- @tenant.ignored_hosts do %>
                                 <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
                                   {host}
+                                </div>
+                              <% end %>
+                            </div>
+                          <% else %>
+                            <span class="text-gray-400 dark:text-gray-500 italic">
+                              None configured
+                            </span>
+                          <% end %>
+                        </dd>
+                      </div>
+                    </dl>
+                  <% end %>
+                </div>
+              </div>
+
+              <%!-- File Storage Settings --%>
+              <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+                <div class="px-4 py-5 sm:p-6">
+                  <div class="flex items-center justify-between mb-4">
+                    <div>
+                      <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                        Large Payload File Storage
+                      </h3>
+                      <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                        Domains listed here will save large payloads (>64KB) to files. Without this setting, large payloads are truncated to 64KB
+                      </p>
+                    </div>
+                    <%= if @editing_section != "file_storage" do %>
+                      <button
+                        phx-click="edit_section"
+                        phx-value-section="file_storage"
+                        class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                      >
+                        Edit
+                      </button>
+                    <% end %>
+                  </div>
+
+                  <%= if @editing_section == "file_storage" do %>
+                    <form phx-submit="save_section" phx-change="update_form">
+                      <div class="space-y-4">
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Domain Patterns
+                          </label>
+                          <textarea
+                            name="form[save_large_payload_to_file_domains]"
+                            rows="3"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            placeholder="api.google.com\n*.googleapis.com"
+                          >{@form_data["save_large_payload_to_file_domains"]}</textarea>
+                          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            One domain pattern per line. Supports wildcards (e.g., *.example.com) and base domains (e.g., google.com matches all subdomains)
+                          </p>
+                        </div>
+
+                        <%= if @error do %>
+                          <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                            <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+                          </div>
+                        <% end %>
+
+                        <div class="flex justify-end space-x-3">
+                          <button
+                            type="button"
+                            phx-click="cancel_edit"
+                            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  <% else %>
+                    <dl>
+                      <div>
+                        <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                          File Storage Domains
+                        </dt>
+                        <dd class="mt-1 text-sm">
+                          <%= if @tenant.save_large_payload_to_file_domains && @tenant.save_large_payload_to_file_domains != [] do %>
+                            <div class="space-y-1">
+                              <%= for domain <- @tenant.save_large_payload_to_file_domains do %>
+                                <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                                  {domain}
                                 </div>
                               <% end %>
                             </div>

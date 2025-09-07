@@ -51,7 +51,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
-        :redact_body_patterns
+        :redact_body_patterns,
+        :save_large_payload_to_file_domains
       ]
     end
 
@@ -69,7 +70,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
-        :redact_body_patterns
+        :redact_body_patterns,
+        :save_large_payload_to_file_domains
       ]
     end
 
@@ -179,6 +181,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     attribute :redact_body_patterns, {:array, :string} do
       description "List of regex patterns for permanently redacting data from request/response bodies before storage"
+      default []
+      public? true
+    end
+
+    attribute :save_large_payload_to_file_domains, {:array, :string} do
+      description "List of domain patterns whose large payloads (>64KB) should be saved to files instead of being truncated"
       default []
       public? true
     end

@@ -33,10 +33,24 @@ defmodule ReactiveProxy.BodyStorage do
   Stores body content with headers and URL for better file naming.
   Tenant ID is required for proper folder organization.
   URL is required for meaningful file naming.
+  Optionally accepts tenant settings to check for file storage domains.
+
+  Storage logic:
+  - Bodies <64KB: stored inline
+  - Bodies >64KB from domains in save_large_payload_to_file_domains: stored to file
+  - Bodies >64KB from other domains: truncated to 64KB and stored inline
   """
-  @spec store_body(binary(), String.t(), String.t(), String.t() | nil, map(), String.t()) ::
+  @spec store_body(
+          binary(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          map(),
+          String.t(),
+          map() | nil
+        ) ::
           {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id, tenant_id, headers, url)
+  def store_body(body, content_type, record_id, tenant_id, headers, url, tenant \\ nil)
       when is_binary(body) and is_binary(url) do
     size = byte_size(body)
 
@@ -44,11 +58,19 @@ defmodule ReactiveProxy.BodyStorage do
       size > @max_body_size ->
         {:error, :body_too_large}
 
-      size < @inline_threshold ->
-        store_inline(body, content_type, size, headers)
+      size <= @inline_threshold ->
+        # Small payloads always stored inline
+        store_inline(body, content_type, size, headers, false)
+
+      # Large payload - check if domain is allowed to store to file
+      should_store_to_file?(url, tenant) ->
+        store_to_file(body, content_type, record_id, tenant_id, size, url)
 
       true ->
-        store_to_file(body, content_type, record_id, tenant_id, size, url)
+        # Large payload from non-listed domain - truncate to 64KB and store inline
+        truncated_body = binary_part(body, 0, @inline_threshold)
+        # Pass original size and mark as truncated
+        store_inline(truncated_body, content_type, size, headers, true)
     end
   end
 
@@ -250,7 +272,7 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, size, headers) do
+  defp store_inline(body, content_type, original_size, headers, was_truncated_from_large \\ false) do
     # Check if content is compressed (gzip, deflate, br, etc.)
     is_compressed = is_compressed_content?(headers)
 
@@ -272,23 +294,20 @@ defmodule ReactiveProxy.BodyStorage do
           :inline_text
       end
 
-    # Check if content would be truncated for UI display
-    # For text content, we show up to 64KB inline (same as inline storage threshold)
-    # For binary content, we limit to 4KB since hex display takes more space
+    # is_truncated indicates whether the UI is showing truncated content
+    # This happens when:
+    # 1. We truncated a large payload from a non-allowed domain (was_truncated_from_large = true)
+    # 2. Binary content is larger than 4KB (hex display limit in UI)
     is_truncated =
-      case storage_type do
-        # Show all inline text content (up to 64KB inline threshold)
-        :inline_text -> false
-        # 4KB limit for binary hex display
-        :inline_binary -> size > 4 * 1024
-      end
+      was_truncated_from_large ||
+        (storage_type == :inline_binary && byte_size(body) > 4 * 1024)
 
     result = %{
       storage_type: storage_type,
       content: body,
       file_path: nil,
       content_type: content_type,
-      size: size,
+      size: original_size,
       is_truncated: is_truncated
     }
 
@@ -299,14 +318,15 @@ defmodule ReactiveProxy.BodyStorage do
     with :ok <- ensure_storage_dir(),
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
-      # File-stored content is always considered truncated for UI display purposes
-      # since we only show a preview of large files in the interface
+      # File-stored content is marked as truncated for UI display
+      # The UI can only show the first 64KB when reading from file
       result = %{
         storage_type: :file,
         content: nil,
         file_path: file_path,
         content_type: content_type,
         size: size,
+        # UI will show truncated content (first 64KB from file)
         is_truncated: true
       }
 
@@ -551,4 +571,60 @@ defmodule ReactiveProxy.BodyStorage do
       _ -> "unknown"
     end
   end
+
+  @doc """
+  Checks if a URL matches any of the tenant's file storage domain patterns.
+  Returns true if the URL should be stored to file based on domain patterns.
+  """
+  @spec should_store_to_file?(String.t(), map() | nil) :: boolean()
+  def should_store_to_file?(_url, nil), do: false
+
+  def should_store_to_file?(url, tenant) when is_binary(url) and is_map(tenant) do
+    domains = Map.get(tenant, :save_large_payload_to_file_domains, [])
+
+    case domains do
+      nil ->
+        false
+
+      [] ->
+        false
+
+      patterns when is_list(patterns) ->
+        uri = URI.parse(url)
+        host = uri.host || ""
+
+        Enum.any?(patterns, fn pattern ->
+          match_domain_pattern?(host, pattern)
+        end)
+    end
+  end
+
+  def should_store_to_file?(_url, _tenant), do: false
+
+  defp match_domain_pattern?(_host, nil), do: false
+  defp match_domain_pattern?(_host, ""), do: false
+
+  defp match_domain_pattern?(host, pattern) when is_binary(host) and is_binary(pattern) do
+    cond do
+      # Exact match
+      host == pattern ->
+        true
+
+      # Wildcard subdomain match (e.g., *.example.com)
+      String.starts_with?(pattern, "*.") ->
+        domain = String.slice(pattern, 2..-1//1)
+        String.ends_with?(host, domain)
+
+      # Check if pattern is a base domain that should match subdomains
+      # e.g., "google.com" should match "www.google.com", "api.google.com", etc.
+      !String.contains?(pattern, "*") ->
+        host == pattern || String.ends_with?(host, "." <> pattern)
+
+      # No match
+      true ->
+        false
+    end
+  end
+
+  defp match_domain_pattern?(_host, _pattern), do: false
 end

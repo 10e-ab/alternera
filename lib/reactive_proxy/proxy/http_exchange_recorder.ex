@@ -145,11 +145,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Get tenant_id for redaction
     tenant_id = prepared_request.tenant_id
 
+    # Load tenant settings for file storage domains
+    tenant = load_tenant_settings(tenant_id)
+
     # Handle request body storage
-    request_storage = store_request_body(prepared_request, record_id, tenant_id)
+    request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
     # Handle response body storage
-    response_storage = store_response_body(response, record_id, tenant_id, prepared_request.url)
+    response_storage =
+      store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
 
     # Build attributes for the exchange
     attrs =
@@ -198,14 +202,24 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Get tenant_id for redaction
     tenant_id = prepared_request.tenant_id
 
+    # Load tenant settings for file storage domains
+    tenant = load_tenant_settings(tenant_id)
+
     # Handle request body storage
-    request_storage = store_request_body(prepared_request, record_id, tenant_id)
+    request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
     # Use provided error body or generate default one
     final_error_body = error_body || format_error_body(error_reason)
 
     error_storage =
-      store_error_body(final_error_body, record_id, content_type, tenant_id, prepared_request.url)
+      store_error_body(
+        final_error_body,
+        record_id,
+        content_type,
+        tenant_id,
+        prepared_request.url,
+        tenant
+      )
 
     # Build attributes for the failed exchange
     attrs =
@@ -233,7 +247,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_request_body(prepared_request, record_id, tenant_id) do
+  defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
     case prepared_request.body do
       nil ->
         create_empty_storage_result()
@@ -253,7 +267,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                record_id,
                tenant_id,
                prepared_request.headers,
-               prepared_request.url
+               prepared_request.url,
+               tenant
              ) do
           {:ok, result} -> result
           {:error, _} -> create_empty_storage_result()
@@ -264,7 +279,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_response_body(response, record_id, tenant_id, url) do
+  defp store_response_body(response, record_id, tenant_id, url, tenant) do
     # Normalize response headers
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
@@ -286,7 +301,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                record_id,
                tenant_id,
                redacted_headers,
-               url
+               url,
+               tenant
              ) do
           {:ok, result} -> result
           {:error, _} -> create_empty_storage_result()
@@ -297,8 +313,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_error_body(error_body, record_id, content_type, tenant_id, url) do
-    case BodyStorage.store_body(error_body, content_type, record_id, tenant_id, %{}, url) do
+  defp store_error_body(error_body, record_id, content_type, tenant_id, url, tenant) do
+    case BodyStorage.store_body(error_body, content_type, record_id, tenant_id, %{}, url, tenant) do
       {:ok, result} ->
         Logger.debug("Error body storage result: #{inspect(result)}")
         result
@@ -511,5 +527,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       tenant_topic,
       {:new_exchange, temp_request_id, exchange}
     )
+  end
+
+  defp load_tenant_settings(nil), do: nil
+
+  defp load_tenant_settings(tenant_id) do
+    # Get tenant settings from cache instead of database
+    ReactiveProxy.SettingsCache.get_settings(tenant_id)
   end
 end
