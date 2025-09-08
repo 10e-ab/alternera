@@ -87,8 +87,8 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Create new api key is broken
 - [X] Raw/prettify toggle is not working
 - [X] Change to async for the proxy request/response recordings
-- [ ] Can we have different certificates for different tenants?
-- [ ] Use different folders for saving data for different tenants
+- [x] Can we have different certificates for different tenants?
+- [x] Use different folders for saving data for different tenants
 - [ ] Flip the order so that default is not to record request/response body
 - [ ] Flip the order so that default is not to save large payloads
 - [ ] We need to add passthrough/bypass logging or aggregate stats to the UI

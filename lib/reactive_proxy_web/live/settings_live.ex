@@ -292,7 +292,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
     end
   end
 
-
   defp get_timezone_options do
     [
       # UTC

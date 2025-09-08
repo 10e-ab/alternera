@@ -13,6 +13,8 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
   postgres do
     table "tenant_certificates"
     repo ReactiveProxy.Repo
+
+    identity_wheres_to_sql unique_active_per_tenant: "active = TRUE"
   end
 
   code_interface do
