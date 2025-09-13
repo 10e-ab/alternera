@@ -4,8 +4,7 @@ defmodule ReactiveProxy.TestHelpers do
   """
 
   alias ReactiveProxy.Accounts
-  alias ReactiveProxy.Accounts.{Tenant, ProxyUser, ProxyIpAddress}
-  alias ReactiveProxy.Proxy.Settings
+  alias ReactiveProxy.Proxy
 
   @doc """
   Create a test tenant.
@@ -18,7 +17,10 @@ defmodule ReactiveProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    Tenant.create(attrs, authorize?: false)
+    # Use Ash.create! directly with the Tenant resource
+    ReactiveProxy.Accounts.Tenant
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false)
   end
 
   @doc """
@@ -34,7 +36,10 @@ defmodule ReactiveProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    ProxyUser.create(attrs, authorize?: false, tenant: tenant.id)
+    # Use Ash.create! directly with the ProxyUser resource
+    ReactiveProxy.Accounts.ProxyUser
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   @doc """
@@ -51,15 +56,18 @@ defmodule ReactiveProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    ProxyIpAddress.create(attrs, authorize?: false, tenant: tenant.id)
+    # Use Ash.create! directly with the ProxyIpAddress resource
+    ReactiveProxy.Accounts.ProxyIpAddress
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   @doc """
-  Create test settings for a tenant.
+  Create test settings (global, not tenant-specific).
+  Note: Settings appear to be global configuration, not per-tenant.
   """
-  def create_settings(tenant, attrs \\ %{}) do
+  def create_settings(_tenant \\ nil, attrs \\ %{}) do
     default_attrs = %{
-      tenant_id: tenant.id,
       redaction_enabled: false,
       redact_headers: [],
       redact_query_params: [],
@@ -71,6 +79,9 @@ defmodule ReactiveProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    Settings.create(attrs, authorize?: false, tenant: tenant.id)
+    # Use Ash.create! directly with the Settings resource
+    ReactiveProxy.Proxy.Settings
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false)
   end
 end
