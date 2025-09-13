@@ -19,6 +19,14 @@ This is a web application written using the Phoenix web framework.
 custom classes must fully style the input
 
 <!-- usage-rules-start -->
+<!-- usage-rules-header -->
+# Usage Rules
+
+**IMPORTANT**: Consult these usage rules early and often when working with the packages listed below. 
+Before attempting to use any of these packages or to discover if you should use them, review their 
+usage rules to understand the correct patterns, conventions, and best practices.
+<!-- usage-rules-header-end -->
+
 # Commit Guidelines
 Use a short commit message
 If there is a bug or an optimization done you can include a little longer description in the body of the commit message.
@@ -49,8 +57,14 @@ If there is a bug or an optimization done you can include a little longer descri
 # Development Guidelines
 * The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
 * You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Error Info)
+* Do not run `mix compile` or `mix deps.get` unless explicitly asked
 
 **IMPORTATNT:** Always check the error.log and making changes and when troubleshot. Do this before asking for help.
+
+## Ash Framework Guidelines
+* **IMPORTANT:** When working with Ash resources, queries, changesets, or any Ash-related functionality, **always** use the specialized Ash agent via the Task tool
+* The Ash agent has comprehensive knowledge of Ash patterns, best practices, and common pitfalls
+* Use the Ash agent for tasks like creating resources, defining attributes/relationships, working with policies, implementing calculations, or debugging Ash-related issues
 
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
@@ -84,8 +98,8 @@ The integration tests verify:
 All test requests are recorded in the database and visible in the monitor at http://localhost:4000/monitor
 
 <!-- phoenix:elixir-start -->
+## phoenix:elixir usage
 ## Elixir guidelines
-
 
 - Elixir lists **do not support index based access via the access syntax**
 
@@ -96,6 +110,7 @@ All test requests are recorded in the database and visible in the monitor at htt
       mylist[i]
 
   Instead, **always** use `Enum.at`, pattern matching, or `List` for index based list access, ie:
+
       i = 0
       mylist = ["blue", "green"]
       Enum.at(mylist, i)
@@ -127,8 +142,10 @@ All test requests are recorded in the database and visible in the monitor at htt
 - Read the docs and options before using tasks (by using `mix help task_name`)
 - To debug test failures, run tests in a specific file with `mix test test/my_test.exs` or run all previously failed tests with `mix test --failed`
 - `mix deps.clean --all` is **almost never needed**. **Avoid** using it unless you have good reason
+
 <!-- phoenix:elixir-end -->
 <!-- phoenix:phoenix-start -->
+## phoenix:phoenix usage
 ## Phoenix guidelines
 
 - Remember Phoenix router `scope` blocks include an optional alias which is prefixed for all routes within the scope. **Always** be mindful of this when creating routes within a scope to avoid duplicate module prefixes.
@@ -144,8 +161,10 @@ All test requests are recorded in the database and visible in the monitor at htt
   the UserLive route would point to the `AppWeb.Admin.UserLive` module
 
 - `Phoenix.View` no longer is needed or included with Phoenix, don't use it
+
 <!-- phoenix:phoenix-end -->
 <!-- phoenix:ecto-start -->
+## phoenix:ecto usage
 ## Ecto Guidelines
 
 - **Always** preload Ecto associations in queries when they'll be accessed in templates, ie a message that needs to reference the `message.user.email`
@@ -154,8 +173,10 @@ All test requests are recorded in the database and visible in the monitor at htt
 - `Ecto.Changeset.validate_number/2` **DOES NOT SUPPORT the `:allow_nil` option**. By default, Ecto validations only run if a change for the given field exists and the change value is not nil, so such as option is never needed
 - You **must** use `Ecto.Changeset.get_field(changeset, :field)` to access changeset fields
 - Fields which are set programatically, such as `user_id`, must not be listed in `cast` calls or similar for security purposes. Instead they must be explicitly set when creating the struct
+
 <!-- phoenix:ecto-end -->
 <!-- phoenix:html-start -->
+## phoenix:html usage
 ## Phoenix HTML guidelines
 
 - Phoenix templates **always** use `~H` or .html.heex files (known as HEEx), **never** use `~E`
@@ -232,8 +253,10 @@ All test requests are recorded in the database and visible in the monitor at htt
         {if @invalid_block_construct do}
         {end}
       </div>
+
 <!-- phoenix:html-end -->
 <!-- phoenix:liveview-start -->
+## phoenix:liveview usage
 ## Phoenix LiveView guidelines
 
 - **Never** use the deprecated `live_redirect` and `live_patch` functions, instead **always** use the `<.link navigate={href}>` and  `<.link patch={href}>` in templates, and `push_navigate` and `push_patch` functions LiveViews
@@ -362,5 +385,6 @@ And **never** do this:
 
 - You are FORBIDDEN from accessing the changeset in the template as it will cause errors
 - **Never** use `<.form let={f} ...>` in the template, instead **always use `<.form for={@form} ...>`**, then drive all form references from the form assign as in `@form[:field]`. The UI should **always** be driven by a `to_form/2` assigned in the LiveView module that is derived from a changeset
+
 <!-- phoenix:liveview-end -->
 <!-- usage-rules-end -->

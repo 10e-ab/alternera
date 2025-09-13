@@ -3615,10 +3615,4 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         error
     end
   end
-
-  defp format_cert_date(nil), do: "-"
-
-  defp format_cert_date(date) do
-    Calendar.strftime(date, "%B %d, %Y")
-  end
 end

@@ -272,7 +272,7 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, original_size, headers, was_truncated_from_large \\ false) do
+  defp store_inline(body, content_type, original_size, headers, was_truncated_from_large) do
     # Check if content is compressed (gzip, deflate, br, etc.)
     is_compressed = is_compressed_content?(headers)
 

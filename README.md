@@ -31,7 +31,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 
 ## Todo List
 
-- [ ] Add support for allow/block lists for url to save large payloads for
+- [x] Add support for allow/block lists for url to save large payloads for
 - [ ] Add support running request again in the UI
 - [x] When a ssl termination fails we should save a reponse with status 0 or at least someting to indicate that we changed to a "tunnel" mode
 - [x] Add json and xml prettify to the UI in expanded view
@@ -90,7 +90,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [x] Can we have different certificates for different tenants?
 - [x] Use different folders for saving data for different tenants
 - [ ] Flip the order so that default is not to record request/response body
-- [ ] Flip the order so that default is not to save large payloads
+- [x] Flip the order so that default is not to save large payloads
 - [ ] We need to add passthrough/bypass logging or aggregate stats to the UI
 - [ ] JsonFormatter is not a component
 - [ ] We have a lot of similar code i search and monitor, can we reuse it somehow
