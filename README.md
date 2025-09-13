@@ -61,14 +61,13 @@ mix phx.server
 
 - **Elixir** 1.15+ and **Erlang/OTP** 25+
 - **PostgreSQL** 14+
-- **Node.js** 18+ (for assets compilation)
 - **Docker** and **Docker Compose** (optional)
 
 ### Installing Prerequisites
 
 **macOS:**
 ```bash
-brew install elixir postgresql@16 node
+brew install elixir postgresql@16
 brew services start postgresql@16
 ```
 
@@ -80,7 +79,7 @@ sudo apt-key add erlang_solutions.asc
 sudo apt-get update
 
 # Install dependencies
-sudo apt-get install elixir postgresql postgresql-contrib nodejs npm
+sudo apt-get install elixir postgresql postgresql-contrib
 sudo systemctl start postgresql
 ```
 

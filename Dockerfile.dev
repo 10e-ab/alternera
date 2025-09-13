@@ -12,12 +12,11 @@ RUN apt-get update && \
     inotify-tools \
     postgresql-client \
     ca-certificates \
+    lsof \
+    watchman \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js for asset compilation (using default from apt)
-RUN apt-get update && \
-    apt-get install -y nodejs npm && \
-    rm -rf /var/lib/apt/lists/*
+# Note: Node.js is not required as the project uses standalone esbuild and tailwind binaries
 
 # Set working directory
 WORKDIR /app

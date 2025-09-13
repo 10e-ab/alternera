@@ -49,11 +49,9 @@ services:
       # Use named volumes for dependencies and build artifacts
       - deps:/app/deps
       - build:/app/_build
-      - node_modules:/app/assets/node_modules
-      # Mount directories for data
-      - ./logs:/app/logs
-      - ./proxy_data:/app/proxy_data
-    command: sh -c "mix ecto.migrate && mix phx.server"
+      # Named volume for proxy data (certificates, uploaded files)
+      - proxy_data:/app/proxy_data
+    command: sh -c "mix ecto.migrate && mix run priv/repo/seeds.exs && mix phx.server"
     stdin_open: true
     tty: true
 
@@ -61,4 +59,4 @@ volumes:
   postgres_data:
   deps:
   build:
-  node_modules:
+  proxy_data:

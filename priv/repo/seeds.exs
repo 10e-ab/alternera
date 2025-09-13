@@ -4,6 +4,36 @@
 #
 # This will create an initial admin user and proxy user for new installations.
 
+# Get or create the default tenant first
+require Ash.Query
+
+existing_tenant =
+  ReactiveProxy.Accounts.Tenant
+  |> Ash.Query.filter(name: "Default Organization")
+  |> Ash.read_one(authorize?: false)
+
+default_tenant =
+  case existing_tenant do
+    {:ok, tenant} when not is_nil(tenant) ->
+      tenant
+
+    _ ->
+      # Create default tenant if it doesn't exist
+      Ash.Seed.seed!(ReactiveProxy.Accounts.Tenant, %{
+        name: "Default Organization",
+        ignored_hosts: [],
+        mask_headers: [],
+        mask_query_params: [],
+        mask_body_patterns: [],
+        allow_filter_on_masked_data: false,
+        redaction_enabled: false,
+        redact_headers: [],
+        redact_query_params: [],
+        redact_body_patterns: [],
+        save_large_payload_to_file_domains: []
+      })
+  end
+
 # Check if any users exist
 existing_users =
   ReactiveProxy.Accounts.User
@@ -25,7 +55,8 @@ if Enum.empty?(existing_users) do
       email: email,
       hashed_password: hashed_password,
       confirmed_at: DateTime.utc_now(),
-      is_super_admin: true
+      is_super_admin: true,
+      current_tenant_id: default_tenant.id
     })
 
   IO.puts("""
@@ -50,36 +81,6 @@ existing_proxy_users =
 
 if Enum.empty?(existing_proxy_users) do
   IO.puts("No proxy users found. Creating initial proxy user with IP authentication...")
-
-  # Get or create the default tenant
-  require Ash.Query
-
-  existing_tenant =
-    ReactiveProxy.Accounts.Tenant
-    |> Ash.Query.filter(name: "Default Organization")
-    |> Ash.read_one(authorize?: false)
-
-  default_tenant =
-    case existing_tenant do
-      {:ok, tenant} when not is_nil(tenant) ->
-        tenant
-
-      _ ->
-        # Create default tenant if it doesn't exist
-        Ash.Seed.seed!(ReactiveProxy.Accounts.Tenant, %{
-          name: "Default Organization",
-          ignored_hosts: [],
-          mask_headers: [],
-          mask_query_params: [],
-          mask_body_patterns: [],
-          allow_filter_on_masked_data: false,
-          redaction_enabled: false,
-          redact_headers: [],
-          redact_query_params: [],
-          redact_body_patterns: [],
-          save_large_payload_to_file_domains: []
-        })
-    end
 
   # Create a proxy user with IP-only authentication for localhost
   # Generate a valid username matching the pattern proxy_user_[a-f0-9]{16}
