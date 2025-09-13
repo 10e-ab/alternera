@@ -1,20 +1,175 @@
 # ReactiveProxy
 
-## Initial Setup
+A powerful HTTP/HTTPS proxy with real-time traffic monitoring, mocking capabilities, and comprehensive request/response inspection.
 
-To start your Phoenix server:
+## 🚀 Quick Start
 
-* Run `mix setup` to install and setup dependencies
-* Create the initial admin user by running `mix run priv/repo/seeds.exs`
-  - Default credentials: `admin@example.com` / `changeme123`
-  - **IMPORTANT:** Change the password immediately after first login
-* Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
+### Option 1: Automated Setup (Recommended)
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/reactive_proxy.git
+cd reactive_proxy
 
-Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
+# Run the automated setup script
+./scripts/setup.sh
 
-Note: User registration is disabled by default. Additional users must be created through other means (e.g., admin interface or custom scripts).
+# Start the application
+make server
+```
 
-Ready to run in production? Please [check our deployment guides](https://hexdocs.pm/phoenix/deployment.html).
+### Option 2: Docker + Local Mix (Recommended for Development)
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/reactive_proxy.git
+cd reactive_proxy
+
+# Start PostgreSQL in Docker
+docker-compose -f docker-compose.simple.yml up -d
+
+# Setup and run the app locally
+mix setup
+mix phx.server
+```
+
+### Option 3: Full Docker Setup
+For a complete Docker deployment (takes longer to build):
+```bash
+# For development with hot reload
+docker-compose -f docker-compose.dev.yml up
+
+# For production-like setup
+docker-compose up -d --build
+```
+
+For detailed Docker setup instructions, see [Docker Setup Guide](docs/DOCKER_SETUP.md).
+
+### Option 4: Manual Setup
+```bash
+# Install dependencies and setup database
+make setup
+
+# Or do it step by step:
+mix deps.get
+mix ecto.setup
+mix assets.setup
+
+# Start the server
+mix phx.server
+```
+
+## 📋 Prerequisites
+
+- **Elixir** 1.15+ and **Erlang/OTP** 25+
+- **PostgreSQL** 14+
+- **Node.js** 18+ (for assets compilation)
+- **Docker** and **Docker Compose** (optional)
+
+### Installing Prerequisites
+
+**macOS:**
+```bash
+brew install elixir postgresql@16 node
+brew services start postgresql@16
+```
+
+**Ubuntu/Debian:**
+```bash
+# Add Erlang Solutions repository
+wget https://packages.erlang-solutions.com/ubuntu/erlang_solutions.asc
+sudo apt-key add erlang_solutions.asc
+sudo apt-get update
+
+# Install dependencies
+sudo apt-get install elixir postgresql postgresql-contrib nodejs npm
+sudo systemctl start postgresql
+```
+
+## 🔧 Configuration
+
+1. **Environment Variables**: Copy `.env.example` to `.env` and update:
+```bash
+cp .env.example .env
+# Edit .env with your settings
+```
+
+2. **Database**: Default configuration uses:
+   - Username: `postgres`
+   - Password: `postgres`
+   - Database: `reactive_proxy_dev`
+
+3. **Ports**:
+   - Web Interface: `http://localhost:4000`
+   - HTTP Proxy: `http://localhost:8888`
+
+## 🎯 Getting Started
+
+After setup, you can:
+
+1. **Access the Web Interface**:
+   - Navigate to [http://localhost:4000](http://localhost:4000)
+   - Login with default credentials:
+     - Email: `admin@example.com`
+     - Password: `changeme123`
+   - **⚠️ Important**: Change the password immediately after first login
+
+2. **Configure Your HTTP Client**:
+   - Set HTTP proxy to: `http://localhost:8888`
+   - For HTTPS, the proxy will auto-generate certificates
+
+3. **Monitor Traffic**:
+   - Real-time traffic view at `/monitor`
+   - Search historical data at `/search`
+   - Configure settings at `/settings`
+
+## 📦 Available Commands
+
+```bash
+# Development
+make server         # Start Phoenix server
+make run           # Start with IEx console
+make test          # Run tests
+make format        # Format code
+make precommit     # Run pre-commit checks
+
+# Database
+make db.setup      # Create and migrate database
+make db.reset      # Reset database
+make db.seed       # Seed with initial data
+
+# Docker
+make docker.up     # Start with Docker Compose
+make docker.down   # Stop services
+make docker.logs   # View logs
+make docker.shell  # Open container shell
+
+# Utilities
+make help          # Show all available commands
+make check         # Check system requirements
+```
+
+## 🐳 Docker Development
+
+For Docker-based development with hot reload:
+
+```bash
+# Start development environment (recommended)
+docker-compose -f docker-compose.dev.yml up
+
+# Or use the Makefile
+make docker.dev
+
+# For production-like environment
+docker-compose up -d
+```
+
+**Note:** The development setup mounts your local code for hot reload, while the production setup builds a complete image.
+
+## 🔒 Security Notes
+
+- User registration is disabled by default
+- Additional users must be created through the admin interface
+- SSL certificates are auto-generated for HTTPS interception
+- Sensitive data can be masked using the Data Masking feature
 
 ## Configuration
 

@@ -1,0 +1,64 @@
+# Working Docker Compose setup for ReactiveProxy
+# This runs both PostgreSQL and the Elixir app in containers
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: reactive_proxy_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: reactive_proxy_dev
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: reactive_proxy_app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MIX_ENV: dev
+      # Database configuration - using service name 'postgres' as hostname
+      DATABASE_URL: ecto://postgres:postgres@postgres/reactive_proxy_dev
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: reactive_proxy_dev
+      # Phoenix configuration
+      PHX_HOST: localhost
+      PORT: 4000
+      PROXY_PORT: 8888
+      SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
+      TOKEN_SIGNING_SECRET: aGVsbG93b3JsZGhvd2FyZXlvdXRvZGF5aW1maW5l
+    ports:
+      - "4000:4000"  # Phoenix web interface
+      - "8888:8888"  # HTTP Proxy port
+    volumes:
+      # Mount source code for hot reload
+      - .:/app:cached
+      # Use named volumes for dependencies and build artifacts
+      - deps:/app/deps
+      - build:/app/_build
+      - node_modules:/app/assets/node_modules
+      # Mount directories for data
+      - ./logs:/app/logs
+      - ./proxy_data:/app/proxy_data
+    command: sh -c "mix ecto.migrate && mix phx.server"
+    stdin_open: true
+    tty: true
+
+volumes:
+  postgres_data:
+  deps:
+  build:
+  node_modules:

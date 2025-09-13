@@ -81,7 +81,15 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "example.com"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
-  config :reactive_proxy, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+  # DNS clustering for distributed Elixir nodes
+  # Only configure if DNS_CLUSTER_QUERY is explicitly set and not empty
+  dns_query = System.get_env("DNS_CLUSTER_QUERY")
+
+  if dns_query && dns_query != "" do
+    config :reactive_proxy, :dns_cluster_query, dns_query
+  else
+    config :reactive_proxy, :dns_cluster_query, nil
+  end
 
   config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],

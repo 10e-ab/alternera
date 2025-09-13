@@ -1,0 +1,57 @@
+# Development Dockerfile for ReactiveProxy
+# This provides a development environment with hot reload
+
+FROM hexpm/elixir:1.18.4-erlang-28.0.2-debian-bookworm-20250811-slim
+
+# Install build dependencies and development tools
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    build-essential \
+    git \
+    curl \
+    inotify-tools \
+    postgresql-client \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Node.js for asset compilation (using default from apt)
+RUN apt-get update && \
+    apt-get install -y nodejs npm && \
+    rm -rf /var/lib/apt/lists/*
+
+# Set working directory
+WORKDIR /app
+
+# Install Hex and Rebar
+RUN mix local.hex --force && \
+    mix local.rebar --force
+
+# Set development environment
+ENV MIX_ENV=dev
+
+# Copy mix files
+COPY mix.exs mix.lock ./
+
+# Install dependencies
+RUN mix deps.get
+
+# Copy config files
+COPY config config/
+
+# Compile dependencies
+RUN mix deps.compile
+
+# Copy application code
+COPY . .
+
+# Setup assets
+RUN mix assets.setup
+
+# Create necessary directories
+RUN mkdir -p logs proxy_data/ssl/ca proxy_data/ssl/certs proxy_data/uploads
+
+# Expose ports
+EXPOSE 4000 8888
+
+# Don't use entrypoint for development - run commands directly
+CMD ["mix", "phx.server"]
