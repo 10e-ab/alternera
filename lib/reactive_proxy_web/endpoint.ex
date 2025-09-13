@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.Endpoint do
   # Set :encryption_salt if you would also like to encrypt it.
   @session_options [
     store: :cookie,
-    key: "_alive_proxy_key",
+    key: "_reactive_proxy_key",
     signing_salt: "nKUlLxDe",
     same_site: "Lax"
   ]

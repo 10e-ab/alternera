@@ -16,7 +16,7 @@ TEST_IP_AUTH="127.0.0.2"     # For testing with authentication required
 TEST_IP_BLOCKED="127.0.0.3"  # For testing blocked/unauthorized access
 TEST_IPS=("$TEST_IP_AUTH" "$TEST_IP_BLOCKED")
 
-echo -e "${GREEN}AliveProxy Integration Test Network Setup${NC}"
+echo -e "${GREEN}ReactiveProxy Integration Test Network Setup${NC}"
 echo "=========================================="
 echo ""
 

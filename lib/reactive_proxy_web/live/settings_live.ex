@@ -591,7 +591,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
                 </p>
                 <a
                   href="/api/certificate"
-                  download="alive-proxy-ca.crt"
+                  download="reactive-proxy-ca.crt"
                   class="inline-flex items-center px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-md text-sm font-medium"
                 >
                   <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> Download Certificate

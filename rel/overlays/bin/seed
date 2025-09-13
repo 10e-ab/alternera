@@ -1,3 +1,3 @@
 #!/bin/sh
 cd -P -- "$(dirname -- "$0")"
-exec ./reactive_proxy eval AliveProxy.Release.seed
+exec ./reactive_proxy eval ReactiveProxy.Release.seed
