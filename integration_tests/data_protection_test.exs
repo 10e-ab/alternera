@@ -8,16 +8,25 @@ defmodule ReactiveProxy.Integration.DataProtectionTest do
   use ExUnit.Case, async: false
   require Logger
 
+  @moduletag :integration
+
   alias ReactiveProxy.Test.IntegrationTestHelper
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.DataRedactor
 
   setup_all do
-    # Start the resource tracker
-    {:ok, _} = IntegrationTestHelper.ResourceTracker.start_link()
+    # Start the resource tracker (handle already started)
+    case IntegrationTestHelper.ResourceTracker.start_link() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+    end
 
-    # Start echo server
-    {:ok, _} = IntegrationTestHelper.start_echo_server()
+    # Start echo server (handle already started)
+    case IntegrationTestHelper.start_echo_server() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+      {:error, :already_started} -> :ok
+    end
 
     # Verify services
     {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()

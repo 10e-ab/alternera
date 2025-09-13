@@ -120,13 +120,52 @@ After setup, you can:
    - Search historical data at `/search`
    - Configure settings at `/settings`
 
+## 🧪 Testing
+
+The project includes both unit tests and integration tests:
+
+### Unit Tests
+Run unit tests (default):
+```bash
+mix test                    # Run all unit tests
+mix test test/path/to/file # Run specific test file
+mix test --failed          # Re-run failed tests
+```
+
+### Integration Tests
+Integration tests verify the proxy's behavior with real HTTP traffic. They require the proxy server to be running.
+
+**Prerequisites:**
+1. Start the proxy server: `mix phx.server` (must be running on port 8888)
+2. The mock server will be started automatically if needed
+
+**Running integration tests:**
+```bash
+# Run the integration test suite
+elixir scripts/run_integration_tests.exs
+
+# The script will:
+# - Check that the proxy is running on port 8888
+# - Start a mock server on port 9999 if needed
+# - Run comprehensive HTTP proxy tests
+# - Display results with pass/fail status
+```
+
+**ExUnit Integration Tests (Advanced):**
+The project also includes ExUnit-based integration tests in `test/integration/`. These are excluded by default to prevent conflicts with the running server.
+
+```bash
+# Run ExUnit integration tests (requires special setup)
+mix test --no-start --only integration
+```
+
 ## 📦 Available Commands
 
 ```bash
 # Development
 make server         # Start Phoenix server
 make run           # Start with IEx console
-make test          # Run tests
+make test          # Run unit tests
 make format        # Format code
 make precommit     # Run pre-commit checks
 

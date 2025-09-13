@@ -12,7 +12,15 @@ defmodule ReactiveProxy.MixProject do
       deps: deps(),
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader],
-      consolidate_protocols: Mix.env() != :dev
+      consolidate_protocols: Mix.env() != :dev,
+      test_coverage: [tool: ExCoveralls],
+      preferred_cli_env: [
+        coveralls: :test,
+        "coveralls.detail": :test,
+        "coveralls.post": :test,
+        "coveralls.html": :test,
+        "coveralls.github": :test
+      ]
     ]
   end
 
@@ -84,7 +92,6 @@ defmodule ReactiveProxy.MixProject do
       {:swoosh, "~> 1.16"},
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.5"},
-      {:ranch, "~> 2.1"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 0.26"},
@@ -92,7 +99,17 @@ defmodule ReactiveProxy.MixProject do
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
       {:tzdata, "~> 1.1"},
-      {:logger_file_backend, "~> 0.0.13"}
+      {:logger_file_backend, "~> 0.0.13"},
+
+      # Test dependencies
+      {:ex_machina, "~> 2.7", only: :test},
+      {:mox, "~> 1.0", only: :test},
+      {:bypass, "~> 2.1", only: :test},
+      {:floki, "~> 0.35", only: :test},
+      {:excoveralls, "~> 0.17", only: :test},
+      {:stream_data, "~> 1.0"},
+      {:benchee, "~> 1.2", only: [:dev, :test]},
+      {:sobelow, "~> 0.13", only: [:dev, :test]}
     ]
   end
 

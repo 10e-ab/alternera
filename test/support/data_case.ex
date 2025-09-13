@@ -24,6 +24,7 @@ defmodule ReactiveProxy.DataCase do
       import Ecto.Changeset
       import Ecto.Query
       import ReactiveProxy.DataCase
+      import ReactiveProxy.Factory
     end
   end
 
