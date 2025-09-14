@@ -329,7 +329,7 @@ case :gen_tcp.connect(String.to_charlist(test_client_ip), 8888, [:binary, active
         :gen_tcp.close(socket)
         IO.puts("⚠️  Proxy is running but not accessible from #{test_client_ip}")
         IO.puts("\nTo use a different client IP for testing, run:")
-        IO.puts("  ./scripts/setup_test_network.sh")
+        IO.puts("  bash integration_tests/support/setup_test_network.sh")
         IO.puts("\nContinuing with 127.0.0.1 (limited auth testing)...")
         # Override the module attribute by updating the proxy opts
         Process.put(:proxy_opts, [proxy: {:http, "127.0.0.1", 8888, []}])

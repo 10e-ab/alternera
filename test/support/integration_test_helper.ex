@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   alias ReactiveProxy.Proxy.Mock
 
   @test_prefix "test_"
-  @proxy_base_url "http://127.0.0.1:8888"
+  # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
   @echo_base_url "http://localhost:9999"
 
   # Resource tracking for cleanup
@@ -95,15 +95,17 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
     role = Keyword.get(opts, :role, :tenant_admin)
 
     {:ok, user} =
-      User.register_with_password(
+      User
+      |> Ash.Changeset.for_create(
+        :register_with_password,
         %{
           email: email,
           password: "TestPassword123!",
           password_confirmation: "TestPassword123!",
           name: "Test User #{unique_id}"
-        },
-        authorize?: false
+        }
       )
+      |> Ash.create!(authorize?: false)
 
     # Add user to tenant
     {:ok, _membership} =
@@ -195,7 +197,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
           )
 
         # Clear settings cache to ensure changes take effect
-        ReactiveProxy.SettingsCache.refresh_cache(tenant.id)
+        ReactiveProxy.SettingsCache.refresh()
 
         Logger.info("Updated settings for tenant #{tenant.id}")
         updated
@@ -212,7 +214,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
           )
 
         # Clear settings cache to ensure changes take effect
-        ReactiveProxy.SettingsCache.refresh_cache(tenant.id)
+        ReactiveProxy.SettingsCache.refresh()
 
         Logger.info("Created settings for tenant #{tenant.id}")
         created

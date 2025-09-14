@@ -8,7 +8,6 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   """
 
   use ReactiveProxy.DataCase, async: false
-  @moduletag :skip
   alias ReactiveProxy.SSL.CertificateManager
 
   @test_ca_dir "test/tmp/ssl"
@@ -37,10 +36,15 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     end
 
     on_exit(fn ->
-      # Clean up
+      # Clean up - safely stop if running
       if pid = GenServer.whereis(CertificateManager) do
-        GenServer.stop(pid, :normal)
+        try do
+          GenServer.stop(pid, :normal)
+        catch
+          :exit, _ -> :ok
+        end
       end
+
       File.rm_rf!(@test_ca_dir)
       # Reset configuration
       Application.delete_env(:reactive_proxy, :storage_paths)
@@ -59,8 +63,10 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert File.exists?(@test_ca_key)
 
       # Verify it's a valid certificate
-      {cert_output, 0} = System.cmd("openssl", ["x509", "-in", @test_ca_cert, "-noout", "-subject"])
-      assert cert_output =~ "CN = ReactiveProxy CA"
+      {cert_output, 0} =
+        System.cmd("openssl", ["x509", "-in", @test_ca_cert, "-noout", "-subject"])
+
+      assert cert_output =~ "CN=ReactiveProxy Root CA"
     end
 
     test "reuses existing CA certificate" do
@@ -113,7 +119,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       # Verify certificate is valid
       {output, 0} = System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-subject"])
-      assert output =~ "CN = example.com"
+      assert output =~ "CN=example.com"
     end
 
     test "returns cached certificate for existing domain" do
@@ -140,48 +146,54 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       # Verify it's a wildcard cert
       {output, 0} = System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-subject"])
-      assert output =~ "CN = \\*.example.com"
+      assert output =~ "CN=*.example.com"
     end
 
     test "handles special characters in domain names" do
-      # Should sanitize the filename
-      {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("test/example.com")
+      # Should reject invalid hostnames containing special characters
+      assert {:error, :invalid_hostname} =
+               CertificateManager.get_certificate_for_domain("test/example.com")
 
-      assert File.exists?(cert_path)
-      # Filename should be sanitized
-      assert Path.basename(cert_path) =~ "test_example.com"
+      # Test with other invalid characters
+      assert {:error, :invalid_hostname} =
+               CertificateManager.get_certificate_for_domain("test:8080")
+
+      assert {:error, :invalid_hostname} =
+               CertificateManager.get_certificate_for_domain("test*.com")
     end
 
     test "handles concurrent certificate requests" do
       # Make multiple concurrent requests for different domains
-      tasks = for i <- 1..10 do
-        Task.async(fn ->
-          CertificateManager.get_certificate_for_domain("domain#{i}.com")
-        end)
-      end
+      tasks =
+        for i <- 1..10 do
+          Task.async(fn ->
+            CertificateManager.get_certificate_for_domain("domain#{i}.com")
+          end)
+        end
 
       results = Task.await_many(tasks)
 
       # All should succeed
       assert Enum.all?(results, fn
-        {:ok, _, _} -> true
-        _ -> false
-      end)
+               {:ok, _, _} -> true
+               _ -> false
+             end)
 
       # All certificates should exist
       for i <- 1..10 do
-        cert_file = Path.join(@test_certs_dir, "domain#{i}.com-cert.pem")
+        cert_file = Path.join(@test_certs_dir, "domain#{i}.com.pem")
         assert File.exists?(cert_file)
       end
     end
 
     test "handles concurrent requests for same domain" do
       # Multiple requests for same domain
-      tasks = for _ <- 1..5 do
-        Task.async(fn ->
-          CertificateManager.get_certificate_for_domain("shared.com")
-        end)
-      end
+      tasks =
+        for _ <- 1..5 do
+          Task.async(fn ->
+            CertificateManager.get_certificate_for_domain("shared.com")
+          end)
+        end
 
       results = Task.await_many(tasks)
 
@@ -189,19 +201,21 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       [{:ok, cert_path, key_path} | rest] = results
 
       assert Enum.all?(rest, fn
-        {:ok, ^cert_path, ^key_path} -> true
-        _ -> false
-      end)
+               {:ok, ^cert_path, ^key_path} -> true
+               _ -> false
+             end)
     end
   end
 
-  describe "get_ca_certificate_path/0" do
-    test "returns configured CA certificate path" do
+  describe "get_ca_certificate/0" do
+    test "returns CA certificate content" do
       {:ok, _pid} = CertificateManager.start_link()
 
-      {:ok, ca_path} = CertificateManager.get_ca_certificate()
-      assert ca_path == @test_ca_cert
-      assert File.exists?(ca_path)
+      {:ok, ca_content} = CertificateManager.get_ca_certificate()
+      assert ca_content =~ "BEGIN CERTIFICATE"
+      assert ca_content =~ "END CERTIFICATE"
+      # Verify the CA certificate file exists
+      assert File.exists?(@test_ca_cert)
     end
   end
 
@@ -219,7 +233,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       # This test would need to be updated when cache clearing functionality is added
 
       # Certificate file should still exist
-      cert_file = Path.join(@test_certs_dir, "cached.com-cert.pem")
+      cert_file = Path.join(@test_certs_dir, "cached.com.pem")
       assert File.exists?(cert_file)
     end
   end
@@ -234,11 +248,17 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("verified.com")
 
       # Verify certificate is signed by our CA
-      {output, exit_code} = System.cmd("openssl", [
-        "verify",
-        "-CAfile", @test_ca_cert,
-        cert_path
-      ], stderr_to_stdout: true)
+      {output, exit_code} =
+        System.cmd(
+          "openssl",
+          [
+            "verify",
+            "-CAfile",
+            @test_ca_cert,
+            cert_path
+          ],
+          stderr_to_stdout: true
+        )
 
       assert exit_code == 0
       assert output =~ "OK"
@@ -248,12 +268,14 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("validity.com")
 
       # Check certificate dates
-      {output, 0} = System.cmd("openssl", [
-        "x509",
-        "-in", cert_path,
-        "-noout",
-        "-dates"
-      ])
+      {output, 0} =
+        System.cmd("openssl", [
+          "x509",
+          "-in",
+          cert_path,
+          "-noout",
+          "-dates"
+        ])
 
       # Certificate should be valid from today
       assert output =~ "notBefore="
@@ -262,42 +284,55 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       # Parse dates to verify ~1 year validity
       [_, not_after] = Regex.run(~r/notAfter=(.+)/, output)
       # Basic check that it's in the future
-      assert not_after =~ "20"  # Year 20xx
+      # Year 20xx
+      assert not_after =~ "20"
     end
 
     test "certificates include Subject Alternative Names" do
-      {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("san.example.com")
+      {:ok, cert_path, _key_path} =
+        CertificateManager.get_certificate_for_domain("san.example.com")
 
       # Check for SAN extension
-      {output, 0} = System.cmd("openssl", [
-        "x509",
-        "-in", cert_path,
-        "-noout",
-        "-text"
-      ])
+      {output, 0} =
+        System.cmd("openssl", [
+          "x509",
+          "-in",
+          cert_path,
+          "-noout",
+          "-text"
+        ])
 
       assert output =~ "Subject Alternative Name"
-      assert output =~ "DNS:san.example.com"
+      # Since san.example.com is a subdomain, it gets a wildcard certificate
+      assert output =~ "DNS:*.example.com"
     end
 
     test "private keys match certificates" do
       {:ok, cert_path, key_path} = CertificateManager.get_certificate_for_domain("keypair.com")
 
       # Get modulus from certificate
-      {cert_mod, 0} = System.cmd("openssl", [
-        "x509",
-        "-in", cert_path,
-        "-noout",
-        "-modulus"
-      ])
+      {cert_mod, 0} =
+        System.cmd("openssl", [
+          "x509",
+          "-in",
+          cert_path,
+          "-noout",
+          "-modulus"
+        ])
 
       # Get modulus from key
-      {key_mod, 0} = System.cmd("openssl", [
-        "rsa",
-        "-in", key_path,
-        "-noout",
-        "-modulus"
-      ], stderr_to_stdout: true)
+      {key_mod, 0} =
+        System.cmd(
+          "openssl",
+          [
+            "rsa",
+            "-in",
+            key_path,
+            "-noout",
+            "-modulus"
+          ],
+          stderr_to_stdout: true
+        )
 
       # Moduli should match
       assert cert_mod == key_mod
@@ -319,8 +354,10 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       File.chmod!(@test_certs_dir, 0o755)
 
       case result do
-        {:ok, _, _} -> assert true  # Might succeed from cache
-        {:error, _} -> assert true  # Or fail gracefully
+        # Might succeed from cache
+        {:ok, _, _} -> assert true
+        # Or fail gracefully
+        {:error, _} -> assert true
       end
     end
 

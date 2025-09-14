@@ -6,9 +6,10 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
 
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
+  import Ash.Query
 
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Accounts.{ProxyUser, ProxyIpAddress}
+  alias ReactiveProxy.Accounts.ProxyIpAddress
 
   setup do
     # Initialize cache tables for testing
@@ -45,6 +46,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
         "proxy-authorization" => "Basic dGVzdDp0ZXN0",
         "content-type" => "application/json"
       }
+
       assert Authenticator.requires_auth?(headers) == false
     end
 
@@ -56,10 +58,11 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   describe "authenticate/2 with Basic auth" do
     test "authenticates valid Basic auth credentials", %{tenant: tenant} do
       # Create proxy user with basic auth
-      proxy_user = create_proxy_user(tenant, %{
-        auth_mode: :basic,
-        display_name: "Test User"
-      })
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_mode: :basic,
+          display_name: "Test User"
+        })
 
       # Get the plaintext password from metadata
       password = proxy_user.__metadata__[:plaintext_password]
@@ -99,10 +102,11 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "rejects disabled proxy user", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{
-        auth_mode: :basic,
-        active: false
-      })
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_mode: :basic,
+          active: false
+        })
 
       password = proxy_user.__metadata__[:plaintext_password]
       credentials = Base.encode64("#{proxy_user.username}:#{password}")
@@ -117,10 +121,11 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   describe "authenticate/2 with IP auth" do
     @moduletag :skip
     test "authenticates requests from allowed IP", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{
-        auth_mode: :ip,
-        display_name: "IP User"
-      })
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_mode: :ip,
+          display_name: "IP User"
+        })
 
       # Add allowed IP
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
@@ -170,8 +175,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
 
       # Add inactive IP
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100",
-        %{active: false})
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100", %{active: false})
 
       # Cache would normally be cleared here in production
 
@@ -183,10 +187,11 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   describe "authenticate/2 with combined auth (both)" do
     @moduletag :skip
     test "requires both IP and Basic auth when mode is :both", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{
-        auth_mode: :both,
-        display_name: "Combined User"
-      })
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_mode: :both,
+          display_name: "Combined User"
+        })
 
       password = proxy_user.__metadata__[:plaintext_password]
 
@@ -272,15 +277,13 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
 
       # Delete the IP from database
-      import Ash.Query
       ProxyIpAddress
-      |> Ash.Query.filter(ip_address == "192.168.1.100")
+      |> filter(ip_address == "192.168.1.100")
       |> Ash.bulk_destroy!(:destroy, %{}, authorize?: false, tenant: tenant.id)
 
       # Should still authenticate from cache
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
     end
-
   end
 
   describe "edge cases" do
@@ -315,7 +318,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
 
       # These specific cases are recognized
       assert Authenticator.requires_auth?(headers1) == false
-      assert Authenticator.requires_auth?(headers2) == true  # This case is not handled
+      # This case is not handled
+      assert Authenticator.requires_auth?(headers2) == true
       assert Authenticator.requires_auth?(headers3) == false
     end
 

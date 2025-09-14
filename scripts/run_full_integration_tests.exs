@@ -10,9 +10,10 @@ Mix.install([
 
 defmodule IntegrationTestRunner do
   @test_files [
-    "test/integration/proxy_auth_test.exs",
-    "test/integration/data_protection_test.exs", 
-    "test/integration/multitenancy_test.exs"
+    "integration_tests/proxy_auth_test.exs",
+    "integration_tests/data_protection_test.exs",
+    "integration_tests/multitenancy_test.exs",
+    "integration_tests/proxy_flow_test.exs"
   ]
   
   def run do

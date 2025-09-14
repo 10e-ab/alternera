@@ -45,3 +45,4 @@ priv/body_storage/
 fly.toml
 FLY.md
 .elixir_ls/
+test/tmp/

@@ -8,27 +8,39 @@ defmodule ReactiveProxy.DataRedactorTest do
   """
 
   use ReactiveProxy.DataCase, async: false
-  @moduletag :skip
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.DataRedactor
-  alias ReactiveProxy.Proxy.Settings
+  # alias ReactiveProxy.Proxy.Settings # Unused - kept for future use
 
   setup do
-    # Create a test tenant with default settings embedded
-    tenant = create_tenant(%{
-      name: "Test Tenant",
-      redaction_enabled: false,
-      redact_headers: [],
-      redact_query_params: [],
-      redact_body_patterns: [],
-      mask_headers: [],
-      mask_query_params: [],
-      mask_body_patterns: []
-    })
+    # Start the SettingsCache GenServer for tests if not already started
+    case Process.whereis(ReactiveProxy.SettingsCache) do
+      nil ->
+        {:ok, _pid} = ReactiveProxy.SettingsCache.start_link()
 
-    # Note: SettingsCache.refresh() might hang in tests
-    # Skip the refresh for now
+      _pid ->
+        # Already running, clear any cached state
+        :ok
+    end
+
+    # Create a test tenant with default settings embedded
+    tenant =
+      create_tenant(%{
+        name: "Test Tenant",
+        redaction_enabled: false,
+        redact_headers: [],
+        redact_query_params: [],
+        redact_body_patterns: [],
+        mask_headers: [],
+        mask_query_params: [],
+        mask_body_patterns: []
+      })
+
+    # Refresh the cache to load the new tenant settings
+    ReactiveProxy.SettingsCache.refresh()
+    # Give the cache time to refresh
+    Process.sleep(100)
 
     {:ok, tenant: tenant}
   end
@@ -44,7 +56,9 @@ defmodule ReactiveProxy.DataRedactorTest do
       |> Ash.Changeset.for_update(:update, %{redaction_enabled: true})
       |> Ash.update!(authorize?: false)
 
-      # Cache refresh removed - hangs in tests
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       assert DataRedactor.redaction_enabled?(tenant.id) == true
     end
@@ -74,7 +88,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         redact_headers: ["authorization", "x-api-key", "x-secret"]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       headers = %{
         "authorization" => "Bearer token123",
@@ -88,7 +105,8 @@ defmodule ReactiveProxy.DataRedactorTest do
       assert result["authorization"] == "[REDACTED]"
       assert result["x-api-key"] == "[REDACTED]"
       assert result["x-secret"] == "[REDACTED]"
-      assert result["user-agent"] == "TestClient"  # Not redacted
+      # Not redacted
+      assert result["user-agent"] == "TestClient"
     end
 
     test "handles case-insensitive header matching", %{tenant: tenant} do
@@ -98,7 +116,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         redact_headers: ["authorization", "api-key"]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       headers = %{
         "Authorization" => "Bearer token",
@@ -126,7 +147,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         redact_headers: ["authorization"]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       headers = %{
         "authorization" => "Bearer token",
@@ -161,7 +185,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         redact_query_params: ["token", "api_key", "secret"]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       query_params = %{
         "token" => "abc123",
@@ -176,8 +203,10 @@ defmodule ReactiveProxy.DataRedactorTest do
       assert result["token"] == "[REDACTED]"
       assert result["api_key"] == "[REDACTED]"
       assert result["secret"] == "[REDACTED]"
-      assert result["page"] == "1"  # Not redacted
-      assert result["limit"] == "10"  # Not redacted
+      # Not redacted
+      assert result["page"] == "1"
+      # Not redacted
+      assert result["limit"] == "10"
     end
 
     test "handles nil and empty query params", %{tenant: tenant} do
@@ -204,7 +233,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         ]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       # Test JSON body
       json_body = ~s({"username": "john", "password": "secret123", "api_key": "key_abc"})
@@ -228,7 +260,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         ]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       form_body = "grant_type=password&username=user&password=secret123&client_secret=abc_xyz"
       result = DataRedactor.redact_body(form_body, tenant.id)
@@ -251,7 +286,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         ]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       body = ~s({"token": "token1", "data": "value", "secret": "secret1", "token": "token2"})
       result = DataRedactor.redact_body(body, tenant.id)
@@ -267,10 +305,14 @@ defmodule ReactiveProxy.DataRedactorTest do
       tenant
       |> Ash.Changeset.for_update(:update, %{
         redaction_enabled: true,
-        redact_body_patterns: ["[invalid(regex"]  # Invalid regex
+        # Invalid regex
+        redact_body_patterns: ["[invalid(regex"]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       body = "test body with [invalid(regex pattern"
       # Should not crash, returns original
@@ -290,7 +332,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         redact_body_patterns: [~s("password":\\s*"[^"]*")]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       body = ~s({"username": "john", "email": "john@example.com", "age": 30})
       result = DataRedactor.redact_body(body, tenant.id)
@@ -305,21 +350,24 @@ defmodule ReactiveProxy.DataRedactorTest do
 
   describe "multi-tenant isolation" do
     test "settings are isolated between tenants" do
-      tenant1 = create_tenant(%{name: "Tenant 1"})
-      tenant2 = create_tenant(%{name: "Tenant 2"})
+      # Create tenants with different redaction settings
+      tenant1 =
+        create_tenant(%{
+          name: "Tenant 1",
+          redaction_enabled: true,
+          redact_headers: ["authorization"]
+        })
 
-      # Configure different redaction for each tenant
-      create_settings(tenant1, %{
-        redaction_enabled: true,
-        redact_headers: ["authorization"]
-      })
+      tenant2 =
+        create_tenant(%{
+          name: "Tenant 2",
+          redaction_enabled: true,
+          redact_headers: ["x-api-key"]
+        })
 
-      create_settings(tenant2, %{
-        redaction_enabled: true,
-        redact_headers: ["x-api-key"]
-      })
-
-      # Cache refresh removed - hangs in tests
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       headers = %{
         "authorization" => "Bearer token",
@@ -348,7 +396,10 @@ defmodule ReactiveProxy.DataRedactorTest do
         redact_body_patterns: [~s("password":\\s*"[^"]*")]
       })
       |> Ash.update!(authorize?: false)
-      # Cache refresh removed - hangs in tests
+
+      # Refresh cache to pick up changes
+      ReactiveProxy.SettingsCache.refresh()
+      Process.sleep(100)
 
       # Simulate exchange data
       exchange_data = %{
@@ -366,11 +417,13 @@ defmodule ReactiveProxy.DataRedactorTest do
 
       # Redact all sensitive data
       redacted = %{
-        url: exchange_data.url,  # URL redaction would need custom implementation
+        # URL redaction would need custom implementation
+        url: exchange_data.url,
         request_headers: DataRedactor.redact_headers(exchange_data.request_headers, tenant.id),
         request_body: DataRedactor.redact_body(exchange_data.request_body, tenant.id),
         response_headers: DataRedactor.redact_headers(exchange_data.response_headers, tenant.id),
-        response_body: exchange_data.response_body  # Response body not redacted in this example
+        # Response body not redacted in this example
+        response_body: exchange_data.response_body
       }
 
       # Verify redaction

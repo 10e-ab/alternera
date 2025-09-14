@@ -160,12 +160,13 @@ defmodule ReactiveProxy.IntegrationCase do
     """
   end
 
-  defp test_private_key do
-    """
-    -----BEGIN PRIVATE KEY-----
-    MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDHkDEg9GaNsMWc
-    LFS/dEzeDy2c1KJQoN0XD7xUg==
-    -----END PRIVATE KEY-----
-    """
-  end
+  # Unused but kept for potential future use
+  # defp test_private_key do
+  #   """
+  #   -----BEGIN PRIVATE KEY-----
+  #   MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDHkDEg9GaNsMWc
+  #   LFS/dEzeDy2c1KJQoN0XD7xUg==
+  #   -----END PRIVATE KEY-----
+  #   """
+  # end
 end
