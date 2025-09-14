@@ -712,7 +712,40 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host, tenant_id) do
+      {:ok, cert_file, key_file} ->
+        # Handle the 2-tuple format (just file paths)
+        Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
+
+        # Send 200 Connection established
+        response = "HTTP/1.1 200 Connection established\r\n\r\n"
+        Logger.info("[CONNECT] Sending response: 200 Connection established")
+
+        case :gen_tcp.send(socket, response) do
+          :ok ->
+            Logger.info("[CONNECT] Response sent successfully, starting SSL termination")
+
+            # Set socket to raw mode for SSL and ensure we control it
+            :inet.setopts(socket, packet: :raw, active: false)
+            :gen_tcp.controlling_process(socket, self())
+
+            handle_ssl_termination(
+              socket,
+              host,
+              port,
+              key_file,
+              cert_file,
+              user_id,
+              auth_info,
+              request_data.client_ip
+            )
+
+          {:error, reason} ->
+            Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
+            # Don't record CONNECT failures
+        end
+
       {:ok, {_private_key, _certificate, cert_file, key_file}} ->
+        # Handle the 4-tuple format (with key and cert data)
         Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
 
         # Send 200 Connection established
@@ -2570,20 +2603,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Helper functions for ignored hosts
 
   defp should_ignore_host?(host, tenant_id) when is_binary(host) do
+    # Strip any port that might be in the host string
+    clean_host = case String.split(host, ":", parts: 2) do
+      [hostname, _port] -> hostname
+      [hostname] -> hostname
+    end
+
     # Get ignored hosts from cache for the specific tenant (no database query!)
     ignored_hosts = ReactiveProxy.SettingsCache.get_ignored_hosts(tenant_id)
 
     Logger.debug(
-      "Checking if #{host} should be ignored for tenant #{inspect(tenant_id)}. Ignored hosts: #{inspect(ignored_hosts)}"
+      "Checking if #{clean_host} should be ignored for tenant #{inspect(tenant_id)}. Ignored hosts: #{inspect(ignored_hosts)}"
     )
 
     # Check if the host matches any of the ignored patterns
     result =
       Enum.any?(ignored_hosts, fn pattern ->
-        match_host_pattern?(host, pattern)
+        match_host_pattern?(clean_host, pattern)
       end)
 
-    Logger.debug("Host #{host} ignored: #{result}")
+    Logger.debug("Host #{clean_host} ignored: #{result}")
     result
   end
 
