@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   use GenServer
   require Logger
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.PassthroughStatsCollector
 
   @default_port 8888
   @default_backlog 1024
@@ -654,8 +655,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_passthrough_connect(socket, host, port, _user_id, _auth_info, request_data) do
+  defp handle_passthrough_connect(socket, host, port, _user_id, auth_info, request_data) do
     Logger.info("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
+
+    # Track intentional passthrough (ignored hosts)
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    if tenant_id do
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :intentional,
+        host: host,
+        connection_count: 1
+      })
+    end
 
     # Connect to upstream server first
     Logger.info("[CONNECT] Connecting to upstream #{host}:#{port}...")
@@ -674,7 +686,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # Set client socket to raw mode for tunneling
             :inet.setopts(socket, packet: :raw, active: false)
             # Simple tunnel without recording or decryption
-            tunnel_data(socket, upstream_socket)
+            tunnel_data(socket, upstream_socket, tenant_id, host)
 
           {:error, reason} ->
             Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
@@ -779,6 +791,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:error, reason} ->
         Logger.error("[CONNECT] Failed to get certificate for #{host}: #{reason}")
         Logger.info("[CONNECT] Falling back to passthrough mode")
+
+        # Track fallback due to certificate generation failure
+        if tenant_id do
+          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+            type: :fallback,
+            host: host,
+            reason: :certificate_generation_failed
+          })
+        end
+
         # Fall back to passthrough mode
         handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
     end
@@ -868,6 +890,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info,
          real_client_ip
        ) do
+    tenant_id = Map.get(auth_info, :tenant_id)
     Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
 
     # Use the real client IP from PROXY protocol if available, otherwise get from socket
@@ -907,6 +930,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:error, reason} ->
           Logger.warning("SSL handshake failed for #{host}: #{inspect(reason)}")
           Logger.info("Falling back to tunnel mode for #{host}")
+
+          # Track fallback due to SSL handshake failure
+          if tenant_id do
+            PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+              type: :fallback,
+              host: host,
+              reason: :ssl_handshake_failed
+            })
+          end
 
           # Don't record CONNECT failures - just fall back to tunnel
           fallback_to_tunnel(client_socket, host, port)
@@ -1027,105 +1059,126 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
 
           :no_mock ->
-            # Continue with normal HTTPS request processing
-            Logger.info(
-              "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
-            )
+            # Check if host should be ignored
+            tenant_id = Map.get(auth_info, :tenant_id)
 
-            # Build URL for the request
-            url = build_url_from_request(request_data, host, port)
+            if should_ignore_host?(host, tenant_id) do
+              Logger.info("[HTTPS] Passthrough mode for #{host} (in ignore list)")
 
-            # Broadcast the request without inserting to database
-            prepared_request =
-              HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+              # Track intentional passthrough
+              if tenant_id do
+                PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+                  type: :intentional,
+                  host: host,
+                  connection_count: 1
+                })
+              end
 
-            # Start timing the upstream request
-            request_start_time = System.monotonic_time(:millisecond)
+              # Forward without recording - just proxy the request
+              handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data)
+            else
+              # Continue with normal HTTPS request processing
+              Logger.info(
+                "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
+              )
 
-            # Make upstream HTTPS request
-            Logger.debug("About to make upstream HTTPS request for #{host}")
-            upstream_result = make_upstream_https_request(request_data, host, port)
-            Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+              # Build URL for the request
+              url = build_url_from_request(request_data, host, port)
 
-            case upstream_result do
-              {:ok, {response, retry_count}} ->
-                response_time = System.monotonic_time(:millisecond) - request_start_time
+              # Broadcast the request without inserting to database
+              prepared_request =
+                HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
 
-                # Enhanced logging for redirects
-                if response.status in [301, 302, 303, 307, 308] do
-                  location = get_header_value(response.headers, "location")
+              # Start timing the upstream request
+              request_start_time = System.monotonic_time(:millisecond)
 
-                  Logger.info(
-                    "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
-                  )
+              # Make upstream HTTPS request
+              Logger.debug("About to make upstream HTTPS request for #{host}")
+              upstream_result = make_upstream_https_request(request_data, host, port)
+              Logger.debug("Upstream request result: #{inspect(upstream_result)}")
 
-                  # Check for potential redirect loops
-                  check_redirect_loop(request_data, host, location)
-                else
-                  Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
-                end
+              case upstream_result do
+                {:ok, {response, retry_count}} ->
+                  response_time = System.monotonic_time(:millisecond) - request_start_time
 
-                # Add Content-Length to response headers for recording
-                # (we remove Transfer-Encoding and add Content-Length when forwarding)
-                response_with_content_length =
-                  if response.body do
-                    content_length = byte_size(response.body)
+                  # Enhanced logging for redirects
+                  if response.status in [301, 302, 303, 307, 308] do
+                    location = get_header_value(response.headers, "location")
 
-                    updated_headers =
-                      response.headers
-                      |> Map.delete("transfer-encoding")
-                      |> Map.put("content-length", [Integer.to_string(content_length)])
+                    Logger.info(
+                      "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
+                    )
 
-                    %{response | headers: updated_headers}
+                    # Check for potential redirect loops
+                    check_redirect_loop(request_data, host, location)
                   else
-                    response
+                    Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
                   end
 
-                # Record the complete exchange (request + response)
-                HttpExchangeRecorder.record_exchange_async(
-                  prepared_request,
-                  response_with_content_length,
-                  response_time,
-                  retry_count
-                )
+                  # Add Content-Length to response headers for recording
+                  # (we remove Transfer-Encoding and add Content-Length when forwarding)
+                  response_with_content_length =
+                    if response.body do
+                      content_length = byte_size(response.body)
 
-                # Send the response back to client through SSL
-                send_ssl_response_to_client(ssl_socket, response)
+                      updated_headers =
+                        response.headers
+                        |> Map.delete("transfer-encoding")
+                        |> Map.put("content-length", [Integer.to_string(content_length)])
 
-                # Continue handling more requests on this SSL connection
-                handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+                      %{response | headers: updated_headers}
+                    else
+                      response
+                    end
 
-              {:error, reason} ->
-                response_time = System.monotonic_time(:millisecond) - request_start_time
-                Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+                  # Record the complete exchange (request + response)
+                  HttpExchangeRecorder.record_exchange_async(
+                    prepared_request,
+                    response_with_content_length,
+                    response_time,
+                    retry_count
+                  )
 
-                # Determine appropriate error code based on the error type
-                {status_code, status_text} = determine_error_status(reason)
+                  # Send the response back to client through SSL
+                  send_ssl_response_to_client(ssl_socket, response)
 
-                # Format error body based on Accept header
-                {content_type, format} = determine_error_content_type(request_data.headers)
-                error_body = format_error_body(status_code, status_text, reason, format)
+                  # Continue handling more requests on this SSL connection
+                  handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
 
-                # Record the failed exchange with actual status code and error body
-                HttpExchangeRecorder.record_failed_exchange_async(
-                  prepared_request,
-                  reason,
-                  response_time,
-                  status_code,
-                  error_body,
-                  content_type
-                )
+                {:error, reason} ->
+                  response_time = System.monotonic_time(:millisecond) - request_start_time
+                  Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
-                send_ssl_error_response(
-                  ssl_socket,
-                  status_code,
-                  status_text,
-                  request_data.headers,
-                  reason
-                )
+                  # Determine appropriate error code based on the error type
+                  {status_code, status_text} = determine_error_status(reason)
 
-                :ssl.close(ssl_socket)
+                  # Format error body based on Accept header
+                  {content_type, format} = determine_error_content_type(request_data.headers)
+                  error_body = format_error_body(status_code, status_text, reason, format)
+
+                  # Record the failed exchange with actual status code and error body
+                  HttpExchangeRecorder.record_failed_exchange_async(
+                    prepared_request,
+                    reason,
+                    response_time,
+                    status_code,
+                    error_body,
+                    content_type
+                  )
+
+                  send_ssl_error_response(
+                    ssl_socket,
+                    status_code,
+                    status_text,
+                    request_data.headers,
+                    reason
+                  )
+
+                  :ssl.close(ssl_socket)
+              end
             end
+
+            # End of if should_ignore_host?
         end
 
       {:error, :closed} ->
@@ -1242,7 +1295,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false]) do
       {:ok, upstream_socket} ->
         Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
-        tunnel_data(client_socket, upstream_socket)
+        tunnel_data(client_socket, upstream_socket, nil, host)
 
       {:error, tunnel_reason} ->
         Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
@@ -1366,7 +1419,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     if should_ignore_host?(host, tenant_id) do
       # For ignored hosts, just forward the request without recording
-      handle_passthrough_http(socket, request_data, url)
+      handle_passthrough_http(socket, request_data, url, auth_info)
     else
       # Normal processing with recording
       request_start_time = System.monotonic_time(:millisecond)
@@ -1446,17 +1499,70 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_passthrough_http(socket, request_data, url) do
+  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data) do
+    # Forward HTTPS request to upstream without recording
+    case make_upstream_https_request(host, port, request_data) do
+      {:ok, response} ->
+        # Send response back to client through SSL
+        send_ssl_response_to_client(ssl_socket, response)
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Passthrough HTTPS request failed for #{host}: #{inspect(reason)}")
+        send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
+        :ssl.close(ssl_socket)
+    end
+  end
+
+  defp handle_passthrough_http(socket, request_data, url, auth_info) do
     Logger.info("🔓 PASSTHROUGH HTTP request to ignored host: #{url}")
+
+    # Track HTTP passthrough
+    tenant_id = Map.get(auth_info, :tenant_id)
+    request_start_time = if tenant_id, do: System.monotonic_time(:millisecond), else: nil
+
+    # Extract host from URL for tracking
+    host =
+      case URI.parse(url) do
+        %URI{host: host} when is_binary(host) -> host
+        _ -> "unknown"
+      end
 
     # Make upstream request without recording
     case make_upstream_request(request_data, url) do
       {:ok, {response, _retry_count}} ->
+        # Track successful HTTP passthrough
+        if tenant_id && request_start_time do
+          response_time_ms = System.monotonic_time(:millisecond) - request_start_time
+
+          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+            type: :http,
+            host: host,
+            request_count: 1,
+            response_time_ms: response_time_ms,
+            status_code: response.status
+          })
+        end
+
         # Send response back to client without recording
         send_response_to_client(socket, response)
 
       {:error, reason} ->
         Logger.error("Failed to make passthrough request: #{inspect(reason)}")
+
+        # Track failed HTTP passthrough
+        if tenant_id && request_start_time do
+          response_time_ms = System.monotonic_time(:millisecond) - request_start_time
+
+          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+            type: :http,
+            host: host,
+            request_count: 1,
+            response_time_ms: response_time_ms,
+            status_code: 502
+          })
+        end
+
         send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
     end
   end
@@ -1666,44 +1772,87 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp tunnel_data(client_socket, upstream_socket) do
+  defp tunnel_data(client_socket, upstream_socket, tenant_id, host) do
     parent = self()
+
+    # Create shared ETS table for byte tracking (unique per tunnel)
+    stats_table = :ets.new(:tunnel_stats, [:set, :public])
+    :ets.insert(stats_table, {:bytes_sent, 0})
+    :ets.insert(stats_table, {:bytes_received, 0})
 
     pid1 =
       spawn_link(fn ->
-        tunnel_loop(client_socket, upstream_socket, parent, :client_to_upstream)
+        tunnel_loop(
+          client_socket,
+          upstream_socket,
+          parent,
+          :client_to_upstream,
+          stats_table,
+          :bytes_sent
+        )
       end)
 
     pid2 =
       spawn_link(fn ->
-        tunnel_loop(upstream_socket, client_socket, parent, :upstream_to_client)
+        tunnel_loop(
+          upstream_socket,
+          client_socket,
+          parent,
+          :upstream_to_client,
+          stats_table,
+          :bytes_received
+        )
       end)
 
     # Wait for one of the tunnels to close
-    receive do
-      {:tunnel_closed, _direction, _reason} ->
-        # Close both sockets
-        :gen_tcp.close(client_socket)
-        :gen_tcp.close(upstream_socket)
-        :ok
-    after
-      # 5 minute timeout
-      300_000 ->
-        Process.exit(pid1, :kill)
-        Process.exit(pid2, :kill)
-        :gen_tcp.close(client_socket)
-        :gen_tcp.close(upstream_socket)
-    end
+    result =
+      receive do
+        {:tunnel_closed, _direction, _reason} ->
+          # Get final byte counts before cleanup
+          [{:bytes_sent, bytes_sent}] = :ets.lookup(stats_table, :bytes_sent)
+          [{:bytes_received, bytes_received}] = :ets.lookup(stats_table, :bytes_received)
+
+          # Track bytes if we have tenant_id and host
+          if tenant_id && host && (bytes_sent > 0 || bytes_received > 0) do
+            PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+              type: :intentional,
+              host: host,
+              bytes_sent: bytes_sent,
+              bytes_received: bytes_received
+            })
+          end
+
+          # Close both sockets
+          :gen_tcp.close(client_socket)
+          :gen_tcp.close(upstream_socket)
+          :ets.delete(stats_table)
+          :ok
+      after
+        # 5 minute timeout
+        300_000 ->
+          Process.exit(pid1, :kill)
+          Process.exit(pid2, :kill)
+          :gen_tcp.close(client_socket)
+          :gen_tcp.close(upstream_socket)
+          :ets.delete(stats_table)
+          :timeout
+      end
+
+    result
   end
 
-  defp tunnel_loop(from_socket, to_socket, parent, direction) do
+  defp tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key) do
     tunnel_timeout = get_timeout(:tunnel_idle, 30_000)
 
     case :gen_tcp.recv(from_socket, 0, tunnel_timeout) do
       {:ok, data} ->
+        # Track bytes
+        byte_size = byte_size(data)
+        :ets.update_counter(stats_table, stats_key, byte_size)
+
         case :gen_tcp.send(to_socket, data) do
           :ok ->
-            tunnel_loop(from_socket, to_socket, parent, direction)
+            tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
 
           {:error, reason} ->
             Logger.debug("Tunnel send failed (#{direction}): #{inspect(reason)}")
@@ -2604,10 +2753,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp should_ignore_host?(host, tenant_id) when is_binary(host) do
     # Strip any port that might be in the host string
-    clean_host = case String.split(host, ":", parts: 2) do
-      [hostname, _port] -> hostname
-      [hostname] -> hostname
-    end
+    clean_host =
+      case String.split(host, ":", parts: 2) do
+        [hostname, _port] -> hostname
+        [hostname] -> hostname
+      end
 
     # Get ignored hosts from cache for the specific tenant (no database query!)
     ignored_hosts = ReactiveProxy.SettingsCache.get_ignored_hosts(tenant_id)

@@ -288,6 +288,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] JsonFormatter is not a component
 - [ ] We have a lot of similar code i search and monitor, can we reuse it somehow
 - [ ] We have client_expanded_row and expand_row event handlers, do we need both
+- [ ] Make sure that we dont silently drop errors
 
 
 

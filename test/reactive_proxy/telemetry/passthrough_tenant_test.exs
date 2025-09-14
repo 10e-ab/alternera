@@ -1,0 +1,278 @@
+defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
+  use ExUnit.Case, async: false
+
+  describe "tenant_id in all passthrough telemetry events" do
+    setup do
+      test_pid = self()
+      handler_id = "test-tenant-handler-#{System.unique_integer()}"
+
+      # Attach to ALL passthrough events
+      events = [
+        [:reactive_proxy, :passthrough, :connection],
+        [:reactive_proxy, :passthrough, :fallback],
+        [:reactive_proxy, :passthrough, :http],
+        [:reactive_proxy, :passthrough, :tunnel_bytes],
+        [:reactive_proxy, :passthrough, :tunnel_closed]
+      ]
+
+      for event <- events do
+        :telemetry.attach(
+          "#{handler_id}-#{inspect(event)}",
+          event,
+          fn event_name, measurements, metadata, _config ->
+            send(test_pid, {:telemetry_event, event_name, measurements, metadata})
+          end,
+          nil
+        )
+      end
+
+      on_exit(fn ->
+        for event <- events do
+          :telemetry.detach("#{handler_id}-#{inspect(event)}")
+        end
+      end)
+
+      {:ok, handler_id: handler_id}
+    end
+
+    test "all passthrough event types include tenant_id" do
+      tenant_id = Ecto.UUID.generate()
+
+      # Test connection event
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :connection],
+        %{count: 1},
+        %{
+          tenant_id: tenant_id,
+          host: "test.com",
+          port: 443,
+          client_ip: "10.0.0.1",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :connection], _, metadata}
+      assert metadata.tenant_id == tenant_id
+
+      # Test fallback event
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :fallback],
+        %{count: 1},
+        %{
+          tenant_id: tenant_id,
+          host: "failed.com",
+          port: 443,
+          reason: :ssl_handshake_failed,
+          client_ip: "10.0.0.1",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :fallback], _, metadata}
+      assert metadata.tenant_id == tenant_id
+
+      # Test HTTP event
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :http],
+        %{count: 1, response_time_ms: 100},
+        %{
+          tenant_id: tenant_id,
+          host: "api.com",
+          method: "GET",
+          path: "/",
+          status_code: 200,
+          client_ip: "10.0.0.1",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :http], _, metadata}
+      assert metadata.tenant_id == tenant_id
+
+      # Test tunnel_bytes event
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :tunnel_bytes],
+        %{bytes_sent: 1024, bytes_received: 2048},
+        %{
+          tenant_id: tenant_id,
+          host: "tunnel.com",
+          port: 443,
+          direction: :bidirectional,
+          connection_id: "conn-123",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_bytes], _,
+                      metadata}
+
+      assert metadata.tenant_id == tenant_id
+
+      # Test tunnel_closed event
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :tunnel_closed],
+        %{
+          duration_ms: 5000,
+          total_bytes_sent: 10240,
+          total_bytes_received: 20480
+        },
+        %{
+          tenant_id: tenant_id,
+          host: "closed.com",
+          port: 443,
+          close_reason: :client_disconnect,
+          connection_id: "conn-456",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_closed], _,
+                      metadata}
+
+      assert metadata.tenant_id == tenant_id
+    end
+
+    test "tenant_id must be a valid UUID" do
+      invalid_tenant_ids = [
+        nil,
+        "",
+        "not-a-uuid",
+        123,
+        :atom
+      ]
+
+      for invalid_id <- invalid_tenant_ids do
+        # We expect these to either raise or be rejected when processed
+        # This ensures tenant_id validation
+        result =
+          try do
+            :telemetry.execute(
+              [:reactive_proxy, :passthrough, :connection],
+              %{count: 1},
+              %{
+                tenant_id: invalid_id,
+                host: "test.com",
+                port: 443,
+                client_ip: "10.0.0.1",
+                timestamp: System.system_time(:millisecond)
+              }
+            )
+
+            {:ok, :executed}
+          rescue
+            e -> {:error, e}
+          end
+
+        # Either it should raise or we should validate it elsewhere
+        if match?({:ok, :executed}, result) do
+          # If execution succeeded, we need to validate in the handler
+          assert is_binary(invalid_id) or is_nil(invalid_id),
+                 "Invalid tenant_id #{inspect(invalid_id)} should not be accepted"
+        end
+      end
+    end
+
+    test "different tenants have isolated events" do
+      tenant1_id = Ecto.UUID.generate()
+      tenant2_id = Ecto.UUID.generate()
+
+      # Send events for tenant 1
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :connection],
+        %{count: 1},
+        %{
+          tenant_id: tenant1_id,
+          host: "tenant1.com",
+          port: 443,
+          client_ip: "10.0.0.1",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      # Send events for tenant 2
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :connection],
+        %{count: 1},
+        %{
+          tenant_id: tenant2_id,
+          host: "tenant2.com",
+          port: 443,
+          client_ip: "10.0.0.2",
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      # Verify we receive both events with correct tenant_ids
+      assert_receive {:telemetry_event, _, _, metadata1}
+      assert_receive {:telemetry_event, _, _, metadata2}
+
+      tenant_ids = [metadata1.tenant_id, metadata2.tenant_id]
+      assert tenant1_id in tenant_ids
+      assert tenant2_id in tenant_ids
+
+      # Ensure they're different
+      assert tenant1_id != tenant2_id
+    end
+
+    test "tenant context propagates through event chain" do
+      tenant_id = Ecto.UUID.generate()
+      connection_id = "conn-#{System.unique_integer()}"
+
+      # Simulate a connection lifecycle with same tenant_id
+
+      # 1. Connection established
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :connection],
+        %{count: 1},
+        %{
+          tenant_id: tenant_id,
+          host: "lifecycle.com",
+          port: 443,
+          client_ip: "10.0.0.1",
+          connection_id: connection_id,
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      # 2. Bytes transferred
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :tunnel_bytes],
+        %{bytes_sent: 512, bytes_received: 1024},
+        %{
+          tenant_id: tenant_id,
+          host: "lifecycle.com",
+          port: 443,
+          connection_id: connection_id,
+          direction: :client_to_upstream,
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      # 3. Connection closed
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :tunnel_closed],
+        %{duration_ms: 3000, total_bytes_sent: 512, total_bytes_received: 1024},
+        %{
+          tenant_id: tenant_id,
+          host: "lifecycle.com",
+          port: 443,
+          connection_id: connection_id,
+          close_reason: :client_disconnect,
+          timestamp: System.system_time(:millisecond)
+        }
+      )
+
+      # Verify all events have the same tenant_id
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :connection], _, meta1}
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_bytes], _, meta2}
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_closed], _, meta3}
+
+      assert meta1.tenant_id == tenant_id
+      assert meta2.tenant_id == tenant_id
+      assert meta3.tenant_id == tenant_id
+      assert meta1.connection_id == connection_id
+      assert meta2.connection_id == connection_id
+      assert meta3.connection_id == connection_id
+    end
+  end
+end

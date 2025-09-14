@@ -34,6 +34,10 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Telemetry.ProxyMonitorMetrics,
         # Socket monitor to detect leaks
         ReactiveProxy.Proxy.SocketMonitor,
+        # Passthrough stats collector for aggregating proxy statistics
+        ReactiveProxy.Proxy.PassthroughStatsCollector,
+        # Passthrough stats aggregator for hourly/daily rollups and cleanup
+        ReactiveProxy.Proxy.PassthroughStatsAggregator,
         # Start settings cache before proxy server
         ReactiveProxy.SettingsCache,
         # Start a worker by calling: ReactiveProxy.Worker.start_link(arg)

@@ -31,8 +31,44 @@
         </p>
       </div>
 
-      <%!-- Statistics Section --%>
-      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6 mb-6">
+      <%!-- Tab Navigation --%>
+      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6">
+        <div class="border-b border-gray-200 dark:border-gray-700">
+          <nav class="-mb-px flex space-x-8 px-6" aria-label="Tabs">
+            <button
+              phx-click="switch_tab"
+              phx-value-tab="recorded"
+              class={[
+                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
+                @active_tab == "recorded" && "border-blue-500 text-blue-600 dark:text-blue-400",
+                @active_tab != "recorded" &&
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+              ]}
+            >
+              Recorded Traffic
+            </button>
+            <button
+              phx-click="switch_tab"
+              phx-value-tab="passthrough"
+              class={[
+                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
+                @active_tab == "passthrough" &&
+                  "border-blue-500 text-blue-600 dark:text-blue-400",
+                @active_tab != "passthrough" &&
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+              ]}
+            >
+              Passthrough Statistics
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      <%!-- Statistics Section (only for recorded tab) --%>
+      <div
+        :if={@active_tab == "recorded"}
+        class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6 mb-6"
+      >
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
           System Statistics
         </h2>
@@ -198,8 +234,11 @@
         </div>
       </div>
 
-      <%!-- Filter Panel --%>
-      <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+      <%!-- Filter Panel (only for recorded tab) --%>
+      <div
+        :if={@active_tab == "recorded"}
+        class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4"
+      >
         <.form for={@filter_form} phx-change="update_filters" id="filter-form">
           <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4" id="filter-inputs">
             <%!-- Method Filter --%>
@@ -585,17 +624,30 @@
         </.form>
       </div>
 
-      <%!-- Use shared table component --%>
-      <.http_exchange_table
-        stream={@streams.http_exchanges}
-        timezone={@timezone}
-        displayed_count={@displayed_count}
-        show_ignore_buttons={true}
-        masking_enabled={@masking_enabled}
-        mask_headers={@mask_headers}
-        mask_query_params={@mask_query_params}
-        tenant_id={@current_tenant_id}
-      />
+      <%!-- Recorded Traffic Table (only for recorded tab) --%>
+      <div :if={@active_tab == "recorded"}>
+        <.http_exchange_table
+          stream={@streams.http_exchanges}
+          timezone={@timezone}
+          displayed_count={@displayed_count}
+          show_ignore_buttons={true}
+          masking_enabled={@masking_enabled}
+          mask_headers={@mask_headers}
+          mask_query_params={@mask_query_params}
+          tenant_id={@current_tenant_id}
+        />
+      </div>
+
+      <%!-- Passthrough Statistics (only for passthrough tab) --%>
+      <div :if={@active_tab == "passthrough"} class="space-y-6">
+        <.passthrough_stats_component
+          stats={@passthrough_stats}
+          tenant_id={@current_tenant_id}
+          hosts_data={@hosts_data}
+          hosts_loading={@hosts_loading}
+          time_range={@time_range}
+        />
+      </div>
     </div>
   </div>
 </Layouts.app>

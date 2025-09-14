@@ -55,9 +55,11 @@ If there is a bug or an optimization done you can include a little longer descri
 - When asked to commit, ALWAYS run `mix format` first, then run `mix precommit` to check for any issues
 
 # Development Guidelines
+* **CRITICAL: NEVER run `mix compile` or `mix compile --force` unless EXPLICITLY asked by the user. The developer will handle compilation.**
+* **CRITICAL: ALWAYS log errors. NEVER use `{:error, _error} ->` without logging. Every error MUST be logged with Logger.error or Logger.warning.**
 * The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
 * You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Error Info)
-* Do not run `mix compile` or `mix deps.get` unless explicitly asked
+* Do not run `mix compile`, `mix compile --force`, or `mix deps.get` unless explicitly asked
 
 **IMPORTATNT:** Always check the error.log and making changes and when troubleshot. Do this before asking for help.
 

@@ -9,8 +9,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxyWeb.Components.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
+  import ReactiveProxyWeb.Components.PassthroughStatsComponent
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -115,6 +117,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:message_queue_len, 0)
       |> assign(:memory_usage, "0 KB")
       |> assign(:expanded_rows, MapSet.new())
+      |> assign(:active_tab, "recorded")
+      |> assign(:passthrough_stats, %{
+        intentional: %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}},
+        fallback: %{count: 0, fallback_rate: 0.0, reasons: %{}, hosts: %{}},
+        http: %{
+          requests: 0,
+          avg_response_time_ms: 0,
+          requests_per_second: 0.0,
+          status_codes: %{},
+          hosts: %{}
+        }
+      })
+      |> assign(:hosts_data, nil)
+      |> assign(:hosts_loading, false)
+      |> assign(:hosts_page, 1)
+      |> assign(:hosts_per_page, 20)
+      |> assign(:hosts_sort_by, :last_accessed)
+      |> assign(:hosts_sort_order, :desc)
+      |> assign(:hosts_search, "")
+      # Default to last 5 minutes
+      |> assign(:time_range, 5)
 
     socket =
       if connected?(socket) do
@@ -130,6 +153,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "proxy:#{tenant_id_str}:requests")
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "proxy:#{tenant_id_str}:responses")
+
+          Phoenix.PubSub.subscribe(
+            ReactiveProxy.PubSub,
+            "proxy:#{tenant_id_str}:passthrough_stats"
+          )
 
           Logger.info("[ProxyMonitor] Subscribed to topics for tenant #{tenant_id_str}")
         else
@@ -387,6 +415,57 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  def handle_info({:passthrough_stats_update, %{current: _stats, timestamp: _timestamp}}, socket) do
+    # Update passthrough stats and hosts table if we're on the passthrough tab
+    if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
+      # Fetch stats for the selected time range (not just current minute)
+      stats =
+        PassthroughStatsCollector.get_stats_for_time_range(
+          socket.assigns.current_tenant_id,
+          socket.assigns.time_range
+        )
+
+      socket = assign(socket, :passthrough_stats, stats)
+
+      # Also refresh the hosts table in real-time
+      send(self(), :load_hosts_data)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(:load_hosts_data, socket) do
+    if socket.assigns.current_tenant_id do
+      opts = [
+        page: socket.assigns.hosts_page,
+        per_page: socket.assigns.hosts_per_page,
+        sort_by: socket.assigns.hosts_sort_by,
+        sort_order: socket.assigns.hosts_sort_order,
+        search: socket.assigns.hosts_search,
+        time_range: socket.assigns.time_range
+      ]
+
+      hosts_data = PassthroughStatsCollector.get_all_hosts(socket.assigns.current_tenant_id, opts)
+
+      # Add sorting and search info to hosts_data for display
+      hosts_data =
+        Map.merge(hosts_data, %{
+          sort_by: socket.assigns.hosts_sort_by,
+          sort_order: socket.assigns.hosts_sort_order,
+          search: socket.assigns.hosts_search
+        })
+
+      {:noreply,
+       socket
+       |> assign(:hosts_data, hosts_data)
+       |> assign(:hosts_loading, false)}
+    else
+      {:noreply, assign(socket, :hosts_loading, false)}
+    end
+  end
+
   def handle_info(:monitor_health, socket) do
     # Schedule next health check
     Process.send_after(self(), :monitor_health, @health_check_interval)
@@ -518,6 +597,35 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  def handle_event("switch_tab", %{"tab" => tab}, socket) do
+    socket = assign(socket, :active_tab, tab)
+
+    # Load initial passthrough stats and hosts when switching to that tab
+    socket =
+      if tab == "passthrough" and socket.assigns.current_tenant_id do
+        stats =
+          PassthroughStatsCollector.get_stats_for_time_range(
+            socket.assigns.current_tenant_id,
+            socket.assigns.time_range
+          )
+
+        # Load hosts data asynchronously
+        socket =
+          socket
+          |> assign(:passthrough_stats, stats)
+          |> assign(:hosts_loading, true)
+
+        # Send a message to self to load hosts data
+        send(self(), :load_hosts_data)
+
+        socket
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
   def handle_event("toggle_pause", _params, socket) do
     new_paused_state = !socket.assigns.paused
 
@@ -722,6 +830,83 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("toggle_row", %{"id" => _row_id}, socket) do
     # This is no longer used, expansion is handled client-side
     {:noreply, socket}
+  end
+
+  def handle_event("search_hosts", params, socket) do
+    Logger.debug("Search hosts called with params: #{inspect(params)}")
+    search = Map.get(params, "search", "")
+    Logger.debug("Search value extracted: #{inspect(search)}")
+
+    socket =
+      socket
+      |> assign(:hosts_search, search)
+      |> assign(:hosts_page, 1)
+      |> assign(:hosts_loading, true)
+
+    send(self(), :load_hosts_data)
+    {:noreply, socket}
+  end
+
+  def handle_event("sort_hosts", %{"field" => field}, socket) do
+    new_sort_by = String.to_atom(field)
+
+    new_sort_order =
+      if socket.assigns.hosts_sort_by == new_sort_by do
+        if socket.assigns.hosts_sort_order == :asc, do: :desc, else: :asc
+      else
+        :desc
+      end
+
+    socket =
+      socket
+      |> assign(:hosts_sort_by, new_sort_by)
+      |> assign(:hosts_sort_order, new_sort_order)
+      |> assign(:hosts_loading, true)
+
+    send(self(), :load_hosts_data)
+    {:noreply, socket}
+  end
+
+  def handle_event("change_hosts_page", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    socket =
+      socket
+      |> assign(:hosts_page, page)
+      |> assign(:hosts_loading, true)
+
+    send(self(), :load_hosts_data)
+    {:noreply, socket}
+  end
+
+  def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    updated_socket =
+      socket
+      |> assign(:time_range, time_range)
+      |> assign(:hosts_page, 1)
+
+    # Reload stats and hosts for new time range
+    final_socket =
+      if updated_socket.assigns.active_tab == "passthrough" and
+           updated_socket.assigns.current_tenant_id do
+        stats =
+          PassthroughStatsCollector.get_stats_for_time_range(
+            updated_socket.assigns.current_tenant_id,
+            time_range
+          )
+
+        send(self(), :load_hosts_data)
+
+        updated_socket
+        |> assign(:passthrough_stats, stats)
+        |> assign(:hosts_loading, true)
+      else
+        updated_socket
+      end
+
+    {:noreply, final_socket}
   end
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do

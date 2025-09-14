@@ -1,0 +1,380 @@
+defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
+  @moduledoc """
+  Background job for aggregating passthrough statistics and cleaning up old data.
+
+  Aggregation strategy:
+  - Minute-level data: Kept for 24 hours
+  - Hourly aggregates: Created for data 24h-7d old
+  - Daily aggregates: Created for data 7d-30d old
+  - Data older than 30 days: Deleted
+  """
+
+  use GenServer
+  require Logger
+  alias ReactiveProxy.Proxy.PassthroughStats
+  alias ReactiveProxy.Accounts.Tenant
+
+  @aggregation_interval :timer.hours(1)
+  @minute_retention_hours 24
+  @hourly_retention_days 7
+  @daily_retention_days 30
+
+  def start_link(_opts) do
+    GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
+  end
+
+  def init(state) do
+    schedule_aggregation()
+    {:ok, state}
+  end
+
+  def handle_info(:aggregate, state) do
+    Logger.info("Starting passthrough stats aggregation and cleanup")
+
+    try do
+      perform_aggregation()
+      cleanup_old_data()
+    rescue
+      error ->
+        Logger.error("Error during aggregation: #{inspect(error)}")
+    end
+
+    schedule_aggregation()
+    {:noreply, state}
+  end
+
+  defp schedule_aggregation do
+    Process.send_after(self(), :aggregate, @aggregation_interval)
+  end
+
+  defp perform_aggregation do
+    now = DateTime.utc_now()
+
+    # Get all tenants
+    case Ash.read(Tenant, authorize?: false) do
+      {:ok, tenants} ->
+        Enum.each(tenants, fn tenant ->
+          aggregate_hourly_data(tenant.id, now)
+          aggregate_daily_data(tenant.id, now)
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to fetch tenants for aggregation: #{inspect(error)}")
+    end
+  end
+
+  defp aggregate_hourly_data(tenant_id, now) do
+    # Aggregate minute-level data older than 24 hours into hourly data
+    start_time = DateTime.add(now, -@hourly_retention_days * 24 * 60 * 60, :second)
+    end_time = DateTime.add(now, -@minute_retention_hours * 60 * 60, :second)
+
+    # Query minute-level data that needs to be aggregated
+    import Ash.Query
+
+    query =
+      PassthroughStats
+      |> filter(tenant_id == ^tenant_id)
+      |> filter(aggregation_level == :minute)
+      |> filter(period_start >= ^start_time)
+      |> filter(period_start < ^end_time)
+
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+      {:ok, minute_stats} ->
+        # Group by hour, stats_type, and host
+        minute_stats
+        |> Enum.group_by(fn stat ->
+          hour_start = truncate_to_hour(stat.period_start)
+          {hour_start, stat.stats_type, stat.host}
+        end)
+        |> Enum.each(fn {{hour_start, stats_type, host}, stats} ->
+          create_hourly_aggregate(tenant_id, hour_start, stats_type, host, stats)
+        end)
+
+        # Delete the minute-level data that was aggregated
+        Enum.each(minute_stats, fn stat ->
+          case Ash.destroy(stat, authorize?: false) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("Failed to delete minute stat #{stat.id}: #{inspect(error)}")
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to fetch minute stats for hourly aggregation: #{inspect(error)}")
+    end
+  end
+
+  defp aggregate_daily_data(tenant_id, now) do
+    # Aggregate hourly data older than 7 days into daily data
+    start_time = DateTime.add(now, -@daily_retention_days * 24 * 60 * 60, :second)
+    end_time = DateTime.add(now, -@hourly_retention_days * 24 * 60 * 60, :second)
+
+    import Ash.Query
+
+    query =
+      PassthroughStats
+      |> filter(tenant_id == ^tenant_id)
+      |> filter(aggregation_level == :hour)
+      |> filter(period_start >= ^start_time)
+      |> filter(period_start < ^end_time)
+
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+      {:ok, hourly_stats} ->
+        # Group by day, stats_type, and host
+        hourly_stats
+        |> Enum.group_by(fn stat ->
+          day_start = truncate_to_day(stat.period_start)
+          {day_start, stat.stats_type, stat.host}
+        end)
+        |> Enum.each(fn {{day_start, stats_type, host}, stats} ->
+          create_daily_aggregate(tenant_id, day_start, stats_type, host, stats)
+        end)
+
+        # Delete the hourly data that was aggregated
+        Enum.each(hourly_stats, fn stat ->
+          case Ash.destroy(stat, authorize?: false) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("Failed to delete hourly stat #{stat.id}: #{inspect(error)}")
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to fetch hourly stats for daily aggregation: #{inspect(error)}")
+    end
+  end
+
+  defp cleanup_old_data do
+    # Delete data older than 30 days
+    cutoff_time = DateTime.add(DateTime.utc_now(), -@daily_retention_days * 24 * 60 * 60, :second)
+
+    import Ash.Query
+
+    query =
+      PassthroughStats
+      |> filter(period_start < ^cutoff_time)
+
+    case Ash.bulk_destroy(query, :destroy, %{}, authorize?: false) do
+      %{records: _records} ->
+        Logger.info("Cleaned up old passthrough stats")
+
+      {:error, error} ->
+        Logger.error("Failed to cleanup old stats: #{inspect(error)}")
+    end
+  end
+
+  defp create_hourly_aggregate(tenant_id, hour_start, stats_type, host, stats) do
+    hour_end = DateTime.add(hour_start, 60 * 60, :second)
+
+    # Calculate aggregated values
+    aggregated = aggregate_stats(stats)
+
+    # Check if aggregate already exists
+    import Ash.Query
+
+    query =
+      PassthroughStats
+      |> filter(tenant_id == ^tenant_id)
+      |> filter(period_start == ^hour_start)
+      |> filter(stats_type == ^stats_type)
+      |> filter(host == ^host)
+      |> filter(aggregation_level == :hour)
+
+    case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
+      {:ok, nil} ->
+        # Create new hourly aggregate
+        PassthroughStats.create(
+          %{
+            tenant_id: tenant_id,
+            period_start: hour_start,
+            period_end: hour_end,
+            stats_type: stats_type,
+            host: host,
+            aggregation_level: :hour,
+            connection_count: aggregated.connection_count,
+            request_count: aggregated.request_count,
+            bytes_sent: aggregated.bytes_sent,
+            bytes_received: aggregated.bytes_received,
+            total_response_time_ms: aggregated.total_response_time_ms,
+            min_response_time_ms: aggregated.min_response_time_ms,
+            max_response_time_ms: aggregated.max_response_time_ms,
+            avg_response_time_ms: aggregated.avg_response_time_ms,
+            status_codes: aggregated.status_codes,
+            fallback_reasons: aggregated.fallback_reasons,
+            last_request_at: aggregated.last_request_at,
+            last_request_host: aggregated.last_request_host
+          },
+          tenant: tenant_id,
+          authorize?: false
+        )
+
+      {:ok, existing} ->
+        # Update existing aggregate
+        PassthroughStats.update(existing, aggregated, tenant: tenant_id, authorize?: false)
+
+      {:error, error} ->
+        Logger.error("Failed to check for existing hourly aggregate: #{inspect(error)}")
+    end
+  end
+
+  defp create_daily_aggregate(tenant_id, day_start, stats_type, host, stats) do
+    day_end = DateTime.add(day_start, 24 * 60 * 60, :second)
+
+    aggregated = aggregate_stats(stats)
+
+    import Ash.Query
+
+    query =
+      PassthroughStats
+      |> filter(tenant_id == ^tenant_id)
+      |> filter(period_start == ^day_start)
+      |> filter(stats_type == ^stats_type)
+      |> filter(host == ^host)
+      |> filter(aggregation_level == :day)
+
+    case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
+      {:ok, nil} ->
+        PassthroughStats.create(
+          %{
+            tenant_id: tenant_id,
+            period_start: day_start,
+            period_end: day_end,
+            stats_type: stats_type,
+            host: host,
+            aggregation_level: :day,
+            connection_count: aggregated.connection_count,
+            request_count: aggregated.request_count,
+            bytes_sent: aggregated.bytes_sent,
+            bytes_received: aggregated.bytes_received,
+            total_response_time_ms: aggregated.total_response_time_ms,
+            min_response_time_ms: aggregated.min_response_time_ms,
+            max_response_time_ms: aggregated.max_response_time_ms,
+            avg_response_time_ms: aggregated.avg_response_time_ms,
+            status_codes: aggregated.status_codes,
+            fallback_reasons: aggregated.fallback_reasons,
+            last_request_at: aggregated.last_request_at,
+            last_request_host: aggregated.last_request_host
+          },
+          tenant: tenant_id,
+          authorize?: false
+        )
+
+      {:ok, existing} ->
+        PassthroughStats.update(existing, aggregated, tenant: tenant_id, authorize?: false)
+
+      {:error, error} ->
+        Logger.error("Failed to check for existing daily aggregate: #{inspect(error)}")
+    end
+  end
+
+  defp aggregate_stats(stats) do
+    Enum.reduce(
+      stats,
+      %{
+        connection_count: 0,
+        request_count: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        total_response_time_ms: 0,
+        min_response_time_ms: nil,
+        max_response_time_ms: nil,
+        status_codes: %{},
+        fallback_reasons: %{},
+        last_request_at: nil,
+        last_request_host: nil
+      },
+      fn stat, acc ->
+        %{
+          connection_count: acc.connection_count + (stat.connection_count || 0),
+          request_count: acc.request_count + (stat.request_count || 0),
+          bytes_sent: acc.bytes_sent + (stat.bytes_sent || 0),
+          bytes_received: acc.bytes_received + (stat.bytes_received || 0),
+          total_response_time_ms: acc.total_response_time_ms + (stat.total_response_time_ms || 0),
+          min_response_time_ms: min_value(acc.min_response_time_ms, stat.min_response_time_ms),
+          max_response_time_ms: max_value(acc.max_response_time_ms, stat.max_response_time_ms),
+          status_codes: merge_maps(acc.status_codes, stat.status_codes || %{}),
+          fallback_reasons: merge_maps(acc.fallback_reasons, stat.fallback_reasons || %{}),
+          last_request_at: latest_timestamp(acc.last_request_at, stat.last_request_at),
+          last_request_host:
+            latest_host(
+              acc.last_request_at,
+              stat.last_request_at,
+              acc.last_request_host,
+              stat.last_request_host
+            )
+        }
+      end
+    )
+    |> Map.put(:avg_response_time_ms, calculate_avg_response_time(stats))
+  end
+
+  defp calculate_avg_response_time(stats) do
+    total_requests = Enum.sum(Enum.map(stats, &(&1.request_count || 0)))
+    total_time = Enum.sum(Enum.map(stats, &(&1.total_response_time_ms || 0)))
+
+    if total_requests > 0 do
+      div(total_time, total_requests)
+    else
+      0
+    end
+  end
+
+  defp merge_maps(map1, map2) do
+    Map.merge(map1, map2, fn _k, v1, v2 -> v1 + v2 end)
+  end
+
+  defp min_value(nil, v), do: v
+  defp min_value(v, nil), do: v
+  defp min_value(v1, v2), do: min(v1, v2)
+
+  defp max_value(nil, v), do: v
+  defp max_value(v, nil), do: v
+  defp max_value(v1, v2), do: max(v1, v2)
+
+  defp latest_timestamp(nil, t), do: t
+  defp latest_timestamp(t, nil), do: t
+
+  defp latest_timestamp(t1, t2) do
+    if DateTime.compare(t1, t2) == :gt, do: t1, else: t2
+  end
+
+  defp latest_host(nil, _t2, _h1, h2), do: h2
+  defp latest_host(_t1, nil, h1, _h2), do: h1
+
+  defp latest_host(t1, t2, h1, h2) do
+    if DateTime.compare(t1, t2) == :gt, do: h1, else: h2
+  end
+
+  defp truncate_to_hour(datetime) do
+    datetime
+    |> DateTime.truncate(:second)
+    |> Map.put(:minute, 0)
+    |> Map.put(:second, 0)
+    |> Map.put(:microsecond, {0, 6})
+  end
+
+  defp truncate_to_day(datetime) do
+    datetime
+    |> DateTime.truncate(:second)
+    |> Map.put(:hour, 0)
+    |> Map.put(:minute, 0)
+    |> Map.put(:second, 0)
+    |> Map.put(:microsecond, {0, 6})
+  end
+
+  # Manual trigger for testing
+  def run_aggregation do
+    GenServer.cast(__MODULE__, :run_aggregation)
+  end
+
+  def handle_cast(:run_aggregation, state) do
+    Logger.info("Manual aggregation triggered")
+    perform_aggregation()
+    cleanup_old_data()
+    {:noreply, state}
+  end
+end

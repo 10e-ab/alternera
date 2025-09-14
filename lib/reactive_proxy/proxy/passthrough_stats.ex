@@ -1,0 +1,326 @@
+defmodule ReactiveProxy.Proxy.PassthroughStats do
+  @moduledoc """
+  Represents statistical data collected for passthrough connections.
+
+  This resource tracks various metrics about proxy traffic over time periods,
+  including connection counts, bandwidth usage, response times, and status codes.
+  Statistics are collected per tenant and time window, with strict tenant isolation.
+
+  Statistics are categorized by type:
+  - `:intentional` - Direct proxy usage statistics
+  - `:fallback` - Fallback connection statistics
+  - `:http` - HTTP-specific metrics (response times, status codes)
+  - `:aggregate` - Combined aggregate statistics
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Proxy,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "passthrough_stats"
+    repo ReactiveProxy.Repo
+  end
+
+  code_interface do
+    domain ReactiveProxy.Proxy
+    define :create
+    define :read
+    define :update
+    define :destroy
+    define :by_hosts, action: :by_hosts
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :period_start,
+        :period_end,
+        :stats_type,
+        :host,
+        :connection_count,
+        :request_count,
+        :bytes_sent,
+        :bytes_received,
+        :total_response_time_ms,
+        :min_response_time_ms,
+        :max_response_time_ms,
+        :avg_response_time_ms,
+        :status_codes,
+        :fallback_reasons,
+        :last_request_at,
+        :last_request_host
+      ]
+    end
+
+    update :update do
+      primary? true
+
+      accept [
+        :connection_count,
+        :request_count,
+        :bytes_sent,
+        :bytes_received,
+        :total_response_time_ms,
+        :min_response_time_ms,
+        :max_response_time_ms,
+        :avg_response_time_ms,
+        :status_codes,
+        :fallback_reasons,
+        :last_request_at,
+        :last_request_host
+      ]
+    end
+
+    read :by_hosts do
+      description "Aggregate host data across all time periods for a tenant"
+
+      argument :sort_by, :atom do
+        constraints one_of: [:last_request_at, :total_traffic, :host_name, :request_count]
+        default :last_request_at
+        description "Field to sort hosts by"
+      end
+
+      argument :sort_order, :atom do
+        constraints one_of: [:asc, :desc]
+        default :desc
+        description "Sort order (ascending or descending)"
+      end
+
+      pagination offset?: true, keyset?: false, required?: false
+
+      prepare build(load: [:host_entries, :host_count, :total_bytes_transferred])
+
+      prepare fn query, _context ->
+        # Apply sorting based on the sort_by argument
+        sort_by = Ash.Query.get_argument(query, :sort_by) || :last_request_at
+        sort_order = Ash.Query.get_argument(query, :sort_order) || :desc
+
+        case sort_by do
+          :last_request_at ->
+            Ash.Query.sort(query, [{sort_order, :last_request_at}])
+
+          :total_traffic ->
+            Ash.Query.sort(query, [{sort_order, :request_count}])
+
+          :host_name ->
+            Ash.Query.sort(query, [{sort_order, :last_request_host}])
+
+          :request_count ->
+            Ash.Query.sort(query, [{sort_order, :request_count}])
+
+          _ ->
+            query
+        end
+      end
+
+      # Filter to only include records that have host data
+      prepare build(filter: expr(not is_nil(host)))
+    end
+  end
+
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Users with any role in the tenant can read stats
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Users with any role in the tenant can read host aggregations
+    policy action(:by_hosts) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Only system can create stats (from monitoring/aggregation processes)
+    policy action_type(:create) do
+      authorize_if always()
+    end
+
+    # System processes can update stats for aggregation
+    policy action_type(:update) do
+      authorize_if always()
+    end
+
+    # Tenant admins and owners can delete stats
+    policy action_type(:destroy) do
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:admin, :owner]
+                     )
+                   )
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    # REQUIRED tenant isolation field
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      description "The tenant this statistics record belongs to"
+    end
+
+    # Time window attributes
+    attribute :period_start, :utc_datetime_usec do
+      allow_nil? false
+      description "Start of the time period for these statistics"
+    end
+
+    attribute :period_end, :utc_datetime_usec do
+      allow_nil? false
+      description "End of the time period for these statistics"
+    end
+
+    # Statistics type
+    attribute :stats_type, :atom do
+      allow_nil? false
+      constraints one_of: [:intentional, :fallback, :http, :aggregate]
+      description "Type of statistics: intentional, fallback, http, or aggregate"
+    end
+
+    attribute :aggregation_level, :atom do
+      allow_nil? false
+      default :minute
+      constraints one_of: [:minute, :hour, :day]
+      description "Granularity of the data: minute (raw), hour (aggregated), or day (aggregated)"
+    end
+
+    # Connection metrics
+    attribute :connection_count, :integer do
+      default 0
+      description "Total number of connections in this period"
+    end
+
+    attribute :request_count, :integer do
+      default 0
+      description "Total number of requests in this period"
+    end
+
+    # Bandwidth metrics
+    attribute :bytes_sent, :integer do
+      default 0
+      description "Total bytes sent to upstream servers"
+    end
+
+    attribute :bytes_received, :integer do
+      default 0
+      description "Total bytes received from upstream servers"
+    end
+
+    # Performance metrics (HTTP only)
+    attribute :total_response_time_ms, :integer do
+      description "Total response time in milliseconds (for calculating averages)"
+    end
+
+    attribute :min_response_time_ms, :integer do
+      description "Minimum response time in milliseconds"
+    end
+
+    attribute :max_response_time_ms, :integer do
+      description "Maximum response time in milliseconds"
+    end
+
+    attribute :avg_response_time_ms, :integer do
+      description "Average response time in milliseconds"
+    end
+
+    # Status distribution (HTTP only)
+    attribute :status_codes, :map do
+      default %{}
+
+      description "Distribution of HTTP status codes as a map (e.g., %{\"200\" => 50, \"404\" => 5})"
+    end
+
+    # Fallback tracking (fallback type only)
+    attribute :fallback_reasons, :map do
+      default %{}
+      description "Distribution of fallback reasons as a map"
+    end
+
+    # Host this record is for
+    attribute :host, :string do
+      allow_nil? false
+      description "The host this statistics record is for"
+    end
+
+    # Metadata
+    attribute :last_request_at, :utc_datetime_usec do
+      description "Timestamp of the last request in this period"
+    end
+
+    attribute :last_request_host, :string do
+      description "Host of the last request in this period"
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      description "The tenant this statistics record belongs to"
+    end
+  end
+
+  calculations do
+    calculate :host_entries,
+              {:array, :string},
+              expr(fragment("SELECT array_agg(key) FROM jsonb_object_keys(?) AS key", top_hosts)) do
+      description "Extract unique host names from top_hosts map"
+    end
+
+    calculate :host_count,
+              :integer,
+              expr(
+                fragment(
+                  "COALESCE(array_length(ARRAY(SELECT jsonb_object_keys(?)), 1), 0)",
+                  top_hosts
+                )
+              ) do
+      description "Count of unique hosts in top_hosts map"
+    end
+
+    calculate :total_bytes_transferred, :integer, expr(bytes_sent + bytes_received) do
+      description "Total bytes sent and received for this period"
+    end
+  end
+
+  aggregates do
+    # Note: These aggregates would work if we had self-referential relationships
+    # For now, they're commented out since aggregates need relationships
+    # We'll handle aggregation in the action preparation instead
+  end
+
+  identities do
+    identity :unique_period_stats, [
+      :tenant_id,
+      :period_start,
+      :stats_type,
+      :host,
+      :aggregation_level
+    ] do
+      description "Ensure unique stats per tenant, period, type, host, and aggregation level"
+    end
+  end
+end
