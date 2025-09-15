@@ -195,8 +195,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
     # Statistics type
     attribute :stats_type, :atom do
       allow_nil? false
-      constraints one_of: [:intentional, :fallback, :http, :aggregate]
-      description "Type of statistics: intentional, fallback, http, or aggregate"
+      constraints one_of: [:https_passthrough, :https_fallback, :http_passthrough, :aggregate]
+
+      description "Type of statistics: https_passthrough, https_fallback, http_passthrough, or aggregate"
     end
 
     attribute :aggregation_level, :atom do

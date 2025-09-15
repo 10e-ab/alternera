@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     }
   end
 
-  defp update_stats(stats, %{type: :intentional} = metrics) do
+  defp update_stats(stats, %{type: :https_passthrough} = metrics) do
     intentional = stats.intentional
 
     updated_intentional = %{
@@ -237,7 +237,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     %{stats | intentional: updated_intentional, last_updated: DateTime.utc_now()}
   end
 
-  defp update_stats(stats, %{type: :fallback} = metrics) do
+  defp update_stats(stats, %{type: :https_fallback} = metrics) do
     fallback = stats.fallback
     reason = Map.get(metrics, :reason, :unknown)
 
@@ -250,7 +250,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     %{stats | fallback: updated_fallback, last_updated: DateTime.utc_now()}
   end
 
-  defp update_stats(stats, %{type: :http} = metrics) do
+  defp update_stats(stats, %{type: :http_passthrough} = metrics) do
     http = stats.http
     response_time = Map.get(metrics, :response_time_ms, 0)
     status_code = Map.get(metrics, :status_code, 0)
@@ -293,8 +293,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     all_stats = ets_stats ++ db_stats
     aggregated = aggregate_stats_list(all_stats)
 
+    # Add time range info for proper calculations
+    aggregated_with_time =
+      Map.merge(aggregated, %{
+        time_range_start: start_time,
+        time_range_end: now
+      })
+
     # Format the aggregated stats for response (adds fallback_rate, avg_response_time_ms, etc.)
-    format_stats_for_response(aggregated)
+    format_stats_for_response(aggregated_with_time)
   end
 
   defp get_ets_stats_for_range(tenant_id, start_time, end_time) do
@@ -370,7 +377,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host = db_stat.host
 
     case db_stat.stats_type do
-      :intentional ->
+      :https_passthrough ->
         %{
           base_stats
           | intentional: %{
@@ -381,7 +388,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             }
         }
 
-      :fallback ->
+      :https_fallback ->
         %{
           base_stats
           | fallback: %{
@@ -391,7 +398,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             }
         }
 
-      :http ->
+      :http_passthrough ->
         %{
           base_stats
           | http: %{
@@ -511,7 +518,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         Map.merge(stats.http, %{
           avg_response_time_ms: calculate_avg_response_time(stats.http),
           requests_per_second:
-            calculate_requests_per_second(stats.http, Map.get(stats, :period_start))
+            calculate_requests_per_second(
+              stats.http,
+              Map.get(stats, :period_start),
+              Map.get(stats, :time_range_start),
+              Map.get(stats, :time_range_end)
+            )
         })
     }
   end
@@ -528,20 +540,37 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     div(total, requests)
   end
 
-  defp calculate_requests_per_second(%{requests: requests}, period_start)
-       when not is_nil(period_start) do
-    elapsed_seconds = DateTime.diff(DateTime.utc_now(), period_start, :second)
+  defp calculate_requests_per_second(
+         %{requests: requests},
+         period_start,
+         time_range_start,
+         time_range_end
+       ) do
+    cond do
+      # Single period with period_start
+      not is_nil(period_start) ->
+        elapsed_seconds = DateTime.diff(DateTime.utc_now(), period_start, :second)
 
-    if elapsed_seconds > 0 do
-      Float.round(requests / elapsed_seconds, 2)
-    else
-      0.0
+        if elapsed_seconds > 0 do
+          Float.round(requests / elapsed_seconds, 2)
+        else
+          0.0
+        end
+
+      # Aggregated stats with time range
+      not is_nil(time_range_start) and not is_nil(time_range_end) ->
+        elapsed_seconds = DateTime.diff(time_range_end, time_range_start, :second)
+
+        if elapsed_seconds > 0 do
+          Float.round(requests / elapsed_seconds, 2)
+        else
+          0.0
+        end
+
+      # No time information available
+      true ->
+        0.0
     end
-  end
-
-  defp calculate_requests_per_second(%{requests: _requests}, nil) do
-    # For aggregated stats without a period_start, we can't calculate requests per second
-    0.0
   end
 
   defp perform_flush do
@@ -583,13 +612,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp flush_tenant_stats(tenant_id, stats_list) do
     Enum.each(stats_list, fn {{_tenant_id, period_start}, stats} ->
       # Prepare stats for each type
-      flush_stats_type(tenant_id, period_start, :intentional, stats.intentional)
-      flush_stats_type(tenant_id, period_start, :fallback, stats.fallback)
-      flush_stats_type(tenant_id, period_start, :http, stats.http)
+      flush_stats_type(tenant_id, period_start, :https_passthrough, stats.intentional)
+      flush_stats_type(tenant_id, period_start, :https_fallback, stats.fallback)
+      flush_stats_type(tenant_id, period_start, :http_passthrough, stats.http)
     end)
   end
 
-  defp flush_stats_type(tenant_id, period_start, :intentional, data) when data.connections > 0 do
+  defp flush_stats_type(tenant_id, period_start, :https_passthrough, data)
+       when data.connections > 0 do
     # Create one record per host for intentional passthrough
     Enum.each(data.hosts, fn {host, count} ->
       create_stats_record(%{
@@ -597,7 +627,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         host: host,
         period_start: period_start,
         period_end: DateTime.add(period_start, 60, :second),
-        stats_type: :intentional,
+        stats_type: :https_passthrough,
         aggregation_level: :minute,
         connection_count: count,
         # Proportional split
@@ -609,7 +639,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end)
   end
 
-  defp flush_stats_type(tenant_id, period_start, :fallback, data) when data.count > 0 do
+  defp flush_stats_type(tenant_id, period_start, :https_fallback, data) when data.count > 0 do
     # Create one record per host for fallback
     Enum.each(data.hosts, fn {host, count} ->
       # Calculate proportional reasons for this host
@@ -626,7 +656,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         host: host,
         period_start: period_start,
         period_end: DateTime.add(period_start, 60, :second),
-        stats_type: :fallback,
+        stats_type: :https_fallback,
         aggregation_level: :minute,
         connection_count: count,
         fallback_reasons: host_reasons,
@@ -635,7 +665,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end)
   end
 
-  defp flush_stats_type(tenant_id, period_start, :http, data) when data.requests > 0 do
+  defp flush_stats_type(tenant_id, period_start, :http_passthrough, data)
+       when data.requests > 0 do
     # Create one record per host for HTTP passthrough
     Enum.each(data.hosts, fn {host, count} ->
       # Calculate proportional stats for this host
@@ -648,7 +679,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         host: host,
         period_start: period_start,
         period_end: DateTime.add(period_start, 60, :second),
-        stats_type: :http,
+        stats_type: :http_passthrough,
         aggregation_level: :minute,
         request_count: count,
         total_response_time_ms: host_total_time,
@@ -822,7 +853,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
           count =
             case stat.stats_type do
-              :http -> stat.request_count || 0
+              :http_passthrough -> stat.request_count || 0
               _ -> stat.connection_count || 0
             end
 
@@ -876,7 +907,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           host,
           %{
             count: count,
-            types: [:intentional],
+            types: [:https_passthrough],
             last_seen: stats.last_updated,
             bytes_sent: 0,
             bytes_received: 0,
@@ -890,7 +921,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             %{
               existing
               | count: total,
-                types: Enum.uniq([:intentional | existing.types]),
+                types: Enum.uniq([:https_passthrough | existing.types]),
                 fallback_rate: calculate_fallback_rate(fallback_count, total)
             }
           end
@@ -905,7 +936,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           host,
           %{
             count: count,
-            types: [:fallback],
+            types: [:https_fallback],
             last_seen: stats.last_updated,
             bytes_sent: 0,
             bytes_received: 0,
@@ -920,7 +951,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             %{
               existing
               | count: total,
-                types: Enum.uniq([:fallback | existing.types]),
+                types: Enum.uniq([:https_fallback | existing.types]),
                 fallback_count: fallback_count,
                 fallback_rate: calculate_fallback_rate(fallback_count, total)
             }
@@ -935,7 +966,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         host,
         %{
           count: count,
-          types: [:http],
+          types: [:http_passthrough],
           last_seen: stats.last_updated,
           bytes_sent: 0,
           bytes_received: 0,
@@ -949,7 +980,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           %{
             existing
             | count: total,
-              types: Enum.uniq([:http | existing.types]),
+              types: Enum.uniq([:http_passthrough | existing.types]),
               fallback_rate: calculate_fallback_rate(fallback_count, total)
           }
         end

@@ -294,15 +294,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     end
   end
 
-  defp type_badge_class(:intentional),
+  defp type_badge_class(:https_passthrough),
     do:
       "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
 
-  defp type_badge_class(:fallback),
+  defp type_badge_class(:https_fallback),
     do:
       "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
 
-  defp type_badge_class(:http),
+  defp type_badge_class(:http_passthrough),
     do:
       "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
 
@@ -310,9 +310,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     do:
       "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
 
-  defp format_type(:intentional), do: "Ignored"
-  defp format_type(:fallback), do: "Fallback"
-  defp format_type(:http), do: "HTTP"
+  defp format_type(:https_passthrough), do: "HTTPS"
+  defp format_type(:https_fallback), do: "Fallback"
+  defp format_type(:http_passthrough), do: "HTTP"
   defp format_type(type), do: to_string(type)
 
   defp format_number(num) when is_integer(num) and num >= 1_000_000 do

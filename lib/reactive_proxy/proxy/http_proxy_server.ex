@@ -663,7 +663,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     if tenant_id do
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :intentional,
+        type: :https_passthrough,
         host: host,
         connection_count: 1
       })
@@ -795,7 +795,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Track fallback due to certificate generation failure
         if tenant_id do
           PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :fallback,
+            type: :https_fallback,
             host: host,
             reason: :certificate_generation_failed
           })
@@ -934,7 +934,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Track fallback due to SSL handshake failure
           if tenant_id do
             PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-              type: :fallback,
+              type: :https_fallback,
               host: host,
               reason: :ssl_handshake_failed
             })
@@ -1536,7 +1536,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           response_time_ms = System.monotonic_time(:millisecond) - request_start_time
 
           PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :http,
+            type: :http_passthrough,
             host: host,
             request_count: 1,
             response_time_ms: response_time_ms,
@@ -1555,7 +1555,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           response_time_ms = System.monotonic_time(:millisecond) - request_start_time
 
           PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :http,
+            type: :http_passthrough,
             host: host,
             request_count: 1,
             response_time_ms: response_time_ms,
@@ -1815,7 +1815,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Track bytes if we have tenant_id and host
           if tenant_id && host && (bytes_sent > 0 || bytes_received > 0) do
             PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-              type: :intentional,
+              type: :https_passthrough,
               host: host,
               bytes_sent: bytes_sent,
               bytes_received: bytes_received
