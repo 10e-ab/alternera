@@ -138,6 +138,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_search, "")
       # Default to last 5 minutes
       |> assign(:time_range, 5)
+      # Initialize map for tracking hosts to prevent duplicates
+      |> assign(:passthrough_hosts_map, %{})
+      # Initialize stream for passthrough hosts
+      |> stream(:passthrough_hosts, [], reset: true)
 
     socket =
       if connected?(socket) do
@@ -416,7 +420,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:passthrough_stats_update, %{current: _stats, timestamp: _timestamp}}, socket) do
-    # Update passthrough stats and hosts table if we're on the passthrough tab
+    # Update passthrough stats cards if we're on the passthrough tab
     if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
       # Fetch stats for the selected time range (not just current minute)
       stats =
@@ -426,9 +430,100 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         )
 
       socket = assign(socket, :passthrough_stats, stats)
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
 
-      # Also refresh the hosts table in real-time
-      send(self(), :load_hosts_data)
+  def handle_info(
+        {:passthrough_host_update,
+         %{host: host, stats_type: type, metrics: metrics, timestamp: timestamp}},
+        socket
+      ) do
+    # Stream individual host updates if we're on the passthrough tab
+    if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
+      # Create or update the host entry in the stream
+      # Use consistent ID without type to merge all types for the same host
+      host_id = "host-#{host}"
+
+      # Get existing entry from stream if it exists
+      existing =
+        case socket.assigns[:passthrough_hosts_map] do
+          nil -> nil
+          map -> Map.get(map, host_id)
+        end
+
+      # Merge with existing data or create new entry
+      host_entry =
+        if existing do
+          # Merge the new data with existing
+          connection_count =
+            if type in [:https_passthrough, :https_fallback] do
+              Map.get(existing, :connection_count, 0) + Map.get(metrics, :connection_count, 0)
+            else
+              Map.get(existing, :connection_count, 0)
+            end
+
+          request_count =
+            if type == :http_passthrough do
+              Map.get(existing, :request_count, 0) + Map.get(metrics, :request_count, 0)
+            else
+              Map.get(existing, :request_count, 0)
+            end
+
+          %{
+            id: host_id,
+            host: host,
+            types: Enum.uniq([type | Map.get(existing, :types, [])]),
+            count: connection_count + request_count,
+            connection_count: connection_count,
+            request_count: request_count,
+            bytes_sent: Map.get(existing, :bytes_sent, 0) + Map.get(metrics, :bytes_sent, 0),
+            bytes_received:
+              Map.get(existing, :bytes_received, 0) + Map.get(metrics, :bytes_received, 0),
+            last_seen: timestamp,
+            fallback_count:
+              if(type == :https_fallback,
+                do: Map.get(existing, :fallback_count, 0) + 1,
+                else: Map.get(existing, :fallback_count, 0)
+              ),
+            # Would need to calculate based on total attempts
+            fallback_rate: 0.0
+          }
+        else
+          # New entry
+          connection_count =
+            if type in [:https_passthrough, :https_fallback],
+              do: Map.get(metrics, :connection_count, 0),
+              else: 0
+
+          request_count =
+            if type == :http_passthrough, do: Map.get(metrics, :request_count, 0), else: 0
+
+          %{
+            id: host_id,
+            host: host,
+            types: [type],
+            count: connection_count + request_count,
+            connection_count: connection_count,
+            request_count: request_count,
+            bytes_sent: Map.get(metrics, :bytes_sent, 0),
+            bytes_received: Map.get(metrics, :bytes_received, 0),
+            last_seen: timestamp,
+            fallback_count: if(type == :https_fallback, do: 1, else: 0),
+            fallback_rate: if(type == :https_fallback, do: 100.0, else: 0.0)
+          }
+        end
+
+      # Update the map for tracking
+      socket =
+        socket
+        |> assign(
+          :passthrough_hosts_map,
+          Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
+        )
+        |> stream_insert(:passthrough_hosts, host_entry)
 
       {:noreply, socket}
     else
@@ -457,10 +552,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           search: socket.assigns.hosts_search
         })
 
-      {:noreply,
-       socket
-       |> assign(:hosts_data, hosts_data)
-       |> assign(:hosts_loading, false)}
+      # Build the hosts map for tracking
+      hosts_map =
+        (hosts_data.hosts || [])
+        |> Enum.map(fn host -> {host.id, host} end)
+        |> Map.new()
+
+      # Stream the hosts data
+      socket =
+        socket
+        |> assign(:hosts_data, hosts_data)
+        |> assign(:hosts_loading, false)
+        |> assign(:passthrough_hosts_map, hosts_map)
+        |> stream(:passthrough_hosts, hosts_data.hosts || [], reset: true)
+
+      {:noreply, socket}
     else
       {:noreply, assign(socket, :hosts_loading, false)}
     end
@@ -614,6 +720,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket
           |> assign(:passthrough_stats, stats)
           |> assign(:hosts_loading, true)
+          # Clear the map and reset the stream with fresh data when switching tabs
+          |> assign(:passthrough_hosts_map, %{})
+          |> stream(:passthrough_hosts, [], reset: true)
 
         # Send a message to self to load hosts data
         send(self(), :load_hosts_data)
@@ -842,6 +951,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_search, search)
       |> assign(:hosts_page, 1)
       |> assign(:hosts_loading, true)
+      # Reset stream when searching
+      |> stream(:passthrough_hosts, [], reset: true)
 
     send(self(), :load_hosts_data)
     {:noreply, socket}
@@ -862,6 +973,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_sort_by, new_sort_by)
       |> assign(:hosts_sort_order, new_sort_order)
       |> assign(:hosts_loading, true)
+      # Reset stream when sorting changes
+      |> stream(:passthrough_hosts, [], reset: true)
 
     send(self(), :load_hosts_data)
     {:noreply, socket}

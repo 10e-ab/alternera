@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
   attr :hosts_data, :map, required: true
   attr :loading, :boolean, default: false
+  attr :streams, :map, required: true
+  attr :passthrough_hosts_stream, :any, default: nil
 
   def passthrough_hosts_table(assigns) do
     ~H"""
@@ -87,18 +89,14 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                 </span>
               </th>
               <th scope="col" class="px-6 py-3 text-left">
-                <button
-                  phx-click="sort_hosts"
-                  phx-value-field="total_traffic"
-                  class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
-                >
+                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Connections
+                </span>
+              </th>
+              <th scope="col" class="px-6 py-3 text-left">
+                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                   Requests
-                  <.sort_indicator
-                    field="total_traffic"
-                    current_sort={@hosts_data[:sort_by]}
-                    sort_order={@hosts_data[:sort_order]}
-                  />
-                </button>
+                </span>
               </th>
               <th scope="col" class="px-6 py-3 text-left">
                 <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
@@ -112,9 +110,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               </th>
             </tr>
           </thead>
-          <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-            <tr :if={@loading} class="bg-white dark:bg-gray-800">
-              <td colspan="6" class="px-6 py-8 text-center">
+          <tbody
+            id="passthrough-hosts-table"
+            phx-update="stream"
+            class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+          >
+            <tr
+              :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
+              class="bg-white dark:bg-gray-800"
+            >
+              <td colspan="7" class="px-6 py-8 text-center">
                 <div class="flex justify-center">
                   <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
                 </div>
@@ -123,20 +128,26 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             </tr>
 
             <tr
-              :if={!@loading && (!@hosts_data || @hosts_data.hosts == [])}
+              :if={
+                !@loading && (!@hosts_data || @hosts_data.hosts == [] || @hosts_data.total_count == 0)
+              }
               class="bg-white dark:bg-gray-800"
             >
-              <td colspan="6" class="px-6 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+              <td colspan="7" class="px-6 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
                 No passthrough hosts found
               </td>
             </tr>
 
             <tr
-              :for={host <- (@hosts_data && @hosts_data.hosts) || []}
+              :for={{id, host} <- @passthrough_hosts_stream || []}
+              id={id}
               class="hover:bg-gray-50 dark:hover:bg-gray-700"
             >
               <td class="px-6 py-4 whitespace-nowrap">
-                <div class="text-sm font-medium text-gray-900 dark:text-white">
+                <div
+                  class="text-sm font-medium text-gray-900 dark:text-white max-w-xs overflow-hidden text-ellipsis"
+                  title={host.host}
+                >
                   {host.host}
                 </div>
               </td>
@@ -157,7 +168,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               </td>
               <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
-                  {format_number(host.count)}
+                  {format_count(Map.get(host, :connection_count, 0))}
+                </div>
+              </td>
+              <td class="px-6 py-4 whitespace-nowrap">
+                <div class="text-sm text-gray-900 dark:text-white">
+                  {format_count(Map.get(host, :request_count, 0))}
                 </div>
               </td>
               <td class="px-6 py-4 whitespace-nowrap">
@@ -314,6 +330,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp format_type(:https_fallback), do: "Fallback"
   defp format_type(:http_passthrough), do: "HTTP"
   defp format_type(type), do: to_string(type)
+
+  defp format_count(0), do: "-"
+  defp format_count(nil), do: "-"
+  defp format_count(num), do: format_number(num)
 
   defp format_number(num) when is_integer(num) and num >= 1_000_000 do
     "#{Float.round(num / 1_000_000, 1)}M"

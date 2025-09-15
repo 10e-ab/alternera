@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :hosts_data, :map, default: nil
   attr :hosts_loading, :boolean, default: false
   attr :time_range, :integer, default: 5
+  attr :streams, :map, required: true
+  attr :passthrough_hosts_stream, :any, default: nil
 
   def passthrough_stats_component(assigns) do
     ~H"""
@@ -216,7 +218,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
       </div>
 
       <%!-- Hosts Table --%>
-      <.passthrough_hosts_table hosts_data={@hosts_data} loading={@hosts_loading} />
+      <.passthrough_hosts_table
+        hosts_data={@hosts_data}
+        loading={@hosts_loading}
+        streams={@streams}
+        passthrough_hosts_stream={@passthrough_hosts_stream}
+      />
     </div>
     """
   end

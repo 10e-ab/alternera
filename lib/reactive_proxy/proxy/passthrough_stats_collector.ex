@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   @ets_table :passthrough_stats
   @default_flush_interval :timer.minutes(1)
-  @default_broadcast_interval :timer.seconds(10)
+  # Removed broadcast interval - now broadcasting immediately
   @default_cleanup_interval :timer.minutes(5)
 
   # Client API
@@ -87,17 +87,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
     # Get intervals from opts or use defaults
     flush_interval = Keyword.get(opts, :flush_interval, @default_flush_interval)
-    broadcast_interval = Keyword.get(opts, :broadcast_interval, @default_broadcast_interval)
     cleanup_interval = Keyword.get(opts, :cleanup_interval, @default_cleanup_interval)
 
     # Schedule periodic tasks
     schedule_flush(flush_interval)
-    schedule_broadcast(broadcast_interval)
     schedule_cleanup(cleanup_interval)
 
     state = %{
       flush_interval: flush_interval,
-      broadcast_interval: broadcast_interval,
       cleanup_interval: cleanup_interval
     }
 
@@ -162,12 +159,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     {:noreply, state}
   end
 
-  @impl true
-  def handle_info(:broadcast, state) do
-    broadcast_stats()
-    schedule_broadcast(state.broadcast_interval)
-    {:noreply, state}
-  end
+  # Removed periodic broadcast - now broadcasting immediately on each update
 
   @impl true
   def handle_info(:cleanup, state) do
@@ -195,6 +187,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
     # Store back in ETS
     :ets.insert(@ets_table, {key, updated_stats})
+
+    # Broadcast the update immediately
+    broadcast_host_update(tenant_id, metrics)
+    broadcast_stats_update(tenant_id)
   end
 
   defp initialize_stats(tenant_id, period_start) do
@@ -709,27 +705,38 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end
   end
 
-  defp broadcast_stats do
-    # Get all unique tenant IDs from current stats
-    tenant_ids =
-      :ets.tab2list(@ets_table)
-      |> Enum.map(fn {{tenant_id, _}, _} -> tenant_id end)
-      |> Enum.uniq()
+  defp broadcast_stats_update(tenant_id) do
+    # Broadcast aggregated stats for a specific tenant
+    stats = get_tenant_stats(tenant_id)
 
-    # Broadcast to each tenant's channel
-    Enum.each(tenant_ids, fn tenant_id ->
-      stats = get_tenant_stats(tenant_id)
+    PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "proxy:#{tenant_id}:passthrough_stats",
+      {:passthrough_stats_update,
+       %{
+         current: stats,
+         timestamp: DateTime.utc_now()
+       }}
+    )
+  end
 
+  defp broadcast_host_update(tenant_id, metrics) do
+    # Broadcast individual host update for real-time streaming
+    host = Map.get(metrics, :host)
+
+    if host do
       PubSub.broadcast(
         ReactiveProxy.PubSub,
         "proxy:#{tenant_id}:passthrough_stats",
-        {:passthrough_stats_update,
+        {:passthrough_host_update,
          %{
-           current: stats,
+           host: host,
+           stats_type: Map.get(metrics, :type),
+           metrics: metrics,
            timestamp: DateTime.utc_now()
          }}
       )
-    end)
+    end
   end
 
   defp perform_cleanup do
@@ -766,9 +773,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     Process.send_after(self(), :flush, interval)
   end
 
-  defp schedule_broadcast(interval) do
-    Process.send_after(self(), :broadcast, interval)
-  end
+  # Removed schedule_broadcast - now broadcasting immediately
 
   defp schedule_cleanup(interval) do
     Process.send_after(self(), :cleanup, interval)
@@ -851,33 +856,42 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         Enum.reduce(stats_list, %{}, fn stat, acc ->
           host = stat.host
 
-          count =
-            case stat.stats_type do
-              :http_passthrough -> stat.request_count || 0
-              _ -> stat.connection_count || 0
-            end
+          connection_count = stat.connection_count || 0
+          request_count = stat.request_count || 0
+
+          # For backward compatibility, keep count as total
+          count = connection_count + request_count
 
           Map.update(
             acc,
             host,
             %{
               count: count,
+              connection_count: connection_count,
+              request_count: request_count,
               types: [stat.stats_type],
               last_seen: stat.last_request_at || stat.updated_at,
               bytes_sent: stat.bytes_sent || 0,
               bytes_received: stat.bytes_received || 0,
-              fallback_count: if(stat.stats_type == :fallback, do: count, else: 0),
-              fallback_rate: if(stat.stats_type == :fallback, do: 100.0, else: 0.0)
+              fallback_count:
+                if(stat.stats_type == :https_fallback, do: connection_count, else: 0),
+              fallback_rate: if(stat.stats_type == :https_fallback, do: 100.0, else: 0.0)
             },
             fn existing ->
-              fallback_count =
-                existing.fallback_count + if(stat.stats_type == :fallback, do: count, else: 0)
+              new_connection_count = existing.connection_count + connection_count
+              new_request_count = existing.request_count + request_count
 
-              total_count = existing.count + count
+              fallback_count =
+                existing.fallback_count +
+                  if(stat.stats_type == :https_fallback, do: connection_count, else: 0)
+
+              total_count = new_connection_count + new_request_count
 
               %{
                 existing
                 | count: total_count,
+                  connection_count: new_connection_count,
+                  request_count: new_request_count,
                   types: Enum.uniq([stat.stats_type | existing.types]),
                   last_seen:
                     max_datetime(existing.last_seen, stat.last_request_at || stat.updated_at),
@@ -899,7 +913,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp extract_hosts_from_stats(stats) do
     hosts = %{}
 
-    # Extract from intentional
+    # Extract from intentional (HTTPS passthrough - connections)
     hosts =
       Enum.reduce(stats.intentional.hosts, hosts, fn {host, count}, acc ->
         Map.update(
@@ -907,6 +921,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           host,
           %{
             count: count,
+            # HTTPS uses connections
+            connection_count: count,
+            request_count: 0,
             types: [:https_passthrough],
             last_seen: stats.last_updated,
             bytes_sent: 0,
@@ -916,11 +933,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           },
           fn existing ->
             fallback_count = Map.get(existing, :fallback_count, 0)
-            total = existing.count + count
+            new_connection_count = Map.get(existing, :connection_count, 0) + count
+            request_count = Map.get(existing, :request_count, 0)
+            total = new_connection_count + request_count
 
             %{
               existing
               | count: total,
+                connection_count: new_connection_count,
+                request_count: request_count,
                 types: Enum.uniq([:https_passthrough | existing.types]),
                 fallback_rate: calculate_fallback_rate(fallback_count, total)
             }
@@ -928,7 +949,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         )
       end)
 
-    # Extract from fallback
+    # Extract from fallback (HTTPS fallback - connections)
     hosts =
       Enum.reduce(stats.fallback.hosts, hosts, fn {host, count}, acc ->
         Map.update(
@@ -936,6 +957,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           host,
           %{
             count: count,
+            # Fallback uses connections
+            connection_count: count,
+            request_count: 0,
             types: [:https_fallback],
             last_seen: stats.last_updated,
             bytes_sent: 0,
@@ -946,11 +970,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           },
           fn existing ->
             fallback_count = Map.get(existing, :fallback_count, 0) + count
-            total = existing.count + count
+            new_connection_count = Map.get(existing, :connection_count, 0) + count
+            request_count = Map.get(existing, :request_count, 0)
+            total = new_connection_count + request_count
 
             %{
               existing
               | count: total,
+                connection_count: new_connection_count,
+                request_count: request_count,
                 types: Enum.uniq([:https_fallback | existing.types]),
                 fallback_count: fallback_count,
                 fallback_rate: calculate_fallback_rate(fallback_count, total)
@@ -959,13 +987,16 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         )
       end)
 
-    # Extract from HTTP
+    # Extract from HTTP (HTTP passthrough - requests)
     Enum.reduce(stats.http.hosts, hosts, fn {host, count}, acc ->
       Map.update(
         acc,
         host,
         %{
           count: count,
+          # HTTP tracks requests, not connections
+          connection_count: 0,
+          request_count: count,
           types: [:http_passthrough],
           last_seen: stats.last_updated,
           bytes_sent: 0,
@@ -975,11 +1006,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         },
         fn existing ->
           fallback_count = Map.get(existing, :fallback_count, 0)
-          total = existing.count + count
+          connection_count = Map.get(existing, :connection_count, 0)
+          new_request_count = Map.get(existing, :request_count, 0) + count
+          total = connection_count + new_request_count
 
           %{
             existing
             | count: total,
+              connection_count: connection_count,
+              request_count: new_request_count,
               types: Enum.uniq([:http_passthrough | existing.types]),
               fallback_rate: calculate_fallback_rate(fallback_count, total)
           }
@@ -990,13 +1025,21 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp merge_ets_hosts_data(acc, new_hosts) do
     Map.merge(acc, new_hosts, fn _host, existing, new_data ->
+      connection_count =
+        Map.get(existing, :connection_count, 0) + Map.get(new_data, :connection_count, 0)
+
+      request_count =
+        Map.get(existing, :request_count, 0) + Map.get(new_data, :request_count, 0)
+
       fallback_count =
         Map.get(existing, :fallback_count, 0) + Map.get(new_data, :fallback_count, 0)
 
-      total_count = existing.count + new_data.count
+      total_count = connection_count + request_count
 
       %{
         count: total_count,
+        connection_count: connection_count,
+        request_count: request_count,
         types: Enum.uniq(existing.types ++ new_data.types),
         last_seen: max_datetime(existing.last_seen, new_data.last_seen),
         bytes_sent: existing.bytes_sent + new_data.bytes_sent,
@@ -1010,25 +1053,32 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp merge_host_data(current, historical) do
     merged =
       Map.merge(historical, current, fn _host, hist, curr ->
+        connection_count =
+          Map.get(hist, :connection_count, 0) + Map.get(curr, :connection_count, 0)
+
+        request_count = Map.get(hist, :request_count, 0) + Map.get(curr, :request_count, 0)
+        total_count = connection_count + request_count
+        fallback_count = Map.get(hist, :fallback_count, 0) + Map.get(curr, :fallback_count, 0)
+
         %{
-          count: hist.count + curr.count,
+          count: total_count,
+          connection_count: connection_count,
+          request_count: request_count,
           types: Enum.uniq(hist.types ++ curr.types),
           last_seen: max_datetime(hist.last_seen, curr.last_seen),
           bytes_sent: hist.bytes_sent + curr.bytes_sent,
           bytes_received: hist.bytes_received + curr.bytes_received,
-          fallback_count: Map.get(hist, :fallback_count, 0) + Map.get(curr, :fallback_count, 0),
-          fallback_rate:
-            calculate_fallback_rate(
-              Map.get(hist, :fallback_count, 0) + Map.get(curr, :fallback_count, 0),
-              hist.count + curr.count
-            )
+          fallback_count: fallback_count,
+          fallback_rate: calculate_fallback_rate(fallback_count, total_count)
         }
       end)
 
     result =
       merged
       |> Enum.map(fn {host, data} ->
-        Map.put(data, :host, host)
+        data
+        |> Map.put(:host, host)
+        |> Map.put(:id, "host-#{host}")
       end)
 
     result
