@@ -32,7 +32,7 @@ defmodule ReactiveProxyWeb.PassthroughStatsPubSubTest do
 
       # Switch to passthrough tab
       view
-      |> element("button", "Passthrough Statistics")
+      |> element("button", "Passthrough Traffic")
       |> render_click()
 
       # Verify subscription (will fail initially)

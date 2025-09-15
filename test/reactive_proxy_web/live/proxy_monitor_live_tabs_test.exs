@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
 
       # Check for tab buttons (will fail initially as tabs don't exist)
       assert has_element?(view, "button", "Recorded Traffic")
-      assert has_element?(view, "button", "Passthrough Statistics")
+      assert has_element?(view, "button", "Passthrough Traffic")
     end
 
     test "defaults to recorded traffic tab", %{conn: conn} do
@@ -34,7 +34,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
 
       # Click passthrough tab (will fail initially)
       view
-      |> element("button", "Passthrough Statistics")
+      |> element("button", "Passthrough Traffic")
       |> render_click()
 
       # Check tab switched
@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
 
       # Switch to passthrough tab
       view
-      |> element("button", "Passthrough Statistics")
+      |> element("button", "Passthrough Traffic")
       |> render_click()
 
       # Simulate data update (will fail initially)
@@ -66,7 +66,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
 
       # Switch to passthrough tab
       view
-      |> element("button", "Passthrough Statistics")
+      |> element("button", "Passthrough Traffic")
       |> render_click()
 
       # Check passthrough tab content (will fail initially)
@@ -86,7 +86,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
 
       # Switch to passthrough tab
       view
-      |> element("button", "Passthrough Statistics")
+      |> element("button", "Passthrough Traffic")
       |> render_click()
 
       # Switch back to recorded

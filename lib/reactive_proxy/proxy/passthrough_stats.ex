@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
         :period_start,
         :period_end,
         :stats_type,
+        :aggregation_level,
         :host,
         :connection_count,
         :request_count,
