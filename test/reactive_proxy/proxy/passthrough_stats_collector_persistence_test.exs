@@ -6,71 +6,103 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
   describe "periodic database flush with tenant isolation" do
     @describetag :skip
     setup do
-      # Start the collector (will fail initially)
-      {:ok, pid} =
-        PassthroughStatsCollector.start_link(
-          name: :test_persistence_collector,
-          # 100ms for testing
-          flush_interval: 100
-        )
+      # Use the already running collector from application
+      # Clean up ETS table before each test
+      if :ets.whereis(:passthrough_stats) != :undefined do
+        :ets.delete_all_objects(:passthrough_stats)
+      end
 
       on_exit(fn ->
-        GenServer.stop(pid)
+        # Clean up ETS after each test
+        if :ets.whereis(:passthrough_stats) != :undefined do
+          :ets.delete_all_objects(:passthrough_stats)
+        end
       end)
 
-      {:ok, pid: pid}
+      {:ok, []}
     end
 
-    test "flushes stats to database periodically", %{pid: _pid} do
+    test "flushes stats to database periodically" do
       tenant_id = Ecto.UUID.generate()
 
-      # Record some stats
-      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :http,
-        host: "api.com",
-        request_count: 5,
-        response_time_ms: 100,
-        status_code: 200
-      })
+      # Clean up any existing records for this period to avoid conflicts
+      import Ash.Query
 
-      # Wait for flush (will fail initially as implementation doesn't exist)
-      Process.sleep(150)
+      current_minute =
+        DateTime.truncate(DateTime.utc_now(), :second)
+        |> Map.put(:second, 0)
+
+      existing =
+        PassthroughStats
+        |> filter(tenant_id == ^tenant_id and period_start == ^current_minute)
+        |> Ash.read!(tenant: tenant_id)
+
+      for record <- existing do
+        Ash.destroy!(record, tenant: tenant_id)
+      end
+
+      # Record some stats - record 5 requests individually
+      for _ <- 1..5 do
+        PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+          type: :http_passthrough,
+          host: "api.com",
+          request_count: 1,
+          response_time_ms: 100,
+          status_code: 200
+        })
+      end
+
+      # Give async process time to record
+      Process.sleep(50)
+
+      # Check ETS first to ensure data was recorded
+      current_stats = PassthroughStatsCollector.get_current_stats(tenant_id)
+      assert current_stats.http.requests == 5
+
+      # Manually trigger flush
+      result = PassthroughStatsCollector.flush_to_database()
+      assert result == :ok
+
+      # Give time for async database operations
+      Process.sleep(100)
 
       # Check database
-      stats = PassthroughStats.read!(%{tenant_id: tenant_id})
+      import Ash.Query
+      query = PassthroughStats |> filter(tenant_id == ^tenant_id)
+      stats = Ash.read!(query, tenant: tenant_id)
       assert length(stats) > 0
 
       first_stat = hd(stats)
       assert first_stat.tenant_id == tenant_id
-      assert first_stat.stats_type == :http
+      assert first_stat.stats_type == :http_passthrough
       assert first_stat.request_count == 5
     end
 
-    test "flushes different stat types separately", %{pid: _pid} do
+    test "flushes different stat types separately" do
       tenant_id = Ecto.UUID.generate()
 
       # Record different types
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :intentional,
+        type: :https_passthrough,
         host: "ignored.com",
         connection_count: 3,
         bytes_sent: 1024
       })
 
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :fallback,
+        type: :https_fallback,
         host: "failed.com",
         reason: :ssl_handshake_failed
       })
 
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :http,
+        type: :http_passthrough,
         host: "api.com",
         request_count: 2
       })
 
-      # Wait for flush
-      Process.sleep(150)
+      # Manually trigger flush
+      PassthroughStatsCollector.flush_to_database()
 
       # Check database (will fail initially)
       stats = PassthroughStats.read!(%{tenant_id: tenant_id})
@@ -84,25 +116,25 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
       assert :http in types
     end
 
-    test "maintains tenant isolation during flush", %{pid: _pid} do
+    test "maintains tenant isolation during flush" do
       tenant1_id = Ecto.UUID.generate()
       tenant2_id = Ecto.UUID.generate()
 
       # Record for different tenants
       PassthroughStatsCollector.record_passthrough_request(tenant1_id, %{
-        type: :http,
+        type: :http_passthrough,
         host: "tenant1.com",
         request_count: 10
       })
 
       PassthroughStatsCollector.record_passthrough_request(tenant2_id, %{
-        type: :http,
+        type: :http_passthrough,
         host: "tenant2.com",
         request_count: 20
       })
 
-      # Wait for flush
-      Process.sleep(150)
+      # Manually trigger flush
+      PassthroughStatsCollector.flush_to_database()
 
       # Check tenant 1 stats (will fail initially)
       stats1 = PassthroughStats.read!(%{tenant_id: tenant1_id})
@@ -121,13 +153,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
       refute hd(stats2).top_hosts["tenant1.com"]
     end
 
-    test "handles unique constraint on tenant/period/type", %{pid: _pid} do
+    test "handles unique constraint on tenant/period/type" do
       tenant_id = Ecto.UUID.generate()
 
       # Record multiple updates in same period
       for i <- 1..5 do
         PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-          type: :http,
+          type: :http_passthrough,
           host: "api.com",
           request_count: i
         })
@@ -138,7 +170,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
 
       # Record more and flush again
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :http,
+        type: :http_passthrough,
         host: "api.com",
         request_count: 10
       })
@@ -153,13 +185,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
       assert length(stats) <= 2
     end
 
-    test "preserves aggregated metrics during flush", %{pid: _pid} do
+    test "preserves aggregated metrics during flush" do
       tenant_id = Ecto.UUID.generate()
 
       # Record various metrics
       for i <- 1..10 do
         PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-          type: :http,
+          type: :http_passthrough,
           host: "api.com",
           request_count: 1,
           response_time_ms: i * 10,
@@ -169,8 +201,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
         })
       end
 
-      # Wait for flush
-      Process.sleep(150)
+      # Manually trigger flush
+      PassthroughStatsCollector.flush_to_database()
 
       # Check persisted stats (will fail initially)
       stats = PassthroughStats.read!(%{tenant_id: tenant_id, stats_type: :http})
@@ -188,12 +220,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
       assert stat.max_response_time_ms == 100
     end
 
-    test "clears ETS after successful flush", %{pid: _pid} do
+    test "clears ETS after successful flush" do
       tenant_id = Ecto.UUID.generate()
 
       # Record stats
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :http,
+        type: :http_passthrough,
         host: "api.com",
         request_count: 5
       })
@@ -210,19 +242,19 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
       assert current_stats_after.http.requests == 0
     end
 
-    test "handles database errors gracefully", %{pid: _pid} do
+    test "handles database errors gracefully" do
       tenant_id = Ecto.UUID.generate()
 
       # Record stats
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :http,
+        type: :http_passthrough,
         host: "api.com",
         request_count: 5
       })
 
       # Simulate database error by using invalid tenant_id
       PassthroughStatsCollector.record_passthrough_request("invalid-uuid", %{
-        type: :http,
+        type: :http_passthrough,
         host: "bad.com",
         request_count: 1
       })

@@ -30,26 +30,33 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorTest do
       {:ok, tenant_id: tenant_id}
     end
 
-    @tag :skip
     test "record_passthrough_request/2 accepts tenant_id and metrics", %{tenant_id: _tenant_id} do
       tenant_id = Ecto.UUID.generate()
 
       metrics = %{
-        type: :intentional,
+        type: :https_passthrough,
         host: "example.com",
         bytes_sent: 1024,
         bytes_received: 2048
       }
 
-      # This will fail as function doesn't exist
       assert :ok = PassthroughStatsCollector.record_passthrough_request(tenant_id, metrics)
     end
 
-    @tag :skip
-    test "get_current_stats/1 returns stats for specific tenant", %{pid: _pid} do
+    test "get_current_stats/1 returns stats for specific tenant" do
       tenant_id = Ecto.UUID.generate()
 
-      # This will fail as function doesn't exist
+      # First record some data
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "test.com",
+        bytes_sent: 100,
+        bytes_received: 200
+      })
+
+      # Give async process time
+      Process.sleep(10)
+
       stats = PassthroughStatsCollector.get_current_stats(tenant_id)
 
       assert is_map(stats)
@@ -58,11 +65,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorTest do
       assert Map.has_key?(stats, :http)
     end
 
-    @tag :skip
-    test "get_historical_stats/2 returns historical data for tenant", %{pid: _pid} do
+    test "get_historical_stats/2 returns historical data for tenant" do
       tenant_id = Ecto.UUID.generate()
 
-      # This will fail as function doesn't exist
       historical = PassthroughStatsCollector.get_historical_stats(tenant_id, 1)
 
       assert is_list(historical)
