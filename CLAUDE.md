@@ -31,15 +31,14 @@ usage rules to understand the correct patterns, conventions, and best practices.
 Use a short commit message
 If there is a bug or an optimization done you can include a little longer description in the body of the commit message.
 
-## Good commit example:
-  git commit -m "Fix SSL certificate handling using file paths"
-
-
-## Commit Guidelines
-  DO NOT:
+DO NOT:
   - Add emoji 🤖 to commits
   - Add "Generated with Claude Code" lines
   - Add Co-Authored-By lines
+
+## Good commit example:
+  git commit -m "Fix SSL certificate handling using file paths"
+
 
   ## IMPORTANT: Git Commits
   - NEVER commit changes automatically
@@ -83,6 +82,30 @@ elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret -e ':rpc.call(:"rea
 ```
 
 This is useful for running maintenance commands or debugging without restarting the server.
+
+## Spec-Kit Workflow
+
+This project uses spec-kit for structured feature development. Spec-kit provides a systematic approach to feature specification, planning, and task management.
+
+### Feature Development Process
+1. **Specify**: Create feature specification using `/specify` command or `.specify/scripts/bash/create-new-feature.sh`
+2. **Plan**: Generate implementation plan using `/plan` command
+3. **Tasks**: Create actionable tasks using `/tasks` command
+4. **Implement**: Execute tasks following TDD principles
+
+### Structure
+- **`.specify/`**: Contains templates and scripts for feature development
+- **`.claude/commands/`**: Command definitions for Claude Code workflow
+- **`specs/`**: Feature specifications, plans, and task lists organized by feature
+
+### Current Feature
+Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
+Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
+
+### Commands
+- `/specify [feature description]`: Create new feature specification
+- `/plan [implementation details]`: Generate implementation plan
+- `/tasks [context]`: Create task list from plan
 
 ## Integration Testing
 **IMPORTANT:** Always run integration tests after making changes and before committing your code.

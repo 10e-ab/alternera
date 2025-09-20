@@ -23,7 +23,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsTest do
         :avg_response_time_ms,
         :status_codes,
         :fallback_reasons,
-        :top_hosts,
+        :host,
+        :aggregation_level,
         :last_request_at,
         :last_request_host,
         :inserted_at,
@@ -41,7 +42,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsTest do
         |> Ash.Resource.Info.attributes()
         |> Enum.find(&(&1.name == :stats_type))
 
-      assert stats_type_attr.constraints[:one_of] == [:intentional, :fallback, :http, :aggregate]
+      assert stats_type_attr.constraints[:one_of] == [
+               :https_passthrough,
+               :https_fallback,
+               :http_passthrough,
+               :aggregate
+             ]
     end
 
     test "has tenant_id as non-nullable" do
@@ -58,7 +64,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsTest do
       unique_identity = Enum.find(identities, &(&1.name == :unique_period_stats))
 
       assert unique_identity != nil
-      assert unique_identity.keys == [:tenant_id, :period_start, :stats_type]
+
+      assert unique_identity.keys == [
+               :tenant_id,
+               :period_start,
+               :stats_type,
+               :host,
+               :aggregation_level
+             ]
     end
 
     test "has tenant multitenancy strategy" do

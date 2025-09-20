@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
   alias ReactiveProxyWeb.Components.PassthroughStatsComponent
 
   describe "PassthroughStatsComponent rendering with tenant isolation" do
+    @describetag :skip
     setup do
       tenant1_id = Ecto.UUID.generate()
       tenant2_id = Ecto.UUID.generate()

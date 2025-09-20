@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
 
       pagination offset?: true, keyset?: false, required?: false
 
-      prepare build(load: [:host_entries, :host_count, :total_bytes_transferred])
+      prepare build(load: [:total_bytes_transferred])
 
       prepare fn query, _context ->
         # Apply sorting based on the sort_by argument
@@ -286,23 +286,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
   end
 
   calculations do
-    calculate :host_entries,
-              {:array, :string},
-              expr(fragment("SELECT array_agg(key) FROM jsonb_object_keys(?) AS key", top_hosts)) do
-      description "Extract unique host names from top_hosts map"
-    end
-
-    calculate :host_count,
-              :integer,
-              expr(
-                fragment(
-                  "COALESCE(array_length(ARRAY(SELECT jsonb_object_keys(?)), 1), 0)",
-                  top_hosts
-                )
-              ) do
-      description "Count of unique hosts in top_hosts map"
-    end
-
     calculate :total_bytes_transferred, :integer, expr(bytes_sent + bytes_received) do
       description "Total bytes sent and received for this period"
     end

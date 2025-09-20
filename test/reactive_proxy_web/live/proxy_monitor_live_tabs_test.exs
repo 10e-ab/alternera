@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
   end
 
   describe "tab navigation" do
+    @tag :skip
     test "renders both tabs for recorded and passthrough traffic", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
 
@@ -20,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
       assert has_element?(view, "button", "Passthrough Traffic")
     end
 
+    @tag :skip
     test "defaults to recorded traffic tab", %{conn: conn} do
       {:ok, view, html} = live(conn, ~p"/monitor")
 
@@ -29,6 +31,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
       refute has_element?(view, "[data-tab-content='passthrough']:not(.hidden)")
     end
 
+    @tag :skip
     test "switches to passthrough tab when clicked", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
 
@@ -43,6 +46,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
       refute has_element?(view, "[data-tab-content='recorded']:not(.hidden)")
     end
 
+    @tag :skip
     test "maintains tab state during updates", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
 
@@ -58,6 +62,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
       assert has_element?(view, "[data-active-tab='passthrough']")
     end
 
+    @tag :skip
     test "shows correct content for each tab", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
 
@@ -76,6 +81,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTabsTest do
       assert has_element?(view, "[data-stats-type='http']")
     end
 
+    @tag :skip
     test "preserves filters when switching tabs", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
 

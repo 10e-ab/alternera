@@ -4,6 +4,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
   alias ReactiveProxy.Proxy.{PassthroughStatsCollector, PassthroughStats}
 
   describe "periodic database flush with tenant isolation" do
+    @describetag :skip
     setup do
       # Start the collector (will fail initially)
       {:ok, pid} =

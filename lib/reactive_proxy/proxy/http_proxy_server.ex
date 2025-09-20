@@ -660,13 +660,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Track intentional passthrough (ignored hosts)
     tenant_id = Map.get(auth_info, :tenant_id)
+    client_ip = get_client_ip(socket)
 
     if tenant_id do
-      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-        type: :https_passthrough,
-        host: host,
-        connection_count: 1
-      })
+      # Emit telemetry event for intentional passthrough connection
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :connection],
+        %{count: 1},
+        %{
+          tenant_id: tenant_id,
+          host: host,
+          port: port,
+          client_ip: client_ip,
+          timestamp: System.system_time(:millisecond)
+        }
+      )
     end
 
     # Connect to upstream server first
@@ -933,23 +941,48 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           # Track fallback due to SSL handshake failure
           if tenant_id do
-            PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-              type: :https_fallback,
-              host: host,
-              reason: :ssl_handshake_failed
-            })
+            # Emit telemetry event for fallback
+            :telemetry.execute(
+              [:reactive_proxy, :passthrough, :fallback],
+              %{count: 1},
+              %{
+                tenant_id: tenant_id,
+                host: host,
+                port: port,
+                client_ip: client_ip,
+                timestamp: System.system_time(:millisecond),
+                reason: :ssl_handshake_failed
+              }
+            )
           end
 
           # Don't record CONNECT failures - just fall back to tunnel
-          fallback_to_tunnel(client_socket, host, port)
+          fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip)
       end
     rescue
       error ->
         Logger.error("RESCUE: Exception in SSL termination for #{host}: #{inspect(error)}")
         Logger.error("Stack trace: #{inspect(__STACKTRACE__)}")
 
+        # Track fallback due to exception
+        if tenant_id do
+          # Emit telemetry event for fallback
+          :telemetry.execute(
+            [:reactive_proxy, :passthrough, :fallback],
+            %{count: 1},
+            %{
+              tenant_id: tenant_id,
+              host: host,
+              port: port,
+              client_ip: client_ip,
+              timestamp: System.system_time(:millisecond),
+              reason: :ssl_exception
+            }
+          )
+        end
+
         # Don't record CONNECT failures - just fall back to tunnel
-        fallback_to_tunnel(client_socket, host, port)
+        fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip)
     catch
       :exit, reason ->
         Logger.error(
@@ -1288,17 +1321,34 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp fallback_to_tunnel(client_socket, host, port) do
+  defp fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip) do
     # Fall back to simple tunneling if SSL termination fails
     Logger.debug("Falling back to simple tunnel for #{host}:#{port}")
 
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false]) do
       {:ok, upstream_socket} ->
         Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
-        tunnel_data(client_socket, upstream_socket, nil, host)
+        tunnel_data(client_socket, upstream_socket, tenant_id, host)
 
       {:error, tunnel_reason} ->
         Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
+
+        # Track failed fallback connection
+        if tenant_id && client_ip do
+          :telemetry.execute(
+            [:reactive_proxy, :passthrough, :fallback],
+            %{count: 1},
+            %{
+              tenant_id: tenant_id,
+              host: host,
+              port: port,
+              client_ip: client_ip,
+              timestamp: System.system_time(:millisecond),
+              reason: :upstream_connection_failed
+            }
+          )
+        end
+
         :gen_tcp.close(client_socket)
     end
   end
@@ -1502,7 +1552,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data) do
     # Forward HTTPS request to upstream without recording
     case make_upstream_https_request(host, port, request_data) do
-      {:ok, response} ->
+      {:ok, {response, _retry_count}} ->
         # Send response back to client through SSL
         send_ssl_response_to_client(ssl_socket, response)
         :ok
@@ -1519,13 +1569,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Track HTTP passthrough
     tenant_id = Map.get(auth_info, :tenant_id)
+    client_ip = get_client_ip(socket)
     request_start_time = if tenant_id, do: System.monotonic_time(:millisecond), else: nil
 
-    # Extract host from URL for tracking
-    host =
+    # Extract host and port from URL for tracking
+    {host, port} =
       case URI.parse(url) do
-        %URI{host: host} when is_binary(host) -> host
-        _ -> "unknown"
+        %URI{host: host, port: port} when is_binary(host) -> {host, port || 80}
+        _ -> {"unknown", 80}
       end
 
     # Make upstream request without recording
@@ -1535,13 +1586,35 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         if tenant_id && request_start_time do
           response_time_ms = System.monotonic_time(:millisecond) - request_start_time
 
-          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :http_passthrough,
-            host: host,
-            request_count: 1,
-            response_time_ms: response_time_ms,
-            status_code: response.status
-          })
+          # Calculate approximate bytes (simplified)
+          bytes_sent =
+            byte_size(request_data.method <> " " <> url <> " HTTP/1.1\r\n") +
+              estimate_headers_size(request_data.headers) +
+              byte_size(request_data.body || "")
+
+          bytes_received =
+            byte_size("HTTP/1.1 #{response.status}\r\n") +
+              estimate_headers_size(response.headers) +
+              byte_size(response.body || "")
+
+          # Emit telemetry event for HTTP passthrough
+          :telemetry.execute(
+            [:reactive_proxy, :passthrough, :http],
+            %{
+              count: 1,
+              response_time_ms: response_time_ms,
+              bytes_sent: bytes_sent,
+              bytes_received: bytes_received
+            },
+            %{
+              tenant_id: tenant_id,
+              host: host,
+              port: port,
+              client_ip: client_ip,
+              timestamp: System.system_time(:millisecond),
+              status_code: response.status
+            }
+          )
         end
 
         # Send response back to client without recording
@@ -1554,13 +1627,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         if tenant_id && request_start_time do
           response_time_ms = System.monotonic_time(:millisecond) - request_start_time
 
-          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :http_passthrough,
-            host: host,
-            request_count: 1,
-            response_time_ms: response_time_ms,
-            status_code: 502
-          })
+          # Emit telemetry event for failed HTTP passthrough
+          :telemetry.execute(
+            [:reactive_proxy, :passthrough, :http],
+            %{
+              count: 1,
+              response_time_ms: response_time_ms,
+              bytes_sent: 0,
+              bytes_received: 0
+            },
+            %{
+              tenant_id: tenant_id,
+              host: host,
+              port: port,
+              client_ip: client_ip,
+              timestamp: System.system_time(:millisecond),
+              status_code: 502
+            }
+          )
         end
 
         send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
@@ -3212,6 +3296,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> String.replace("\"", "&quot;")
     |> String.replace("'", "&apos;")
   end
+
+  defp estimate_headers_size(headers) when is_map(headers) do
+    headers
+    |> Enum.reduce(0, fn {key, value}, acc ->
+      # Each header is "Key: Value\r\n"
+      acc + byte_size(to_string(key)) + 2 + byte_size(to_string(value)) + 2
+    end)
+    # Add final \r\n
+    |> Kernel.+(2)
+  end
+
+  defp estimate_headers_size(_), do: 2
 
   # Redirect loop detection using ETS for tracking
   defp check_redirect_loop(request_data, host, location) do

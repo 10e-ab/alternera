@@ -82,8 +82,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   @impl true
   def init(opts) do
-    # Create ETS table for stats
-    :ets.new(@ets_table, [:named_table, :public, :set, {:write_concurrency, true}])
+    # Create ETS table for stats (or use existing one if it exists)
+    case :ets.whereis(@ets_table) do
+      :undefined ->
+        :ets.new(@ets_table, [:named_table, :public, :set, {:write_concurrency, true}])
+
+      _tid ->
+        # Table already exists, use it
+        :ok
+    end
 
     # Get intervals from opts or use defaults
     flush_interval = Keyword.get(opts, :flush_interval, @default_flush_interval)
