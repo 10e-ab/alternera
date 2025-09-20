@@ -20,6 +20,9 @@ defmodule ReactiveProxy.Application do
     # Initialize proxy authentication cache
     ReactiveProxy.Proxy.Authenticator.init_cache()
 
+    # Initialize routing rules cache (ETS table)
+    ReactiveProxy.RoutingRules.start_cache()
+
     children =
       [
         ReactiveProxyWeb.Telemetry,
@@ -38,6 +41,8 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Proxy.PassthroughStatsCollector,
         # Passthrough stats aggregator for hourly/daily rollups and cleanup
         ReactiveProxy.Proxy.PassthroughStatsAggregator,
+        # Routing rule engine for processing request transformations
+        ReactiveProxy.Proxy.RoutingRuleEngine,
         # Start settings cache before proxy server
         ReactiveProxy.SettingsCache,
         # Start a worker by calling: ReactiveProxy.Worker.start_link(arg)

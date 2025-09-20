@@ -72,9 +72,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
     } do
       # This will fail initially as component doesn't exist
       html =
-        render_component(&PassthroughStatsComponent.render/1, %{
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
           stats: stats,
-          tenant_id: tenant1_id
+          tenant_id: tenant1_id,
+          streams: %{}
         })
 
       # Should show tenant 1 data
@@ -93,9 +94,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
       stats_tenant1: stats
     } do
       html =
-        render_component(&PassthroughStatsComponent.render/1, %{
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
           stats: stats,
-          tenant_id: tenant1_id
+          tenant_id: tenant1_id,
+          streams: %{}
         })
 
       # Check intentional section (will fail initially)
@@ -142,9 +144,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
       }
 
       html =
-        render_component(&PassthroughStatsComponent.render/1, %{
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
           stats: empty_stats,
-          tenant_id: tenant1_id
+          tenant_id: tenant1_id,
+          streams: %{}
         })
 
       # Should show "no data" messages (will fail initially)
@@ -174,9 +177,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
       }
 
       html =
-        render_component(&PassthroughStatsComponent.render/1, %{
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
           stats: stats,
-          tenant_id: tenant1_id
+          tenant_id: tenant1_id,
+          streams: %{}
         })
 
       # Check number formatting (will fail initially)
@@ -218,9 +222,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
       }
 
       html =
-        render_component(&PassthroughStatsComponent.render/1, %{
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
           stats: stats,
-          tenant_id: tenant1_id
+          tenant_id: tenant1_id,
+          streams: %{}
         })
 
       # Should highlight high fallback rate (will fail initially)
@@ -250,9 +255,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
       }
 
       html =
-        render_component(&PassthroughStatsComponent.render/1, %{
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
           stats: stats,
-          tenant_id: tenant1_id
+          tenant_id: tenant1_id,
+          streams: %{}
         })
 
       # Should show status code breakdown (will fail initially)
@@ -266,8 +272,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponentTest do
     test "requires tenant_id prop" do
       # Should raise or handle missing tenant_id (will fail initially)
       assert_raise ArgumentError, fn ->
-        render_component(&PassthroughStatsComponent.render/1, %{
-          stats: %{}
+        render_component(&PassthroughStatsComponent.passthrough_stats_component/1, %{
+          stats: %{},
+          streams: %{}
           # Missing tenant_id
         })
       end

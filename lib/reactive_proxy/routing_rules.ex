@@ -1,0 +1,537 @@
+defmodule ReactiveProxy.RoutingRules do
+  @moduledoc """
+  The RoutingRules domain handles request routing and transformation rules.
+
+  This domain provides functionality for:
+  - Creating and managing routing rules per tenant
+  - Evaluating conditions against incoming requests
+  - Applying transformations to requests and responses
+  - Recording rule execution statistics
+  - Caching rules for high-performance evaluation
+  """
+
+  use Ash.Domain,
+    validate_config_inclusion?: false,
+    extensions: [AshAdmin.Domain, AshJsonApi.Domain]
+
+  admin do
+    show? true
+  end
+
+  resources do
+    resource ReactiveProxy.RoutingRules.RoutingRule do
+      define :create_rule, action: :create, args: [:tenant_id, :name, :host_pattern]
+      define :update_rule, action: :update
+      define :delete_rule, action: :destroy
+      define :get_rule, action: :read, get_by: [:id]
+      define :list_rules_by_tenant, action: :by_tenant, args: [:tenant_id]
+      define :list_enabled_rules_by_tenant, action: :enabled_by_tenant, args: [:tenant_id]
+      define :find_rules_by_host, action: :by_host_pattern, args: [:tenant_id, :host]
+      define :increment_rule_hit_count, action: :increment_hit_count
+    end
+
+    resource ReactiveProxy.RoutingRules.RuleExecution do
+      define :create_execution, action: :create
+      define :get_execution, action: :read, get_by: [:id]
+      define :list_executions_by_rule, action: :by_rule, args: [:routing_rule_id]
+      define :list_executions_by_tenant, action: :by_tenant, args: [:tenant_id]
+      define :list_recent_executions, action: :recent_executions, args: [:tenant_id]
+      define :list_failed_executions, action: :failed_executions, args: [:tenant_id]
+      define :get_execution_stats, action: :execution_stats, args: [:tenant_id]
+    end
+  end
+
+  authorization do
+    authorize :by_default
+  end
+
+  # ETS table for caching rules per tenant
+  @rules_cache_table :routing_rules_cache
+
+  @doc """
+  Starts the ETS cache for routing rules.
+  """
+  def start_cache do
+    case :ets.whereis(@rules_cache_table) do
+      :undefined ->
+        :ets.new(@rules_cache_table, [:set, :public, :named_table, {:read_concurrency, true}])
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc """
+  Clears the rules cache for a specific tenant or all tenants.
+  """
+  def clear_cache(tenant_id \\ :all) do
+    case tenant_id do
+      :all ->
+        :ets.delete_all_objects(@rules_cache_table)
+
+      tenant_id when is_binary(tenant_id) ->
+        :ets.delete(@rules_cache_table, tenant_id)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Caches routing rules for a tenant.
+  """
+  def cache_rules(tenant_id, rules) do
+    :ets.insert(@rules_cache_table, {tenant_id, rules, DateTime.utc_now()})
+    :ok
+  end
+
+  @doc """
+  Gets cached routing rules for a tenant, or fetches and caches them if not present.
+  """
+  def get_cached_rules(tenant_id, opts \\ []) do
+    force_refresh = Keyword.get(opts, :force_refresh, false)
+
+    if force_refresh do
+      fetch_and_cache_rules(tenant_id)
+    else
+      case :ets.lookup(@rules_cache_table, tenant_id) do
+        [{^tenant_id, rules, _cached_at}] ->
+          rules
+
+        [] ->
+          fetch_and_cache_rules(tenant_id)
+      end
+    end
+  end
+
+  @doc """
+  Evaluates routing rules against a request to find matching rules.
+
+  Returns a list of matching rules sorted by priority.
+  """
+  def evaluate_rules(tenant_id, request_attrs, opts \\ []) do
+    rules = get_cached_rules(tenant_id, opts)
+    host = Map.get(request_attrs, :host, "")
+
+    rules
+    |> Enum.filter(&rule_matches_host?(&1, host))
+    |> Enum.filter(&rule_conditions_match?(&1, request_attrs))
+    |> Enum.sort_by(& &1.priority)
+  end
+
+  @doc """
+  Applies transformations from a rule to a request or response.
+
+  Returns the transformed data structure.
+  """
+  def apply_transformations(data, transformations, type \\ :request) do
+    Enum.reduce(transformations, data, fn transformation, acc_data ->
+      apply_single_transformation(acc_data, transformation, type)
+    end)
+  end
+
+  @doc """
+  Records the execution of a routing rule.
+  """
+  def record_execution(attrs) do
+    create_execution(attrs)
+  end
+
+  @doc """
+  Gets execution statistics for rules.
+  """
+  def get_statistics(tenant_id, opts \\ []) do
+    rule_id = Keyword.get(opts, :rule_id)
+    hours = Keyword.get(opts, :hours, 24)
+
+    recent_executions = list_recent_executions(tenant_id, hours: hours)
+
+    stats = %{
+      total_executions: length(recent_executions),
+      successful_executions: Enum.count(recent_executions, & &1.success),
+      failed_executions: Enum.count(recent_executions, &(not &1.success)),
+      avg_execution_time: calculate_avg_execution_time(recent_executions),
+      rules_hit: recent_executions |> Enum.map(& &1.routing_rule_id) |> Enum.uniq() |> length()
+    }
+
+    if rule_id do
+      rule_executions = Enum.filter(recent_executions, &(&1.routing_rule_id == rule_id))
+
+      Map.merge(stats, %{
+        rule_total_executions: length(rule_executions),
+        rule_successful_executions: Enum.count(rule_executions, & &1.success),
+        rule_failed_executions: Enum.count(rule_executions, &(not &1.success)),
+        rule_avg_execution_time: calculate_avg_execution_time(rule_executions)
+      })
+    else
+      stats
+    end
+  end
+
+  # Private functions
+
+  defp fetch_and_cache_rules(tenant_id) do
+    rules =
+      case list_enabled_rules_by_tenant(tenant_id) do
+        {:ok, rules} -> rules
+        {:error, _} -> []
+        rules when is_list(rules) -> rules
+      end
+
+    cached_at = System.system_time(:millisecond)
+    :ets.insert(@rules_cache_table, {tenant_id, rules, cached_at})
+    rules
+  end
+
+  defp rule_matches_host?(rule, host) do
+    case Regex.compile(rule.host_pattern) do
+      {:ok, regex} -> Regex.match?(regex, host)
+      {:error, _} -> false
+    end
+  end
+
+  defp rule_conditions_match?(rule, request_attrs) do
+    case rule.conditions do
+      [] ->
+        true
+
+      conditions when is_list(conditions) ->
+        Enum.all?(conditions, &condition_matches?(&1, request_attrs))
+
+      _ ->
+        false
+    end
+  end
+
+  defp condition_matches?(condition, request_attrs) do
+    # Convert condition map to struct for easier access
+    condition = struct(ReactiveProxy.RoutingRules.Condition, condition)
+
+    value = get_request_value(condition, request_attrs)
+    result = evaluate_condition(condition, value)
+
+    if condition.negate, do: not result, else: result
+  end
+
+  defp get_request_value(condition, request_attrs) do
+    case condition.type do
+      "method" -> Map.get(request_attrs, :method)
+      "path" -> Map.get(request_attrs, :path)
+      "host" -> Map.get(request_attrs, :host)
+      "scheme" -> Map.get(request_attrs, :scheme)
+      "port" -> Map.get(request_attrs, :port)
+      "user_agent" -> get_header_value(request_attrs, "user-agent")
+      "content_type" -> get_header_value(request_attrs, "content-type")
+      "header" -> get_header_value(request_attrs, condition.field)
+      "query_param" -> get_query_param_value(request_attrs, condition.field)
+      "request_size" -> Map.get(request_attrs, :content_length)
+      _ -> nil
+    end
+  end
+
+  defp get_header_value(request_attrs, header_name) do
+    headers = Map.get(request_attrs, :headers, %{})
+    headers[String.downcase(header_name)]
+  end
+
+  defp get_query_param_value(request_attrs, param_name) do
+    query_params = Map.get(request_attrs, :query_params, %{})
+    query_params[param_name]
+  end
+
+  defp evaluate_condition(condition, value) do
+    case condition.operator do
+      "equals" -> compare_values(value, condition.value, condition.case_sensitive) == :eq
+      "not_equals" -> compare_values(value, condition.value, condition.case_sensitive) != :eq
+      "contains" -> string_contains?(value, condition.value, condition.case_sensitive)
+      "not_contains" -> not string_contains?(value, condition.value, condition.case_sensitive)
+      "starts_with" -> string_starts_with?(value, condition.value, condition.case_sensitive)
+      "ends_with" -> string_ends_with?(value, condition.value, condition.case_sensitive)
+      "regex_match" -> regex_matches?(value, condition.value)
+      "exists" -> not is_nil(value) and value != ""
+      "not_exists" -> is_nil(value) or value == ""
+      "greater_than" -> numeric_compare(value, condition.value) == :gt
+      "less_than" -> numeric_compare(value, condition.value) == :lt
+      "in_list" -> value_in_list?(value, condition.value, condition.case_sensitive)
+      _ -> false
+    end
+  end
+
+  defp compare_values(val1, val2, case_sensitive) do
+    val1 = if case_sensitive, do: val1, else: String.downcase(to_string(val1 || ""))
+    val2 = if case_sensitive, do: val2, else: String.downcase(to_string(val2 || ""))
+
+    cond do
+      val1 == val2 -> :eq
+      val1 > val2 -> :gt
+      true -> :lt
+    end
+  end
+
+  defp string_contains?(haystack, needle, case_sensitive) do
+    if is_nil(haystack) or is_nil(needle) do
+      false
+    else
+      haystack_str =
+        if case_sensitive, do: to_string(haystack), else: String.downcase(to_string(haystack))
+
+      needle_str =
+        if case_sensitive, do: to_string(needle), else: String.downcase(to_string(needle))
+
+      String.contains?(haystack_str, needle_str)
+    end
+  end
+
+  defp string_starts_with?(string, prefix, case_sensitive) do
+    if is_nil(string) or is_nil(prefix) do
+      false
+    else
+      string_str =
+        if case_sensitive, do: to_string(string), else: String.downcase(to_string(string))
+
+      prefix_str =
+        if case_sensitive, do: to_string(prefix), else: String.downcase(to_string(prefix))
+
+      String.starts_with?(string_str, prefix_str)
+    end
+  end
+
+  defp string_ends_with?(string, suffix, case_sensitive) do
+    if is_nil(string) or is_nil(suffix) do
+      false
+    else
+      string_str =
+        if case_sensitive, do: to_string(string), else: String.downcase(to_string(string))
+
+      suffix_str =
+        if case_sensitive, do: to_string(suffix), else: String.downcase(to_string(suffix))
+
+      String.ends_with?(string_str, suffix_str)
+    end
+  end
+
+  defp regex_matches?(string, pattern) do
+    if is_nil(string) or is_nil(pattern) do
+      false
+    else
+      case Regex.compile(pattern) do
+        {:ok, regex} -> Regex.match?(regex, to_string(string))
+        {:error, _} -> false
+      end
+    end
+  end
+
+  defp numeric_compare(val1, val2) do
+    with {num1, ""} <- Float.parse(to_string(val1 || "0")),
+         {num2, ""} <- Float.parse(to_string(val2 || "0")) do
+      cond do
+        num1 > num2 -> :gt
+        num1 < num2 -> :lt
+        true -> :eq
+      end
+    else
+      _ -> :eq
+    end
+  end
+
+  defp value_in_list?(value, list_string, case_sensitive) do
+    if is_nil(value) or is_nil(list_string) do
+      false
+    else
+      list = String.split(list_string, ",") |> Enum.map(&String.trim/1)
+      value_str = if case_sensitive, do: to_string(value), else: String.downcase(to_string(value))
+
+      Enum.any?(list, fn item ->
+        item_str = if case_sensitive, do: item, else: String.downcase(item)
+        value_str == item_str
+      end)
+    end
+  end
+
+  defp apply_single_transformation(data, transformation, _type) do
+    # Convert transformation map to struct for easier access
+    transformation = struct(ReactiveProxy.RoutingRules.Transformation, transformation)
+
+    case transformation.type do
+      "header" -> apply_header_transformation(data, transformation)
+      "query_param" -> apply_query_param_transformation(data, transformation)
+      "path" -> apply_path_transformation(data, transformation)
+      "host" -> apply_host_transformation(data, transformation)
+      "scheme" -> apply_scheme_transformation(data, transformation)
+      "port" -> apply_port_transformation(data, transformation)
+      "method" -> apply_method_transformation(data, transformation)
+      "body" -> apply_body_transformation(data, transformation)
+      _ -> data
+    end
+  end
+
+  defp apply_header_transformation(data, transformation) do
+    headers = Map.get(data, :headers, %{})
+    field = String.downcase(transformation.field)
+
+    updated_headers =
+      case transformation.action do
+        "add" ->
+          Map.put(headers, field, transformation.value)
+
+        "remove" ->
+          Map.delete(headers, field)
+
+        "replace" ->
+          Map.put(headers, field, transformation.value)
+
+        "append" ->
+          existing = Map.get(headers, field, "")
+          Map.put(headers, field, existing <> transformation.value)
+
+        "prepend" ->
+          existing = Map.get(headers, field, "")
+          Map.put(headers, field, transformation.value <> existing)
+
+        "regex_replace" ->
+          existing = Map.get(headers, field, "")
+
+          case Regex.compile(transformation.pattern) do
+            {:ok, regex} ->
+              new_value = Regex.replace(regex, existing, transformation.replacement)
+              Map.put(headers, field, new_value)
+
+            {:error, _} ->
+              headers
+          end
+
+        _ ->
+          headers
+      end
+
+    Map.put(data, :headers, updated_headers)
+  end
+
+  defp apply_query_param_transformation(data, transformation) do
+    query_params = Map.get(data, :query_params, %{})
+    field = transformation.field
+
+    updated_params =
+      case transformation.action do
+        "add" -> Map.put(query_params, field, transformation.value)
+        "remove" -> Map.delete(query_params, field)
+        "replace" -> Map.put(query_params, field, transformation.value)
+        _ -> query_params
+      end
+
+    Map.put(data, :query_params, updated_params)
+  end
+
+  defp apply_path_transformation(data, transformation) do
+    path = Map.get(data, :path, "")
+
+    updated_path =
+      case transformation.action do
+        "replace" ->
+          transformation.value
+
+        "append" ->
+          path <> transformation.value
+
+        "prepend" ->
+          transformation.value <> path
+
+        "regex_replace" ->
+          case Regex.compile(transformation.pattern) do
+            {:ok, regex} -> Regex.replace(regex, path, transformation.replacement)
+            {:error, _} -> path
+          end
+
+        _ ->
+          path
+      end
+
+    Map.put(data, :path, updated_path)
+  end
+
+  defp apply_host_transformation(data, transformation) do
+    host = Map.get(data, :host, "")
+
+    updated_host =
+      case transformation.action do
+        "replace" ->
+          transformation.value
+
+        "regex_replace" ->
+          case Regex.compile(transformation.pattern) do
+            {:ok, regex} -> Regex.replace(regex, host, transformation.replacement)
+            {:error, _} -> host
+          end
+
+        _ ->
+          host
+      end
+
+    Map.put(data, :host, updated_host)
+  end
+
+  defp apply_scheme_transformation(data, transformation) do
+    case transformation.action do
+      "replace" -> Map.put(data, :scheme, transformation.value)
+      _ -> data
+    end
+  end
+
+  defp apply_port_transformation(data, transformation) do
+    case transformation.action do
+      "replace" ->
+        case Integer.parse(transformation.value) do
+          {port, ""} -> Map.put(data, :port, port)
+          _ -> data
+        end
+
+      _ ->
+        data
+    end
+  end
+
+  defp apply_method_transformation(data, transformation) do
+    case transformation.action do
+      "replace" -> Map.put(data, :method, String.upcase(transformation.value))
+      _ -> data
+    end
+  end
+
+  defp apply_body_transformation(data, transformation) do
+    body = Map.get(data, :body, "")
+
+    updated_body =
+      case transformation.action do
+        "replace" ->
+          transformation.value
+
+        "append" ->
+          body <> transformation.value
+
+        "prepend" ->
+          transformation.value <> body
+
+        "regex_replace" ->
+          case Regex.compile(transformation.pattern) do
+            {:ok, regex} -> Regex.replace(regex, body, transformation.replacement)
+            {:error, _} -> body
+          end
+
+        _ ->
+          body
+      end
+
+    Map.put(data, :body, updated_body)
+  end
+
+  defp calculate_avg_execution_time([]), do: 0.0
+
+  defp calculate_avg_execution_time(executions) do
+    times = Enum.map(executions, & &1.execution_time_ms) |> Enum.reject(&is_nil/1)
+
+    if Enum.empty?(times) do
+      0.0
+    else
+      Enum.sum(times) / length(times)
+    end
+  end
+end

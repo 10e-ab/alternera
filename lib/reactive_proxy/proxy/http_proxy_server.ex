@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   require Logger
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @default_port 8888
   @default_backlog 1024
@@ -1118,16 +1119,55 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               # Build URL for the request
               url = build_url_from_request(request_data, host, port)
 
+              # Apply routing rules if tenant_id is available
+              request_data_with_rules =
+                if tenant_id do
+                  apply_routing_rules(request_data, url, tenant_id)
+                else
+                  request_data
+                end
+
+              # Update host/port if routing rules changed the destination
+              {final_host, final_port} =
+                if request_data_with_rules[:transformed_url] do
+                  case URI.parse(request_data_with_rules[:transformed_url]) do
+                    %URI{host: new_host, port: new_port} when is_binary(new_host) ->
+                      {new_host,
+                       new_port ||
+                         if(
+                           String.starts_with?(
+                             request_data_with_rules[:transformed_url],
+                             "https://"
+                           ),
+                           do: 443,
+                           else: 80
+                         )}
+
+                    _ ->
+                      {host, port}
+                  end
+                else
+                  {host, port}
+                end
+
               # Broadcast the request without inserting to database
               prepared_request =
-                HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+                HttpExchangeRecorder.broadcast_request(
+                  request_data_with_rules,
+                  url,
+                  user_id,
+                  auth_info
+                )
 
               # Start timing the upstream request
               request_start_time = System.monotonic_time(:millisecond)
 
-              # Make upstream HTTPS request
-              Logger.debug("About to make upstream HTTPS request for #{host}")
-              upstream_result = make_upstream_https_request(request_data, host, port)
+              # Make upstream HTTPS request with potentially transformed host
+              Logger.debug("About to make upstream HTTPS request for #{final_host}")
+
+              upstream_result =
+                make_upstream_https_request(request_data_with_rules, final_host, final_port)
+
               Logger.debug("Upstream request result: #{inspect(upstream_result)}")
 
               case upstream_result do
@@ -1164,16 +1204,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                       response
                     end
 
+                  # Apply response transformations if rules were applied
+                  final_response =
+                    if tenant_id && request_data_with_rules[:routing_rules_applied] do
+                      request_id = request_data_with_rules[:request_id] || generate_request_id()
+
+                      case RoutingRuleEngine.apply_response_transformations(
+                             response_with_content_length,
+                             request_id,
+                             tenant_id
+                           ) do
+                        {:ok, transformed_response} ->
+                          Logger.debug(
+                            "Applied response transformations for SSL request #{request_id}"
+                          )
+
+                          transformed_response
+
+                        {:error, reason} ->
+                          Logger.error(
+                            "Failed to apply response transformations: #{inspect(reason)}"
+                          )
+
+                          response_with_content_length
+                      end
+                    else
+                      response_with_content_length
+                    end
+
                   # Record the complete exchange (request + response)
                   HttpExchangeRecorder.record_exchange_async(
                     prepared_request,
-                    response_with_content_length,
+                    final_response,
                     response_time,
                     retry_count
                   )
 
                   # Send the response back to client through SSL
-                  send_ssl_response_to_client(ssl_socket, response)
+                  send_ssl_response_to_client(ssl_socket, final_response)
 
                   # Continue handling more requests on this SSL connection
                   handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
@@ -1467,6 +1535,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
 
+    # Apply routing rules if tenant_id is available
+    request_data =
+      if tenant_id do
+        apply_routing_rules(request_data, url, tenant_id)
+      else
+        request_data
+      end
+
+    # Update URL after potential routing transformation
+    url =
+      if request_data[:transformed_url] do
+        request_data[:transformed_url]
+      else
+        build_url(request_data)
+      end
+
     if should_ignore_host?(host, tenant_id) do
       # For ignored hosts, just forward the request without recording
       handle_passthrough_http(socket, request_data, url, auth_info)
@@ -1511,16 +1595,38 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               response
             end
 
+          # Apply response transformations if we have a tenant_id and rules were applied
+          final_response =
+            if tenant_id && request_data[:routing_rules_applied] do
+              request_id = request_data[:request_id] || generate_request_id()
+
+              case RoutingRuleEngine.apply_response_transformations(
+                     response_with_content_length,
+                     request_id,
+                     tenant_id
+                   ) do
+                {:ok, transformed_response} ->
+                  Logger.debug("Applied response transformations for request #{request_id}")
+                  transformed_response
+
+                {:error, reason} ->
+                  Logger.error("Failed to apply response transformations: #{inspect(reason)}")
+                  response_with_content_length
+              end
+            else
+              response_with_content_length
+            end
+
           # Record the complete exchange (request + response)
           HttpExchangeRecorder.record_exchange_async(
             prepared_request,
-            response_with_content_length,
+            final_response,
             response_time,
             retry_count
           )
 
           # Send response back to client
-          send_response_to_client(socket, response)
+          send_response_to_client(socket, final_response)
 
         {:error, reason} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -1617,8 +1723,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           )
         end
 
+        # Apply response transformations if rules were applied
+        final_response =
+          if tenant_id && request_data[:routing_rules_applied] do
+            request_id = request_data[:request_id] || generate_request_id()
+
+            case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
+              {:ok, transformed_response} ->
+                Logger.debug(
+                  "Applied response transformations for passthrough request #{request_id}"
+                )
+
+                transformed_response
+
+              {:error, reason} ->
+                Logger.error("Failed to apply response transformations: #{inspect(reason)}")
+                response
+            end
+          else
+            response
+          end
+
         # Send response back to client without recording
-        send_response_to_client(socket, response)
+        send_response_to_client(socket, final_response)
 
       {:error, reason} ->
         Logger.error("Failed to make passthrough request: #{inspect(reason)}")
@@ -3374,5 +3501,74 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # If we see the same location twice, it's likely a loop
     length(locations) != length(Enum.uniq(locations))
+  end
+
+  # Routing Rules Integration
+
+  defp apply_routing_rules(request_data, url, tenant_id) do
+    # Prepare request for routing engine
+    request = %{
+      method: request_data.method,
+      url: url,
+      headers: request_data.headers,
+      host: extract_host_from_url(url),
+      path: request_data.path || "/",
+      query_string: extract_query_from_uri(request_data.uri),
+      scheme: if(String.starts_with?(url, "https://"), do: "https", else: "http"),
+      client_ip: request_data.client_ip,
+      request_id: request_data[:request_id] || generate_request_id(),
+      tenant_id: tenant_id
+    }
+
+    # Apply routing rules through the engine
+    case ReactiveProxy.Proxy.RoutingRuleEngine.apply_rules(request, tenant_id) do
+      {:ok, transformed, matching_rules} ->
+        # Update request_data with transformations
+        request_data
+        |> Map.merge(%{
+          headers: transformed.headers,
+          path: transformed.path,
+          transformed_url: transformed.url,
+          original_url: url,
+          routing_rules_applied: length(matching_rules) > 0,
+          matching_rules: matching_rules,
+          request_id: request.request_id
+        })
+        |> update_uri_from_transformed(transformed)
+
+      {:error, reason} ->
+        Logger.warning("Failed to apply routing rules: #{inspect(reason)}")
+        request_data
+    end
+  rescue
+    error ->
+      Logger.error("Error applying routing rules: #{inspect(error)}")
+      request_data
+  end
+
+  defp update_uri_from_transformed(request_data, transformed) do
+    # Update the URI if the host or path changed
+    if transformed[:url] && transformed.url != request_data[:original_url] do
+      uri = URI.parse(transformed.url)
+
+      # Reconstruct the URI in the format expected by the proxy
+      new_uri =
+        if uri.port && uri.port not in [80, 443] do
+          "#{uri.host}:#{uri.port}#{uri.path || "/"}#{if uri.query, do: "?#{uri.query}", else: ""}"
+        else
+          "#{uri.host}#{uri.path || "/"}#{if uri.query, do: "?#{uri.query}", else: ""}"
+        end
+
+      Map.put(request_data, :uri, new_uri)
+    else
+      request_data
+    end
+  end
+
+  defp extract_query_from_uri({:absoluteURI, _, _, _, _, query}) when is_binary(query), do: query
+  defp extract_query_from_uri(_), do: nil
+
+  defp generate_request_id do
+    "req-#{:erlang.unique_integer([:positive, :monotonic])}-#{System.system_time(:millisecond)}"
   end
 end

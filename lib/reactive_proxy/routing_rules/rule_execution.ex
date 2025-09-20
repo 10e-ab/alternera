@@ -1,0 +1,182 @@
+defmodule ReactiveProxy.RoutingRules.RuleExecution do
+  @moduledoc """
+  Records the execution of a routing rule against a specific request.
+
+  This resource tracks when rules are applied, whether they succeed,
+  and what transformations were performed.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.RoutingRules,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "rule_executions"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :routing_rule, on_delete: :delete, on_update: :update
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :routing_rule_id,
+        :tenant_id,
+        :request_id,
+        :method,
+        :original_url,
+        :transformed_url,
+        :conditions_matched,
+        :transformations_applied,
+        :execution_time_ms,
+        :success,
+        :error_message
+      ]
+    end
+
+    read :by_rule do
+      argument :routing_rule_id, :uuid, allow_nil?: false
+      filter expr(routing_rule_id == ^arg(:routing_rule_id))
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :by_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :recent_executions do
+      argument :tenant_id, :uuid, allow_nil?: false
+      argument :hours, :integer, default: 24
+
+      filter expr(
+               tenant_id == ^arg(:tenant_id) and
+                 inserted_at > ago(^arg(:hours), :hour)
+             )
+
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :failed_executions do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id) and success == false)
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :execution_stats do
+      argument :tenant_id, :uuid, allow_nil?: false
+      argument :routing_rule_id, :uuid, allow_nil?: true
+
+      filter expr(
+               tenant_id == ^arg(:tenant_id) and
+                 (is_nil(^arg(:routing_rule_id)) or routing_rule_id == ^arg(:routing_rule_id))
+             )
+    end
+  end
+
+  policies do
+    # Bypass for system operations
+    bypass actor_attribute_equals(:admin, true) do
+      authorize_if always()
+    end
+
+    # Users can only access executions for rules in their tenants
+    policy action_type(:read) do
+      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+    end
+
+    policy action_type(:create) do
+      # Rule executions are typically created by the system
+      authorize_if always()
+    end
+  end
+
+  validations do
+    validate present([:routing_rule_id, :tenant_id])
+    validate numericality(:execution_time_ms, greater_than_or_equal_to: 0)
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :routing_rule_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    # Request details
+    attribute :request_id, :string do
+      public? true
+    end
+
+    attribute :method, :string do
+      public? true
+    end
+
+    attribute :original_url, :string do
+      public? true
+    end
+
+    attribute :transformed_url, :string do
+      public? true
+    end
+
+    # Execution details
+    attribute :conditions_matched, :boolean do
+      public? true
+    end
+
+    attribute :transformations_applied, :map do
+      default %{}
+      public? true
+    end
+
+    attribute :execution_time_ms, :float do
+      public? true
+    end
+
+    # Result
+    attribute :success, :boolean do
+      public? true
+    end
+
+    attribute :error_message, :string do
+      public? true
+    end
+
+    create_timestamp :inserted_at
+  end
+
+  relationships do
+    belongs_to :routing_rule, ReactiveProxy.RoutingRules.RoutingRule do
+      attribute_writable? false
+    end
+
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      attribute_writable? false
+    end
+  end
+
+  calculations do
+    calculate :url_changed, :boolean, expr(original_url != transformed_url)
+
+    calculate :has_transformations,
+              :boolean,
+              expr(not is_nil(transformations_applied) and map_size(transformations_applied) > 0)
+
+    calculate :execution_date, :date, expr(fragment("?::date", inserted_at))
+  end
+end

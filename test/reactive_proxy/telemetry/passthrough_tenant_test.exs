@@ -1,5 +1,6 @@
 defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
 
   defp valid_uuid?(string) when is_binary(string) do
     case Ecto.UUID.cast(string) do
@@ -161,18 +162,20 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
       ]
 
       for invalid_id <- invalid_tenant_ids do
-        # Execute telemetry with invalid tenant_id
-        :telemetry.execute(
-          [:reactive_proxy, :passthrough, :connection],
-          %{count: 1},
-          %{
-            tenant_id: invalid_id,
-            host: "test.com",
-            port: 443,
-            client_ip: "10.0.0.1",
-            timestamp: System.system_time(:millisecond)
-          }
-        )
+        # Execute telemetry with invalid tenant_id (capture warnings)
+        capture_log(fn ->
+          :telemetry.execute(
+            [:reactive_proxy, :passthrough, :connection],
+            %{count: 1},
+            %{
+              tenant_id: invalid_id,
+              host: "test.com",
+              port: 443,
+              client_ip: "10.0.0.1",
+              timestamp: System.system_time(:millisecond)
+            }
+          )
+        end)
 
         # We should NOT receive events for invalid tenant_ids
         # The handler filters out nil tenant_ids and the production code

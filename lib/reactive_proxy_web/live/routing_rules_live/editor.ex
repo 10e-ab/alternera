@@ -1,0 +1,921 @@
+defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
+  use ReactiveProxyWeb, :live_component
+
+  alias ReactiveProxy.RoutingRules
+
+  # Convert list to map for UI editing
+  defp list_to_map_for_ui(nil), do: %{}
+  defp list_to_map_for_ui([]), do: %{}
+
+  defp list_to_map_for_ui(list) when is_list(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.into(%{}, fn {item, idx} -> {"item_#{idx}", item} end)
+  end
+
+  defp list_to_map_for_ui(map) when is_map(map), do: map
+
+  @impl true
+  def update(%{rule: rule} = assigns, socket) do
+    # Convert lists to maps for UI if needed
+    rule = %{
+      rule
+      | conditions: list_to_map_for_ui(rule.conditions),
+        request_transformations: list_to_map_for_ui(rule.request_transformations),
+        response_transformations: list_to_map_for_ui(rule.response_transformations)
+    }
+
+    changeset = build_changeset(rule)
+
+    socket =
+      socket
+      |> assign(assigns)
+      |> assign(:rule, rule)
+      |> assign(:form, to_form(changeset))
+      |> assign(:form_error, nil)
+      |> assign(:transformation_types, transformation_types())
+      |> assign(:condition_types, condition_types())
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("validate", %{"routing_rule" => rule_params}, socket) do
+    # Merge current conditions and transformations with params
+    rule = socket.assigns.rule
+
+    updated_params =
+      rule_params
+      |> Map.put("conditions", rule.conditions)
+      |> Map.put("request_transformations", rule.request_transformations)
+      |> Map.put("response_transformations", rule.response_transformations)
+
+    changeset =
+      rule
+      |> build_changeset(updated_params)
+      |> Map.put(:action, :validate)
+
+    updated_rule = Ecto.Changeset.apply_changes(changeset)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("save", %{"routing_rule" => rule_params}, socket) do
+    # Include the current conditions and transformations from the component state
+    rule = socket.assigns.rule
+
+    complete_params =
+      rule_params
+      |> Map.put("conditions", rule.conditions)
+      |> Map.put("request_transformations", rule.request_transformations)
+      |> Map.put("response_transformations", rule.response_transformations)
+
+    save_rule(socket, rule.id, complete_params)
+  end
+
+  @impl true
+  def handle_event("add_condition", _params, socket) do
+    form = socket.assigns.form
+    rule = socket.assigns.rule
+
+    # Preserve form data
+    updated_rule = %{
+      rule
+      | name: form[:name].value,
+        description: form[:description].value,
+        host_pattern: form[:host_pattern].value,
+        priority: form[:priority].value || 100,
+        enabled: form[:enabled].value
+    }
+
+    # Handle both list and map formats
+    conditions = list_to_map_for_ui(Map.get(updated_rule, :conditions))
+
+    new_conditions =
+      Map.put(conditions, "new_#{System.unique_integer([:positive])}", %{
+        "type" => "path",
+        "pattern" => "",
+        "operator" => "equals"
+      })
+
+    updated_rule = Map.put(updated_rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("remove_condition", %{"key" => key}, socket) do
+    form = socket.assigns.form
+    rule = socket.assigns.rule
+
+    # Preserve form data
+    updated_rule = %{
+      rule
+      | name: form[:name].value,
+        description: form[:description].value,
+        host_pattern: form[:host_pattern].value,
+        priority: form[:priority].value || 100,
+        enabled: form[:enabled].value
+    }
+
+    # Handle both list and map formats
+    conditions =
+      case Map.get(updated_rule, :conditions) do
+        nil ->
+          %{}
+
+        [] ->
+          %{}
+
+        list when is_list(list) ->
+          list
+          |> Enum.with_index()
+          |> Enum.into(%{}, fn {item, idx} -> {"cond_#{idx}", item} end)
+
+        map when is_map(map) ->
+          map
+      end
+
+    new_conditions = Map.delete(conditions, key)
+
+    updated_rule = Map.put(updated_rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event(
+        "update_condition",
+        %{"key" => key, "field" => field, "value" => value},
+        socket
+      ) do
+    rule = socket.assigns.rule
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_rule = Map.put(rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event(
+        "update_transformation",
+        %{"type" => type, "key" => key, "field" => field, "value" => value},
+        socket
+      ) do
+    rule = socket.assigns.rule
+
+    # Determine which transformation list to update
+    transformations_key =
+      if type == "request", do: :request_transformations, else: :response_transformations
+
+    # Get current transformations as a map
+    transformations = list_to_map_for_ui(Map.get(rule, transformations_key))
+
+    # Parse the value based on the field type
+    parsed_value =
+      case field do
+        "add" ->
+          # Parse JSON for add field
+          case Jason.decode(value) do
+            {:ok, parsed} when is_map(parsed) -> parsed
+            _ -> %{}
+          end
+
+        "remove" ->
+          # Parse comma-separated list for remove field
+          value
+          |> String.split(",")
+          |> Enum.map(&String.trim/1)
+          |> Enum.reject(&(&1 == ""))
+
+        "modify" ->
+          # Parse JSON for modify field
+          case Jason.decode(value) do
+            {:ok, parsed} when is_map(parsed) -> parsed
+            _ -> %{}
+          end
+
+        _ ->
+          # For other fields, use the value as-is
+          value
+      end
+
+    # Update the specific field of the transformation
+    updated_transformation =
+      Map.get(transformations, key, %{})
+      |> Map.put(field, parsed_value)
+
+    new_transformations = Map.put(transformations, key, updated_transformation)
+
+    updated_rule = Map.put(rule, transformations_key, new_transformations)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("add_transformation", %{"transformation_type" => transformation_type}, socket)
+      when transformation_type != "" do
+    form = socket.assigns.form
+    rule = socket.assigns.rule
+
+    # Preserve form data
+    updated_rule = %{
+      rule
+      | name: form[:name].value,
+        description: form[:description].value,
+        host_pattern: form[:host_pattern].value,
+        priority: form[:priority].value || 100,
+        enabled: form[:enabled].value
+    }
+
+    transformations_key = :request_transformations
+    # Handle both list and map formats
+    transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
+
+    new_transformation =
+      case transformation_type do
+        "url" -> %{"type" => "rewrite_host", "target_host" => ""}
+        "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+        "path" -> %{"type" => "rewrite", "new_path" => ""}
+        _ -> %{"type" => transformation_type}
+      end
+
+    new_key = "transform_#{System.unique_integer([:positive])}"
+    new_transformations = Map.put(transformations, new_key, new_transformation)
+
+    updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  def handle_event("add_transformation", _params, socket) do
+    # Handle empty selection
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("add_response_transformation", _params, socket) do
+    form = socket.assigns.form
+    rule = socket.assigns.rule
+
+    # Preserve form data
+    updated_rule = %{
+      rule
+      | name: form[:name].value,
+        description: form[:description].value,
+        host_pattern: form[:host_pattern].value,
+        priority: form[:priority].value || 100,
+        enabled: form[:enabled].value
+    }
+
+    transformations = list_to_map_for_ui(Map.get(updated_rule, :response_transformations))
+
+    new_transformation = %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+    new_key = "transform_#{System.unique_integer([:positive])}"
+    new_transformations = Map.put(transformations, new_key, new_transformation)
+
+    updated_rule = Map.put(updated_rule, :response_transformations, new_transformations)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("remove_transformation", %{"type" => type, "key" => key}, socket) do
+    form = socket.assigns.form
+    rule = socket.assigns.rule
+
+    # Preserve form data
+    updated_rule = %{
+      rule
+      | name: form[:name].value,
+        description: form[:description].value,
+        host_pattern: form[:host_pattern].value,
+        priority: form[:priority].value || 100,
+        enabled: form[:enabled].value
+    }
+
+    transformations_key =
+      if type == "request", do: :request_transformations, else: :response_transformations
+
+    transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
+    new_transformations = Map.delete(transformations, key)
+
+    updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  defp save_rule(socket, nil, rule_params) do
+    require Logger
+    # Creating new rule
+    params = prepare_params(rule_params, socket.assigns.tenant_id)
+
+    Logger.info("Creating rule with params: #{inspect(params)}")
+    Logger.info("Current user: #{inspect(socket.assigns.current_user)}")
+
+    # Use Ash.Changeset directly like the admin form does
+    result =
+      ReactiveProxy.RoutingRules.RoutingRule
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: params["tenant_id"],
+          name: params["name"],
+          host_pattern: params["host_pattern"],
+          description: params["description"],
+          priority: params["priority"],
+          enabled: params["enabled"],
+          conditions: params["conditions"] || [],
+          request_transformations: params["request_transformations"] || [],
+          response_transformations: params["response_transformations"] || []
+        },
+        actor: socket.assigns.current_user
+      )
+      |> Ash.create()
+
+    case result do
+      {:ok, _rule} ->
+        # Clear the rules cache for this tenant so changes are reflected immediately
+        RoutingRules.clear_cache(params["tenant_id"])
+        send(self(), {:rule_saved, :created})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to create routing rule: #{inspect(error)}")
+        error_msg = format_error(error)
+        {:noreply, assign(socket, :form_error, error_msg)}
+    end
+  end
+
+  defp save_rule(socket, _id, rule_params) do
+    require Logger
+    # Updating existing rule
+    params = prepare_params(rule_params, socket.assigns.tenant_id)
+
+    Logger.info("Updating rule with params: #{inspect(params)}")
+
+    # Use Ash.Changeset directly like the admin form does
+    result =
+      socket.assigns.rule
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          name: params["name"],
+          host_pattern: params["host_pattern"],
+          description: params["description"],
+          priority: params["priority"],
+          enabled: params["enabled"],
+          conditions: params["conditions"] || [],
+          request_transformations: params["request_transformations"] || [],
+          response_transformations: params["response_transformations"] || []
+        },
+        actor: socket.assigns.current_user
+      )
+      |> Ash.update()
+
+    case result do
+      {:ok, _rule} ->
+        # Clear the rules cache for this tenant so changes are reflected immediately
+        RoutingRules.clear_cache(params["tenant_id"])
+        send(self(), {:rule_saved, :updated})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update routing rule: #{inspect(error)}")
+        error_msg = format_error(error)
+        {:noreply, assign(socket, :form_error, error_msg)}
+    end
+  end
+
+  defp build_changeset(rule, params \\ %{}) do
+    # Simple changeset for form validation
+    types = %{
+      name: :string,
+      description: :string,
+      host_pattern: :string,
+      priority: :integer,
+      enabled: :boolean,
+      conditions: :map,
+      request_transformations: :map,
+      response_transformations: :map
+    }
+
+    {rule, types}
+    |> Ecto.Changeset.cast(params, Map.keys(types))
+    |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
+    |> Ecto.Changeset.validate_number(:priority, greater_than: 0, less_than_or_equal_to: 1000)
+  end
+
+  defp prepare_params(params, tenant_id) do
+    params
+    |> Map.put("tenant_id", tenant_id)
+    |> Map.update("priority", 100, fn p ->
+      case p do
+        p when is_binary(p) -> String.to_integer(p)
+        p when is_integer(p) -> p
+        _ -> 100
+      end
+    end)
+    |> Map.update("enabled", true, fn e ->
+      case e do
+        "true" -> true
+        "false" -> false
+        "on" -> true
+        true -> true
+        false -> false
+        _ -> true
+      end
+    end)
+    |> Map.update("conditions", %{}, &convert_map_to_list/1)
+    |> Map.update("request_transformations", %{}, &convert_map_to_list/1)
+    |> Map.update("response_transformations", %{}, &convert_map_to_list/1)
+  end
+
+  defp convert_map_to_list(value) when is_map(value) do
+    # Convert map to list of values for Ash
+    Map.values(value)
+  end
+
+  defp convert_map_to_list(value) when is_list(value), do: value
+
+  defp convert_map_to_list(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, parsed} when is_map(parsed) -> Map.values(parsed)
+      {:ok, parsed} when is_list(parsed) -> parsed
+      _ -> []
+    end
+  end
+
+  defp convert_map_to_list(_), do: []
+
+  defp format_error(%Ash.Error.Invalid{errors: errors}) do
+    errors
+    |> Enum.map(fn
+      %{field: field, message: message} ->
+        "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
+
+      %{message: message} ->
+        message
+
+      error ->
+        inspect(error)
+    end)
+    |> Enum.join(", ")
+  end
+
+  defp format_error(error) when is_binary(error), do: error
+  defp format_error(error), do: inspect(error)
+
+  defp transformation_types do
+    [
+      {"URL Rewriting", "url"},
+      {"Header Manipulation", "headers"},
+      {"Path Transformation", "path"},
+      {"Query Parameters", "query"}
+    ]
+  end
+
+  defp condition_types do
+    [
+      {"Path Pattern", "path"},
+      {"Method", "method"},
+      {"Headers", "headers"},
+      {"Query Parameters", "query"},
+      {"Port", "port"},
+      {"Scheme", "scheme"}
+    ]
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div class="mt-3">
+      <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">
+        {if @rule.id, do: "Edit Routing Rule", else: "Create New Routing Rule"}
+      </h3>
+
+      <%= if @form_error do %>
+        <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+          {@form_error}
+        </div>
+      <% end %>
+
+      <form phx-target={@myself} phx-change="validate" phx-submit="save" class="space-y-4">
+        <div>
+          <label
+            for="rule_name"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Name
+          </label>
+          <input
+            type="text"
+            id="rule_name"
+            name="routing_rule[name]"
+            value={@form[:name].value}
+            required
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="Enter rule name"
+          />
+        </div>
+
+        <div>
+          <label
+            for="rule_description"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Description (Optional)
+          </label>
+          <textarea
+            id="rule_description"
+            name="routing_rule[description]"
+            rows="2"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="Enter rule description"
+          >{@form[:description].value}</textarea>
+        </div>
+
+        <div>
+          <label
+            for="rule_host_pattern"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Host Pattern
+          </label>
+          <input
+            type="text"
+            id="rule_host_pattern"
+            name="routing_rule[host_pattern]"
+            value={@form[:host_pattern].value}
+            required
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="*.example.com or localhost:8082"
+          />
+        </div>
+
+        <div>
+          <label
+            for="rule_priority"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Priority (lower = higher priority)
+          </label>
+          <input
+            type="number"
+            id="rule_priority"
+            name="routing_rule[priority]"
+            value={@form[:priority].value}
+            min="1"
+            max="1000"
+            required
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="100"
+          />
+        </div>
+
+        <div class="flex items-center">
+          <input
+            type="checkbox"
+            id="rule_enabled"
+            name="routing_rule[enabled]"
+            checked={@form[:enabled].value}
+            class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+          />
+          <label for="rule_enabled" class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            Enabled
+          </label>
+        </div>
+        
+    <!-- Conditions Section -->
+        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+          <div class="flex items-center justify-between mb-3">
+            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
+            <button
+              type="button"
+              phx-click="add_condition"
+              phx-target={@myself}
+              class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-md"
+            >
+              <.icon name="hero-plus" class="h-3 w-3 inline mr-1" /> Add Condition
+            </button>
+          </div>
+
+          <div class="space-y-2">
+            <div
+              :for={{key, condition} <- Map.get(@rule, :conditions, %{})}
+              class="flex items-center space-x-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
+            >
+              <select
+                phx-change="update_condition"
+                phx-value-key={key}
+                phx-value-field="type"
+                phx-target={@myself}
+                value={Map.get(condition, "type", "path")}
+                class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="path">Path</option>
+                <option value="method">Method</option>
+                <option value="headers">Headers</option>
+                <option value="query">Query</option>
+                <option value="port">Port</option>
+                <option value="scheme">Scheme</option>
+              </select>
+
+              <%= if Map.get(condition, "type") == "method" do %>
+                <select
+                  phx-change="update_condition"
+                  phx-value-key={key}
+                  phx-value-field="value"
+                  phx-target={@myself}
+                  value={Map.get(condition, "value", "GET")}
+                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="GET">GET</option>
+                  <option value="POST">POST</option>
+                  <option value="PUT">PUT</option>
+                  <option value="PATCH">PATCH</option>
+                  <option value="DELETE">DELETE</option>
+                  <option value="HEAD">HEAD</option>
+                  <option value="OPTIONS">OPTIONS</option>
+                </select>
+              <% else %>
+                <input
+                  type="text"
+                  phx-blur="update_condition"
+                  phx-value-key={key}
+                  phx-value-field={
+                    if Map.get(condition, "type") == "port", do: "value", else: "pattern"
+                  }
+                  phx-target={@myself}
+                  value={
+                    Map.get(
+                      condition,
+                      if(Map.get(condition, "type") == "port", do: "value", else: "pattern"),
+                      ""
+                    )
+                  }
+                  placeholder={
+                    case Map.get(condition, "type") do
+                      "path" -> "e.g., /api/*"
+                      "headers" -> "e.g., Authorization"
+                      "query" -> "e.g., api_key=*"
+                      "port" -> "e.g., 8080"
+                      "scheme" -> "e.g., https"
+                      _ -> "Pattern"
+                    end
+                  }
+                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+              <% end %>
+
+              <button
+                type="button"
+                phx-click="remove_condition"
+                phx-value-key={key}
+                phx-target={@myself}
+                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+        
+    <!-- Request Transformations -->
+        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+          <div class="flex items-center justify-between mb-3">
+            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Request Transformations
+            </h4>
+            <select
+              phx-change="add_transformation"
+              phx-target={@myself}
+              name="transformation_type"
+              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="">Add transformation...</option>
+              <option value="url">URL Rewriting</option>
+              <option value="headers">Header Manipulation</option>
+              <option value="path">Path Transformation</option>
+            </select>
+          </div>
+
+          <div class="space-y-2">
+            <div
+              :for={{key, transformation} <- Map.get(@rule, :request_transformations, %{})}
+              class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+            >
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <%= case transformation["type"] do %>
+                    <% "rewrite_host" -> %>
+                      Host Rewrite
+                    <% "headers" -> %>
+                      Headers
+                    <% "rewrite" -> %>
+                      Path Rewrite
+                    <% _ -> %>
+                      {transformation["type"] || "Transformation"}
+                  <% end %>
+                </span>
+                <button
+                  type="button"
+                  phx-click="remove_transformation"
+                  phx-value-type="request"
+                  phx-value-key={key}
+                  phx-target={@myself}
+                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-trash" class="h-3 w-3" />
+                </button>
+              </div>
+
+              <%= case transformation["type"] do %>
+                <% "rewrite_host" -> %>
+                  <input
+                    type="text"
+                    phx-blur="update_transformation"
+                    phx-value-type="request"
+                    phx-value-key={key}
+                    phx-value-field="target_host"
+                    phx-target={@myself}
+                    placeholder="Target host (e.g., localhost:8089)"
+                    value={transformation["target_host"] || ""}
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                <% "rewrite" -> %>
+                  <input
+                    type="text"
+                    phx-blur="update_transformation"
+                    phx-value-type="request"
+                    phx-value-key={key}
+                    phx-value-field="new_path"
+                    phx-target={@myself}
+                    placeholder="New path (e.g., /api/v2$1)"
+                    value={transformation["new_path"] || ""}
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                <% "headers" -> %>
+                  <div class="space-y-2">
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Add Headers (JSON format)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="add"
+                        phx-target={@myself}
+                        placeholder='{"X-Custom": "value", "X-Another": "value2"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Remove Headers (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="remove"
+                        phx-target={@myself}
+                        placeholder="Authorization, Cookie"
+                        value={Enum.join(transformation["remove"] || [], ", ")}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                <% _ -> %>
+                  <div class="text-xs text-gray-500">Configuration needed</div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+        
+    <!-- Response Transformations -->
+        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+          <div class="flex items-center justify-between mb-3">
+            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Response Transformations
+            </h4>
+            <button
+              type="button"
+              phx-click="add_response_transformation"
+              phx-target={@myself}
+              class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-md"
+            >
+              <.icon name="hero-plus" class="h-3 w-3 inline mr-1" /> Add Transformation
+            </button>
+          </div>
+
+          <div class="space-y-2">
+            <div
+              :for={{key, transformation} <- Map.get(@rule, :response_transformations, %{})}
+              class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+            >
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <%= case transformation["type"] do %>
+                    <% "headers" -> %>
+                      Headers
+                    <% _ -> %>
+                      {transformation["type"] || "Transformation"}
+                  <% end %>
+                </span>
+                <button
+                  type="button"
+                  phx-click="remove_transformation"
+                  phx-value-type="response"
+                  phx-value-key={key}
+                  phx-target={@myself}
+                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-trash" class="h-3 w-3" />
+                </button>
+              </div>
+
+              <%= case transformation["type"] do %>
+                <% "headers" -> %>
+                  <div class="space-y-2">
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Add Headers (JSON format)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="response"
+                        phx-value-key={key}
+                        phx-value-field="add"
+                        phx-target={@myself}
+                        placeholder='{"X-Response": "value", "Cache-Control": "no-cache"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Remove Headers (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        phx-blur="update_transformation"
+                        phx-value-type="response"
+                        phx-value-key={key}
+                        phx-value-field="remove"
+                        phx-target={@myself}
+                        placeholder="Server, X-Powered-By"
+                        value={Enum.join(transformation["remove"] || [], ", ")}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                <% _ -> %>
+                  <div class="text-xs text-gray-500">Configuration needed</div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-3 mt-6">
+          <button
+            type="button"
+            phx-click={JS.push("close_editor")}
+            class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+          >
+            <.icon name="hero-plus" class="w-4 h-4" />
+            {if @rule.id, do: "Update Rule", else: "Create Rule"}
+          </button>
+        </div>
+      </form>
+    </div>
+    """
+  end
+end

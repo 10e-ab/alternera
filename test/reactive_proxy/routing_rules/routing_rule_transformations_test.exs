@@ -1,0 +1,295 @@
+defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
+  use ReactiveProxy.DataCase
+
+  alias ReactiveProxy.RoutingRules.RoutingRule
+
+  describe "routing rule transformations persistence" do
+    setup do
+      tenant_id = Ecto.UUID.generate()
+      {:ok, tenant_id: tenant_id}
+    end
+
+    test "can save and retrieve host rewrite transformations", %{tenant_id: tenant_id} do
+      # Create a rule with host rewrite transformation
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "Host Rewrite Rule",
+            host_pattern: "*.source.com",
+            priority: 50,
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "localhost:8089"}
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      assert length(rule.request_transformations) == 1
+      transformation = Enum.at(rule.request_transformations, 0)
+      assert transformation["type"] == "rewrite_host"
+      assert transformation["target_host"] == "localhost:8089"
+
+      # Retrieve the rule and verify transformation persisted
+      retrieved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      assert length(retrieved_rule.request_transformations) == 1
+      transformation = Enum.at(retrieved_rule.request_transformations, 0)
+      assert transformation["type"] == "rewrite_host"
+      assert transformation["target_host"] == "localhost:8089"
+    end
+
+    test "can update host rewrite target", %{tenant_id: tenant_id} do
+      # Create a rule with host rewrite
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "Update Host Test",
+            host_pattern: "*.test.com",
+            priority: 60,
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "original.local:3000"}
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      # Update the target host
+      updated_rule =
+        rule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "updated.local:4000"}
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.update!()
+
+      assert length(updated_rule.request_transformations) == 1
+      transformation = Enum.at(updated_rule.request_transformations, 0)
+      assert transformation["target_host"] == "updated.local:4000"
+    end
+
+    test "can save header transformations with add and remove", %{tenant_id: tenant_id} do
+      # Create a rule with header transformations
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "Header Transform Rule",
+            host_pattern: "api.example.com",
+            priority: 70,
+            request_transformations: [
+              %{
+                "type" => "headers",
+                "add" => %{"X-Custom" => "value1", "X-Another" => "value2"},
+                "remove" => ["Authorization", "Cookie"]
+              }
+            ],
+            response_transformations: [
+              %{
+                "type" => "headers",
+                "add" => %{"Cache-Control" => "no-cache"},
+                "remove" => ["Server", "X-Powered-By"]
+              }
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      # Verify request transformations
+      req_transform = Enum.at(rule.request_transformations, 0)
+      assert req_transform["type"] == "headers"
+      assert req_transform["add"]["X-Custom"] == "value1"
+      assert req_transform["add"]["X-Another"] == "value2"
+      assert "Authorization" in req_transform["remove"]
+      assert "Cookie" in req_transform["remove"]
+
+      # Verify response transformations
+      resp_transform = Enum.at(rule.response_transformations, 0)
+      assert resp_transform["type"] == "headers"
+      assert resp_transform["add"]["Cache-Control"] == "no-cache"
+      assert "Server" in resp_transform["remove"]
+      assert "X-Powered-By" in resp_transform["remove"]
+    end
+
+    test "can save path rewrite transformations", %{tenant_id: tenant_id} do
+      # Create a rule with path rewrite
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "Path Rewrite Rule",
+            host_pattern: "*.api.com",
+            priority: 80,
+            request_transformations: [
+              %{"type" => "rewrite", "new_path" => "/api/v2$1"}
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      transformation = Enum.at(rule.request_transformations, 0)
+      assert transformation["type"] == "rewrite"
+      assert transformation["new_path"] == "/api/v2$1"
+    end
+
+    test "can have multiple transformations of different types", %{tenant_id: tenant_id} do
+      # Create a rule with multiple transformations
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "Multi Transform Rule",
+            host_pattern: "*.multi.com",
+            priority: 90,
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "backend.local:5000"},
+              %{"type" => "rewrite", "new_path" => "/v2$1"},
+              %{
+                "type" => "headers",
+                "add" => %{"X-Forwarded-For" => "proxy"},
+                "remove" => ["Cookie"]
+              }
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      assert length(rule.request_transformations) == 3
+
+      # Verify each transformation type
+      host_transform = Enum.find(rule.request_transformations, &(&1["type"] == "rewrite_host"))
+      assert host_transform["target_host"] == "backend.local:5000"
+
+      path_transform = Enum.find(rule.request_transformations, &(&1["type"] == "rewrite"))
+      assert path_transform["new_path"] == "/v2$1"
+
+      header_transform = Enum.find(rule.request_transformations, &(&1["type"] == "headers"))
+      assert header_transform["add"]["X-Forwarded-For"] == "proxy"
+      assert "Cookie" in header_transform["remove"]
+    end
+
+    test "empty transformations are saved as empty lists", %{tenant_id: tenant_id} do
+      # Create a rule without transformations
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "No Transform Rule",
+            host_pattern: "*.empty.com",
+            priority: 100,
+            request_transformations: [],
+            response_transformations: []
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      assert rule.request_transformations == []
+      assert rule.response_transformations == []
+
+      # Add transformations later
+      updated_rule =
+        rule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "added.local"}
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.update!()
+
+      assert length(updated_rule.request_transformations) == 1
+      assert updated_rule.response_transformations == []
+    end
+
+    test "transformations persist after multiple updates", %{tenant_id: tenant_id} do
+      # Create initial rule
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            name: "Persistence Test",
+            host_pattern: "*.persist.com",
+            priority: 110
+          },
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      # First update - add host rewrite
+      rule =
+        rule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "first.local"}
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.update!()
+
+      assert length(rule.request_transformations) == 1
+
+      # Second update - add headers transformation
+      rule =
+        rule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            request_transformations:
+              rule.request_transformations ++
+                [
+                  %{"type" => "headers", "add" => %{"X-Test" => "yes"}, "remove" => []}
+                ]
+          },
+          authorize?: false
+        )
+        |> Ash.update!()
+
+      assert length(rule.request_transformations) == 2
+
+      # Verify both transformations are still there
+      retrieved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      assert length(retrieved_rule.request_transformations) == 2
+
+      host_transform =
+        Enum.find(retrieved_rule.request_transformations, &(&1["type"] == "rewrite_host"))
+
+      assert host_transform["target_host"] == "first.local"
+
+      header_transform =
+        Enum.find(retrieved_rule.request_transformations, &(&1["type"] == "headers"))
+
+      assert header_transform["add"]["X-Test"] == "yes"
+    end
+  end
+end

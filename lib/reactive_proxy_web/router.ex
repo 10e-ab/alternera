@@ -69,6 +69,11 @@ defmodule ReactiveProxyWeb.Router do
       live "/admin", AdminLive, :index
       live "/tenants/:id", TenantShowLive, :show
       live "/users/:id", UserShowLive, :show
+
+      # Routing Rules
+      live "/routing-rules", RoutingRulesLive.Index, :index
+      live "/routing-rules/new", RoutingRulesLive.Index, :new
+      live "/routing-rules/:id/edit", RoutingRulesLive.Index, :edit
     end
   end
 
@@ -90,6 +95,12 @@ defmodule ReactiveProxyWeb.Router do
     forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
       path: "/api/json/open_api",
       default_model_expand_depth: 4
+
+    forward "/", ReactiveProxyWeb.AshJsonApiRouter
+  end
+
+  scope "/api" do
+    pipe_through [:api]
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
   end

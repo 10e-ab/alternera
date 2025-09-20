@@ -72,7 +72,13 @@ config :spark,
 config :reactive_proxy,
   ecto_repos: [ReactiveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [ReactiveProxy.Accounts, ReactiveProxy.Proxy, ReactiveProxy.Mcp, ReactiveProxy.SSL],
+  ash_domains: [
+    ReactiveProxy.Accounts,
+    ReactiveProxy.Proxy,
+    ReactiveProxy.Mcp,
+    ReactiveProxy.SSL,
+    ReactiveProxy.RoutingRules
+  ],
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
   # Storage paths - can be overridden in runtime.exs or environment variables
