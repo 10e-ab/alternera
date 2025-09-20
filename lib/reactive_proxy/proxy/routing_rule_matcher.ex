@@ -5,20 +5,24 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   """
 
   require Logger
+  alias ReactiveProxy.Proxy.HttpUtils
 
   @doc """
   Compiles a host pattern into a regex for efficient matching.
   Supports wildcards (*) and exact matches.
+  Uses ETS cache to avoid recompilation.
   """
   def compile_pattern(pattern) when is_binary(pattern) do
-    # Check if pattern is already in regex format (starts with ^)
-    if String.starts_with?(pattern, "^") do
-      case Regex.compile(pattern) do
-        {:ok, regex} -> regex
-        {:error, _} -> compile_wildcard_pattern(pattern)
-      end
-    else
-      compile_wildcard_pattern(pattern)
+    # Try to get from cache first
+    case :ets.lookup(:routing_rules_cache, {:pattern, pattern}) do
+      [{{:pattern, ^pattern}, compiled_regex}] ->
+        compiled_regex
+
+      [] ->
+        # Compile and cache
+        compiled = do_compile_pattern(pattern)
+        :ets.insert(:routing_rules_cache, {{:pattern, pattern}, compiled})
+        compiled
     end
   end
 
@@ -60,6 +64,18 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   # Private Functions
 
+  defp do_compile_pattern(pattern) do
+    # Check if pattern is already in regex format (starts with ^)
+    if String.starts_with?(pattern, "^") do
+      case Regex.compile(pattern) do
+        {:ok, regex} -> regex
+        {:error, _} -> compile_wildcard_pattern(pattern)
+      end
+    else
+      compile_wildcard_pattern(pattern)
+    end
+  end
+
   defp compile_wildcard_pattern(pattern) do
     # Escape special regex characters except *
     escaped =
@@ -83,31 +99,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   end
 
   defp get_request_host(request) do
-    # Try different sources for the host
-    cond do
-      host = request[:headers]["Host"] -> host
-      host = request[:headers]["host"] -> host
-      host = request[:host] -> host
-      url = request[:url] -> extract_host_from_url(url)
-      true -> "unknown"
-    end
+    HttpUtils.get_host_from_request(request)
   end
-
-  defp extract_host_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{host: host, port: port} when not is_nil(host) ->
-        if port && port not in [80, 443] do
-          "#{host}:#{port}"
-        else
-          host
-        end
-
-      _ ->
-        "unknown"
-    end
-  end
-
-  defp extract_host_from_url(_), do: "unknown"
 
   defp evaluate_condition("method", allowed_methods, request) when is_list(allowed_methods) do
     request_method = String.upcase(to_string(request[:method] || ""))
@@ -198,46 +191,15 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     true
   end
 
-  defp normalize_headers(headers) when is_map(headers) do
-    headers
-    |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), v} end)
-    |> Map.new()
+  defp normalize_headers(headers) do
+    HttpUtils.normalize_headers(headers)
   end
 
-  defp normalize_headers(_), do: %{}
-
-  defp parse_query_string(""), do: %{}
-
   defp parse_query_string(query_string) do
-    query_string
-    |> String.split("&")
-    |> Enum.reduce(%{}, fn param, acc ->
-      case String.split(param, "=", parts: 2) do
-        [key, value] -> Map.put(acc, URI.decode_www_form(key), URI.decode_www_form(value))
-        [key] -> Map.put(acc, URI.decode_www_form(key), "")
-        _ -> acc
-      end
-    end)
+    HttpUtils.parse_query_string(query_string)
   end
 
   defp extract_port_from_request(request) do
-    cond do
-      port = request[:port] -> port
-      host = get_request_host(request) -> extract_port_from_host(host)
-      true -> nil
-    end
-  end
-
-  defp extract_port_from_host(host) do
-    case String.split(host, ":") do
-      [_hostname, port] ->
-        case Integer.parse(port) do
-          {port_num, ""} -> port_num
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
+    HttpUtils.extract_port_from_request(request)
   end
 end

@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   """
 
   require Logger
+  alias ReactiveProxy.Proxy.HttpUtils
 
   @doc """
   Applies request transformations from matching rules to the request.
@@ -93,11 +94,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   defp rewrite_host(request, target_host) do
     # Parse current URL
-    current_url = build_url(request)
+    current_url = HttpUtils.build_url(request)
     uri = URI.parse(current_url)
 
     # Parse target host (may include port)
-    {new_host, new_port} = parse_host_port(target_host)
+    {new_host, new_port} = HttpUtils.parse_host_port(target_host)
 
     # Build new URL with target host
     new_uri = %{uri | host: new_host, port: new_port}
@@ -155,7 +156,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   defp add_headers(headers, additions, data) when is_map(additions) do
     Enum.reduce(additions, headers, fn {name, value}, acc ->
-      resolved_value = resolve_variables(value, data)
+      resolved_value = HttpUtils.resolve_variables(value, data)
       Map.put(acc, name, resolved_value)
     end)
   end
@@ -185,7 +186,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         |> Enum.find(fn k -> String.downcase(to_string(k)) == String.downcase(name) end)
 
       if existing_key do
-        resolved_value = resolve_variables(new_value, data)
+        resolved_value = HttpUtils.resolve_variables(new_value, data)
 
         acc
         |> Map.delete(existing_key)
@@ -230,7 +231,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp apply_query_transformations(request, nil), do: request
 
   defp apply_query_transformations(request, query_transforms) do
-    current_query = parse_query_string(request[:query_string] || "")
+    current_query = HttpUtils.parse_query_string(request[:query_string] || "")
 
     new_query =
       current_query
@@ -238,7 +239,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       |> remove_query_params(query_transforms["remove"] || query_transforms[:remove])
       |> modify_query_params(query_transforms["modify"] || query_transforms[:modify])
 
-    query_string = build_query_string(new_query)
+    query_string = HttpUtils.build_query_string(new_query)
     Map.put(request, :query_string, query_string)
   end
 
@@ -269,65 +270,5 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     data
   end
 
-  # Helper Functions
-
-  defp build_url(request) do
-    scheme = request[:scheme] || "http"
-    host = request[:headers]["Host"] || request[:host] || "localhost"
-    path = request[:path] || "/"
-    query = request[:query_string]
-
-    url = "#{scheme}://#{host}#{path}"
-    if query && query != "", do: "#{url}?#{query}", else: url
-  end
-
-  defp parse_host_port(host_string) do
-    case String.split(host_string, ":") do
-      [host, port_str] ->
-        case Integer.parse(port_str) do
-          {port, ""} -> {host, port}
-          _ -> {host_string, nil}
-        end
-
-      [host] ->
-        {host, nil}
-    end
-  end
-
-  defp parse_query_string(""), do: %{}
-
-  defp parse_query_string(query_string) do
-    query_string
-    |> String.split("&")
-    |> Enum.reduce(%{}, fn param, acc ->
-      case String.split(param, "=", parts: 2) do
-        [key, value] -> Map.put(acc, URI.decode_www_form(key), URI.decode_www_form(value))
-        [key] -> Map.put(acc, URI.decode_www_form(key), "")
-        _ -> acc
-      end
-    end)
-  end
-
-  defp build_query_string(params) when params == %{}, do: ""
-
-  defp build_query_string(params) do
-    params
-    |> Enum.map(fn {k, v} -> "#{URI.encode_www_form(k)}=#{URI.encode_www_form(v)}" end)
-    |> Enum.join("&")
-  end
-
-  defp resolve_variables(value, data) when is_binary(value) do
-    value
-    |> String.replace("${client_ip}", fn _ -> data[:client_ip] || "unknown" end)
-    |> String.replace("${request_id}", fn _ -> data[:request_id] || generate_request_id() end)
-    |> String.replace("${timestamp}", fn _ -> to_string(System.system_time(:second)) end)
-    |> String.replace("${method}", fn _ -> data[:method] || "GET" end)
-    |> String.replace("${path}", fn _ -> data[:path] || "/" end)
-  end
-
-  defp resolve_variables(value, _data), do: value
-
-  defp generate_request_id do
-    "req-#{System.unique_integer([:positive])}"
-  end
+  # Helper Functions - delegated to HttpUtils
 end

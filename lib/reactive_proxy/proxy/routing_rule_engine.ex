@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
+  alias ReactiveProxy.Proxy.HttpUtils
 
   # 1 second cache TTL
   @cache_ttl_ms 1_000
@@ -77,6 +78,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       # Track cache age per tenant
       cache_timestamps: %{}
     }
+
+    # Schedule periodic cleanup every 5 minutes
+    schedule_cleanup()
 
     {:ok, state}
   end
@@ -178,6 +182,49 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         RoutingRules.clear_cache(tenant_id)
         %{state | cache_timestamps: Map.delete(state.cache_timestamps, tenant_id)}
       end
+
+    {:noreply, new_state}
+  end
+
+  @impl true
+  def handle_info(:cleanup, state) do
+    # Clean up old request rules (older than 10 minutes)
+    cutoff_time = System.system_time(:millisecond) - 600_000
+
+    cleaned_request_rules =
+      state.request_rules
+      |> Enum.filter(fn {request_id, _rules} ->
+        # Parse timestamp from request_id format: "req-X-timestamp"
+        case String.split(request_id, "-") do
+          [_prefix, _unique, timestamp_str] ->
+            case Integer.parse(timestamp_str) do
+              {timestamp, ""} -> timestamp > cutoff_time
+              _ -> true  # Keep if we can't parse timestamp
+            end
+          _ -> true  # Keep if format doesn't match
+        end
+      end)
+      |> Map.new()
+
+    # Clean up stale cache timestamps (older than 1 hour)
+    stale_cutoff = System.system_time(:millisecond) - 3_600_000
+    cleaned_cache_timestamps =
+      state.cache_timestamps
+      |> Enum.filter(fn {_tenant_id, timestamp} -> timestamp > stale_cutoff end)
+      |> Map.new()
+
+    # Schedule next cleanup
+    schedule_cleanup()
+
+    new_state = %{
+      state |
+      request_rules: cleaned_request_rules,
+      cache_timestamps: cleaned_cache_timestamps
+    }
+
+    Logger.debug("Cleaned up routing rule engine state: " <>
+      "#{map_size(state.request_rules) - map_size(cleaned_request_rules)} old request rules, " <>
+      "#{map_size(state.cache_timestamps) - map_size(cleaned_cache_timestamps)} stale cache timestamps")
 
     {:noreply, new_state}
   end
@@ -293,17 +340,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   defp build_url(request) do
-    scheme = request[:scheme] || "http"
-    host = request[:headers]["Host"] || request[:host] || "unknown"
-    path = request[:path] || "/"
-    query = request[:query_string]
-
-    url = "#{scheme}://#{host}#{path}"
-    if query && query != "", do: "#{url}?#{query}", else: url
+    HttpUtils.build_url(request)
   end
 
   defp generate_request_id do
-    "req-#{System.unique_integer([:positive])}-#{System.system_time(:millisecond)}"
+    HttpUtils.generate_request_id()
   end
 
   defp update_cache_stats(state, true = _cache_hit?) do
@@ -312,5 +353,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   defp update_cache_stats(state, false = _cache_hit?) do
     update_in(state.stats.cache_misses, &(&1 + 1))
+  end
+
+  defp schedule_cleanup do
+    # Schedule cleanup in 5 minutes
+    Process.send_after(self(), :cleanup, 300_000)
   end
 end

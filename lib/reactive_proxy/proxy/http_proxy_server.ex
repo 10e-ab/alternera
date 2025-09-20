@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.HttpUtils
 
   @default_port 8888
   @default_backlog 1024
@@ -3511,12 +3512,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       method: request_data.method,
       url: url,
       headers: request_data.headers,
-      host: extract_host_from_url(url),
+      host: HttpUtils.extract_host_from_url(url),
       path: request_data.path || "/",
       query_string: extract_query_from_uri(request_data.uri),
       scheme: if(String.starts_with?(url, "https://"), do: "https", else: "http"),
       client_ip: request_data.client_ip,
-      request_id: request_data[:request_id] || generate_request_id(),
+      request_id: request_data[:request_id] || HttpUtils.generate_request_id(),
       tenant_id: tenant_id
     }
 
@@ -3569,6 +3570,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp extract_query_from_uri(_), do: nil
 
   defp generate_request_id do
-    "req-#{:erlang.unique_integer([:positive, :monotonic])}-#{System.system_time(:millisecond)}"
+    HttpUtils.generate_request_id()
   end
 end
