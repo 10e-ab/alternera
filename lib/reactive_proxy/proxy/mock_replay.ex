@@ -1,5 +1,8 @@
 defmodule ReactiveProxy.Proxy.MockReplay do
   @moduledoc """
+  DEPRECATED: This module provides backward compatibility for the old mock system.
+  New code should use ReactiveProxy.Testing.TestExecutor instead.
+
   Handles mock/replay functionality for the proxy.
   When a request contains the REACTIVE-MOCK-REQUESTID header, this module
   retrieves the mocked response from the mocks table or the original response
@@ -8,6 +11,7 @@ defmodule ReactiveProxy.Proxy.MockReplay do
 
   require Logger
   alias ReactiveProxy.Proxy.Mock
+  alias ReactiveProxy.Testing.{TestMatcher, TestExecutor}
   alias ReactiveProxy.BodyStorage
 
   @mock_header "reactive-mock-id"
@@ -16,18 +20,18 @@ defmodule ReactiveProxy.Proxy.MockReplay do
   @doc """
   Checks if a request has the mock header.
   Returns {:mock, mock_id} if present, :no_mock otherwise.
+
+  This now delegates to the new TestMatcher for header checking.
   """
   def check_mock_header(headers) when is_map(headers) do
-    # Check for the mock ID header
-    mock_id =
-      Map.get(headers, @mock_header) ||
-        Map.get(headers, @mock_header_uppercase) ||
-        Map.get(headers, "Reactive-Mock-Id")
+    # Delegate to new test matcher
+    case TestMatcher.check_test_header(headers) do
+      {:test_id, test_id} ->
+        # Return in old format for compatibility
+        {:mock, test_id}
 
-    if mock_id do
-      {:mock, mock_id}
-    else
-      :no_mock
+      :no_header ->
+        :no_mock
     end
   end
 
@@ -36,14 +40,35 @@ defmodule ReactiveProxy.Proxy.MockReplay do
   @doc """
   Retrieves a mocked response for the given mock ID.
   Returns {:ok, response_map} or {:error, reason}
+
+  This now delegates to the new TestExecutor for compatibility.
   """
   def get_mocked_response(mock_id) do
-    Logger.info("[MockReplay] Looking for mock with mock_id: #{mock_id}")
+    Logger.info("[MockReplay] Looking for mock/test with ID: #{mock_id} (delegating to new system)")
+
+    # Try the new test system first
+    tenant_id = get_tenant_from_context()
+
+    case TestExecutor.get_test_response(mock_id, tenant_id) do
+      {:ok, response_map} ->
+        {:ok, response_map}
+
+      {:error, :test_not_found} ->
+        # Fallback to old mock system for backward compatibility during migration
+        get_legacy_mock_response(mock_id)
+
+      error ->
+        error
+    end
+  end
+
+  defp get_legacy_mock_response(mock_id) do
+    Logger.info("[MockReplay] Falling back to legacy mock system for ID: #{mock_id}")
 
     # Get the mock directly by ID
     case Ash.get(Mock, mock_id, actor: :system, authorize?: false) do
       {:ok, mock} when not is_nil(mock) and mock.enabled == true ->
-        Logger.info("[MockReplay] Found enabled mock with ID #{mock_id}")
+        Logger.info("[MockReplay] Found enabled legacy mock with ID #{mock_id}")
 
         # Increment the mock usage count asynchronously
         Task.start(fn ->
@@ -77,6 +102,11 @@ defmodule ReactiveProxy.Proxy.MockReplay do
         Logger.warning("[MockReplay] Mock not found with ID #{mock_id}")
         {:error, :mock_not_found, "Mock not found with ID: #{mock_id}"}
     end
+  end
+
+  defp get_tenant_from_context do
+    # Try to get tenant from process dictionary or context
+    Process.get(:tenant_id)
   end
 
   @doc """
