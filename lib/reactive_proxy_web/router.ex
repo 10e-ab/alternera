@@ -74,6 +74,11 @@ defmodule ReactiveProxyWeb.Router do
       live "/routing-rules", RoutingRulesLive.Index, :index
       live "/routing-rules/new", RoutingRulesLive.Index, :new
       live "/routing-rules/:id/edit", RoutingRulesLive.Index, :edit
+
+      # Tests
+      live "/tests", TestsLive, :index
+      live "/tests/new", TestsLive, :new
+      live "/tests/:id/edit", TestsLive, :edit
     end
   end
 

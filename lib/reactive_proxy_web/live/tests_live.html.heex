@@ -1,0 +1,348 @@
+<div class="px-4 py-8 sm:px-6 lg:px-8">
+  <div class="sm:flex sm:items-center">
+    <div class="sm:flex-auto">
+      <h1 class="text-2xl font-semibold leading-6 text-gray-900">Tests</h1>
+      <p class="mt-2 text-sm text-gray-700">
+        Manage your test mocks and assertions for API testing.
+      </p>
+    </div>
+    <div class="mt-4 sm:ml-16 sm:mt-0 sm:flex-none">
+      <.link
+        navigate={~p"/tests/new"}
+        class="block rounded-md bg-indigo-600 px-3 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
+      >
+        New Test
+      </.link>
+    </div>
+  </div>
+
+  <%= if @show_form do %>
+    <div class="mt-8 bg-white shadow sm:rounded-lg">
+      <div class="px-4 py-5 sm:p-6">
+        <h3 class="text-lg font-medium leading-6 text-gray-900 mb-4">
+          <%= if @editing_test, do: "Edit Test", else: "New Test" %>
+        </h3>
+
+        <.form for={@form} phx-submit="save" phx-change="validate" id="test-form">
+          <div class="grid grid-cols-1 gap-y-6 gap-x-4 sm:grid-cols-6">
+            <%!-- Basic Information --%>
+            <div class="sm:col-span-4">
+              <.input field={@form[:name]} type="text" label="Name" />
+            </div>
+
+            <div class="sm:col-span-2">
+              <label class="block text-sm font-medium text-gray-700 mb-2">Type</label>
+              <div class="flex gap-4">
+                <button
+                  type="button"
+                  phx-click="change_type"
+                  phx-value-type="mock"
+                  class={[
+                    "px-4 py-2 rounded-md text-sm font-medium",
+                    @test_type == "mock" && "bg-indigo-600 text-white",
+                    @test_type != "mock" && "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                  ]}
+                >
+                  Mock
+                </button>
+                <button
+                  type="button"
+                  phx-click="change_type"
+                  phx-value-type="assert"
+                  class={[
+                    "px-4 py-2 rounded-md text-sm font-medium",
+                    @test_type == "assert" && "bg-indigo-600 text-white",
+                    @test_type != "assert" && "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                  ]}
+                >
+                  Assert
+                </button>
+              </div>
+            </div>
+
+            <div class="sm:col-span-6">
+              <.input field={@form[:description]} type="textarea" label="Description" />
+            </div>
+
+            <div class="sm:col-span-2">
+              <.input field={@form[:priority]} type="number" label="Priority" />
+            </div>
+
+            <div class="sm:col-span-2">
+              <.input field={@form[:enabled]} type="checkbox" label="Enabled" />
+            </div>
+
+            <%!-- Conditions Section --%>
+            <div class="sm:col-span-6">
+              <h4 class="text-sm font-medium text-gray-700 mb-2">Matching Conditions</h4>
+              <div class="space-y-2">
+                <%= for {condition, index} <- Enum.with_index(@conditions) do %>
+                  <div class="flex gap-2 items-center p-2 border rounded">
+                    <select
+                      phx-change="update_condition"
+                      phx-value-index={index}
+                      name={"condition_type_#{index}"}
+                      class="rounded-md border-gray-300 text-sm"
+                    >
+                      <option value="host" selected={condition["type"] == "host"}>Host</option>
+                      <option value="path" selected={condition["type"] == "path"}>Path</option>
+                      <option value="method" selected={condition["type"] == "method"}>Method</option>
+                      <option value="header" selected={condition["type"] == "header"}>Header</option>
+                      <option value="query" selected={condition["type"] == "query"}>Query</option>
+                      <option value="protocol" selected={condition["type"] == "protocol"}>Protocol</option>
+                      <option value="port" selected={condition["type"] == "port"}>Port</option>
+                    </select>
+
+                    <%= if condition["type"] in ["host", "path", "header", "query"] do %>
+                      <select
+                        phx-change="update_condition"
+                        phx-value-index={index}
+                        name={"condition_operator_#{index}"}
+                        class="rounded-md border-gray-300 text-sm"
+                      >
+                        <option value="equals" selected={condition["operator"] == "equals"}>Equals</option>
+                        <option value="starts_with" selected={condition["operator"] == "starts_with"}>Starts With</option>
+                        <option value="contains" selected={condition["operator"] == "contains"}>Contains</option>
+                        <option value="regex" selected={condition["operator"] == "regex"}>Regex</option>
+                        <option value="wildcard" selected={condition["operator"] == "wildcard"}>Wildcard</option>
+                      </select>
+                    <% end %>
+
+                    <%= if condition["type"] in ["header", "query"] do %>
+                      <input
+                        type="text"
+                        phx-change="update_condition"
+                        phx-value-index={index}
+                        name={"condition_name_#{index}"}
+                        value={condition["name"] || ""}
+                        placeholder="Name"
+                        class="rounded-md border-gray-300 text-sm"
+                      />
+                    <% end %>
+
+                    <input
+                      type="text"
+                      phx-change="update_condition"
+                      phx-value-index={index}
+                      name={"condition_pattern_#{index}"}
+                      value={condition["pattern"] || condition["value"] || ""}
+                      placeholder="Value/Pattern"
+                      class="flex-1 rounded-md border-gray-300 text-sm"
+                    />
+
+                    <button
+                      type="button"
+                      phx-click="remove_condition"
+                      phx-value-index={index}
+                      class="text-red-600 hover:text-red-800"
+                    >
+                      <.icon name="hero-trash" class="h-5 w-5" />
+                    </button>
+                  </div>
+                <% end %>
+
+                <button
+                  type="button"
+                  phx-click="add_condition"
+                  class="text-sm text-indigo-600 hover:text-indigo-500"
+                >
+                  + Add Condition
+                </button>
+              </div>
+            </div>
+
+            <%!-- Mock-specific fields --%>
+            <%= if @test_type == "mock" do %>
+              <div class="sm:col-span-2">
+                <.input field={@form[:method]} type="select" label="Method" options={["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]} />
+              </div>
+
+              <div class="sm:col-span-4">
+                <.input field={@form[:url]} type="text" label="URL" />
+              </div>
+
+              <div class="sm:col-span-2">
+                <.input field={@form[:status_code]} type="number" label="Status Code" />
+              </div>
+
+              <div class="sm:col-span-2">
+                <.input field={@form[:response_delay_ms]} type="number" label="Response Delay (ms)" />
+              </div>
+
+              <div class="sm:col-span-6">
+                <.input field={@form[:response_headers]} type="textarea" label="Response Headers (JSON)" />
+              </div>
+
+              <div class="sm:col-span-6">
+                <.input field={@form[:response_text_body]} type="textarea" label="Response Body" />
+              </div>
+            <% end %>
+
+            <%!-- Assert-specific fields --%>
+            <%= if @test_type == "assert" do %>
+              <div class="sm:col-span-6">
+                <h4 class="text-sm font-medium text-gray-700 mb-2">Assertions</h4>
+                <div class="space-y-2">
+                  <%= for {assertion, index} <- Enum.with_index(@assertions) do %>
+                    <div class="flex gap-2 items-center p-2 border rounded">
+                      <select
+                        phx-change="update_assertion"
+                        phx-value-index={index}
+                        name={"assertion_type_#{index}"}
+                        class="rounded-md border-gray-300 text-sm"
+                      >
+                        <option value="status_code" selected={assertion["type"] == "status_code"}>Status Code</option>
+                        <option value="response_time" selected={assertion["type"] == "response_time"}>Response Time</option>
+                        <option value="response_header" selected={assertion["type"] == "response_header"}>Response Header</option>
+                        <option value="response_body_json" selected={assertion["type"] == "response_body_json"}>JSON Path</option>
+                      </select>
+
+                      <input
+                        type="text"
+                        phx-change="update_assertion"
+                        phx-value-index={index}
+                        name={"assertion_expected_#{index}"}
+                        value={assertion["expected"] || ""}
+                        placeholder="Expected Value"
+                        class="flex-1 rounded-md border-gray-300 text-sm"
+                      />
+
+                      <button
+                        type="button"
+                        phx-click="remove_assertion"
+                        phx-value-index={index}
+                        class="text-red-600 hover:text-red-800"
+                      >
+                        <.icon name="hero-trash" class="h-5 w-5" />
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <button
+                    type="button"
+                    phx-click="add_assertion"
+                    class="text-sm text-indigo-600 hover:text-indigo-500"
+                  >
+                    + Add Assertion
+                  </button>
+                </div>
+              </div>
+            <% end %>
+          </div>
+
+          <div class="mt-6 flex items-center justify-end gap-x-6">
+            <button
+              type="button"
+              phx-click="cancel"
+              class="text-sm font-semibold leading-6 text-gray-900"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
+            >
+              Save
+            </button>
+          </div>
+        </.form>
+      </div>
+    </div>
+  <% else %>
+    <%!-- Tests List --%>
+    <div class="mt-8 flow-root">
+      <div class="-mx-4 -my-2 overflow-x-auto sm:-mx-6 lg:-mx-8">
+        <div class="inline-block min-w-full py-2 align-middle sm:px-6 lg:px-8">
+          <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 sm:rounded-lg">
+            <table class="min-w-full divide-y divide-gray-300">
+              <thead class="bg-gray-50">
+                <tr>
+                  <th scope="col" class="py-3.5 pl-4 pr-3 text-left text-sm font-semibold text-gray-900 sm:pl-6">
+                    Name
+                  </th>
+                  <th scope="col" class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
+                    Type
+                  </th>
+                  <th scope="col" class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
+                    Priority
+                  </th>
+                  <th scope="col" class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
+                    Conditions
+                  </th>
+                  <th scope="col" class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
+                    Matches
+                  </th>
+                  <th scope="col" class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
+                    Status
+                  </th>
+                  <th scope="col" class="relative py-3.5 pl-3 pr-4 sm:pr-6">
+                    <span class="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200 bg-white">
+                <%= for test <- @tests do %>
+                  <tr>
+                    <td class="whitespace-nowrap py-4 pl-4 pr-3 text-sm sm:pl-6">
+                      <div class="font-medium text-gray-900"><%= test.name || "Unnamed Test" %></div>
+                      <div class="text-gray-500"><%= test.description %></div>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
+                      <span class={[
+                        "inline-flex items-center rounded-md px-2 py-1 text-xs font-medium",
+                        test.type == :mock && "bg-blue-50 text-blue-700",
+                        test.type == :assert && "bg-purple-50 text-purple-700"
+                      ]}>
+                        <%= String.capitalize(to_string(test.type)) %>
+                      </span>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
+                      <%= test.priority %>
+                    </td>
+                    <td class="px-3 py-4 text-sm text-gray-500">
+                      <div class="max-w-xs truncate">
+                        <%= format_conditions(test.conditions) %>
+                      </div>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
+                      <%= test.match_count || 0 %>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
+                      <button
+                        phx-click="toggle"
+                        phx-value-id={test.id}
+                        class={[
+                          "inline-flex items-center rounded-md px-2 py-1 text-xs font-medium",
+                          test.enabled && "bg-green-50 text-green-700",
+                          !test.enabled && "bg-gray-50 text-gray-700"
+                        ]}
+                      >
+                        <%= if test.enabled, do: "Enabled", else: "Disabled" %>
+                      </button>
+                    </td>
+                    <td class="relative whitespace-nowrap py-4 pl-3 pr-4 text-right text-sm font-medium sm:pr-6">
+                      <.link
+                        navigate={~p"/tests/#{test.id}/edit"}
+                        class="text-indigo-600 hover:text-indigo-900"
+                      >
+                        Edit
+                      </.link>
+                      <button
+                        phx-click="delete"
+                        phx-value-id={test.id}
+                        data-confirm="Are you sure you want to delete this test?"
+                        class="ml-4 text-red-600 hover:text-red-900"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+</div>
