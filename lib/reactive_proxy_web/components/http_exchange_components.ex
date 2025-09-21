@@ -1678,6 +1678,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :tenant_id, :string, default: nil
   attr :time_range, :integer, default: 5
   attr :expanded_rules, :any, default: MapSet.new()
+  attr :page, :integer, default: 1
+  attr :per_page, :integer, default: 20
+  attr :total_count, :integer, default: 0
 
   def applied_rules_table(assigns) do
     # Set defaults for optional assigns
