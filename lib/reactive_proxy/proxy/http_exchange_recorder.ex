@@ -165,7 +165,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
-
         # Save rule executions now that we have the exchange ID
         if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
           ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(

@@ -502,5 +502,4 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     </Layouts.app>
     """
   end
-
 end

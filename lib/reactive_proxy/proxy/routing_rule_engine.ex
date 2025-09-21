@@ -322,10 +322,38 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         original_url: build_url(request),
         transformed_url: build_url(transformed),
         conditions_matched: true,
-        transformations_applied: %{transformations: highest_priority_rule.request_transformations || []},
+        transformations_applied: %{
+          transformations: highest_priority_rule.request_transformations || []
+        },
         execution_time_ms: execution_time_ms,
         success: true
       }
+
+      # Save the execution record
+      # In test mode, save synchronously to avoid connection issues
+      # In production, save asynchronously for better performance
+      save_execution = fn ->
+        try do
+          Ash.create(
+            ReactiveProxy.RoutingRules.RuleExecution,
+            rule_execution_data,
+            actor: %{admin: true}
+          )
+        rescue
+          error ->
+            Logger.error("Failed to save rule execution: #{inspect(error)}")
+        end
+      end
+
+      case Mix.env() do
+        :test ->
+          # Synchronous in test to avoid connection issues
+          save_execution.()
+
+        _ ->
+          # Asynchronous in production for better performance
+          Task.start(save_execution)
+      end
 
       # Attach execution data to the applied rules for later processing
       applied_rules_with_execution =
@@ -382,10 +410,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 "proxy:#{tenant_id}:rule_executions",
                 {:rule_execution, execution}
               )
+
               :ok
 
             {:error, error} ->
-              Logger.warning("Failed to create execution log for exchange #{exchange_id}: #{inspect(error)}")
+              Logger.warning(
+                "Failed to create execution log for exchange #{exchange_id}: #{inspect(error)}"
+              )
           end
         end
       end)

@@ -95,7 +95,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # change {__MODULE__.ValidateTransformations, []}
     end
 
-
     destroy :destroy_internal do
       require_atomic? false
       # Clear routing rule cache after deletion
@@ -242,7 +241,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       public? true
     end
 
-
     # Metadata
     attribute :metadata, :map do
       default %{}
@@ -265,7 +263,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     calculate :conditions_count, :integer, expr(length(conditions))
     calculate :request_transformations_count, :integer, expr(length(request_transformations))
     calculate :response_transformations_count, :integer, expr(length(response_transformations))
-
   end
 
   identities do

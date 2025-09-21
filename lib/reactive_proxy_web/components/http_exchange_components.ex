@@ -347,15 +347,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </button>
               </div>
             </div>
-
-            <!-- Applied Rules Section -->
-            <div :if={Map.get(@full_exchange, :rules_applied, false) && not Enum.empty?(get_applied_rules_info(@full_exchange))}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Applied Routing Rules:</span>
+            
+    <!-- Applied Rules Section -->
+            <div :if={
+              Map.get(@full_exchange, :rules_applied, false) &&
+                not Enum.empty?(get_applied_rules_info(@full_exchange))
+            }>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Applied Routing Rules:
+              </span>
               <div class="mt-1">
                 <ul class="space-y-1">
                   <%= for rule_info <- get_applied_rules_info(@full_exchange) do %>
                     <li class="flex items-center gap-2">
-                      <.icon name="hero-cog-8-tooth" class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0" />
+                      <.icon
+                        name="hero-cog-8-tooth"
+                        class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
+                      />
                       <a
                         :if={rule_info.id}
                         href={"/routing-rules/#{rule_info.id}/edit"}
@@ -1404,7 +1412,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       # Check if routing_rule is loaded and has a name
       is_loaded?(Map.get(execution, :routing_rule)) &&
         is_binary(execution.routing_rule.name) &&
-        execution.routing_rule.name != "" ->
+          execution.routing_rule.name != "" ->
         execution.routing_rule.name
 
       # Fall back to rule ID if available
@@ -1423,6 +1431,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       _ -> "unknown"
     end
   end
+
   defp get_host_from_url(_), do: "unknown"
 
   defp get_path_from_url(url) when is_binary(url) do
@@ -1430,9 +1439,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       %URI{path: path, query: query} ->
         full_path = path || "/"
         if query, do: "#{full_path}?#{query}", else: full_path
-      _ -> "/"
+
+      _ ->
+        "/"
     end
   end
+
   defp get_path_from_url(_), do: "/"
 
   defp render_transformation("transformations", details) do
@@ -1443,6 +1455,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     case type do
       "headers" ->
         assigns = %{type: type, details: details}
+
         ~H"""
         <div>
           <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
@@ -1477,6 +1490,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
       _ ->
         assigns = %{type: type, details: details}
+
         ~H"""
         <div>
           <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
@@ -1490,6 +1504,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp render_transformation(type, details) do
     assigns = %{type: type, details: details}
+
     ~H"""
     <div>
       <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
@@ -1502,6 +1517,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp render_transformation_list(details) when is_list(details) do
     assigns = %{details: details}
+
     ~H"""
     <div class="space-y-2">
       <%= for item <- @details do %>
@@ -1515,6 +1531,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp render_transformation_list(details) do
     assigns = %{details: details}
+
     ~H"""
     <div class="font-mono text-xs text-gray-700 dark:text-gray-300">
       {inspect(@details)}
@@ -1528,6 +1545,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp render_single_transformation(item) do
     assigns = %{item: item}
+
     ~H"""
     <div class="font-mono text-xs text-gray-700 dark:text-gray-300">
       {inspect(@item)}
@@ -1562,8 +1580,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               name: rule.name,
               description: rule.description
             }
+
             cache_rule_info(rule_id, rule_info)
             rule_info
+
           {:error, _} ->
             # Fallback if rule not found
             %{
@@ -1572,6 +1592,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               description: nil
             }
         end
+
       rule_info ->
         rule_info
     end
@@ -1588,7 +1609,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     Process.put(key, rule_info)
     rule_info
   end
-
 
   # Helper functions to check for body content in HttpExchange
   defp has_request_body?(exchange) when is_map(exchange) do
@@ -1640,9 +1660,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def rules_applied_badge(assigns) do
     ~H"""
-    <span :if={@rules_applied} class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200" title="Routing rules were applied">
-      <.icon name="hero-cog-8-tooth" class="w-3 h-3 mr-1" />
-      Rules
+    <span
+      :if={@rules_applied}
+      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+      title="Routing rules were applied"
+    >
+      <.icon name="hero-cog-8-tooth" class="w-3 h-3 mr-1" /> Rules
     </span>
     """
   end
@@ -1658,12 +1681,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def applied_rules_table(assigns) do
     # Set defaults for optional assigns
-    assigns = Map.merge(%{
-      page: 1,
-      per_page: 20,
-      total_count: 0,
-      expanded_rules: MapSet.new()
-    }, assigns)
+    assigns =
+      Map.merge(
+        %{
+          page: 1,
+          per_page: 20,
+          total_count: 0,
+          expanded_rules: MapSet.new()
+        },
+        assigns
+      )
 
     ~H"""
     <div class="space-y-6">
@@ -1721,256 +1748,301 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </p>
         </div>
 
-      <div class="overflow-x-auto">
-        <table class="w-full divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-100 dark:bg-gray-700/90">
-            <tr>
-              <th class="w-48 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Timestamp
-                <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
-                  ({get_timezone_abbreviation(@timezone)})
-                </span>
-              </th>
-              <th class="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Rule
-              </th>
-              <th class="w-48 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Host
-              </th>
-              <th class="w-24 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Method
-              </th>
-              <th class="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Path
-              </th>
-              <th class="w-32 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Status
-              </th>
-              <th class="w-24 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Duration
-              </th>
-            </tr>
-          </thead>
-          <tbody
-            id="applied-rules-stream"
-            phx-update="stream"
-            phx-hook="RuleRowExpander"
-            class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
-          >
-            <tr
-              :for={{dom_id, execution} <- @stream}
-              id={dom_id}
-              data-row-id={execution.id}
-              class={[
-                "group transition-all duration-150",
-                if(MapSet.member?(@expanded_rules, execution.id),
-                  do:
-                    "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
-                  else:
-                    "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
-                )
-              ]}
+        <div class="overflow-x-auto">
+          <table class="w-full divide-y divide-gray-200 dark:divide-gray-700">
+            <thead class="bg-gray-100 dark:bg-gray-700/90">
+              <tr>
+                <th class="w-48 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Timestamp
+                  <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
+                    ({get_timezone_abbreviation(@timezone)})
+                  </span>
+                </th>
+                <th class="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Rule
+                </th>
+                <th class="w-48 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Host
+                </th>
+                <th class="w-24 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Method
+                </th>
+                <th class="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Path
+                </th>
+                <th class="w-32 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Status
+                </th>
+                <th class="w-24 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Duration
+                </th>
+              </tr>
+            </thead>
+            <tbody
+              id="applied-rules-stream"
+              phx-update="stream"
+              phx-hook="RuleRowExpander"
+              class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
             >
-              <td colspan="7" class="p-0">
-                <!-- Main row content using table layout for perfect alignment -->
-                <div class="main-row-content table table-fixed w-full cursor-pointer">
-                  <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
-                    {format_timestamp(execution.inserted_at, @timezone)}
-                  </div>
-                  <div class="table-cell px-4 py-4 text-sm text-gray-900 dark:text-white align-middle">
-                    <div class="truncate">
-                      <span class="font-medium" title={get_rule_name(execution)}>
-                        {get_rule_name(execution)}
+              <tr
+                :for={{dom_id, execution} <- @stream}
+                id={dom_id}
+                data-row-id={execution.id}
+                class={[
+                  "group transition-all duration-150",
+                  if(MapSet.member?(@expanded_rules, execution.id),
+                    do:
+                      "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
+                    else:
+                      "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                  )
+                ]}
+              >
+                <td colspan="7" class="p-0">
+                  <!-- Main row content using table layout for perfect alignment -->
+                  <div class="main-row-content table table-fixed w-full cursor-pointer">
+                    <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                      {format_timestamp(execution.inserted_at, @timezone)}
+                    </div>
+                    <div class="table-cell px-4 py-4 text-sm text-gray-900 dark:text-white align-middle">
+                      <div class="truncate">
+                        <span class="font-medium" title={get_rule_name(execution)}>
+                          {get_rule_name(execution)}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white font-mono align-middle">
+                      <div class="truncate">
+                        {get_host_from_url(execution.original_url)}
+                      </div>
+                    </div>
+                    <div class="table-cell w-24 px-4 py-4 whitespace-nowrap align-middle">
+                      <.method_badge method={execution.method || "GET"} />
+                    </div>
+                    <div class="table-cell px-4 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                      <div class="truncate" title={get_path_from_url(execution.original_url)}>
+                        {get_path_from_url(execution.original_url)}
+                      </div>
+                    </div>
+                    <div class="table-cell w-32 px-4 py-4 whitespace-nowrap align-middle">
+                      <span
+                        :if={execution.success}
+                        class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                      >
+                        <.icon name="hero-check-circle" class="w-3 h-3 mr-1" /> Success
+                      </span>
+                      <span
+                        :if={!execution.success}
+                        class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                        title={execution.error_message}
+                      >
+                        <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
+                      </span>
+                    </div>
+                    <div class="table-cell w-24 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                      <span :if={execution.execution_time_ms}>
+                        {Float.round(execution.execution_time_ms, 2)}ms
+                      </span>
+                      <span :if={!execution.execution_time_ms} class="text-gray-400">
+                        -
                       </span>
                     </div>
                   </div>
-                  <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white font-mono align-middle">
-                    <div class="truncate">
-                      {get_host_from_url(execution.original_url)}
+                  
+    <!-- Expanded details (render based on server state) -->
+                  <div
+                    class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
+                    style={"display: #{if MapSet.member?(@expanded_rules, execution.id), do: "block", else: "none"};"}
+                  >
+                    <!-- Collapse header -->
+                    <div class="flex items-center mb-4">
+                      <button
+                        type="button"
+                        class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                        title="Collapse details"
+                        aria-label="Collapse row details"
+                      >
+                        <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                        <span class="hidden sm:inline">Collapse</span>
+                      </button>
+                      <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                        Rule Execution Details
+                      </h3>
                     </div>
-                  </div>
-                  <div class="table-cell w-24 px-4 py-4 whitespace-nowrap align-middle">
-                    <.method_badge method={execution.method || "GET"} />
-                  </div>
-                  <div class="table-cell px-4 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
-                    <div class="truncate" title={get_path_from_url(execution.original_url)}>
-                      {get_path_from_url(execution.original_url)}
-                    </div>
-                  </div>
-                  <div class="table-cell w-32 px-4 py-4 whitespace-nowrap align-middle">
-                    <span
-                      :if={execution.success}
-                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-                    >
-                      <.icon name="hero-check-circle" class="w-3 h-3 mr-1" />
-                      Success
-                    </span>
-                    <span
-                      :if={!execution.success}
-                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-                      title={execution.error_message}
-                    >
-                      <.icon name="hero-x-circle" class="w-3 h-3 mr-1" />
-                      Failed
-                    </span>
-                  </div>
-                  <div class="table-cell w-24 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
-                    <span :if={execution.execution_time_ms}>
-                      {Float.round(execution.execution_time_ms, 2)}ms
-                    </span>
-                    <span :if={!execution.execution_time_ms} class="text-gray-400">
-                      -
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Expanded details (render based on server state) -->
-                <div
-                  class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
-                  style={"display: #{if MapSet.member?(@expanded_rules, execution.id), do: "block", else: "none"};"}
-                >
-                  <!-- Collapse header -->
-                  <div class="flex items-center mb-4">
-                    <button
-                      type="button"
-                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                      title="Collapse details"
-                      aria-label="Collapse row details"
-                    >
-                      <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                      <span class="hidden sm:inline">Collapse</span>
-                    </button>
-                    <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
-                      Rule Execution Details
-                    </h3>
-                  </div>
-                  <div class="space-y-6">
-                    <%!-- URL Transformation --%>
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                      <div>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Original URL</h4>
-                        <div class="bg-white dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-                          <code class="text-sm text-gray-900 dark:text-white break-all">
-                            {execution.original_url}
-                          </code>
-                        </div>
-                      </div>
-                      <div>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Transformed URL</h4>
-                        <div class="bg-white dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-                          <code class={[
-                            "text-sm break-all",
-                            if(execution.transformed_url != execution.original_url,
-                              do: "text-blue-600 dark:text-blue-400",
-                              else: "text-gray-500 dark:text-gray-400 italic"
-                            )
-                          ]}>
-                            {if execution.transformed_url != execution.original_url,
-                              do: execution.transformed_url,
-                              else: "No URL transformation"}
-                          </code>
-                        </div>
-                      </div>
-                    </div>
-
-                    <%!-- Transformations Applied --%>
-                    <div :if={execution.transformations_applied && map_size(execution.transformations_applied) > 0}>
-                      <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Transformations Applied</h4>
-                      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 divide-y divide-gray-200 dark:divide-gray-700">
-                        <%= for {type, details} <- execution.transformations_applied || %{} do %>
-                          <div class="p-3">
-                            {render_transformation(type, details)}
+                    <div class="space-y-6">
+                      <%!-- URL Transformation --%>
+                      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div>
+                          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                            Original URL
+                          </h4>
+                          <div class="bg-white dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+                            <code class="text-sm text-gray-900 dark:text-white break-all">
+                              {execution.original_url}
+                            </code>
                           </div>
-                        <% end %>
-                      </div>
-                    </div>
-
-                    <%!-- Execution Info --%>
-                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                      <div>
-                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Status</span>
-                        <div class="mt-1">
-                          <span :if={execution.conditions_matched} class="inline-flex items-center text-sm text-green-700 dark:text-green-400">
-                            <.icon name="hero-check-circle" class="w-4 h-4 mr-1" />
-                            Conditions Matched
-                          </span>
-                          <span :if={!execution.conditions_matched} class="inline-flex items-center text-sm text-red-700 dark:text-red-400">
-                            <.icon name="hero-x-circle" class="w-4 h-4 mr-1" />
-                            No Match
-                          </span>
                         </div>
-                      </div>
-
-                      <div>
-                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Execution Time</span>
-                        <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-                          {if execution.execution_time_ms, do: "#{Float.round(execution.execution_time_ms, 2)}ms", else: "-"}
-                        </div>
-                      </div>
-
-                      <div :if={execution.exchange_id}>
-                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Exchange ID</span>
-                        <div class="mt-1">
-                          <code class="text-xs text-gray-600 dark:text-gray-400">{execution.exchange_id}</code>
-                        </div>
-                      </div>
-
-                      <div :if={is_loaded?(execution.routing_rule)}>
-                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Priority</span>
-                        <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-                          {execution.routing_rule.priority}
-                        </div>
-                      </div>
-                    </div>
-
-                    <%!-- Rule Info --%>
-                    <div :if={is_loaded?(execution.routing_rule)} class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      <div>
-                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Rule Name</span>
-                        <div class="mt-1">
-                          <a
-                            href={"/routing-rules/#{execution.routing_rule.id}/edit"}
-                            class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-                          >
-                            {execution.routing_rule.name}
-                          </a>
-                        </div>
-                      </div>
-
-                      <div :if={execution.routing_rule.description}>
-                        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Rule Description</span>
-                        <div class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                          {execution.routing_rule.description}
-                        </div>
-                      </div>
-                    </div>
-
-                    <%!-- Error Message --%>
-                    <div :if={execution.error_message} class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
-                      <div class="flex">
-                        <.icon name="hero-exclamation-triangle" class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5" />
-                        <div class="ml-3">
-                          <h3 class="text-sm font-medium text-red-800 dark:text-red-200">Execution Error</h3>
-                          <div class="mt-1 text-sm text-red-700 dark:text-red-300">
-                            {execution.error_message}
+                        <div>
+                          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                            Transformed URL
+                          </h4>
+                          <div class="bg-white dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+                            <code class={[
+                              "text-sm break-all",
+                              if(execution.transformed_url != execution.original_url,
+                                do: "text-blue-600 dark:text-blue-400",
+                                else: "text-gray-500 dark:text-gray-400 italic"
+                              )
+                            ]}>
+                              {if execution.transformed_url != execution.original_url,
+                                do: execution.transformed_url,
+                                else: "No URL transformation"}
+                            </code>
                           </div>
                         </div>
                       </div>
+
+                      <%!-- Transformations Applied --%>
+                      <div :if={
+                        execution.transformations_applied &&
+                          map_size(execution.transformations_applied) > 0
+                      }>
+                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                          Transformations Applied
+                        </h4>
+                        <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 divide-y divide-gray-200 dark:divide-gray-700">
+                          <%= for {type, details} <- execution.transformations_applied || %{} do %>
+                            <div class="p-3">
+                              {render_transformation(type, details)}
+                            </div>
+                          <% end %>
+                        </div>
+                      </div>
+
+                      <%!-- Execution Info --%>
+                      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div>
+                          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            Status
+                          </span>
+                          <div class="mt-1">
+                            <span
+                              :if={execution.conditions_matched}
+                              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+                            >
+                              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" />
+                              Conditions Matched
+                            </span>
+                            <span
+                              :if={!execution.conditions_matched}
+                              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+                            >
+                              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
+                            </span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            Execution Time
+                          </span>
+                          <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
+                            {if execution.execution_time_ms,
+                              do: "#{Float.round(execution.execution_time_ms, 2)}ms",
+                              else: "-"}
+                          </div>
+                        </div>
+
+                        <div :if={execution.exchange_id}>
+                          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            Exchange ID
+                          </span>
+                          <div class="mt-1">
+                            <code class="text-xs text-gray-600 dark:text-gray-400">
+                              {execution.exchange_id}
+                            </code>
+                          </div>
+                        </div>
+
+                        <div :if={is_loaded?(execution.routing_rule)}>
+                          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            Priority
+                          </span>
+                          <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
+                            {execution.routing_rule.priority}
+                          </div>
+                        </div>
+                      </div>
+
+                      <%!-- Rule Info --%>
+                      <div
+                        :if={is_loaded?(execution.routing_rule)}
+                        class="grid grid-cols-1 lg:grid-cols-2 gap-4"
+                      >
+                        <div>
+                          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            Rule Name
+                          </span>
+                          <div class="mt-1">
+                            <a
+                              href={"/routing-rules/#{execution.routing_rule.id}/edit"}
+                              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+                            >
+                              {execution.routing_rule.name}
+                            </a>
+                          </div>
+                        </div>
+
+                        <div :if={execution.routing_rule.description}>
+                          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                            Rule Description
+                          </span>
+                          <div class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                            {execution.routing_rule.description}
+                          </div>
+                        </div>
+                      </div>
+
+                      <%!-- Error Message --%>
+                      <div
+                        :if={execution.error_message}
+                        class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
+                      >
+                        <div class="flex">
+                          <.icon
+                            name="hero-exclamation-triangle"
+                            class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5"
+                          />
+                          <div class="ml-3">
+                            <h3 class="text-sm font-medium text-red-800 dark:text-red-200">
+                              Execution Error
+                            </h3>
+                            <div class="mt-1 text-sm text-red-700 dark:text-red-300">
+                              {execution.error_message}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-        <div :if={@stream.inserts == [] and @stream.deletes == []} class="text-center py-8 text-gray-500">
+        <div
+          :if={@stream.inserts == [] and @stream.deletes == []}
+          class="text-center py-8 text-gray-500"
+        >
           No routing rule executions to display
         </div>
 
         <%!-- Pagination Controls --%>
-        <div :if={@total_count > 0} class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
+        <div
+          :if={@total_count > 0}
+          class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
+        >
           <div class="flex-1 flex justify-between sm:hidden">
             <button
               phx-click="rules_page_change"
@@ -2007,17 +2079,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
             <div>
               <p class="text-sm text-gray-700 dark:text-gray-300">
-                Showing
-                <span class="font-medium">{(@page - 1) * @per_page + 1}</span>
-                to
-                <span class="font-medium">{min(@page * @per_page, @total_count)}</span>
-                of
-                <span class="font-medium">{@total_count}</span>
+                Showing <span class="font-medium">{(@page - 1) * @per_page + 1}</span>
+                to <span class="font-medium">{min(@page * @per_page, @total_count)}</span>
+                of <span class="font-medium">{@total_count}</span>
                 results
               </p>
             </div>
             <div>
-              <nav class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px" aria-label="Pagination">
+              <nav
+                class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
+                aria-label="Pagination"
+              >
                 <button
                   phx-click="rules_page_change"
                   phx-value-page={@page - 1}

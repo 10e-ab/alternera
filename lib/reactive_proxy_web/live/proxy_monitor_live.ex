@@ -597,9 +597,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         case ReactiveProxy.RoutingRules.get_execution(execution.id,
                actor: %{admin: true},
                tenant: socket.assigns.current_tenant_id,
-               load: [:routing_rule]) do
+               load: [:routing_rule]
+             ) do
           {:ok, loaded_execution} ->
             loaded_execution
+
           _ ->
             # Fall back to the original execution if loading fails
             execution
@@ -1049,7 +1051,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(:rules_time_range, time_range)
-      |> assign(:rules_page, 1)  # Reset to first page when changing time range
+      # Reset to first page when changing time range
+      |> assign(:rules_page, 1)
       |> load_rule_executions()
 
     {:noreply, socket}
@@ -2870,31 +2873,39 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if tenant_id && current_user do
       try do
         # Use the minutes-based action for better granularity
-        query = ReactiveProxy.RoutingRules.RuleExecution
-                |> Ash.Query.for_read(:recent_executions_minutes, %{
-                  tenant_id: tenant_id,
-                  minutes: time_range_minutes
-                })
-                |> Ash.Query.load(:routing_rule)
+        query =
+          ReactiveProxy.RoutingRules.RuleExecution
+          |> Ash.Query.for_read(:recent_executions_minutes, %{
+            tenant_id: tenant_id,
+            minutes: time_range_minutes
+          })
+          |> Ash.Query.load(:routing_rule)
 
         # First get total count
         count_query = query
-        total_count = case Ash.count(count_query, actor: current_user, tenant: tenant_id) do
-          {:ok, count} -> count
-          _ -> 0
-        end
+
+        total_count =
+          case Ash.count(count_query, actor: current_user, tenant: tenant_id) do
+            {:ok, count} -> count
+            _ -> 0
+          end
 
         # Add pagination
         offset = (page - 1) * per_page
-        paginated_query = query
-                          |> Ash.Query.offset(offset)
-                          |> Ash.Query.limit(per_page)
+
+        paginated_query =
+          query
+          |> Ash.Query.offset(offset)
+          |> Ash.Query.limit(per_page)
 
         # Pass the current_user as actor and set tenant for authorization
         case Ash.read(paginated_query, actor: current_user, tenant: tenant_id) do
           {:ok, executions} ->
             require Logger
-            Logger.info("Loaded #{length(executions)} rule executions for page #{page} (total: #{total_count})")
+
+            Logger.info(
+              "Loaded #{length(executions)} rule executions for page #{page} (total: #{total_count})"
+            )
 
             socket
             |> assign(:rules_total_count, total_count)

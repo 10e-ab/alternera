@@ -71,9 +71,9 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       argument :minutes, :integer, default: 5
 
       filter expr(
-        tenant_id == ^arg(:tenant_id) and
-        inserted_at > ago(^arg(:minutes), :minute)
-      )
+               tenant_id == ^arg(:tenant_id) and
+                 inserted_at > ago(^arg(:minutes), :minute)
+             )
 
       prepare build(sort: [inserted_at: :desc], limit: 500)
     end
