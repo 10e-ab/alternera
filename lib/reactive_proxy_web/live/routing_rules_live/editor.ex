@@ -436,6 +436,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           description: params["description"],
           priority: params["priority"],
           enabled: params["enabled"],
+          continue: params["continue"],
           conditions: params["conditions"] || [],
           request_transformations: params["request_transformations"] || [],
           response_transformations: params["response_transformations"] || []
@@ -470,6 +471,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       description: params["description"],
       priority: params["priority"],
       enabled: params["enabled"],
+      continue: params["continue"],
       conditions: params["conditions"] || [],
       request_transformations: params["request_transformations"] || [],
       response_transformations: params["response_transformations"] || []
@@ -503,6 +505,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       host_pattern: :string,
       priority: :integer,
       enabled: :boolean,
+      continue: :boolean,
       conditions: :map,
       request_transformations: :map,
       response_transformations: :map
@@ -517,10 +520,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   defp prepare_params(params, tenant_id) do
     # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)
     enabled_value = Map.get(params, "enabled") in ["on", "true", true]
+    continue_value = Map.get(params, "continue") in ["on", "true", true]
 
     params
     |> Map.put("tenant_id", tenant_id)
     |> Map.put("enabled", enabled_value)
+    |> Map.put("continue", continue_value)
     |> Map.update("priority", 100, fn p ->
       case p do
         p when is_binary(p) -> String.to_integer(p)
@@ -681,6 +686,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           type="checkbox"
           label="Enabled"
         />
+
+        <div>
+          <.input
+            field={@form[:continue]}
+            type="checkbox"
+            label="Continue Processing"
+          />
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            When enabled, matching rules with lower priority will also be evaluated and applied
+          </p>
+        </div>
 
         <%!-- Conditions Section --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
@@ -1144,7 +1160,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             type="submit"
             class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
           >
-            <.icon name="hero-plus" class="w-4 h-4" />
             {if @rule.id, do: "Update Rule", else: "Create Rule"}
           </button>
         </div>

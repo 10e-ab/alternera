@@ -49,6 +49,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :host_pattern,
         :priority,
         :enabled,
+        :continue,
         :conditions,
         :request_transformations,
         :response_transformations,
@@ -78,6 +79,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :host_pattern,
         :priority,
         :enabled,
+        :continue,
         :conditions,
         :request_transformations,
         :response_transformations,
@@ -139,6 +141,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :host_pattern,
         :priority,
         :enabled,
+        :continue,
         :conditions,
         :request_transformations,
         :response_transformations,
@@ -222,6 +225,12 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     attribute :enabled, :boolean do
       allow_nil? false
       default true
+      public? true
+    end
+
+    attribute :continue, :boolean do
+      allow_nil? false
+      default false
       public? true
     end
 

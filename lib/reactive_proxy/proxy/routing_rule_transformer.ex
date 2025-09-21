@@ -291,10 +291,63 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   defp apply_path_transformations(request, nil), do: request
 
+  # New format with action parameter
+  defp apply_path_transformations(
+         request,
+         %{"type" => "path", "action" => action} = transformation
+       ) do
+    case action do
+      "prefix" ->
+        prefix = transformation["value"] || ""
+        current_path = request[:path] || "/"
+        new_path = "#{prefix}#{current_path}"
+
+        request
+        |> Map.put(:path, new_path)
+        |> update_url_with_path(new_path)
+
+      "strip_prefix" ->
+        prefix = transformation["value"] || ""
+        current_path = request[:path] || "/"
+
+        new_path =
+          if String.starts_with?(current_path, prefix) do
+            String.replace_prefix(current_path, prefix, "") || "/"
+          else
+            current_path
+          end
+
+        request
+        |> Map.put(:path, new_path)
+        |> update_url_with_path(new_path)
+
+      "rewrite" ->
+        new_path = transformation["value"] || "/"
+        # Ensure the new path starts with /
+        normalized_new_path =
+          if String.starts_with?(new_path, "/") do
+            new_path
+          else
+            "/" <> new_path
+          end
+
+        request
+        |> Map.put(:path, normalized_new_path)
+        |> update_url_with_path(normalized_new_path)
+
+      _ ->
+        request
+    end
+  end
+
+  # Legacy format for backward compatibility
   defp apply_path_transformations(request, %{"type" => "prefix", "add" => prefix}) do
     current_path = request[:path] || "/"
     new_path = "#{prefix}#{current_path}"
-    Map.put(request, :path, new_path)
+
+    request
+    |> Map.put(:path, new_path)
+    |> update_url_with_path(new_path)
   end
 
   defp apply_path_transformations(request, %{"type" => "strip", "remove" => prefix}) do
@@ -307,7 +360,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         current_path
       end
 
-    Map.put(request, :path, new_path)
+    request
+    |> Map.put(:path, new_path)
+    |> update_url_with_path(new_path)
   end
 
   defp apply_path_transformations(request, %{"type" => "rewrite", "new_path" => new_path}) do
@@ -333,6 +388,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   end
 
   defp apply_path_transformations(request, _), do: request
+
+  # Helper to update URL when path changes
+  defp update_url_with_path(request, new_path) do
+    if request[:url] do
+      uri = URI.parse(request.url)
+      new_url = %{uri | path: new_path} |> URI.to_string()
+      Map.put(request, :url, new_url)
+    else
+      request
+    end
+  end
 
   # Query Transformations
 

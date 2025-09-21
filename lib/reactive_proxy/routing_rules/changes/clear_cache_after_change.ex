@@ -18,7 +18,22 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
           "Clearing routing rule cache for tenant #{tenant_id} after #{changeset.action.name} (rule: #{record.name})"
         )
 
+        # Broadcast the change via PubSub for cache invalidation
+        event_type =
+          case changeset.action.name do
+            :destroy -> :rules_deleted
+            _ -> :rule_changed
+          end
+
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "routing_rules:changes",
+          {event_type, tenant_id}
+        )
+
         # Clear the cache for this specific tenant
+        # The RoutingRuleEngine will handle this via the PubSub message,
+        # but we also call it directly for backward compatibility
         ReactiveProxy.Proxy.RoutingRuleEngine.clear_cache(tenant_id)
 
         # Also clear from the ETS cache if it exists

@@ -363,7 +363,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     Status
                   </th>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Priority
+                    Continue
                   </th>
                   <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     Actions
@@ -408,9 +408,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     </.link>
                   </td>
                   <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    <div class="text-xs">
-                      Priority: {rule.priority}
-                    </div>
+                    <%= if Map.get(rule, :continue, false) do %>
+                      <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                        <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
+                      </span>
+                    <% else %>
+                      <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+                        <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
+                      </span>
+                    <% end %>
                   </td>
                   <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                     <div class="flex items-center justify-end space-x-2">
