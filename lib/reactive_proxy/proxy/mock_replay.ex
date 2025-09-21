@@ -14,9 +14,6 @@ defmodule ReactiveProxy.Proxy.MockReplay do
   alias ReactiveProxy.Testing.{TestMatcher, TestExecutor}
   alias ReactiveProxy.BodyStorage
 
-  @mock_header "reactive-mock-id"
-  @mock_header_uppercase "REACTIVE-MOCK-ID"
-
   @doc """
   Checks if a request has the mock header.
   Returns {:mock, mock_id} if present, :no_mock otherwise.
