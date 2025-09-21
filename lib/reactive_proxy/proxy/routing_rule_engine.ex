@@ -89,8 +89,30 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   def handle_call({:apply_rules, request, tenant_id}, _from, state) do
     start_time = System.monotonic_time(:microsecond)
 
+    # Emit telemetry start event
+    metadata = %{
+      tenant_id: tenant_id,
+      request_method: request[:method],
+      request_host: request[:host]
+    }
+
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :apply, :start],
+      %{system_time: System.system_time()},
+      metadata
+    )
+
     # Get rules from cache or database
+    cache_start = System.monotonic_time(:microsecond)
     {rules, cache_hit?, state} = get_tenant_rules(tenant_id, state)
+    cache_duration = System.monotonic_time(:microsecond) - cache_start
+
+    # Emit cache telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :cache, if(cache_hit?, do: :hit, else: :miss)],
+      %{duration: cache_duration, rules_count: length(rules)},
+      metadata
+    )
 
     # Update cache stats
     state = update_cache_stats(state, cache_hit?)
@@ -98,6 +120,21 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Find matching rules and apply transformations
     case process_request(request, rules, tenant_id, start_time) do
       {:ok, transformed_request, applied_rules} ->
+        # Calculate total duration
+        total_duration = System.monotonic_time(:microsecond) - start_time
+
+        # Emit telemetry stop event
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :apply, :stop],
+          %{
+            duration: total_duration,
+            rules_evaluated: length(rules),
+            rules_matched: length(applied_rules),
+            transformed: request != transformed_request
+          },
+          Map.put(metadata, :rule_ids, Enum.map(applied_rules, & &1.id))
+        )
+
         # Store applied rules for response transformation
         state =
           if applied_rules != [] do
@@ -117,6 +154,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         {:reply, {:ok, transformed_request, applied_rules}, state}
 
       {:error, reason} ->
+        # Emit error telemetry
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :apply, :error],
+          %{duration: System.monotonic_time(:microsecond) - start_time},
+          Map.put(metadata, :error, inspect(reason))
+        )
+
         Logger.error("Error processing routing rules: #{inspect(reason)}")
         state = update_in(state.stats.errors, &(&1 + 1))
         {:reply, {:ok, request}, state}
@@ -125,7 +169,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   @impl true
   def handle_call(
-        {:apply_response_transformations, response, request_id, _tenant_id},
+        {:apply_response_transformations, response, request_id, tenant_id},
         _from,
         state
       ) do
@@ -144,8 +188,29 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
             applied_rules
           )
 
-        # Log response transformation execution for audit
-        execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
+        # Calculate execution time
+        execution_time_us = System.monotonic_time(:microsecond) - start_time
+        execution_time_ms = execution_time_us / 1000
+
+        # Emit telemetry for response transformation
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :response_transform],
+          %{
+            duration: execution_time_us,
+            transformations_count:
+              Enum.sum(
+                Enum.map(applied_rules, fn r ->
+                  length(r.response_transformations || [])
+                end)
+              ),
+            transformed: response != transformed_response
+          },
+          %{
+            tenant_id: tenant_id,
+            request_id: request_id,
+            rule_ids: Enum.map(applied_rules, & &1.id)
+          }
+        )
 
         # Log response transformations asynchronously
         Task.start(fn ->
@@ -289,6 +354,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   defp process_request(request, rules, tenant_id, start_time) do
+    # Track matching performance
+    match_start = System.monotonic_time(:microsecond)
+
     # Find all matching rules
     matching_rules =
       rules
@@ -296,14 +364,48 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       # Lower number = higher priority
       |> Enum.sort_by(& &1.priority)
 
+    match_duration = System.monotonic_time(:microsecond) - match_start
+
+    # Emit telemetry for rule matching
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :match],
+      %{
+        duration: match_duration,
+        rules_evaluated: length(rules),
+        rules_matched: length(matching_rules)
+      },
+      %{
+        tenant_id: tenant_id,
+        request_method: request[:method],
+        request_host: request[:host]
+      }
+    )
+
     if matching_rules == [] do
       {:ok, request, []}
     else
       # Apply transformations from only the highest priority matching rule
+      transform_start = System.monotonic_time(:microsecond)
       highest_priority_rule = List.first(matching_rules)
 
       transformed =
         RoutingRuleTransformer.apply_request_transformations(request, [highest_priority_rule])
+
+      transform_duration = System.monotonic_time(:microsecond) - transform_start
+
+      # Emit telemetry for transformation
+      :telemetry.execute(
+        [:reactive_proxy, :routing_rules, :transform],
+        %{
+          duration: transform_duration,
+          transformations_count: length(highest_priority_rule.request_transformations || [])
+        },
+        %{
+          tenant_id: tenant_id,
+          rule_id: highest_priority_rule.id,
+          rule_name: highest_priority_rule.name
+        }
+      )
 
       applied_rules = [highest_priority_rule]
 

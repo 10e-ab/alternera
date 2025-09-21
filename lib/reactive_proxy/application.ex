@@ -62,6 +62,7 @@ defmodule ReactiveProxy.Application do
       {:ok, _pid} = result ->
         # Attach telemetry handlers after supervisor starts
         ReactiveProxy.Telemetry.PassthroughMetrics.attach_handlers()
+        ReactiveProxy.Telemetry.RoutingRulesHandler.setup()
         result
 
       error ->
