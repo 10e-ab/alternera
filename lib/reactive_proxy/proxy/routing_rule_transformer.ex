@@ -22,10 +22,34 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   Applies response transformations from matching rules to the response.
   """
   def apply_response_transformations(response, rules) do
-    Enum.reduce(rules, response, fn rule, acc_response ->
+    # Convert Req.Response to map format for transformations
+    response_map = case response do
+      %Req.Response{} = req_resp ->
+        %{
+          headers: req_resp.headers,
+          status: req_resp.status,
+          body: req_resp.body
+        }
+      other ->
+        other
+    end
+
+    # Apply transformations
+    transformed = Enum.reduce(rules, response_map, fn rule, acc_response ->
       transformations = rule.response_transformations || %{}
       apply_transformations(acc_response, transformations, :response)
     end)
+
+    # Convert back to Req.Response if needed
+    case response do
+      %Req.Response{} ->
+        Logger.debug("Converting back to Req.Response. Transformed headers: #{inspect(transformed.headers)}")
+        updated_response = %{response | headers: transformed.headers}
+        Logger.debug("Final Req.Response headers: #{inspect(updated_response.headers)}")
+        updated_response
+      _ ->
+        transformed
+    end
   end
 
   # Private Functions
@@ -39,9 +63,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         "url" -> apply_url_transformations(acc, transformation)
         "headers" -> apply_header_transformations(acc, transformation, type)
         "path" -> apply_path_transformations(acc, transformation)
+        "rewrite" -> apply_path_transformations(acc, transformation)  # Handle path rewrite
         "query" -> apply_query_transformations(acc, transformation)
         "body" -> apply_body_transformations(acc, transformation)
         "rewrite_host" -> apply_url_transformations(acc, transformation)
+        "protocol" -> apply_protocol_transformation(acc, transformation)
         _ -> acc
       end
     end)
@@ -92,6 +118,46 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   defp apply_url_transformations(request, _), do: request
 
+  # Protocol Transformations
+
+  defp apply_protocol_transformation(request, %{"type" => "protocol", "target_protocol" => target_protocol}) do
+    rewrite_protocol(request, target_protocol)
+  end
+
+  defp apply_protocol_transformation(request, %{type: "protocol", target_protocol: target_protocol}) do
+    rewrite_protocol(request, target_protocol)
+  end
+
+  defp apply_protocol_transformation(request, _), do: request
+
+  defp rewrite_protocol(request, target_protocol) when target_protocol in ["http", "https"] do
+    # Parse current URL
+    current_url = HttpUtils.build_url(request)
+    uri = URI.parse(current_url)
+
+    # Adjust port based on protocol if it's a default port
+    new_port =
+      cond do
+        # If switching to HTTPS and current port is 80 (HTTP default), remove it (use HTTPS default)
+        target_protocol == "https" and uri.port == 80 -> nil
+        # If switching to HTTP and current port is 443 (HTTPS default), remove it (use HTTP default)
+        target_protocol == "http" and uri.port == 443 -> nil
+        # Otherwise keep the current port
+        true -> uri.port
+      end
+
+    # Build new URL with target protocol and adjusted port
+    new_uri = %{uri | scheme: target_protocol, port: new_port}
+    new_url = URI.to_string(new_uri)
+
+    request
+    |> Map.put(:url, new_url)
+    |> Map.put(:scheme, target_protocol)
+    |> Map.put(:port, new_port)
+  end
+
+  defp rewrite_protocol(request, _), do: request
+
   defp rewrite_host(request, target_host) do
     # Parse current URL
     current_url = HttpUtils.build_url(request)
@@ -140,24 +206,32 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   defp apply_header_transformations(data, nil, _type), do: data
 
-  defp apply_header_transformations(data, header_transforms, _type) do
+  defp apply_header_transformations(data, header_transforms, type) do
     headers = data[:headers] || %{}
+
+    Logger.debug("Applying header transformations. Original headers: #{inspect(headers)}")
+    Logger.debug("Header transforms: #{inspect(header_transforms)}")
 
     headers =
       headers
-      |> add_headers(header_transforms["add"] || header_transforms[:add], data)
+      |> add_headers(header_transforms["add"] || header_transforms[:add], data, type)
       |> remove_headers(header_transforms["remove"] || header_transforms[:remove])
-      |> modify_headers(header_transforms["modify"] || header_transforms[:modify], data)
+      |> modify_headers(header_transforms["modify"] || header_transforms[:modify], data, type)
+
+    Logger.debug("Headers after transformation: #{inspect(headers)}")
 
     Map.put(data, :headers, headers)
   end
 
-  defp add_headers(headers, nil, _data), do: headers
+  defp add_headers(headers, nil, _data, _type), do: headers
 
-  defp add_headers(headers, additions, data) when is_map(additions) do
+  defp add_headers(headers, additions, data, type) when is_map(additions) do
     Enum.reduce(additions, headers, fn {name, value}, acc ->
       resolved_value = HttpUtils.resolve_variables(value, data)
-      Map.put(acc, name, resolved_value)
+      # For response headers, wrap in list to match expected header format for Req.Response
+      # For request headers, keep as string
+      header_value = if type == :response, do: [resolved_value], else: resolved_value
+      Map.put(acc, name, header_value)
     end)
   end
 
@@ -175,9 +249,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     end)
   end
 
-  defp modify_headers(headers, nil, _data), do: headers
+  defp modify_headers(headers, nil, _data, _type), do: headers
 
-  defp modify_headers(headers, modifications, data) when is_map(modifications) do
+  defp modify_headers(headers, modifications, data, type) when is_map(modifications) do
     Enum.reduce(modifications, headers, fn {name, new_value}, acc ->
       # Find existing header (case-insensitive)
       existing_key =
@@ -187,10 +261,12 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
       if existing_key do
         resolved_value = HttpUtils.resolve_variables(new_value, data)
+        # For response headers, wrap in list; for request headers, keep as string
+        header_value = if type == :response, do: [resolved_value], else: resolved_value
 
         acc
         |> Map.delete(existing_key)
-        |> Map.put(name, resolved_value)
+        |> Map.put(name, header_value)
       else
         acc
       end
@@ -221,7 +297,25 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   end
 
   defp apply_path_transformations(request, %{"type" => "rewrite", "new_path" => new_path}) do
-    Map.put(request, :path, new_path)
+    # Ensure the new path starts with /
+    normalized_new_path =
+      if String.starts_with?(new_path, "/") do
+        new_path
+      else
+        "/" <> new_path
+      end
+
+    # Update both path and URL to ensure the change is reflected
+    updated_request = Map.put(request, :path, normalized_new_path)
+
+    # Rebuild the URL with the new path
+    if updated_request[:url] do
+      uri = URI.parse(updated_request.url)
+      new_url = %{uri | path: normalized_new_path} |> URI.to_string()
+      Map.put(updated_request, :url, new_url)
+    else
+      updated_request
+    end
   end
 
   defp apply_path_transformations(request, _), do: request

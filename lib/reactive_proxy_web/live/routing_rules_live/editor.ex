@@ -1,5 +1,6 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   use ReactiveProxyWeb, :live_component
+  require Logger
 
   alias ReactiveProxy.RoutingRules
 
@@ -55,9 +56,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> build_changeset(updated_params)
       |> Map.put(:action, :validate)
 
-    updated_rule = Ecto.Changeset.apply_changes(changeset)
-
-    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+    # DON'T update the rule in the socket - this causes Ash to not see changes
+    # Only update the form to show validation errors
+    {:noreply, assign(socket, form: to_form(changeset))}
   end
 
   @impl true
@@ -75,54 +76,62 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   @impl true
-  def handle_event("add_condition", _params, socket) do
-    form = socket.assigns.form
+  def handle_event("add_condition", %{"condition_type" => condition_type}, socket)
+      when condition_type != "" do
     rule = socket.assigns.rule
 
-    # Preserve form data
-    updated_rule = %{
-      rule
-      | name: form[:name].value,
-        description: form[:description].value,
-        host_pattern: form[:host_pattern].value,
-        priority: form[:priority].value || 100,
-        enabled: form[:enabled].value
-    }
-
     # Handle both list and map formats
-    conditions = list_to_map_for_ui(Map.get(updated_rule, :conditions))
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
 
-    new_conditions =
-      Map.put(conditions, "new_#{System.unique_integer([:positive])}", %{
-        "type" => "path",
-        "pattern" => "",
-        "operator" => "equals"
-      })
+    new_condition =
+      case condition_type do
+        "path" ->
+          %{"type" => "path", "pattern" => "", "operator" => "equals"}
 
-    updated_rule = Map.put(updated_rule, :conditions, new_conditions)
+        "method" ->
+          %{"type" => "method", "value" => "GET"}
+
+        "protocol" ->
+          %{"type" => "protocol", "value" => "https"}
+
+        "headers" ->
+          %{"type" => "headers", "name" => "", "value" => ""}
+
+        "query" ->
+          %{"type" => "query", "name" => "", "value" => ""}
+
+        "port" ->
+          %{"type" => "port", "value" => ""}
+
+        _ ->
+          %{"type" => condition_type, "value" => ""}
+      end
+
+    new_key = "cond_#{System.unique_integer([:positive])}"
+    new_conditions = Map.put(conditions, new_key, new_condition)
+
+    updated_rule = Map.put(rule, :conditions, new_conditions)
     changeset = build_changeset(updated_rule)
 
-    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+    {:noreply,
+     socket
+     |> assign(:rule, updated_rule)
+     |> assign(:form, to_form(changeset))}
+  end
+
+  @impl true
+  def handle_event("add_condition", _params, socket) do
+    # Ignore when no selection
+    {:noreply, socket}
   end
 
   @impl true
   def handle_event("remove_condition", %{"key" => key}, socket) do
-    form = socket.assigns.form
     rule = socket.assigns.rule
-
-    # Preserve form data
-    updated_rule = %{
-      rule
-      | name: form[:name].value,
-        description: form[:description].value,
-        host_pattern: form[:host_pattern].value,
-        priority: form[:priority].value || 100,
-        enabled: form[:enabled].value
-    }
 
     # Handle both list and map formats
     conditions =
-      case Map.get(updated_rule, :conditions) do
+      case Map.get(rule, :conditions) do
         nil ->
           %{}
 
@@ -140,7 +149,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
     new_conditions = Map.delete(conditions, key)
 
-    updated_rule = Map.put(updated_rule, :conditions, new_conditions)
+    updated_rule = Map.put(rule, :conditions, new_conditions)
     changeset = build_changeset(updated_rule)
 
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
@@ -168,6 +177,73 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     changeset = build_changeset(updated_rule)
 
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("update_condition_form", %{"key" => key, "field" => field, "value" => value}, socket) do
+    rule = socket.assigns.rule
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_rule = Map.put(rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("update_condition", %{"key" => key, "field" => field, "value" => value}, socket) do
+    rule = socket.assigns.rule
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_rule = Map.put(rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("update_condition_method", %{"key" => key, "value" => method_value}, socket) do
+    rule = socket.assigns.rule
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+    # Update the method value of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put("value", method_value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_rule = Map.put(rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("update_condition", params, socket) do
+    # Fallback handler for malformed condition update events
+    Logger.debug("Ignoring malformed update_condition event: #{inspect(params)}")
+    {:noreply, socket}
   end
 
   @impl true
@@ -247,21 +323,32 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Handle both list and map formats
     transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
 
-    new_transformation =
-      case transformation_type do
-        "url" -> %{"type" => "rewrite_host", "target_host" => ""}
-        "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
-        "path" -> %{"type" => "rewrite", "new_path" => ""}
-        _ -> %{"type" => transformation_type}
-      end
+    # Check if host rewrite already exists
+    has_host_rewrite = Enum.any?(Map.values(transformations), fn t ->
+      Map.get(t, "type") == "rewrite_host"
+    end)
 
-    new_key = "transform_#{System.unique_integer([:positive])}"
-    new_transformations = Map.put(transformations, new_key, new_transformation)
+    # Prevent adding multiple host rewrites
+    if transformation_type == "host" && has_host_rewrite do
+      {:noreply, assign(socket, :form_error, "Only one host rewrite is allowed per rule")}
+    else
+      new_transformation =
+        case transformation_type do
+          "protocol" -> %{"type" => "protocol", "target_protocol" => "https"}
+          "host" -> %{"type" => "rewrite_host", "target_host" => ""}
+          "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+          "path" -> %{"type" => "rewrite", "new_path" => ""}
+          _ -> %{"type" => transformation_type}
+        end
 
-    updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
-    changeset = build_changeset(updated_rule)
+      new_key = "transform_#{System.unique_integer([:positive])}"
+      new_transformations = Map.put(transformations, new_key, new_transformation)
 
-    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+      updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
+      changeset = build_changeset(updated_rule)
+
+      {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+    end
   end
 
   def handle_event("add_transformation", _params, socket) do
@@ -328,8 +415,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Creating new rule
     params = prepare_params(rule_params, socket.assigns.tenant_id)
 
-    Logger.info("Creating rule with params: #{inspect(params)}")
-    Logger.info("Current user: #{inspect(socket.assigns.current_user)}")
 
     # Use Ash.Changeset directly like the admin form does
     result =
@@ -370,29 +455,28 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Updating existing rule
     params = prepare_params(rule_params, socket.assigns.tenant_id)
 
-    Logger.info("Updating rule with params: #{inspect(params)}")
-
     # Use Ash.Changeset directly like the admin form does
-    result =
+    update_attrs = %{
+      name: params["name"],
+      host_pattern: params["host_pattern"],
+      description: params["description"],
+      priority: params["priority"],
+      enabled: params["enabled"],
+      conditions: params["conditions"] || [],
+      request_transformations: params["request_transformations"] || [],
+      response_transformations: params["response_transformations"] || []
+    }
+
+
+    changeset =
       socket.assigns.rule
-      |> Ash.Changeset.for_update(
-        :update,
-        %{
-          name: params["name"],
-          host_pattern: params["host_pattern"],
-          description: params["description"],
-          priority: params["priority"],
-          enabled: params["enabled"],
-          conditions: params["conditions"] || [],
-          request_transformations: params["request_transformations"] || [],
-          response_transformations: params["response_transformations"] || []
-        },
-        actor: socket.assigns.current_user
-      )
-      |> Ash.update()
+      |> Ash.Changeset.for_update(:update, update_attrs, actor: socket.assigns.current_user)
+
+
+    result = Ash.update(changeset)
 
     case result do
-      {:ok, _rule} ->
+      {:ok, _updated_rule} ->
         # Clear the rules cache for this tenant so changes are reflected immediately
         RoutingRules.clear_cache(params["tenant_id"])
         send(self(), {:rule_saved, :updated})
@@ -425,23 +509,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   defp prepare_params(params, tenant_id) do
+    # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)
+    enabled_value = Map.get(params, "enabled") in ["on", "true", true]
+
     params
     |> Map.put("tenant_id", tenant_id)
+    |> Map.put("enabled", enabled_value)
     |> Map.update("priority", 100, fn p ->
       case p do
         p when is_binary(p) -> String.to_integer(p)
         p when is_integer(p) -> p
         _ -> 100
-      end
-    end)
-    |> Map.update("enabled", true, fn e ->
-      case e do
-        "true" -> true
-        "false" -> false
-        "on" -> true
-        true -> true
-        false -> false
-        _ -> true
       end
     end)
     |> Map.update("conditions", %{}, &convert_map_to_list/1)
@@ -486,7 +564,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
   defp transformation_types do
     [
-      {"URL Rewriting", "url"},
+      {"Protocol Rewrite", "protocol"},
+      {"Host Rewrite", "host"},
       {"Header Manipulation", "headers"},
       {"Path Transformation", "path"},
       {"Query Parameters", "query"}
@@ -500,7 +579,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       {"Headers", "headers"},
       {"Query Parameters", "query"},
       {"Port", "port"},
-      {"Scheme", "scheme"}
+      {"Protocol", "protocol"}
     ]
   end
 
@@ -591,115 +670,197 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           />
         </div>
 
-        <div class="flex items-center">
-          <input
-            type="checkbox"
-            id="rule_enabled"
-            name="routing_rule[enabled]"
-            checked={@form[:enabled].value}
-            class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
-          />
-          <label for="rule_enabled" class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-            Enabled
-          </label>
-        </div>
-        
-    <!-- Conditions Section -->
+        <.input
+          field={@form[:enabled]}
+          type="checkbox"
+          label="Enabled"
+        />
+
+    <%!-- Conditions Section --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
-            <button
-              type="button"
-              phx-click="add_condition"
+            <select
+              phx-change="add_condition"
               phx-target={@myself}
-              class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-md"
+              name="condition_type"
+              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <.icon name="hero-plus" class="h-3 w-3 inline mr-1" /> Add Condition
-            </button>
+              <option value="">Add condition...</option>
+              <option value="path">Path Pattern</option>
+              <option value="method">Method</option>
+              <option value="protocol">Protocol</option>
+              <option value="headers">Headers</option>
+              <option value="query">Query Parameters</option>
+              <option value="port">Port</option>
+            </select>
           </div>
 
           <div class="space-y-2">
             <div
               :for={{key, condition} <- Map.get(@rule, :conditions, %{})}
-              class="flex items-center space-x-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
+              class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
             >
-              <select
-                phx-change="update_condition"
-                phx-value-key={key}
-                phx-value-field="type"
-                phx-target={@myself}
-                value={Map.get(condition, "type", "path")}
-                class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="path">Path</option>
-                <option value="method">Method</option>
-                <option value="headers">Headers</option>
-                <option value="query">Query</option>
-                <option value="port">Port</option>
-                <option value="scheme">Scheme</option>
-              </select>
-
-              <%= if Map.get(condition, "type") == "method" do %>
-                <select
-                  phx-change="update_condition"
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <%= case condition["type"] do %>
+                    <% "path" -> %>
+                      Path Pattern
+                    <% "method" -> %>
+                      Method
+                    <% "protocol" -> %>
+                      Protocol
+                    <% "headers" -> %>
+                      Headers
+                    <% "query" -> %>
+                      Query Parameters
+                    <% "port" -> %>
+                      Port
+                    <% _ -> %>
+                      <%= condition["type"] || "Condition" %>
+                  <% end %>
+                </span>
+                <button
+                  type="button"
+                  phx-click="remove_condition"
                   phx-value-key={key}
-                  phx-value-field="value"
                   phx-target={@myself}
-                  value={Map.get(condition, "value", "GET")}
-                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                 >
-                  <option value="GET">GET</option>
-                  <option value="POST">POST</option>
-                  <option value="PUT">PUT</option>
-                  <option value="PATCH">PATCH</option>
-                  <option value="DELETE">DELETE</option>
-                  <option value="HEAD">HEAD</option>
-                  <option value="OPTIONS">OPTIONS</option>
-                </select>
-              <% else %>
-                <input
-                  type="text"
-                  phx-blur="update_condition"
-                  phx-value-key={key}
-                  phx-value-field={
-                    if Map.get(condition, "type") == "port", do: "value", else: "pattern"
-                  }
-                  phx-target={@myself}
-                  value={
-                    Map.get(
-                      condition,
-                      if(Map.get(condition, "type") == "port", do: "value", else: "pattern"),
-                      ""
-                    )
-                  }
-                  placeholder={
-                    case Map.get(condition, "type") do
-                      "path" -> "e.g., /api/*"
-                      "headers" -> "e.g., Authorization"
-                      "query" -> "e.g., api_key=*"
-                      "port" -> "e.g., 8080"
-                      "scheme" -> "e.g., https"
-                      _ -> "Pattern"
-                    end
-                  }
-                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-              <% end %>
+                  <.icon name="hero-trash" class="h-3 w-3" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                phx-click="remove_condition"
-                phx-value-key={key}
-                phx-target={@myself}
-                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-              >
-                <.icon name="hero-trash" class="h-4 w-4" />
-              </button>
+              <%= case condition["type"] do %>
+                <% "method" -> %>
+                  <div class="flex flex-wrap gap-2">
+                    <div
+                      :for={method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]}
+                      class="flex items-center"
+                    >
+                      <label class="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name={"method_condition_#{key}"}
+                          value={method}
+                          checked={Map.get(condition, "value") == method}
+                          phx-click="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-value-value={method}
+                          phx-target={@myself}
+                          class="mr-1"
+                        />
+                        <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                      </label>
+                    </div>
+                  </div>
+                <% "protocol" -> %>
+                  <div class="flex items-center space-x-2">
+                    <label class="flex items-center">
+                      <input
+                        type="radio"
+                        name={"protocol_condition_#{key}"}
+                        value="http"
+                        checked={Map.get(condition, "value") == "http"}
+                        phx-click="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-value-value="http"
+                        phx-target={@myself}
+                        class="mr-1"
+                      />
+                      HTTP
+                    </label>
+                    <label class="flex items-center">
+                      <input
+                        type="radio"
+                        name={"protocol_condition_#{key}"}
+                        value="https"
+                        checked={Map.get(condition, "value") == "https"}
+                        phx-click="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-value-value="https"
+                        phx-target={@myself}
+                        class="mr-1"
+                      />
+                      HTTPS
+                    </label>
+                  </div>
+                <% "path" -> %>
+                  <div>
+                    <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                      Pattern & Operator
+                    </div>
+                    <div class="flex space-x-2">
+                      <input
+                        type="text"
+                        phx-blur="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="pattern"
+                        phx-target={@myself}
+                        value={Map.get(condition, "pattern", "")}
+                        placeholder="e.g., /api/* or /erp-sapi/v1/ping"
+                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                      <select
+                        phx-change="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="operator"
+                        phx-target={@myself}
+                        value={Map.get(condition, "operator", "equals")}
+                        class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option value="equals">Equals</option>
+                        <option value="starts_with">Starts with</option>
+                        <option value="contains">Contains</option>
+                        <option value="regex">Regex</option>
+                      </select>
+                    </div>
+                  </div>
+                <% "port" -> %>
+                  <input
+                    type="number"
+                    phx-blur="update_condition"
+                    phx-value-key={key}
+                    phx-value-field="value"
+                    phx-target={@myself}
+                    value={Map.get(condition, "value", "")}
+                    placeholder="e.g., 8080, 443"
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                <% _ -> %>
+                  <input
+                    type="text"
+                    phx-blur="update_condition"
+                    phx-value-key={key}
+                    phx-value-field={
+                      if Map.get(condition, "type") == "port", do: "value", else: "pattern"
+                    }
+                    phx-target={@myself}
+                    value={
+                      Map.get(
+                        condition,
+                        if(Map.get(condition, "type") == "port", do: "value", else: "pattern"),
+                        ""
+                      )
+                    }
+                    placeholder={
+                      case Map.get(condition, "type") do
+                        "headers" -> "e.g., Authorization"
+                        "query" -> "e.g., api_key=*"
+                        _ -> "Pattern"
+                      end
+                    }
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+              <% end %>
             </div>
           </div>
         </div>
         
-    <!-- Request Transformations -->
+    <%!-- Request Transformations --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -712,7 +873,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
               <option value="">Add transformation...</option>
-              <option value="url">URL Rewriting</option>
+              <option value="protocol">Protocol Rewrite</option>
+              <option value="host">Host Rewrite</option>
               <option value="headers">Header Manipulation</option>
               <option value="path">Path Transformation</option>
             </select>
@@ -726,6 +888,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               <div class="flex items-center justify-between mb-2">
                 <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
                   <%= case transformation["type"] do %>
+                    <% "protocol" -> %>
+                      Protocol Rewrite
                     <% "rewrite_host" -> %>
                       Host Rewrite
                     <% "headers" -> %>
@@ -733,7 +897,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "rewrite" -> %>
                       Path Rewrite
                     <% _ -> %>
-                      {transformation["type"] || "Transformation"}
+                      <%= transformation["type"] || "Transformation" %>
                   <% end %>
                 </span>
                 <button
@@ -749,6 +913,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               </div>
 
               <%= case transformation["type"] do %>
+                <% "protocol" -> %>
+                  <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                    Target Protocol
+                  </div>
+                  <div class="flex items-center space-x-2">
+                    <label class="flex items-center">
+                      <input
+                        type="radio"
+                        name={"protocol_#{key}"}
+                        value="http"
+                        checked={transformation["target_protocol"] == "http"}
+                        phx-click="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="target_protocol"
+                        phx-value-value="http"
+                        phx-target={@myself}
+                        class="mr-1"
+                      />
+                      HTTP
+                    </label>
+                    <label class="flex items-center">
+                      <input
+                        type="radio"
+                        name={"protocol_#{key}"}
+                        value="https"
+                        checked={transformation["target_protocol"] != "http"}
+                        phx-click="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="target_protocol"
+                        phx-value-value="https"
+                        phx-target={@myself}
+                        class="mr-1"
+                      />
+                      HTTPS
+                    </label>
+                  </div>
                 <% "rewrite_host" -> %>
                   <input
                     type="text"
@@ -792,6 +994,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     </div>
                     <div>
                       <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Modify Headers (JSON format - replaces existing values)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="modify"
+                        phx-target={@myself}
+                        placeholder='{"User-Agent": "MyCustomAgent/1.0", "Accept": "application/json"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
                         Remove Headers (comma-separated)
                       </label>
                       <input
@@ -814,7 +1031,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           </div>
         </div>
         
-    <!-- Response Transformations -->
+    <%!-- Response Transformations --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -841,7 +1058,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "headers" -> %>
                       Headers
                     <% _ -> %>
-                      {transformation["type"] || "Transformation"}
+                      <%= transformation["type"] || "Transformation" %>
                   <% end %>
                 </span>
                 <button
@@ -873,6 +1090,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         rows="2"
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
                       ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Modify Headers (JSON format - replaces existing values)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="response"
+                        phx-value-key={key}
+                        phx-value-field="modify"
+                        phx-target={@myself}
+                        placeholder='{"Cache-Control": "max-age=3600", "X-Frame-Options": "SAMEORIGIN"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
                     </div>
                     <div>
                       <label class="text-xs text-gray-600 dark:text-gray-400">
@@ -911,7 +1143,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
           >
             <.icon name="hero-plus" class="w-4 h-4" />
-            {if @rule.id, do: "Update Rule", else: "Create Rule"}
+            <%= if @rule.id, do: "Update Rule", else: "Create Rule" %>
           </button>
         </div>
       </form>

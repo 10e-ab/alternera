@@ -5,34 +5,122 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
   @impl true
   def update(%{rule: rule} = assigns, socket) do
+    # Build a default test URL based on the rule's conditions
+    default_path = extract_default_path_from_conditions(rule.conditions)
+    default_method = extract_default_method_from_conditions(rule.conditions)
+    default_protocol = extract_default_protocol_from_conditions(rule.conditions)
+
     socket =
       socket
       |> assign(assigns)
-      |> assign(:test_url, "http://#{rule.host_pattern}/test")
-      |> assign(:test_method, "GET")
+      |> assign(:test_protocol, default_protocol)
+      |> assign(:test_host, rule.host_pattern)
+      |> assign(:test_path, default_path)
+      |> assign(:test_method, default_method)
       |> assign(:test_headers, "Host: #{rule.host_pattern}")
+      |> assign(:test_query_params, "")
       |> assign(:test_result, nil)
 
     {:ok, socket}
   end
 
+  defp extract_default_path_from_conditions(conditions) when is_list(conditions) do
+    # Try to find a path condition to use as the default test path
+    path_condition = Enum.find(conditions, fn
+      %{"type" => "path", "pattern" => _pattern} -> true
+      _ -> false
+    end)
+
+    case path_condition do
+      %{"pattern" => pattern} ->
+        # Ensure path starts with /
+        if String.starts_with?(pattern, "/") do
+          pattern
+        else
+          "/#{pattern}"
+        end
+      _ ->
+        "/test"
+    end
+  end
+
+  defp extract_default_path_from_conditions(_), do: "/test"
+
+  defp extract_default_method_from_conditions(conditions) when is_list(conditions) do
+    # Try to find a method condition to use as the default test method
+    method_condition = Enum.find(conditions, fn
+      %{"type" => "method", "value" => _method} -> true
+      _ -> false
+    end)
+
+    case method_condition do
+      %{"value" => method} -> method
+      _ -> "GET"
+    end
+  end
+
+  defp extract_default_method_from_conditions(conditions) when is_map(conditions) do
+    # Handle map format for backward compatibility
+    case Map.values(conditions) |> Enum.find(fn cond -> cond["type"] == "method" end) do
+      %{"value" => method} -> method
+      _ -> "GET"
+    end
+  end
+
+  defp extract_default_method_from_conditions(_), do: "GET"
+
+  defp extract_default_protocol_from_conditions(conditions) when is_list(conditions) do
+    # Try to find a protocol condition to use as the default test protocol
+    protocol_condition = Enum.find(conditions, fn
+      %{"type" => "protocol", "value" => _protocol} -> true
+      _ -> false
+    end)
+
+    case protocol_condition do
+      %{"value" => protocol} -> protocol
+      _ -> "https"
+    end
+  end
+
+  defp extract_default_protocol_from_conditions(conditions) when is_map(conditions) do
+    # Handle map format for backward compatibility
+    case Map.values(conditions) |> Enum.find(fn cond -> cond["type"] == "protocol" end) do
+      %{"value" => protocol} -> protocol
+      _ -> "https"
+    end
+  end
+
+  defp extract_default_protocol_from_conditions(_), do: "https"
+
   @impl true
   def handle_event("update_test", params, socket) do
     socket =
       socket
-      |> assign(:test_url, params["test_url"])
-      |> assign(:test_method, params["test_method"])
-      |> assign(:test_headers, params["test_headers"])
+      |> assign(:test_protocol, params["test_protocol"] || socket.assigns.test_protocol)
+      |> assign(:test_host, params["test_host"] || socket.assigns.test_host)
+      |> assign(:test_path, params["test_path"] || socket.assigns.test_path)
+      |> assign(:test_method, params["test_method"] || socket.assigns.test_method)
+      |> assign(:test_headers, params["test_headers"] || socket.assigns.test_headers)
+      |> assign(:test_query_params, params["test_query_params"] || socket.assigns.test_query_params)
 
     {:noreply, socket}
   end
 
+
   @impl true
   def handle_event("run_test", _params, socket) do
+    # Build the full URL from parts
+    base_url = "#{socket.assigns.test_protocol}://#{socket.assigns.test_host}#{socket.assigns.test_path}"
+    test_url = if socket.assigns.test_query_params != "" do
+      "#{base_url}?#{socket.assigns.test_query_params}"
+    else
+      base_url
+    end
+
     result =
       run_rule_test(
         socket.assigns.rule,
-        socket.assigns.test_url,
+        test_url,
         socket.assigns.test_method,
         socket.assigns.test_headers,
         socket.assigns.tenant_id
@@ -46,28 +134,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     headers = parse_headers(headers_text)
 
     # Build request
+    uri = URI.parse(url)
     request = %{
       method: method,
       url: url,
       headers: headers,
-      path: URI.parse(url).path || "/",
-      host: headers["Host"] || URI.parse(url).host,
+      path: uri.path || "/",
+      host: headers["Host"] || uri.host,
+      scheme: uri.scheme || "https",
+      query_string: uri.query || "",
       client_ip: "127.0.0.1",
       request_id: "test-#{System.unique_integer([:positive])}"
     }
 
+    # Debug logging
+    require Logger
+    Logger.info("Test request: #{inspect(request)}")
+
     # Apply rules through the engine
     case RoutingRuleEngine.apply_rules(request, tenant_id) do
-      {:ok, transformed} ->
+      {:ok, transformed, rules} ->
+        matched = request != transformed
+        Logger.info("Rule match result: matched=#{matched}, rules_applied=#{length(rules)}")
+        Logger.info("Request equals transformed: #{request == transformed}")
+        Logger.info("Original URL: #{request.url}")
+        Logger.info("Transformed URL: #{transformed.url}")
+        Logger.info("Original headers: #{inspect(request.headers)}")
+        Logger.info("Transformed headers: #{inspect(transformed.headers)}")
+
         %{
           success: true,
           original: request,
           transformed: transformed,
-          matched: request != transformed,
+          matched: matched,
           transformations_applied: extract_transformations(request, transformed)
         }
 
       {:error, reason} ->
+        Logger.error("Rule test error: #{inspect(reason)}")
         %{
           success: false,
           error: inspect(reason)
@@ -75,6 +179,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     end
   rescue
     error ->
+      Logger.error("Rule test exception: #{inspect(error)}")
       %{
         success: false,
         error: inspect(error)
@@ -132,138 +237,205 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   @impl true
   def render(assigns) do
     ~H"""
-    <div>
-      <h2 class="text-lg font-medium leading-6 text-gray-900 dark:text-white mb-4">
+    <div class="mt-3">
+      <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">
         Test Rule: {@rule.name}
-      </h2>
+      </h3>
 
-      <div class="space-y-6">
-        <!-- Test Configuration -->
-        <div class="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg">
-          <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-3">Test Request</h3>
-
-          <div class="space-y-4">
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Method</label>
-              <select
-                phx-change="update_test"
-                phx-target={@myself}
-                name="test_method"
-                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white shadow-sm"
-              >
-                <option value="GET">GET</option>
-                <option value="POST">POST</option>
-                <option value="PUT">PUT</option>
-                <option value="PATCH">PATCH</option>
-                <option value="DELETE">DELETE</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">URL</label>
-              <input
-                type="text"
-                phx-change="update_test"
-                phx-target={@myself}
-                name="test_url"
-                value={@test_url}
-                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white shadow-sm"
-                placeholder="http://example.com/path"
-              />
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                Headers
-              </label>
-              <textarea
-                phx-change="update_test"
-                phx-target={@myself}
-                name="test_headers"
-                rows="3"
-                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white shadow-sm font-mono text-xs"
-                placeholder="Host: example.com&#10;X-Custom-Header: value"
-              >{@test_headers}</textarea>
-            </div>
+      <form phx-change="update_test" phx-target={@myself} class="space-y-4">
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label
+              for="test_protocol"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >
+              Protocol
+            </label>
+            <select
+              id="test_protocol"
+              name="test_protocol"
+              value={@test_protocol}
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="http" selected={@test_protocol == "http"}>HTTP</option>
+              <option value="https" selected={@test_protocol == "https"}>HTTPS</option>
+            </select>
           </div>
 
-          <div class="mt-4">
-            <button
-              type="button"
-              phx-click="run_test"
-              phx-target={@myself}
-              class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"
+          <div>
+            <label
+              for="test_method"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
             >
-              <.icon name="hero-play" class="h-4 w-4 mr-2" /> Run Test
-            </button>
+              Method
+            </label>
+            <select
+              id="test_method"
+              name="test_method"
+              value={@test_method}
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="GET" selected={@test_method == "GET"}>GET</option>
+              <option value="POST" selected={@test_method == "POST"}>POST</option>
+              <option value="PUT" selected={@test_method == "PUT"}>PUT</option>
+              <option value="PATCH" selected={@test_method == "PATCH"}>PATCH</option>
+              <option value="DELETE" selected={@test_method == "DELETE"}>DELETE</option>
+            </select>
           </div>
         </div>
-        
-    <!-- Test Results -->
-        <div
-          :if={@test_result}
-          class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4"
-        >
-          <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-3">Test Results</h3>
 
-          <div :if={@test_result.success}>
-            <div class={[
-              "mb-3 px-3 py-2 rounded-md text-sm",
-              if(@test_result.matched,
-                do: "bg-green-50 text-green-800",
-                else: "bg-yellow-50 text-yellow-800"
-              )
-            ]}>
-              {if @test_result.matched, do: "✓ Rule matched and applied", else: "⚠ Rule did not match"}
-            </div>
+        <div>
+          <label
+            for="test_host"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Host
+          </label>
+          <input
+            type="text"
+            id="test_host"
+            name="test_host"
+            value={@test_host}
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="example.com or example.com:8080"
+          />
+        </div>
 
-            <div :if={@test_result.matched} class="space-y-3">
-              <div>
-                <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                  Original Request
-                </h4>
-                <div class="mt-1 bg-gray-50 dark:bg-gray-900 p-2 rounded text-xs font-mono">
-                  <div>{@test_result.original.method} {@test_result.original.url}</div>
-                  <div
-                    :for={{k, v} <- @test_result.original.headers}
-                    class="text-gray-600 dark:text-gray-400"
-                  >
-                    {k}: {v}
-                  </div>
-                </div>
-              </div>
+        <div>
+          <label
+            for="test_path"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Path
+          </label>
+          <input
+            type="text"
+            id="test_path"
+            name="test_path"
+            value={@test_path}
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="/api/endpoint"
+          />
+        </div>
 
-              <div>
-                <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                  Transformed Request
-                </h4>
-                <div class="mt-1 bg-green-50 dark:bg-green-900/20 p-2 rounded text-xs font-mono">
-                  <div>{@test_result.transformed.method} {@test_result.transformed.url}</div>
-                  <div
-                    :for={{k, v} <- @test_result.transformed.headers}
-                    class="text-gray-600 dark:text-gray-400"
-                  >
-                    {k}: {v}
-                  </div>
-                </div>
-              </div>
+        <div>
+          <label
+            for="test_query_params"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Query Parameters
+          </label>
+          <input
+            type="text"
+            id="test_query_params"
+            name="test_query_params"
+            value={@test_query_params}
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="key1=value1&key2=value2"
+          />
+        </div>
 
-              <div>
-                <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                  Transformations Applied
-                </h4>
-                <ul class="mt-1 list-disc list-inside text-sm text-gray-700 dark:text-gray-300">
-                  <li :for={transformation <- @test_result.transformations_applied}>
-                    {transformation}
-                  </li>
-                </ul>
-              </div>
-            </div>
+        <div>
+          <label
+            for="test_headers"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Headers
+          </label>
+          <textarea
+            id="test_headers"
+            name="test_headers"
+            rows="3"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            placeholder="Host: example.com&#10;X-Custom-Header: value"
+          >{@test_headers}</textarea>
+        </div>
+
+        <div class="flex justify-end space-x-3 pt-4">
+          <button
+            type="button"
+            phx-click="close_test"
+            class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md flex items-center gap-2 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+            Cancel
+          </button>
+          <button
+            type="button"
+            phx-click="run_test"
+            phx-target={@myself}
+            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+          >
+            <.icon name="hero-play" class="w-4 h-4" />
+            Run Test
+          </button>
+        </div>
+      </form>
+
+      <!-- Test Results -->
+      <div
+        :if={@test_result}
+        class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4"
+      >
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">Test Results</h4>
+
+        <div :if={@test_result.success}>
+          <div class={[
+            "mb-3 px-3 py-2 rounded-md text-sm",
+            if(@test_result.matched,
+              do: "bg-green-50 text-green-800",
+              else: "bg-yellow-50 text-yellow-800"
+            )
+          ]}>
+            {if @test_result.matched, do: "✓ Rule matched and applied", else: "⚠ Rule did not match"}
           </div>
 
-          <div :if={!@test_result.success} class="bg-red-50 text-red-800 p-3 rounded-md text-sm">
-            <strong>Error:</strong> {@test_result.error}
+          <div :if={@test_result.matched} class="space-y-3">
+            <div>
+              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                Original Request
+              </h4>
+              <div class="mt-1 bg-gray-50 dark:bg-gray-900 p-2 rounded text-xs font-mono">
+                <div>{@test_result.original.method} {@test_result.original.url}</div>
+                <div
+                  :for={{k, v} <- @test_result.original.headers}
+                  class="text-gray-600 dark:text-gray-400"
+                >
+                  {k}: {v}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                Transformed Request
+              </h4>
+              <div class="mt-1 bg-green-50 dark:bg-green-900/20 p-2 rounded text-xs font-mono">
+                <div>{@test_result.transformed.method} {@test_result.transformed.url}</div>
+                <div
+                  :for={{k, v} <- @test_result.transformed.headers}
+                  class="text-gray-600 dark:text-gray-400"
+                >
+                  {k}: {v}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                Transformations Applied
+              </h4>
+              <ul class="mt-1 list-disc list-inside text-sm text-gray-700 dark:text-gray-300">
+                <li :for={transformation <- @test_result.transformations_applied}>
+                  {transformation}
+                </li>
+              </ul>
+            </div>
           </div>
+        </div>
+
+        <div :if={!@test_result.success} class="bg-red-50 text-red-800 p-3 rounded-md text-sm">
+          <strong>Error:</strong> {@test_result.error}
         </div>
       </div>
     </div>

@@ -33,7 +33,18 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   Evaluates both host pattern and additional conditions.
   """
   def matches?(rule, request) do
-    host_matches?(rule, request) && conditions_match?(rule, request)
+    host_match = host_matches?(rule, request)
+    conditions_match = conditions_match?(rule, request)
+
+    if not host_match do
+      Logger.debug("Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}")
+    end
+
+    if host_match and not conditions_match do
+      Logger.debug("Rule #{rule[:name] || rule.name} - conditions mismatch")
+    end
+
+    host_match && conditions_match
   end
 
   @doc """
@@ -55,14 +66,106 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   Evaluates all conditions in the rule against the request.
   """
   def conditions_match?(rule, request) do
-    conditions = rule.conditions || %{}
+    conditions = rule.conditions || []
 
-    Enum.all?(conditions, fn {condition_type, condition_value} ->
-      evaluate_condition(condition_type, condition_value, request)
-    end)
+    # Handle both array format (new) and map format (legacy)
+    case conditions do
+      conditions when is_list(conditions) ->
+        # New format: array of condition objects
+        Enum.all?(conditions, fn condition ->
+          evaluate_condition_object(condition, request)
+        end)
+
+      conditions when is_map(conditions) ->
+        # Legacy format: map with condition types as keys
+        Enum.all?(conditions, fn {condition_type, condition_value} ->
+          evaluate_condition(condition_type, condition_value, request)
+        end)
+
+      _ ->
+        # No conditions means it matches
+        true
+    end
   end
 
   # Private Functions
+
+  defp evaluate_condition_object(%{"type" => "path", "pattern" => pattern, "operator" => operator}, request) do
+    request_path = request[:path] || "/"
+
+    # Normalize paths - ensure both have or don't have leading slash for comparison
+    normalized_request_path = String.trim_leading(request_path, "/")
+    normalized_pattern = String.trim_leading(pattern, "/")
+
+    case operator do
+      "equals" ->
+        # For equals, compare both normalized and original to handle both cases
+        request_path == pattern || normalized_request_path == normalized_pattern
+      "starts_with" ->
+        String.starts_with?(request_path, pattern) ||
+        String.starts_with?(normalized_request_path, normalized_pattern)
+      "contains" ->
+        String.contains?(request_path, pattern)
+      "regex" ->
+        case Regex.compile(pattern) do
+          {:ok, regex} -> Regex.match?(regex, request_path)
+          {:error, _} -> false
+        end
+      _ ->
+        # Default to equals for unknown operators
+        request_path == pattern || normalized_request_path == normalized_pattern
+    end
+  end
+
+  defp evaluate_condition_object(%{"type" => "method", "value" => allowed_methods}, request) do
+    request_method = String.upcase(to_string(request[:method] || ""))
+    methods = if is_list(allowed_methods), do: allowed_methods, else: [allowed_methods]
+    request_method in Enum.map(methods, &String.upcase/1)
+  end
+
+  defp evaluate_condition_object(%{"type" => "header", "name" => header_name, "value" => expected_value}, request) do
+    request_headers = normalize_headers(request[:headers] || %{})
+    normalized_name = String.downcase(header_name)
+    actual_value = Map.get(request_headers, normalized_name)
+
+    case expected_value do
+      nil -> Map.has_key?(request_headers, normalized_name)
+      value -> actual_value == value
+    end
+  end
+
+  defp evaluate_condition_object(%{"type" => "query", "name" => param_name, "value" => expected_value}, request) do
+    query_params = parse_query_string(request[:query_string] || "")
+    actual_value = Map.get(query_params, param_name)
+
+    case expected_value do
+      nil -> Map.has_key?(query_params, param_name)
+      value -> actual_value == value
+    end
+  end
+
+  defp evaluate_condition_object(%{"type" => "protocol", "value" => expected_protocol}, request) do
+    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
+    String.downcase(expected_protocol) == request_scheme
+  end
+
+  defp evaluate_condition_object(%{"type" => "port", "value" => expected_port}, request) do
+    request_port = extract_port_from_request(request)
+    case {expected_port, request_port} do
+      {port, port} when is_integer(port) -> true
+      {port_str, port} when is_binary(port_str) and is_integer(port) ->
+        String.to_integer(port_str) == port
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  defp evaluate_condition_object(condition, _request) do
+    Logger.debug("Unknown condition format: #{inspect(condition)}")
+    # Unknown conditions don't block matching
+    true
+  end
 
   defp do_compile_pattern(pattern) do
     # Check if pattern is already in regex format (starts with ^)
@@ -174,14 +277,23 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     request_port == allowed_port
   end
 
-  defp evaluate_condition("scheme", allowed_schemes, request) when is_list(allowed_schemes) do
+  defp evaluate_condition("protocol", allowed_protocols, request) when is_list(allowed_protocols) do
     request_scheme = String.downcase(to_string(request[:scheme] || "http"))
-    request_scheme in Enum.map(allowed_schemes, &String.downcase/1)
+    request_scheme in Enum.map(allowed_protocols, &String.downcase/1)
+  end
+
+  defp evaluate_condition("protocol", allowed_protocol, request) do
+    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
+    String.downcase(allowed_protocol) == request_scheme
+  end
+
+  # Keep backward compatibility with "scheme"
+  defp evaluate_condition("scheme", allowed_schemes, request) when is_list(allowed_schemes) do
+    evaluate_condition("protocol", allowed_schemes, request)
   end
 
   defp evaluate_condition("scheme", allowed_scheme, request) do
-    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
-    String.downcase(allowed_scheme) == request_scheme
+    evaluate_condition("protocol", allowed_scheme, request)
   end
 
   # Catch-all for unknown conditions - log and skip
