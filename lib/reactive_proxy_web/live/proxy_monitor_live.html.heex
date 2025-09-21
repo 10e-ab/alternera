@@ -60,6 +60,19 @@
             >
               Passthrough Traffic
             </button>
+            <button
+              phx-click="switch_tab"
+              phx-value-tab="applied_rules"
+              class={[
+                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
+                @active_tab == "applied_rules" &&
+                  "border-blue-500 text-blue-600 dark:text-blue-400",
+                @active_tab != "applied_rules" &&
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+              ]}
+            >
+              Applied Rules
+            </button>
           </nav>
         </div>
       </div>
@@ -648,6 +661,20 @@
           time_range={@time_range}
           streams={@streams}
           passthrough_hosts_stream={@streams.passthrough_hosts}
+        />
+      </div>
+
+      <%!-- Applied Rules (only for applied_rules tab) --%>
+      <div :if={@active_tab == "applied_rules"} class="space-y-6">
+        <.applied_rules_table
+          stream={@streams.rule_executions}
+          timezone={@timezone}
+          tenant_id={@current_tenant_id}
+          time_range={Map.get(assigns, :rules_time_range, 5)}
+          page={Map.get(assigns, :rules_page, 1)}
+          per_page={Map.get(assigns, :rules_per_page, 20)}
+          total_count={Map.get(assigns, :rules_total_count, 0)}
+          expanded_rules={Map.get(assigns, :expanded_rules, MapSet.new())}
         />
       </div>
     </div>

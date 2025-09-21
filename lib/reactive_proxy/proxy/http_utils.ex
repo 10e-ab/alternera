@@ -61,8 +61,10 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
       case String.split(param, "=", parts: 2) do
         [key, value] ->
           Map.put(acc, URI.decode_www_form(key), URI.decode_www_form(value))
+
         [key] ->
           Map.put(acc, URI.decode_www_form(key), "")
+
         _ ->
           acc
       end

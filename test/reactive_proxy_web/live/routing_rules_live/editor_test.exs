@@ -10,12 +10,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       # Create test tenant and user
       tenant = create_tenant(%{name: "Test Tenant"})
 
-      user = create_user(%{
-        email: "test_#{System.unique_integer([:positive])}@example.com",
-        password: "Password123!",
-        password_confirmation: "Password123!",
-        current_tenant_id: tenant.id
-      })
+      user =
+        create_user(%{
+          email: "test_#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
 
       # Create a test routing rule
       rule =
@@ -56,16 +57,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       {:ok, view, _html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
       # Add a new condition
-      html_after_add = view
-      |> element("button", "Add Condition")
-      |> render_click()
+      html_after_add =
+        view
+        |> element("button", "Add Condition")
+        |> render_click()
 
       # Find the new condition key in the HTML
       new_key = Regex.run(~r/phx-value-key="(new_\d+)"/, html_after_add) |> List.last()
 
       # Update the new condition type to headers
       view
-      |> element("[phx-change=\"update_condition\"][phx-value-key=\"#{new_key}\"][phx-value-field=\"type\"]")
+      |> element(
+        "[phx-change=\"update_condition\"][phx-value-key=\"#{new_key}\"][phx-value-field=\"type\"]"
+      )
       |> render_change(%{
         "key" => new_key,
         "field" => "type",
@@ -74,7 +78,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       # Update the pattern field
       view
-      |> element("[phx-blur=\"update_condition\"][phx-value-key=\"#{new_key}\"][phx-value-field=\"pattern\"]")
+      |> element(
+        "[phx-blur=\"update_condition\"][phx-value-key=\"#{new_key}\"][phx-value-field=\"pattern\"]"
+      )
       |> render_blur(%{
         "key" => new_key,
         "field" => "pattern",
@@ -136,7 +142,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       # Update the method condition from GET to POST
       view
-      |> element("[phx-change=\"update_condition\"][phx-value-key=\"item_1\"][phx-value-field=\"value\"]")
+      |> element(
+        "[phx-change=\"update_condition\"][phx-value-key=\"item_1\"][phx-value-field=\"value\"]"
+      )
       |> render_change(%{
         "key" => "item_1",
         "field" => "value",
@@ -145,7 +153,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       # Update the path pattern
       view
-      |> element("[phx-blur=\"update_condition\"][phx-value-key=\"item_0\"][phx-value-field=\"pattern\"]")
+      |> element(
+        "[phx-blur=\"update_condition\"][phx-value-key=\"item_0\"][phx-value-field=\"pattern\"]"
+      )
       |> render_blur(%{
         "key" => "item_0",
         "field" => "pattern",
@@ -233,5 +243,4 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       assert headers_condition["name"] == "X-API-Key"
     end
   end
-
 end

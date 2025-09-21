@@ -121,21 +121,36 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   @impl true
-  def handle_event("toggle_enabled", %{"id" => id}, socket) do
+  def handle_event("toggle_enabled", %{"rule_id" => id}, socket) do
     actor = socket.assigns.current_user
+    require Logger
 
+    # Direct database update using Ash API
     try do
-      # Get the rule - this will raise if not found
-      rule = RoutingRules.get_rule!(id, actor: actor)
+      # Get a fresh copy from the database - don't use cached state
+      fresh_rule = ReactiveProxy.RoutingRules.get_rule!(id, actor: actor)
 
-      # Toggle the enabled status
-      case RoutingRules.update_rule(rule, %{enabled: !rule.enabled}, actor: actor) do
-        {:ok, _updated_rule} ->
-          message = if !rule.enabled, do: "Rule enabled", else: "Rule disabled"
+      # Toggle based on the fresh database state
+      new_enabled = !fresh_rule.enabled
 
-          # Clear the cache for this tenant
-          RoutingRules.clear_cache(socket.assigns.tenant_id)
+      result =
+        fresh_rule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{enabled: new_enabled},
+          actor: actor
+        )
+        |> Ash.update()
 
+      case result do
+        {:ok, updated_rule} ->
+          message =
+            if updated_rule.enabled,
+              do: "Rule '#{updated_rule.name}' enabled",
+              else: "Rule '#{updated_rule.name}' disabled"
+
+          # Cache clearing happens automatically via ClearCacheAfterChange module
+          # Reload rules to get fresh state from database
           socket =
             socket
             |> notify_success(message)
@@ -144,16 +159,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           {:noreply, socket}
 
         {:error, error} ->
+          Logger.error("Failed to update rule: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update rule: #{inspect(error)}")
           {:noreply, socket}
       end
     rescue
       Ash.Error.Query.NotFound ->
+        Logger.error("Rule not found with ID: #{id}")
         socket = notify_error(socket, "Rule not found")
         {:noreply, socket}
 
-      error ->
-        socket = notify_error(socket, "Error: #{inspect(error)}")
+      e ->
+        Logger.error("Exception in toggle_enabled: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while toggling the rule")
         {:noreply, socket}
     end
   end
@@ -186,6 +204,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       socket
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
+      |> push_patch(to: ~p"/routing-rules")
 
     {:noreply, socket}
   end
@@ -238,6 +257,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
       |> load_rules()
+      |> push_patch(to: ~p"/routing-rules")
 
     {:noreply, socket}
   end
@@ -343,7 +363,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     Status
                   </th>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Statistics
+                    Priority
                   </th>
                   <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     Actions
@@ -371,30 +391,25 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     </div>
                   </td>
                   <td class="px-6 py-4 whitespace-nowrap">
-                    <button
+                    <.link
                       phx-click="toggle_enabled"
-                      phx-value-id={rule.id}
+                      phx-value-rule_id={rule.id}
                       class={[
-                        "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
+                        "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
                         if(rule.enabled,
-                          do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-                          else: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+                          do:
+                            "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
+                          else:
+                            "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                         )
                       ]}
                     >
                       {if rule.enabled, do: "Enabled", else: "Disabled"}
-                    </button>
+                    </.link>
                   </td>
                   <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    <div class="flex items-center space-x-4">
-                      <div>
-                        <div class="text-xs text-gray-400">Hits</div>
-                        <div class="font-medium">{rule.hit_count || 0}</div>
-                      </div>
-                      <div>
-                        <div class="text-xs text-gray-400">Last Used</div>
-                        <div class="font-medium">{format_timestamp(rule.last_used_at)}</div>
-                      </div>
+                    <div class="text-xs">
+                      Priority: {rule.priority}
                     </div>
                   </td>
                   <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
@@ -402,7 +417,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                       <button
                         phx-click="test_rule"
                         phx-value-id={rule.id}
-                        class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                        class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
                         title="Test Rule"
                       >
                         <.icon name="hero-beaker" class="h-4 w-4" />
@@ -465,9 +480,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         
     <!-- Test Modal -->
         <%= if @show_test do %>
-          <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+          <div
+            class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50"
+            phx-window-keydown="close_test"
+            phx-key="Escape"
+          >
             <div
-              class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white dark:bg-gray-800"
+              class="relative top-20 mx-auto p-5 border max-w-2xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
               phx-click-away="close_test"
             >
               <.live_component
@@ -484,9 +503,4 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     """
   end
 
-  defp format_timestamp(nil), do: "Never"
-
-  defp format_timestamp(timestamp) do
-    Calendar.strftime(timestamp, "%b %d, %Y")
-  end
 end

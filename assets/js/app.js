@@ -319,6 +319,64 @@ const BodyDisplay = {
   }
 };
 
+// Hook to handle row expansion in Applied Rules view
+const RuleRowExpander = {
+  mounted() {
+    // Handle click events on rows
+    this.el.addEventListener("click", (e) => {
+      // Check if we clicked on the collapse button
+      const collapseBtn = e.target.closest(".collapse-btn");
+
+      if (collapseBtn) {
+        // Handle collapse button click
+        const tr = collapseBtn.closest("tr");
+        const detailsDiv = tr.querySelector(".row-details");
+        const rowId = tr.getAttribute("data-row-id");
+
+        detailsDiv.style.display = "none";
+        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-l-2", "border-gray-300", "dark:border-gray-600");
+        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-l-2", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+
+        // Notify server
+        this.pushEvent("client_collapsed_rule", {id: rowId});
+        return;
+      }
+
+      // Check if we clicked on the main row content
+      const mainRowContent = e.target.closest(".main-row-content");
+      if (!mainRowContent) return;
+
+      // Find the parent tr
+      const tr = mainRowContent.closest("tr");
+      if (!tr) return;
+
+      const rowId = tr.getAttribute("data-row-id");
+      if (!rowId) return;
+
+      // Find the details div within this row
+      const detailsDiv = tr.querySelector(".row-details");
+      if (!detailsDiv) return;
+
+      // Toggle visibility
+      if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
+        detailsDiv.style.display = "block";
+        tr.classList.add("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-l-2", "border-gray-300", "dark:border-gray-600");
+        tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+
+        // Notify server that we expanded a row
+        this.pushEvent("client_expanded_rule", {id: rowId});
+      } else {
+        detailsDiv.style.display = "none";
+        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-l-2", "border-gray-300", "dark:border-gray-600");
+        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-l-2", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+
+        // Notify server that we collapsed a row
+        this.pushEvent("client_collapsed_rule", {id: rowId});
+      }
+    });
+  }
+};
+
 // Hook to handle row expansion in the monitoring view
 const RowExpander = {
   mounted() {
@@ -671,6 +729,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     FilterPersistence: FilterPersistenceHook,
     Download: DownloadHook,
     RowExpander: RowExpander,
+    RuleRowExpander: RuleRowExpander,
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
     CopyContent: CopyContent,

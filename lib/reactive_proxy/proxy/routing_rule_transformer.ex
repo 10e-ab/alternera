@@ -23,30 +23,37 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   """
   def apply_response_transformations(response, rules) do
     # Convert Req.Response to map format for transformations
-    response_map = case response do
-      %Req.Response{} = req_resp ->
-        %{
-          headers: req_resp.headers,
-          status: req_resp.status,
-          body: req_resp.body
-        }
-      other ->
-        other
-    end
+    response_map =
+      case response do
+        %Req.Response{} = req_resp ->
+          %{
+            headers: req_resp.headers,
+            status: req_resp.status,
+            body: req_resp.body
+          }
+
+        other ->
+          other
+      end
 
     # Apply transformations
-    transformed = Enum.reduce(rules, response_map, fn rule, acc_response ->
-      transformations = rule.response_transformations || %{}
-      apply_transformations(acc_response, transformations, :response)
-    end)
+    transformed =
+      Enum.reduce(rules, response_map, fn rule, acc_response ->
+        transformations = rule.response_transformations || %{}
+        apply_transformations(acc_response, transformations, :response)
+      end)
 
     # Convert back to Req.Response if needed
     case response do
       %Req.Response{} ->
-        Logger.debug("Converting back to Req.Response. Transformed headers: #{inspect(transformed.headers)}")
+        Logger.debug(
+          "Converting back to Req.Response. Transformed headers: #{inspect(transformed.headers)}"
+        )
+
         updated_response = %{response | headers: transformed.headers}
         Logger.debug("Final Req.Response headers: #{inspect(updated_response.headers)}")
         updated_response
+
       _ ->
         transformed
     end
@@ -63,7 +70,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         "url" -> apply_url_transformations(acc, transformation)
         "headers" -> apply_header_transformations(acc, transformation, type)
         "path" -> apply_path_transformations(acc, transformation)
-        "rewrite" -> apply_path_transformations(acc, transformation)  # Handle path rewrite
+        # Handle path rewrite
+        "rewrite" -> apply_path_transformations(acc, transformation)
         "query" -> apply_query_transformations(acc, transformation)
         "body" -> apply_body_transformations(acc, transformation)
         "rewrite_host" -> apply_url_transformations(acc, transformation)
@@ -120,11 +128,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   # Protocol Transformations
 
-  defp apply_protocol_transformation(request, %{"type" => "protocol", "target_protocol" => target_protocol}) do
+  defp apply_protocol_transformation(request, %{
+         "type" => "protocol",
+         "target_protocol" => target_protocol
+       }) do
     rewrite_protocol(request, target_protocol)
   end
 
-  defp apply_protocol_transformation(request, %{type: "protocol", target_protocol: target_protocol}) do
+  defp apply_protocol_transformation(request, %{
+         type: "protocol",
+         target_protocol: target_protocol
+       }) do
     rewrite_protocol(request, target_protocol)
   end
 

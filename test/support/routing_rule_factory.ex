@@ -137,9 +137,9 @@ defmodule ReactiveProxy.RoutingRuleFactory do
     attrs
     |> rule_execution_attrs()
     |> then(fn attrs ->
-      %ReactiveProxy.RoutingRules.RuleExecution{}
-      |> Ecto.Changeset.cast(attrs, Map.keys(attrs))
-      |> Repo.insert!()
+      ReactiveProxy.RoutingRules.RuleExecution
+      |> Ash.Changeset.for_create(:create, attrs, authorize?: false)
+      |> Ash.create!()
     end)
   end
 

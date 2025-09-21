@@ -1539,8 +1539,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Apply routing rules if tenant_id is available
     request_data =
       if tenant_id do
-        apply_routing_rules(request_data, url, tenant_id)
+        Logger.debug("Applying routing rules for HTTP request to #{url} (tenant: #{tenant_id})")
+        result = apply_routing_rules(request_data, url, tenant_id)
+
+        if result[:transformed_url] do
+          Logger.info("HTTP request transformed: #{url} -> #{result[:transformed_url]}")
+        end
+
+        result
       else
+        Logger.debug("No tenant_id, skipping routing rules for #{url}")
         request_data
       end
 
@@ -2806,14 +2814,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Build the full URL for the upstream request - handle URI tuple properly
     path =
       case request_data.uri do
-        {:abs_path, path} -> path
-        {:absoluteURI, _scheme, _host, _port, path} -> path
-        uri when is_binary(uri) -> uri
-        other -> to_string(other)
+        {:abs_path, path} ->
+          path
+
+        {:absoluteURI, _scheme, _host, _port, path} ->
+          path
+
+        uri when is_binary(uri) ->
+          # If it's a binary string, check if it starts with /
+          if String.starts_with?(uri, "/"), do: uri, else: "/" <> uri
+
+        other ->
+          Logger.warning("Unexpected URI format: #{inspect(other)}")
+          "/" <> to_string(other)
       end
 
     url = "https://#{host}:#{port}#{path}"
-    Logger.debug("Making upstream HTTPS request to: #{url}")
+
+    Logger.debug(
+      "Making upstream HTTPS request to: #{url} (URI was: #{inspect(request_data.uri)})"
+    )
 
     # Use our existing make_upstream_request function
     make_upstream_request(request_data, url)
@@ -3513,7 +3533,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       url: url,
       headers: request_data.headers,
       host: HttpUtils.extract_host_from_url(url),
-      path: request_data.path || "/",
+      path: extract_path_from_uri(request_data.uri),
       query_string: extract_query_from_uri(request_data.uri),
       scheme: if(String.starts_with?(url, "https://"), do: "https", else: "http"),
       client_ip: request_data.client_ip,
@@ -3549,20 +3569,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp update_uri_from_transformed(request_data, transformed) do
     # Update the URI if the host or path changed
-    if transformed[:url] && transformed.url != request_data[:original_url] do
-      uri = URI.parse(transformed.url)
+    cond do
+      # Check if URL was transformed
+      transformed[:url] && transformed.url != request_data[:original_url] ->
+        uri = URI.parse(transformed.url)
 
-      # Reconstruct the URI in the format expected by the proxy
-      new_uri =
-        if uri.port && uri.port not in [80, 443] do
-          "#{uri.host}:#{uri.port}#{uri.path || "/"}#{if uri.query, do: "?#{uri.query}", else: ""}"
-        else
-          "#{uri.host}#{uri.path || "/"}#{if uri.query, do: "?#{uri.query}", else: ""}"
-        end
+        # Reconstruct the URI in the format expected by the proxy
+        new_uri = {:abs_path, uri.path || "/"}
 
-      Map.put(request_data, :uri, new_uri)
-    else
-      request_data
+        Map.put(request_data, :uri, new_uri)
+
+      # Check if only path was transformed
+      transformed[:path] && transformed.path != extract_path_from_uri(request_data.uri) ->
+        # Update the URI with the new path while preserving query string if any
+        query = extract_query_from_uri(request_data.uri)
+        new_path = if query, do: "#{transformed.path}?#{query}", else: transformed.path
+        Map.put(request_data, :uri, {:abs_path, new_path})
+
+      true ->
+        request_data
     end
   end
 

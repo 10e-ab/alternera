@@ -136,12 +136,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_sort_by, :last_accessed)
       |> assign(:hosts_sort_order, :desc)
       |> assign(:hosts_search, "")
-      # Default to last 5 minutes
+      # Default to last 5 minutes for passthrough traffic
       |> assign(:time_range, 5)
+      # Default to last 5 minutes for applied rules
+      |> assign(:rules_time_range, 5)
+      # Pagination for applied rules
+      |> assign(:rules_page, 1)
+      |> assign(:rules_per_page, 20)
+      |> assign(:rules_total_count, 0)
+      |> assign(:expanded_rules, MapSet.new())
       # Initialize map for tracking hosts to prevent duplicates
       |> assign(:passthrough_hosts_map, %{})
       # Initialize stream for passthrough hosts
       |> stream(:passthrough_hosts, [], reset: true)
+      # Initialize stream for rule executions
+      |> stream(:rule_executions, [], reset: true)
 
     socket =
       if connected?(socket) do
@@ -161,6 +170,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           Phoenix.PubSub.subscribe(
             ReactiveProxy.PubSub,
             "proxy:#{tenant_id_str}:passthrough_stats"
+          )
+
+          Phoenix.PubSub.subscribe(
+            ReactiveProxy.PubSub,
+            "proxy:#{tenant_id_str}:rule_executions"
           )
 
           Logger.info("[ProxyMonitor] Subscribed to topics for tenant #{tenant_id_str}")
@@ -337,6 +351,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           client_ip: request.client_ip,
           # Mark that we only have request data (no response yet)
           status_code: nil,
+          # Include rules_applied field from request or default to false
+          rules_applied: Map.get(request, :rules_applied, false),
+          applied_rule_ids: Map.get(request, :applied_rule_ids, []),
           # Default to collapsed
           expanded: false
         }
@@ -572,6 +589,32 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  def handle_info({:rule_execution, execution}, socket) do
+    # Stream rule execution updates if we're on the applied_rules tab
+    if socket.assigns.active_tab == "applied_rules" and socket.assigns.current_tenant_id do
+      # Load the routing_rule relationship for proper display
+      execution_with_rule =
+        case ReactiveProxy.RoutingRules.get_execution(execution.id,
+               actor: %{admin: true},
+               tenant: socket.assigns.current_tenant_id,
+               load: [:routing_rule]) do
+          {:ok, loaded_execution} ->
+            loaded_execution
+          _ ->
+            # Fall back to the original execution if loading fails
+            execution
+        end
+
+      socket =
+        socket
+        |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info(:monitor_health, socket) do
     # Schedule next health check
     Process.send_after(self(), :monitor_health, @health_check_interval)
@@ -728,6 +771,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         send(self(), :load_hosts_data)
 
         socket
+      else
+        socket
+      end
+
+    # Load initial rule executions when switching to applied_rules tab
+    socket =
+      if tab == "applied_rules" and socket.assigns.current_tenant_id do
+        load_rule_executions(socket)
       else
         socket
       end
@@ -990,6 +1041,43 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     send(self(), :load_hosts_data)
     {:noreply, socket}
+  end
+
+  def handle_event("change_rules_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    socket =
+      socket
+      |> assign(:rules_time_range, time_range)
+      |> assign(:rules_page, 1)  # Reset to first page when changing time range
+      |> load_rule_executions()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("rules_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    socket =
+      socket
+      |> assign(:rules_page, page)
+      |> load_rule_executions()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("client_expanded_rule", %{"id" => row_id}, socket) do
+    expanded_rules = socket.assigns.expanded_rules
+    updated_rules = MapSet.put(expanded_rules, row_id)
+
+    {:noreply, assign(socket, :expanded_rules, updated_rules)}
+  end
+
+  def handle_event("client_collapsed_rule", %{"id" => row_id}, socket) do
+    expanded_rules = socket.assigns.expanded_rules
+    updated_rules = MapSet.delete(expanded_rules, row_id)
+
+    {:noreply, assign(socket, :expanded_rules, updated_rules)}
   end
 
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
@@ -1651,7 +1739,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :response_body_size,
       :response_storage_type,
       :response_is_truncated,
-      :proxy_user_id
+      :proxy_user_id,
+      :rules_applied,
+      :applied_rule_ids
     ]
 
     # Add fields needed for filtering if filters are active
@@ -2766,6 +2856,63 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       {:error, _} ->
         socket
+    end
+  end
+
+  # Load recent rule executions for the applied_rules tab
+  defp load_rule_executions(socket) do
+    tenant_id = socket.assigns.current_tenant_id
+    time_range_minutes = socket.assigns[:rules_time_range] || 5
+    current_user = socket.assigns[:current_user]
+    page = socket.assigns[:rules_page] || 1
+    per_page = socket.assigns[:rules_per_page] || 20
+
+    if tenant_id && current_user do
+      try do
+        # Use the minutes-based action for better granularity
+        query = ReactiveProxy.RoutingRules.RuleExecution
+                |> Ash.Query.for_read(:recent_executions_minutes, %{
+                  tenant_id: tenant_id,
+                  minutes: time_range_minutes
+                })
+                |> Ash.Query.load(:routing_rule)
+
+        # First get total count
+        count_query = query
+        total_count = case Ash.count(count_query, actor: current_user, tenant: tenant_id) do
+          {:ok, count} -> count
+          _ -> 0
+        end
+
+        # Add pagination
+        offset = (page - 1) * per_page
+        paginated_query = query
+                          |> Ash.Query.offset(offset)
+                          |> Ash.Query.limit(per_page)
+
+        # Pass the current_user as actor and set tenant for authorization
+        case Ash.read(paginated_query, actor: current_user, tenant: tenant_id) do
+          {:ok, executions} ->
+            require Logger
+            Logger.info("Loaded #{length(executions)} rule executions for page #{page} (total: #{total_count})")
+
+            socket
+            |> assign(:rules_total_count, total_count)
+            |> stream(:rule_executions, executions, reset: true)
+
+          {:error, error} ->
+            require Logger
+            Logger.error("Failed to load rule executions: #{inspect(error)}")
+            socket
+        end
+      rescue
+        e ->
+          require Logger
+          Logger.error("Failed to load rule executions: #{inspect(e)}")
+          socket
+      end
+    else
+      socket
     end
   end
 end

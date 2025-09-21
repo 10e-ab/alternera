@@ -27,7 +27,6 @@ defmodule ReactiveProxy.RoutingRules do
       define :list_rules_by_tenant, action: :by_tenant, args: [:tenant_id]
       define :list_enabled_rules_by_tenant, action: :enabled_by_tenant, args: [:tenant_id]
       define :find_rules_by_host, action: :by_host_pattern, args: [:tenant_id, :host]
-      define :increment_rule_hit_count, action: :increment_hit_count
     end
 
     resource ReactiveProxy.RoutingRules.RuleExecution do

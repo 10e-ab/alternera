@@ -23,6 +23,19 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     end
   end
 
+  json_api do
+    type "routing_rule"
+
+    routes do
+      base "/tenants/:tenant_id/routing-rules"
+      get :read
+      post :create
+      patch :update
+      delete :destroy
+      index :by_tenant
+    end
+  end
+
   actions do
     defaults []
 
@@ -50,6 +63,9 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         end
       end
 
+      # Clear routing rule cache after creation
+      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
+
       # TODO: Re-enable custom validations after fixing atomic compatibility
       # change {__MODULE__.ValidateConditions, []}
       # change {__MODULE__.ValidateTransformations, []}
@@ -71,18 +87,19 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # Disable atomic updates to avoid issues with JSONB fields
       require_atomic? false
 
+      # Clear routing rule cache after update
+      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
+
       # TODO: Re-enable custom validations after fixing atomic compatibility
       # change {__MODULE__.ValidateConditions, []}
       # change {__MODULE__.ValidateTransformations, []}
     end
 
-    update :increment_hit_count do
-      accept []
-      change atomic_update(:hit_count, expr(hit_count + 1))
-      change set_attribute(:last_used_at, expr(now()))
-    end
 
     destroy :destroy_internal do
+      require_atomic? false
+      # Clear routing rule cache after deletion
+      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
     end
 
     read :by_tenant do
@@ -116,6 +133,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
     update :update do
       primary? true
+
       accept [
         :name,
         :description,
@@ -127,11 +145,19 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :response_transformations,
         :metadata
       ]
+
       require_atomic? false
+
+      # Clear routing rule cache after update
+      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
     end
 
     destroy :destroy do
       primary? true
+      require_atomic? false
+
+      # Clear routing rule cache after deletion
+      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
     end
   end
 
@@ -164,19 +190,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     validate string_length(:description, max: 1000)
     validate string_length(:host_pattern, min: 1, max: 255)
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
-  end
-
-  json_api do
-    type "routing_rule"
-
-    routes do
-      base "/tenants/:tenant_id/routing-rules"
-      get :read
-      post :create
-      patch :update
-      delete :destroy
-      index :by_tenant
-    end
   end
 
   attributes do
@@ -229,16 +242,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       public? true
     end
 
-    # Statistics
-    attribute :hit_count, :integer do
-      allow_nil? false
-      default 0
-      public? true
-    end
-
-    attribute :last_used_at, :utc_datetime_usec do
-      public? true
-    end
 
     # Metadata
     attribute :metadata, :map do
@@ -263,9 +266,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     calculate :request_transformations_count, :integer, expr(length(request_transformations))
     calculate :response_transformations_count, :integer, expr(length(response_transformations))
 
-    calculate :is_recently_used,
-              :boolean,
-              expr(not is_nil(last_used_at) and last_used_at > ago(7, :day))
   end
 
   identities do

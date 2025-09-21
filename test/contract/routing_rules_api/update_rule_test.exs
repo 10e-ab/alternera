@@ -8,10 +8,11 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.UpdateRuleTest do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
-      admin_user = ReactiveProxy.TestHelpers.create_user(%{
-        is_super_admin: true,
-        current_tenant_id: tenant.id
-      })
+      admin_user =
+        ReactiveProxy.TestHelpers.create_user(%{
+          is_super_admin: true,
+          current_tenant_id: tenant.id
+        })
 
       # Set actor on connection
       conn = Plug.Conn.assign(conn, :actor, %{admin: true, current_tenant_id: tenant.id})

@@ -1,5 +1,6 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   use ReactiveProxyWeb, :live_component
+  require Logger
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
 
@@ -26,10 +27,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
   defp extract_default_path_from_conditions(conditions) when is_list(conditions) do
     # Try to find a path condition to use as the default test path
-    path_condition = Enum.find(conditions, fn
-      %{"type" => "path", "pattern" => _pattern} -> true
-      _ -> false
-    end)
+    path_condition =
+      Enum.find(conditions, fn
+        %{"type" => "path", "pattern" => _pattern} -> true
+        _ -> false
+      end)
 
     case path_condition do
       %{"pattern" => pattern} ->
@@ -39,6 +41,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         else
           "/#{pattern}"
         end
+
       _ ->
         "/test"
     end
@@ -48,10 +51,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
   defp extract_default_method_from_conditions(conditions) when is_list(conditions) do
     # Try to find a method condition to use as the default test method
-    method_condition = Enum.find(conditions, fn
-      %{"type" => "method", "value" => _method} -> true
-      _ -> false
-    end)
+    method_condition =
+      Enum.find(conditions, fn
+        %{"type" => "method", "value" => _method} -> true
+        _ -> false
+      end)
 
     case method_condition do
       %{"value" => method} -> method
@@ -71,10 +75,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
   defp extract_default_protocol_from_conditions(conditions) when is_list(conditions) do
     # Try to find a protocol condition to use as the default test protocol
-    protocol_condition = Enum.find(conditions, fn
-      %{"type" => "protocol", "value" => _protocol} -> true
-      _ -> false
-    end)
+    protocol_condition =
+      Enum.find(conditions, fn
+        %{"type" => "protocol", "value" => _protocol} -> true
+        _ -> false
+      end)
 
     case protocol_condition do
       %{"value" => protocol} -> protocol
@@ -101,21 +106,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
       |> assign(:test_path, params["test_path"] || socket.assigns.test_path)
       |> assign(:test_method, params["test_method"] || socket.assigns.test_method)
       |> assign(:test_headers, params["test_headers"] || socket.assigns.test_headers)
-      |> assign(:test_query_params, params["test_query_params"] || socket.assigns.test_query_params)
+      |> assign(
+        :test_query_params,
+        params["test_query_params"] || socket.assigns.test_query_params
+      )
 
     {:noreply, socket}
   end
 
-
   @impl true
   def handle_event("run_test", _params, socket) do
     # Build the full URL from parts
-    base_url = "#{socket.assigns.test_protocol}://#{socket.assigns.test_host}#{socket.assigns.test_path}"
-    test_url = if socket.assigns.test_query_params != "" do
-      "#{base_url}?#{socket.assigns.test_query_params}"
-    else
-      base_url
-    end
+    base_url =
+      "#{socket.assigns.test_protocol}://#{socket.assigns.test_host}#{socket.assigns.test_path}"
+
+    test_url =
+      if socket.assigns.test_query_params != "" do
+        "#{base_url}?#{socket.assigns.test_query_params}"
+      else
+        base_url
+      end
 
     result =
       run_rule_test(
@@ -135,6 +145,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
     # Build request
     uri = URI.parse(url)
+
     request = %{
       method: method,
       url: url,
@@ -172,6 +183,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
       {:error, reason} ->
         Logger.error("Rule test error: #{inspect(reason)}")
+
         %{
           success: false,
           error: inspect(reason)
@@ -180,6 +192,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   rescue
     error ->
       Logger.error("Rule test exception: #{inspect(error)}")
+
       %{
         success: false,
         error: inspect(error)
@@ -357,8 +370,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
             phx-click="close_test"
             class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md flex items-center gap-2 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
           >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-            Cancel
+            <.icon name="hero-x-mark" class="w-4 h-4" /> Cancel
           </button>
           <button
             type="button"
@@ -366,13 +378,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
             phx-target={@myself}
             class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
           >
-            <.icon name="hero-play" class="w-4 h-4" />
-            Run Test
+            <.icon name="hero-play" class="w-4 h-4" /> Run Test
           </button>
         </div>
       </form>
-
-      <!-- Test Results -->
+      
+    <!-- Test Results -->
       <div
         :if={@test_result}
         class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4"

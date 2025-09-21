@@ -56,7 +56,11 @@ DO NOT:
 
 # Development Guidelines
 * **CRITICAL: NEVER run `mix compile` or `mix compile --force` unless EXPLICITLY asked by the user. The developer will handle compilation.**
-* **CRITICAL: ALWAYS log errors. NEVER use `{:error, _error} ->` without logging. Every error MUST be logged with Logger.error or Logger.warning.**
+* **CRITICAL: ALWAYS log errors from Ash and Ecto. NEVER use `{:error, error} ->` without logging. Every error MUST be logged with Logger.error or Logger.warning. This includes:**
+  - All Ash operation errors (create, update, delete, etc.)
+  - All Ecto changeset errors
+  - All database connection errors
+  - Example: `{:error, error} -> Logger.error("Failed to update record: #{inspect(error)}")`
 * The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
 * You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Error Info)
 * Do not run `mix compile`, `mix compile --force`, or `mix deps.get` unless explicitly asked

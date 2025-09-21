@@ -37,7 +37,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     conditions_match = conditions_match?(rule, request)
 
     if not host_match do
-      Logger.debug("Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}")
+      Logger.debug(
+        "Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}"
+      )
     end
 
     if host_match and not conditions_match do
@@ -90,7 +92,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   # Private Functions
 
-  defp evaluate_condition_object(%{"type" => "path", "pattern" => pattern, "operator" => operator}, request) do
+  defp evaluate_condition_object(
+         %{"type" => "path", "pattern" => pattern, "operator" => operator},
+         request
+       ) do
     request_path = request[:path] || "/"
 
     # Normalize paths - ensure both have or don't have leading slash for comparison
@@ -101,16 +106,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
       "equals" ->
         # For equals, compare both normalized and original to handle both cases
         request_path == pattern || normalized_request_path == normalized_pattern
+
       "starts_with" ->
         String.starts_with?(request_path, pattern) ||
-        String.starts_with?(normalized_request_path, normalized_pattern)
+          String.starts_with?(normalized_request_path, normalized_pattern)
+
       "contains" ->
         String.contains?(request_path, pattern)
+
       "regex" ->
         case Regex.compile(pattern) do
           {:ok, regex} -> Regex.match?(regex, request_path)
           {:error, _} -> false
         end
+
       _ ->
         # Default to equals for unknown operators
         request_path == pattern || normalized_request_path == normalized_pattern
@@ -123,7 +132,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     request_method in Enum.map(methods, &String.upcase/1)
   end
 
-  defp evaluate_condition_object(%{"type" => "header", "name" => header_name, "value" => expected_value}, request) do
+  defp evaluate_condition_object(
+         %{"type" => "header", "name" => header_name, "value" => expected_value},
+         request
+       ) do
     request_headers = normalize_headers(request[:headers] || %{})
     normalized_name = String.downcase(header_name)
     actual_value = Map.get(request_headers, normalized_name)
@@ -134,7 +146,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     end
   end
 
-  defp evaluate_condition_object(%{"type" => "query", "name" => param_name, "value" => expected_value}, request) do
+  defp evaluate_condition_object(
+         %{"type" => "query", "name" => param_name, "value" => expected_value},
+         request
+       ) do
     query_params = parse_query_string(request[:query_string] || "")
     actual_value = Map.get(query_params, param_name)
 
@@ -151,11 +166,16 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   defp evaluate_condition_object(%{"type" => "port", "value" => expected_port}, request) do
     request_port = extract_port_from_request(request)
+
     case {expected_port, request_port} do
-      {port, port} when is_integer(port) -> true
+      {port, port} when is_integer(port) ->
+        true
+
       {port_str, port} when is_binary(port_str) and is_integer(port) ->
         String.to_integer(port_str) == port
-      _ -> false
+
+      _ ->
+        false
     end
   rescue
     _ -> false
@@ -277,7 +297,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     request_port == allowed_port
   end
 
-  defp evaluate_condition("protocol", allowed_protocols, request) when is_list(allowed_protocols) do
+  defp evaluate_condition("protocol", allowed_protocols, request)
+       when is_list(allowed_protocols) do
     request_scheme = String.downcase(to_string(request[:scheme] || "http"))
     request_scheme in Enum.map(allowed_protocols, &String.downcase/1)
   end

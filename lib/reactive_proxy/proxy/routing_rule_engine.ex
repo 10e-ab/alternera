@@ -199,15 +199,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           [_prefix, _unique, timestamp_str] ->
             case Integer.parse(timestamp_str) do
               {timestamp, ""} -> timestamp > cutoff_time
-              _ -> true  # Keep if we can't parse timestamp
+              # Keep if we can't parse timestamp
+              _ -> true
             end
-          _ -> true  # Keep if format doesn't match
+
+          # Keep if format doesn't match
+          _ ->
+            true
         end
       end)
       |> Map.new()
 
     # Clean up stale cache timestamps (older than 1 hour)
     stale_cutoff = System.system_time(:millisecond) - 3_600_000
+
     cleaned_cache_timestamps =
       state.cache_timestamps
       |> Enum.filter(fn {_tenant_id, timestamp} -> timestamp > stale_cutoff end)
@@ -217,14 +222,16 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     schedule_cleanup()
 
     new_state = %{
-      state |
-      request_rules: cleaned_request_rules,
-      cache_timestamps: cleaned_cache_timestamps
+      state
+      | request_rules: cleaned_request_rules,
+        cache_timestamps: cleaned_cache_timestamps
     }
 
-    Logger.debug("Cleaned up routing rule engine state: " <>
-      "#{map_size(state.request_rules) - map_size(cleaned_request_rules)} old request rules, " <>
-      "#{map_size(state.cache_timestamps) - map_size(cleaned_cache_timestamps)} stale cache timestamps")
+    Logger.debug(
+      "Cleaned up routing rule engine state: " <>
+        "#{map_size(state.request_rules) - map_size(cleaned_request_rules)} old request rules, " <>
+        "#{map_size(state.cache_timestamps) - map_size(cleaned_cache_timestamps)} stale cache timestamps"
+    )
 
     {:noreply, new_state}
   end
@@ -294,44 +301,39 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     else
       # Apply transformations from only the highest priority matching rule
       highest_priority_rule = List.first(matching_rules)
-      transformed = RoutingRuleTransformer.apply_request_transformations(request, [highest_priority_rule])
+
+      transformed =
+        RoutingRuleTransformer.apply_request_transformations(request, [highest_priority_rule])
+
       applied_rules = [highest_priority_rule]
 
-      # Log execution for audit
+      # Calculate execution time for later logging
       execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
 
-      # Log executions (sync in test env, async in others)
-      log_executions = fn ->
-        Enum.each(applied_rules, fn rule ->
-          case RoutingRules.create_execution(%{
-            routing_rule_id: rule.id,
-            tenant_id: tenant_id,
-            request_id: request[:request_id],
-            method: request[:method],
-            original_url: build_url(request),
-            transformed_url: build_url(transformed),
-            conditions_matched: true,
-            transformations_applied: %{transformations: rule.request_transformations || []},
-            execution_time_ms: execution_time_ms,
-            success: true
-          }, actor: %{admin: true}) do
-            {:ok, _execution} ->
-              # Update rule statistics only if execution was logged successfully
-              RoutingRules.increment_rule_hit_count(rule.id)
-            {:error, error} ->
-              Logger.warning("Failed to create execution log: #{inspect(error)}")
-          end
+      # Prepare rule execution data for deferred saving (after exchange is created)
+      # This data will be attached to the request and saved later with the exchange ID
+      # Note: request_id is kept for internal routing engine tracking (request/response correlation)
+      # while exchange_id will be added when the exchange is saved for database correlation
+      rule_execution_data = %{
+        routing_rule_id: highest_priority_rule.id,
+        tenant_id: tenant_id,
+        request_id: request[:request_id],
+        method: request[:method],
+        original_url: build_url(request),
+        transformed_url: build_url(transformed),
+        conditions_matched: true,
+        transformations_applied: %{transformations: highest_priority_rule.request_transformations || []},
+        execution_time_ms: execution_time_ms,
+        success: true
+      }
+
+      # Attach execution data to the applied rules for later processing
+      applied_rules_with_execution =
+        Enum.map(applied_rules, fn rule ->
+          Map.put(rule, :execution_data, rule_execution_data)
         end)
-      end
 
-      # Run synchronously in test environment to avoid DB connection issues
-      if Mix.env() == :test do
-        log_executions.()
-      else
-        Task.start(log_executions)
-      end
-
-      {:ok, transformed, applied_rules}
+      {:ok, transformed, applied_rules_with_execution}
     end
   rescue
     error ->
@@ -359,4 +361,38 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Schedule cleanup in 5 minutes
     Process.send_after(self(), :cleanup, 300_000)
   end
+
+  @doc """
+  Save rule executions after an exchange has been created.
+  This allows us to correlate rule executions with the exchange ID.
+  """
+  def save_rule_executions(matching_rules, exchange_id, tenant_id) when is_list(matching_rules) do
+    # Process rule executions asynchronously
+    Task.start(fn ->
+      Enum.each(matching_rules, fn rule ->
+        if execution_data = Map.get(rule, :execution_data) do
+          # Add the exchange_id to the execution data
+          execution_attrs = Map.put(execution_data, :exchange_id, exchange_id)
+
+          case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}) do
+            {:ok, execution} ->
+              # Broadcast for real-time updates
+              Phoenix.PubSub.broadcast(
+                ReactiveProxy.PubSub,
+                "proxy:#{tenant_id}:rule_executions",
+                {:rule_execution, execution}
+              )
+              :ok
+
+            {:error, error} ->
+              Logger.warning("Failed to create execution log for exchange #{exchange_id}: #{inspect(error)}")
+          end
+        end
+      end)
+    end)
+
+    :ok
+  end
+
+  def save_rule_executions(_, _, _), do: :ok
 end

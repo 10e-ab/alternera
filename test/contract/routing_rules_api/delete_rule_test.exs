@@ -8,10 +8,11 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.DeleteRuleTest do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
-      admin_user = ReactiveProxy.TestHelpers.create_user(%{
-        is_super_admin: true,
-        current_tenant_id: tenant.id
-      })
+      admin_user =
+        ReactiveProxy.TestHelpers.create_user(%{
+          is_super_admin: true,
+          current_tenant_id: tenant.id
+        })
 
       # Set actor on connection
       conn = Plug.Conn.assign(conn, :actor, %{admin: true, current_tenant_id: tenant.id})
@@ -50,7 +51,5 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.DeleteRuleTest do
       conn = delete(conn, "/api/tenants/#{tenant_id}/routing-rules/#{other_rule.id}")
       assert json_response(conn, 404)
     end
-
-
   end
 end

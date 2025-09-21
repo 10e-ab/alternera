@@ -8,10 +8,11 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CreateRuleTest do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
-      admin_user = ReactiveProxy.TestHelpers.create_user(%{
-        is_super_admin: true,
-        current_tenant_id: tenant.id
-      })
+      admin_user =
+        ReactiveProxy.TestHelpers.create_user(%{
+          is_super_admin: true,
+          current_tenant_id: tenant.id
+        })
 
       # Set actor on connection
       conn = Plug.Conn.assign(conn, :actor, %{admin: true, current_tenant_id: tenant.id})
@@ -75,7 +76,11 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CreateRuleTest do
       assert json = json_response(conn, 400)
       assert json["errors"]
       assert Enum.any?(json["errors"], &(&1["source"]["pointer"] == "/data/attributes/name"))
-      assert Enum.any?(json["errors"], &(&1["source"]["pointer"] == "/data/attributes/host_pattern"))
+
+      assert Enum.any?(
+               json["errors"],
+               &(&1["source"]["pointer"] == "/data/attributes/host_pattern")
+             )
     end
 
     test "validates unique name per tenant", %{conn: conn, tenant_id: tenant_id} do
@@ -259,7 +264,9 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CreateRuleTest do
       assert header_condition["name"] == "X-API-Version"
 
       # Check transformations array format
-      assert [rewrite_transform, headers_transform] = json["data"]["attributes"]["request_transformations"]
+      assert [rewrite_transform, headers_transform] =
+               json["data"]["attributes"]["request_transformations"]
+
       assert rewrite_transform["type"] == "rewrite_host"
       assert rewrite_transform["target_host"] == "backend.internal:9000"
       assert headers_transform["type"] == "headers"

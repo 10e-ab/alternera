@@ -21,20 +21,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     # Get tenant_id from auth_info for tenant-specific redaction
     tenant_id = Map.get(auth_info, :tenant_id)
-    Logger.debug("HttpExchangeRecorder.broadcast_request - auth_info: #{inspect(auth_info)}")
-    Logger.debug("HttpExchangeRecorder.broadcast_request - tenant_id: #{inspect(tenant_id)}")
-
-    Logger.debug(
-      "HttpExchangeRecorder.broadcast_request - headers before redaction: #{inspect(request_data.headers)}"
-    )
 
     # Apply redaction to headers and query params
     redacted_headers = DataRedactor.redact_headers(request_data.headers, tenant_id)
     redacted_query_params = DataRedactor.redact_query_params(query_params, tenant_id)
-
-    Logger.debug(
-      "HttpExchangeRecorder.broadcast_request - headers after redaction: #{inspect(redacted_headers)}"
-    )
 
     # Generate a temporary ID for UI tracking
     temp_request_id = Ecto.UUID.generate()
@@ -89,7 +79,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       proxy_user_id: user_id,
       tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
-      auth_ip: Map.get(auth_info, :ip)
+      auth_ip: Map.get(auth_info, :ip),
+      # Routing rules tracking
+      routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
+      matching_rules: Map.get(request_data, :matching_rules, [])
     }
   end
 
@@ -170,11 +163,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Extract tenant_id from attrs to pass as tenant option
     tenant_id = Map.get(attrs, :tenant_id)
 
-    Logger.info("Attempting to create HttpExchange with attrs: #{inspect(attrs)}")
-
     case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
-        Logger.info("HTTP exchange recorded successfully: #{exchange.id}")
+
+        # Save rule executions now that we have the exchange ID
+        if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+          ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(
+            prepared_request.matching_rules,
+            exchange.id,
+            tenant_id
+          )
+        end
 
         # Broadcast the complete exchange
         broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
@@ -238,6 +237,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
         Logger.debug("Failed HTTP exchange recorded successfully: #{exchange.id}")
+
+        # Save rule executions now that we have the exchange ID
+        if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+          ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(
+            prepared_request.matching_rules,
+            exchange.id,
+            tenant_id
+          )
+        end
 
         # Broadcast the failed exchange
         broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
@@ -359,7 +367,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Common
       # user_id is legacy - don't set it
       proxy_user_id: prepared_request.proxy_user_id,
-      tenant_id: prepared_request.tenant_id
+      tenant_id: prepared_request.tenant_id,
+      # Routing rules tracking
+      rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
+      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, []))
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(response_storage))
@@ -393,7 +404,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Common
       # user_id is legacy - don't set it
       proxy_user_id: prepared_request.proxy_user_id,
-      tenant_id: prepared_request.tenant_id
+      tenant_id: prepared_request.tenant_id,
+      # Routing rules tracking
+      rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
+      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, []))
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))
@@ -535,4 +549,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Get tenant settings from cache instead of database
     ReactiveProxy.SettingsCache.get_settings(tenant_id)
   end
+
+  # Extract rule IDs from the matching rules list
+  defp extract_rule_ids(matching_rules) when is_list(matching_rules) do
+    Enum.map(matching_rules, &Map.get(&1, :id)) |> Enum.reject(&is_nil/1)
+  end
+
+  defp extract_rule_ids(_), do: []
 end

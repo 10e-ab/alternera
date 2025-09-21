@@ -180,7 +180,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   @impl true
-  def handle_event("update_condition_form", %{"key" => key, "field" => field, "value" => value}, socket) do
+  def handle_event(
+        "update_condition_form",
+        %{"key" => key, "field" => field, "value" => value},
+        socket
+      ) do
     rule = socket.assigns.rule
 
     # Get current conditions as a map
@@ -200,7 +204,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   @impl true
-  def handle_event("update_condition", %{"key" => key, "field" => field, "value" => value}, socket) do
+  def handle_event(
+        "update_condition",
+        %{"key" => key, "field" => field, "value" => value},
+        socket
+      ) do
     rule = socket.assigns.rule
 
     # Get current conditions as a map
@@ -324,9 +332,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
 
     # Check if host rewrite already exists
-    has_host_rewrite = Enum.any?(Map.values(transformations), fn t ->
-      Map.get(t, "type") == "rewrite_host"
-    end)
+    has_host_rewrite =
+      Enum.any?(Map.values(transformations), fn t ->
+        Map.get(t, "type") == "rewrite_host"
+      end)
 
     # Prevent adding multiple host rewrites
     if transformation_type == "host" && has_host_rewrite do
@@ -415,7 +424,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Creating new rule
     params = prepare_params(rule_params, socket.assigns.tenant_id)
 
-
     # Use Ash.Changeset directly like the admin form does
     result =
       ReactiveProxy.RoutingRules.RoutingRule
@@ -467,11 +475,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       response_transformations: params["response_transformations"] || []
     }
 
-
     changeset =
       socket.assigns.rule
       |> Ash.Changeset.for_update(:update, update_attrs, actor: socket.assigns.current_user)
-
 
     result = Ash.update(changeset)
 
@@ -676,7 +682,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           label="Enabled"
         />
 
-    <%!-- Conditions Section --%>
+        <%!-- Conditions Section --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
@@ -717,7 +723,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "port" -> %>
                       Port
                     <% _ -> %>
-                      <%= condition["type"] || "Condition" %>
+                      {condition["type"] || "Condition"}
                   <% end %>
                 </span>
                 <button
@@ -769,8 +775,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         phx-value-value="http"
                         phx-target={@myself}
                         class="mr-1"
-                      />
-                      HTTP
+                      /> HTTP
                     </label>
                     <label class="flex items-center">
                       <input
@@ -784,8 +789,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         phx-value-value="https"
                         phx-target={@myself}
                         class="mr-1"
-                      />
-                      HTTPS
+                      /> HTTPS
                     </label>
                   </div>
                 <% "path" -> %>
@@ -859,8 +863,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             </div>
           </div>
         </div>
-        
-    <%!-- Request Transformations --%>
+
+        <%!-- Request Transformations --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -897,7 +901,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "rewrite" -> %>
                       Path Rewrite
                     <% _ -> %>
-                      <%= transformation["type"] || "Transformation" %>
+                      {transformation["type"] || "Transformation"}
                   <% end %>
                 </span>
                 <button
@@ -931,8 +935,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         phx-value-value="http"
                         phx-target={@myself}
                         class="mr-1"
-                      />
-                      HTTP
+                      /> HTTP
                     </label>
                     <label class="flex items-center">
                       <input
@@ -947,8 +950,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         phx-value-value="https"
                         phx-target={@myself}
                         class="mr-1"
-                      />
-                      HTTPS
+                      /> HTTPS
                     </label>
                   </div>
                 <% "rewrite_host" -> %>
@@ -1030,8 +1032,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             </div>
           </div>
         </div>
-        
-    <%!-- Response Transformations --%>
+
+        <%!-- Response Transformations --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -1058,7 +1060,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "headers" -> %>
                       Headers
                     <% _ -> %>
-                      <%= transformation["type"] || "Transformation" %>
+                      {transformation["type"] || "Transformation"}
                   <% end %>
                 </span>
                 <button
@@ -1143,7 +1145,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
           >
             <.icon name="hero-plus" class="w-4 h-4" />
-            <%= if @rule.id, do: "Update Rule", else: "Create Rule" %>
+            {if @rule.id, do: "Update Rule", else: "Create Rule"}
           </button>
         </div>
       </form>

@@ -88,7 +88,7 @@ defmodule ReactiveProxyWeb.Layouts do
               navigate="/routing-rules"
               class="px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
             >
-              <.icon name="hero-arrow-path" class="w-4 h-4 inline-block mr-1" /> Routes
+              <.icon name="hero-arrow-path" class="w-4 h-4 inline-block mr-1" /> Rules
               <.keyboard class="ml-2 text-xs opacity-70">R</.keyboard>
             </.link>
           </li>

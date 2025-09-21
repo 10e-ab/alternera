@@ -29,6 +29,7 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       accept [
         :routing_rule_id,
         :tenant_id,
+        :exchange_id,
         :request_id,
         :method,
         :original_url,
@@ -63,6 +64,18 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
              )
 
       prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :recent_executions_minutes do
+      argument :tenant_id, :uuid, allow_nil?: false
+      argument :minutes, :integer, default: 5
+
+      filter expr(
+        tenant_id == ^arg(:tenant_id) and
+        inserted_at > ago(^arg(:minutes), :minute)
+      )
+
+      prepare build(sort: [inserted_at: :desc], limit: 500)
     end
 
     read :failed_executions do
@@ -118,6 +131,12 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     end
 
     # Request details
+    attribute :exchange_id, :uuid do
+      allow_nil? true
+      public? true
+      description "The HTTP exchange this rule execution is associated with"
+    end
+
     attribute :request_id, :string do
       public? true
     end
@@ -167,6 +186,12 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
 
     belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
       attribute_writable? false
+    end
+
+    belongs_to :exchange, ReactiveProxy.Proxy.HttpExchange do
+      attribute_writable? false
+      attribute_type :uuid
+      define_attribute? false
     end
   end
 

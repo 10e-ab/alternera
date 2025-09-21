@@ -59,6 +59,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :response_time_ms,
         :retry_count,
         :responded_at,
+        # Routing rules tracking
+        :rules_applied,
+        :applied_rule_ids,
         # Multitenancy fields
         :tenant_id,
         :proxy_user_id,
@@ -239,6 +242,17 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :responded_at, :utc_datetime_usec do
       allow_nil? true
       description "Timestamp when the response was received"
+    end
+
+    # Routing rules tracking
+    attribute :rules_applied, :boolean do
+      default false
+      description "Whether any routing rules were applied to this exchange"
+    end
+
+    attribute :applied_rule_ids, {:array, :uuid} do
+      default []
+      description "IDs of routing rules that were applied to this exchange"
     end
 
     create_timestamp :created_at

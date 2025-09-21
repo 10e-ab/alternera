@@ -1,0 +1,39 @@
+defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
+  @moduledoc """
+  Clears the routing rule cache for a tenant after any routing rule change.
+  This ensures that updates to routing rules take effect immediately.
+  """
+
+  use Ash.Resource.Change
+  require Logger
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    Ash.Changeset.after_action(changeset, fn changeset, record ->
+      # Clear the cache for the tenant
+      tenant_id = record.tenant_id
+
+      if tenant_id do
+        Logger.info(
+          "Clearing routing rule cache for tenant #{tenant_id} after #{changeset.action.name} (rule: #{record.name})"
+        )
+
+        # Clear the cache for this specific tenant
+        ReactiveProxy.Proxy.RoutingRuleEngine.clear_cache(tenant_id)
+
+        # Also clear from the ETS cache if it exists
+        try do
+          :ets.delete(:routing_rules_cache, {tenant_id, :rules})
+          Logger.debug("Cleared ETS cache for tenant #{tenant_id}")
+        rescue
+          ArgumentError ->
+            Logger.debug("ETS table not found, skipping ETS cache clear")
+            # Table might not exist
+            :ok
+        end
+      end
+
+      {:ok, record}
+    end)
+  end
+end

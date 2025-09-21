@@ -570,7 +570,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       :response_body_size,
       :response_storage_type,
       :response_is_truncated,
-      :retry_count
+      :retry_count,
+      :rules_applied,
+      :applied_rule_ids
     ]
 
     # Add fields needed for filtering
