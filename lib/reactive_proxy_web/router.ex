@@ -35,8 +35,8 @@ defmodule ReactiveProxyWeb.Router do
 
     plug AshAuthentication.Strategy.ApiKey.Plug,
       resource: ReactiveProxy.Accounts.User,
-      # if you want to require an api key to be supplied, set `required?` to true
-      required?: false
+      # API key authentication is required for all API endpoints
+      required?: true
   end
 
   scope "/", ReactiveProxyWeb do
