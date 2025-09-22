@@ -3510,7 +3510,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp extract_path_from_uri({:abs_path, path}), do: path
+  defp extract_path_from_uri({:abs_path, path}) do
+    # Split off query string if present
+    case String.split(path, "?", parts: 2) do
+      [path_only, _query] -> path_only
+      [path_only] -> path_only
+    end
+  end
   defp extract_path_from_uri({:absoluteURI, _, _, _, path}), do: path
   defp extract_path_from_uri(_), do: "/"
 
@@ -3598,7 +3604,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp extract_query_from_uri({:absoluteURI, _, _, _, _, query}) when is_binary(query), do: query
+  defp extract_query_from_uri({:abs_path, path}) do
+    # Extract query string from path if present
+    case String.split(path, "?", parts: 2) do
+      [_path_only, query] -> query
+      [_path_only] -> nil
+    end
+  end
+  defp extract_query_from_uri({:absoluteURI, _, _, _, path}) do
+    # Extract query string from absoluteURI path if present
+    case String.split(path, "?", parts: 2) do
+      [_path_only, query] -> query
+      [_path_only] -> nil
+    end
+  end
   defp extract_query_from_uri(_), do: nil
 
   defp generate_request_id do

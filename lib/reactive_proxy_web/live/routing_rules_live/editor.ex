@@ -414,6 +414,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           "host" -> %{"type" => "rewrite_host", "target_host" => ""}
           "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
           "path" -> %{"type" => "rewrite", "new_path" => ""}
+          "query" -> %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
           _ -> %{"type" => transformation_type}
         end
 
@@ -963,6 +964,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               <option value="host">Host Rewrite</option>
               <option value="headers">Header Manipulation</option>
               <option value="path">Path Transformation</option>
+              <option value="query">Query Parameters</option>
             </select>
           </div>
 
@@ -982,6 +984,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       Headers
                     <% "rewrite" -> %>
                       Path Rewrite
+                    <% "query" -> %>
+                      Query Parameters
                     <% _ -> %>
                       {transformation["type"] || "Transformation"}
                   <% end %>
@@ -1103,6 +1107,55 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         phx-value-field="remove"
                         phx-target={@myself}
                         placeholder="Authorization, Cookie"
+                        value={Enum.join(transformation["remove"] || [], ", ")}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                <% "query" -> %>
+                  <div class="space-y-2">
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Add Query Parameters (JSON format)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="add"
+                        phx-target={@myself}
+                        placeholder='{"api_key": "secret123", "format": "json"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Modify Query Parameters (JSON format - replaces existing values)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="modify"
+                        phx-target={@myself}
+                        placeholder='{"page": "1", "limit": "100"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Remove Query Parameters (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="remove"
+                        phx-target={@myself}
+                        placeholder="secret, debug"
                         value={Enum.join(transformation["remove"] || [], ", ")}
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />

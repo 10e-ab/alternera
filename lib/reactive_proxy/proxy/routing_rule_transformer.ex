@@ -414,7 +414,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       |> modify_query_params(query_transforms["modify"] || query_transforms[:modify])
 
     query_string = HttpUtils.build_query_string(new_query)
-    Map.put(request, :query_string, query_string)
+
+    # Update both query_string and URL to reflect changes
+    updated_request = Map.put(request, :query_string, query_string)
+
+    if updated_request[:url] do
+      uri = URI.parse(updated_request.url)
+      new_url = %{uri | query: if(query_string == "", do: nil, else: query_string)} |> URI.to_string()
+      Map.put(updated_request, :url, new_url)
+    else
+      updated_request
+    end
   end
 
   defp add_query_params(params, nil), do: params
