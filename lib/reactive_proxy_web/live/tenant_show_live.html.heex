@@ -1205,6 +1205,9 @@
                         Name
                       </th>
                       <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                        Client ID
+                      </th>
+                      <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                         Created By
                       </th>
                       <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
@@ -1228,6 +1231,11 @@
                           <div class="text-gray-500 dark:text-gray-400 text-xs">
                             Created {Calendar.strftime(api_key.inserted_at, "%Y-%m-%d")}
                           </div>
+                        </td>
+                        <td class="whitespace-nowrap px-6 py-4 text-sm">
+                          <code class="text-xs font-mono bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded text-gray-900 dark:text-gray-100">
+                            {api_key.id}
+                          </code>
                         </td>
                         <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
                           <%= if api_key.user do %>
