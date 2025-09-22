@@ -1150,7 +1150,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
                      actor: current_user
                    ) do
-                {:ok, _updated_tenant} ->
+                {:ok, updated_tenant} ->
+                  # Update the cache with the new tenant settings
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
                   socket =
                     socket
                     |> notify_success("Added #{host} to ignore list")
@@ -1296,7 +1299,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
                      actor: current_user
                    ) do
-                {:ok, _updated_tenant} ->
+                {:ok, updated_tenant} ->
+                  # Update the cache with the new tenant settings
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
                   socket =
                     socket
                     |> notify_success("Added domain #{domain} to ignore list")
