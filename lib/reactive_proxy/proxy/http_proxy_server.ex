@@ -3574,8 +3574,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       transformed[:url] && transformed.url != request_data[:original_url] ->
         uri = URI.parse(transformed.url)
 
-        # Reconstruct the URI in the format expected by the proxy
-        new_uri = {:abs_path, uri.path || "/"}
+        # Reconstruct the URI in the format expected by the proxy, preserving query string
+        path_with_query =
+          if uri.query do
+            "#{uri.path || "/"}?#{uri.query}"
+          else
+            uri.path || "/"
+          end
+
+        new_uri = {:abs_path, path_with_query}
 
         Map.put(request_data, :uri, new_uri)
 
