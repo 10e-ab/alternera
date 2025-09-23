@@ -72,6 +72,12 @@ DO NOT:
 * The Ash agent has comprehensive knowledge of Ash patterns, best practices, and common pitfalls
 * Use the Ash agent for tasks like creating resources, defining attributes/relationships, working with policies, implementing calculations, or debugging Ash-related issues
 
+## LiveView Guidelines
+* **IMPORTANT:** When working with Phoenix LiveView modules, templates, forms, streams, or any LiveView-related functionality, **always** use the specialized LiveView expert agent via the Task tool
+* The LiveView agent has deep knowledge of HEEx syntax, form patterns, stream operations, testing, and common pitfalls
+* Use the LiveView agent for tasks like creating LiveViews, fixing template issues, implementing real-time features, handling forms, or debugging LiveView-related problems
+* The agent configuration is available at `.claude/agents/liveview-expert.md`
+
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
 
