@@ -16,17 +16,26 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.ListRulesTest do
 
       # Create API key for authentication
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey.create(%{
-          tenant_id: tenant.id,
-          user_id: admin_user.id,
-          name: "Test API Key",
-          expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
-        })
+        ReactiveProxy.Accounts.ApiKey
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            user_id: admin_user.id,
+            name: "Test API Key",
+            expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
+          },
+          authorize?: false
+        )
+        |> Ash.create()
 
-      # Add API key to request headers
+      # Get the plaintext API key from metadata
+      plaintext_key = api_key.__metadata__[:plaintext_api_key]
+
+      # Add API key to request headers (Authorization header with Bearer prefix)
       conn =
         conn
-        |> put_req_header("x-api-key", api_key.api_key)
+        |> put_req_header("authorization", "Bearer #{plaintext_key}")
 
       {:ok, tenant_id: tenant.id, conn: conn, admin_user: admin_user, api_key: api_key}
     end

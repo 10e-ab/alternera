@@ -1,6 +1,5 @@
 defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
   use ReactiveProxy.DataCase
-  import ReactiveProxy.RoutingRuleFactory
 
   @moduletag :integration
 
@@ -230,7 +229,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
       assert rule2.continue == false
 
       # Verify both rules exist and have correct transformations
-      rules = RoutingRules.list_by_tenant!(tenant.id)
+      rules = RoutingRules.list_rules_by_tenant!(tenant.id)
       # We created 5 rules total in all tests
       assert length(rules) == 5
     end
