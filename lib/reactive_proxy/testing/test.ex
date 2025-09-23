@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Testing.Test do
         :response_delay_ms,
         :method,
         :url,
+        :host_pattern,
         :request_headers,
         :query_params,
         :request_text_body,
@@ -86,6 +87,7 @@ defmodule ReactiveProxy.Testing.Test do
         :response_delay_ms,
         :method,
         :url,
+        :host_pattern,
         :request_headers,
         :query_params,
         :request_text_body,
@@ -207,6 +209,7 @@ defmodule ReactiveProxy.Testing.Test do
     attribute :assertions, :map do
       public? true
       default %{}
+
       description "JSONB field for assertion configurations (what to verify for assert-type tests)"
     end
 
@@ -227,6 +230,11 @@ defmodule ReactiveProxy.Testing.Test do
       allow_nil? false
       public? true
       description "Full URL of the request"
+    end
+
+    attribute :host_pattern, :string do
+      public? true
+      description "Host pattern to match (supports wildcards like *.example.com)"
     end
 
     attribute :request_headers, :map do

@@ -41,7 +41,9 @@ defmodule ReactiveProxy.Proxy.MockReplay do
   This now delegates to the new TestExecutor for compatibility.
   """
   def get_mocked_response(mock_id) do
-    Logger.info("[MockReplay] Looking for mock/test with ID: #{mock_id} (delegating to new system)")
+    Logger.info(
+      "[MockReplay] Looking for mock/test with ID: #{mock_id} (delegating to new system)"
+    )
 
     # Try the new test system first
     tenant_id = get_tenant_from_context()

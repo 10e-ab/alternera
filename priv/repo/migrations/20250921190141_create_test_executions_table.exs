@@ -11,24 +11,34 @@ defmodule ReactiveProxy.Repo.Migrations.CreateTestExecutionsTable do
       add :tenant_id, references(:tenants, type: :uuid, on_delete: :delete_all), null: false
 
       # Match information
-      add :match_type, :string  # 'header' or 'conditions'
-      add :matched_conditions, :jsonb  # Which conditions actually matched
+      # 'header' or 'conditions'
+      add :match_type, :string
+      # Which conditions actually matched
+      add :matched_conditions, :jsonb
 
       # Execution details
-      add :execution_type, :string  # 'mock' or 'assert'
-      add :execution_result, :string  # 'success', 'failure', 'error'
+      # 'mock' or 'assert'
+      add :execution_type, :string
+      # 'success', 'failure', 'error'
+      add :execution_result, :string
 
       # For assertions
-      add :assertion_results, :jsonb  # Array of individual assertion results
-      add :failure_reason, :text  # Human-readable failure explanation
+      # Array of individual assertion results
+      add :assertion_results, :jsonb
+      # Human-readable failure explanation
+      add :failure_reason, :text
 
       # Performance metrics
-      add :matching_duration_ms, :integer  # Time to match test
-      add :execution_duration_ms, :integer  # Time to execute test
-      add :response_time_ms, :integer  # For assert type - actual response time
+      # Time to match test
+      add :matching_duration_ms, :integer
+      # Time to execute test
+      add :execution_duration_ms, :integer
+      # For assert type - actual response time
+      add :response_time_ms, :integer
 
       # Request snapshot (for debugging)
-      add :request_snapshot, :jsonb  # Snapshot of key request details
+      # Snapshot of key request details
+      add :request_snapshot, :jsonb
 
       timestamps(type: :utc_datetime_usec, updated_at: false)
     end
@@ -46,6 +56,7 @@ defmodule ReactiveProxy.Repo.Migrations.CreateTestExecutionsTable do
 
     # GIN index for JSONB queries
     execute "CREATE INDEX test_executions_assertion_results_idx ON test_executions USING GIN (assertion_results)"
+
     execute "CREATE INDEX test_executions_matched_conditions_idx ON test_executions USING GIN (matched_conditions)"
   end
 

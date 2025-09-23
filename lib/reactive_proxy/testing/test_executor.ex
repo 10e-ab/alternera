@@ -20,21 +20,30 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         matching_duration = System.monotonic_time(:millisecond) - start_time
 
         # Execute based on test type
-        result = case test.type do
-          :mock ->
-            execute_mock(test, request, tenant_id)
+        result =
+          case test.type do
+            :mock ->
+              execute_mock(test, request, tenant_id)
 
-          :assert ->
-            execute_assert(test, request, tenant_id)
+            :assert ->
+              execute_assert(test, request, tenant_id)
 
-          _ ->
-            {:error, :unknown_test_type}
-        end
+            _ ->
+              {:error, :unknown_test_type}
+          end
 
         execution_duration = System.monotonic_time(:millisecond) - start_time - matching_duration
 
         # Record execution asynchronously
-        record_execution(test, request, match_info, result, matching_duration, execution_duration, tenant_id)
+        record_execution(
+          test,
+          request,
+          match_info,
+          result,
+          matching_duration,
+          execution_duration,
+          tenant_id
+        )
 
         result
 
@@ -173,7 +182,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     }
   end
 
-  defp record_execution(test, request, match_info, result, matching_duration, execution_duration, tenant_id) do
+  defp record_execution(
+         test,
+         request,
+         match_info,
+         result,
+         matching_duration,
+         execution_duration,
+         tenant_id
+       ) do
     Task.start(fn ->
       execution_data = %{
         tenant_id: tenant_id,
@@ -189,18 +206,25 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       }
 
       # Add assertion results if this was an assert
-      execution_data = case result do
-        {:assert, _status, assertion_results} ->
-          Map.put(execution_data, :assertion_results, assertion_results)
+      execution_data =
+        case result do
+          {:assert, _status, assertion_results} ->
+            Map.put(execution_data, :assertion_results, assertion_results)
 
-        _ ->
-          execution_data
-      end
+          _ ->
+            execution_data
+        end
 
-      case TestExecution.create!(execution_data, actor: :system, authorize?: false, tenant: tenant_id) do
-        execution ->
-          Logger.debug("[TestExecutor] Recorded test execution: #{execution.id}")
+      try do
+        execution =
+          TestExecution.create!(execution_data,
+            actor: :system,
+            authorize?: false,
+            tenant: tenant_id
+          )
 
+        Logger.debug("[TestExecutor] Recorded test execution: #{execution.id}")
+      rescue
         error ->
           Logger.error("[TestExecutor] Failed to record execution: #{inspect(error)}")
       end
@@ -251,11 +275,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   Creates an error response for test failures.
   """
   def create_error_response(status_code, error_message, test_id \\ nil) do
-    body = Jason.encode!(%{
-      error: error_message,
-      test_id: test_id,
-      timestamp: DateTime.utc_now()
-    })
+    body =
+      Jason.encode!(%{
+        error: error_message,
+        test_id: test_id,
+        timestamp: DateTime.utc_now()
+      })
 
     %Req.Response{
       status: status_code,
@@ -291,7 +316,11 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Add delay if configured
     metadata_headers =
       if test_response.metadata.response_delay_ms do
-        Map.put(metadata_headers, "X-Reactive-Test-Delay-Ms", to_string(test_response.metadata.response_delay_ms))
+        Map.put(
+          metadata_headers,
+          "X-Reactive-Test-Delay-Ms",
+          to_string(test_response.metadata.response_delay_ms)
+        )
       else
         metadata_headers
       end

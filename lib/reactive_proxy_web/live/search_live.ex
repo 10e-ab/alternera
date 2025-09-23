@@ -369,7 +369,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
-  def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
+  def handle_event("add_to_tests", %{"request-id" => request_id}, socket) do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -380,14 +380,19 @@ defmodule ReactiveProxyWeb.SearchLive do
       {:ok, exchange} ->
         # Check if the exchange has a response (status_code present)
         if exchange.status_code do
-          # Create mock from exchange data
-          mock_params = %{
+          # Create test (defaulting to mock type) from exchange data
+          test_params = %{
             tenant_id: tenant_id,
-            name: nil,
-            description: nil,
+            name: "Test from #{exchange.method} #{exchange.url}",
+            description: "Created from request #{exchange.id}",
             enabled: true,
-            method: exchange.method,
-            url: exchange.url,
+            # Default to mock type
+            type: :mock,
+            priority: 100,
+            method: exchange.method || "GET",
+            url: exchange.url || "/",
+            # Start with no conditions, user can add them later
+            conditions: [],
             request_headers: exchange.request_headers,
             query_params: exchange.query_params,
             request_text_body: exchange.request_text_body,
@@ -407,21 +412,27 @@ defmodule ReactiveProxyWeb.SearchLive do
             response_storage_type: exchange.response_storage_type,
             response_is_truncated: exchange.response_is_truncated,
             response_time_ms: exchange.response_time_ms,
+            # No delay by default
+            response_delay_ms: 0,
+            # Empty for mock type
+            assertions: [],
             client_ip: exchange.client_ip,
             user_agent: exchange.user_agent,
             created_from_request_id: exchange.id
           }
 
-          case ReactiveProxy.Proxy.Mock.create(mock_params,
+          case Ash.create(ReactiveProxy.Testing.Test, test_params,
                  actor: current_user,
-                 tenant: tenant_id
+                 tenant: tenant_id,
+                 authorize?: true
                ) do
-            {:ok, _mock} ->
-              socket = notify_success(socket, "Mock created successfully")
+            {:ok, _test} ->
+              socket = notify_success(socket, "Test created successfully (as mock)")
               {:noreply, socket}
 
-            {:error, _changeset} ->
-              socket = notify_error(socket, "Failed to create mock")
+            {:error, error} ->
+              Logger.error("[SearchLive] Failed to create test: #{inspect(error)}")
+              socket = notify_error(socket, "Failed to create test")
               {:noreply, socket}
           end
         else

@@ -10,7 +10,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   @test_header "reactive-test-id"
   @test_header_uppercase "REACTIVE-TEST-ID"
-  @mock_header "reactive-mock-id"  # For backward compatibility
+  # For backward compatibility
+  @mock_header "reactive-mock-id"
   @mock_header_uppercase "REACTIVE-MOCK-ID"
 
   @doc """
@@ -20,14 +21,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
   def check_test_header(headers) when is_map(headers) do
     # Check for test ID headers (new and legacy)
+    # Legacy mock headers for backward compatibility
     test_id =
       Map.get(headers, @test_header) ||
-      Map.get(headers, @test_header_uppercase) ||
-      Map.get(headers, "Reactive-Test-Id") ||
-      # Legacy mock headers for backward compatibility
-      Map.get(headers, @mock_header) ||
-      Map.get(headers, @mock_header_uppercase) ||
-      Map.get(headers, "Reactive-Mock-Id")
+        Map.get(headers, @test_header_uppercase) ||
+        Map.get(headers, "Reactive-Test-Id") ||
+        Map.get(headers, @mock_header) ||
+        Map.get(headers, @mock_header_uppercase) ||
+        Map.get(headers, "Reactive-Mock-Id")
 
     if test_id do
       {:test_id, test_id}
@@ -87,9 +88,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp find_test_by_id(test_id, tenant_id) do
     case Ash.get(ReactiveProxy.Testing.Test, test_id,
-                 actor: :system,
-                 authorize?: false,
-                 tenant: tenant_id) do
+           actor: :system,
+           authorize?: false,
+           tenant: tenant_id
+         ) do
       {:ok, test} when not is_nil(test) and test.enabled == true ->
         {:ok, test, %{match_type: :header, matched_conditions: %{header: test_id}}}
 
@@ -259,10 +261,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
     matched =
       case {expected_port, request_port} do
-        {port, port} when is_integer(port) -> true
+        {port, port} when is_integer(port) ->
+          true
+
         {port_str, port} when is_binary(port_str) and is_integer(port) ->
           String.to_integer(port_str) == port
-        _ -> false
+
+        _ ->
+          false
       end
 
     if matched do
@@ -310,8 +316,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # Convert wildcard pattern to regex
     regex_pattern =
       pattern
-      |> String.replace(~r/([.+?^${}()|[\]\\])/, "\\\\\\1")  # Escape special chars
-      |> String.replace("*", ".*")  # Convert * to .*
+      # Escape special chars
+      |> String.replace(~r/([.+?^${}()|[\]\\])/, "\\\\\\1")
+      # Convert * to .*
+      |> String.replace("*", ".*")
 
     regex_pattern = "^#{regex_pattern}$"
 
@@ -329,6 +337,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           {:ok, regex} = result ->
             cache_regex(pattern, regex)
             result
+
           error ->
             error
         end
@@ -373,7 +382,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
   def clear_cache do
     case :ets.info(:test_pattern_cache) do
-      :undefined -> :ok
+      :undefined ->
+        :ok
+
       _ ->
         :ets.delete_all_objects(:test_pattern_cache)
         :ok

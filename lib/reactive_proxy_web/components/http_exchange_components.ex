@@ -233,13 +233,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <div :if={@response} class="flex gap-2 pb-2">
               <button
                 type="button"
-                phx-click="add_to_mocks"
+                phx-click="add_to_tests"
                 phx-value-request-id={@request.id}
                 class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                title="Add this request/response to mocks"
+                title="Add this request/response to tests"
               >
                 <.icon name="hero-plus-circle" class="w-3.5 h-3.5 mr-1.5" />
-                <span>Add to Mocks</span>
+                <span>Add to Tests</span>
               </button>
             </div>
           </div>

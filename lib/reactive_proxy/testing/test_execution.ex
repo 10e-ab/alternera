@@ -83,11 +83,11 @@ defmodule ReactiveProxy.Testing.TestExecution do
     # Users can view executions in their tenant
     policy action_type(:read) do
       authorize_if expr(
-        exists(
-          tenant.memberships,
-          user_id == ^actor(:id)
-        )
-      )
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id)
+                     )
+                   )
     end
 
     # For create, handled by multitenancy

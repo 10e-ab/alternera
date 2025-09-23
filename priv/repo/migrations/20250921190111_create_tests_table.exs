@@ -10,7 +10,8 @@ defmodule ReactiveProxy.Repo.Migrations.CreateTestsTable do
       add :name, :string
       add :description, :text
       add :enabled, :boolean, default: true, null: false
-      add :type, :string, null: false  # 'mock' or 'assert'
+      # 'mock' or 'assert'
+      add :type, :string, null: false
       add :priority, :integer, default: 100, null: false
 
       # Matching configuration
@@ -24,7 +25,8 @@ defmodule ReactiveProxy.Repo.Migrations.CreateTestsTable do
       add :response_body_file_path, :string, size: 500
       add :response_content_type, :string
       add :response_body_size, :integer, default: 0
-      add :response_storage_type, :string  # 'inline_text', 'inline_binary', 'file'
+      # 'inline_text', 'inline_binary', 'file'
+      add :response_storage_type, :string
       add :response_is_truncated, :boolean, default: false
       add :response_delay_ms, :integer, default: 0
 
