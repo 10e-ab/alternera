@@ -10,10 +10,20 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   def build_url(request) when is_map(request) do
     scheme = request[:scheme] || "http"
     host = get_host_from_request(request)
+    port = extract_port_from_request(request)
     path = request[:path] || "/"
     query = request[:query_string]
 
-    url = "#{scheme}://#{host}#{path}"
+    # Include port in URL if it's non-standard
+    host_with_port =
+      cond do
+        scheme == "https" && port == 443 -> host
+        scheme == "http" && port == 80 -> host
+        port -> "#{host}:#{port}"
+        true -> host
+      end
+
+    url = "#{scheme}://#{host_with_port}#{path}"
     if query && query != "", do: "#{url}?#{query}", else: url
   end
 
