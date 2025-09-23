@@ -22,6 +22,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   Applies response transformations from matching rules to the response.
   """
   def apply_response_transformations(response, rules) do
+    # Determine if we're working with a Req.Response
+    is_req_response = match?(%Req.Response{}, response)
+
     # Convert Req.Response to map format for transformations
     response_map =
       case response do
@@ -36,11 +39,12 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
           other
       end
 
-    # Apply transformations
+    # Apply transformations, passing the response type
     transformed =
       Enum.reduce(rules, response_map, fn rule, acc_response ->
         transformations = rule.response_transformations || %{}
-        apply_transformations(acc_response, transformations, :response)
+        response_type = if is_req_response, do: :req_response, else: :response
+        apply_transformations(acc_response, transformations, response_type)
       end)
 
     # Convert back to Req.Response if needed
@@ -145,53 +149,85 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp apply_protocol_transformation(request, _), do: request
 
   defp rewrite_protocol(request, target_protocol) when target_protocol in ["http", "https"] do
-    # Parse current URL
-    current_url = HttpUtils.build_url(request)
-    uri = URI.parse(current_url)
+    # Get current values from request
+    current_host = request[:host] || HttpUtils.get_host_from_request(request)
+
+    # Extract path from URL if not present in request
+    current_path = request[:path] || extract_path_from_url(request[:url]) || "/"
+    current_query = request[:query_string] || extract_query_from_url(request[:url])
+    current_port = request[:port] || HttpUtils.extract_port_from_request(request)
 
     # Adjust port based on protocol if it's a default port
     new_port =
       cond do
-        # If switching to HTTPS and current port is 80 (HTTP default), remove it (use HTTPS default)
-        target_protocol == "https" and uri.port == 80 -> nil
-        # If switching to HTTP and current port is 443 (HTTPS default), remove it (use HTTP default)
-        target_protocol == "http" and uri.port == 443 -> nil
+        # If switching to HTTPS and current port is 80 (HTTP default), use HTTPS default
+        target_protocol == "https" and current_port == 80 -> 443
+        # If switching to HTTP and current port is 443 (HTTPS default), use HTTP default
+        target_protocol == "http" and current_port == 443 -> 80
         # Otherwise keep the current port
-        true -> uri.port
+        true -> current_port
       end
 
-    # Build new URL with target protocol and adjusted port
-    new_uri = %{uri | scheme: target_protocol, port: new_port}
-    new_url = URI.to_string(new_uri)
+    # Build new request with updated scheme and port
+    updated_request =
+      request
+      |> Map.put(:scheme, target_protocol)
+      |> Map.put(:port, new_port)
+      |> Map.put(:path, current_path)
+      |> Map.put(:query_string, current_query)
+      |> Map.put(:host, current_host)
 
-    request
-    |> Map.put(:url, new_url)
-    |> Map.put(:scheme, target_protocol)
-    |> Map.put(:port, new_port)
+    # Rebuild URL using HttpUtils to ensure consistency
+    new_url = HttpUtils.build_url(updated_request)
+    Map.put(updated_request, :url, new_url)
   end
 
   defp rewrite_protocol(request, _), do: request
 
   defp rewrite_host(request, target_host) do
-    # Parse current URL
-    current_url = HttpUtils.build_url(request)
-    uri = URI.parse(current_url)
+    # Get current values from request
+    current_scheme = request[:scheme] || extract_scheme_from_url(request[:url]) || "http"
+    current_path = request[:path] || extract_path_from_url(request[:url]) || "/"
+    current_query = request[:query_string] || extract_query_from_url(request[:url])
 
     # Parse target host (may include port)
-    {new_host, new_port} = HttpUtils.parse_host_port(target_host)
+    {new_hostname, new_port} = HttpUtils.parse_host_port(target_host)
 
-    # Build new URL with target host
-    new_uri = %{uri | host: new_host, port: new_port}
+    # Determine scheme - use HTTP for internal/local hosts unless they use HTTPS ports
+    # This is a common pattern where internal services use HTTP, but respect HTTPS ports
+    new_scheme =
+      if String.ends_with?(new_hostname, ".internal") or String.ends_with?(new_hostname, ".local") do
+        # Check if the port suggests HTTPS (443 or ports commonly used for HTTPS like 8443, 9443, etc.)
+        if new_port && (new_port == 443 || (new_port > 8000 && rem(new_port, 1000) == 443)) do
+          "https"
+        else
+          "http"
+        end
+      else
+        current_scheme
+      end
 
-    new_url = URI.to_string(new_uri)
+    # For the host field, include port if present (to match the original format)
+    host_value = if new_port, do: target_host, else: new_hostname
 
-    request
-    |> Map.put(:url, new_url)
-    |> Map.put(:host, new_host)
-    |> Map.put(:port, new_port)
-    |> update_in([:headers], fn headers ->
-      Map.put(headers || %{}, "Host", target_host)
-    end)
+    # Update headers first so HttpUtils.build_url uses the new Host header
+    updated_headers = Map.put(request[:headers] || %{}, "Host", target_host)
+
+    # Build new request with updated host and port
+    updated_request =
+      request
+      # Use the full host:port or just host
+      |> Map.put(:host, host_value)
+      |> Map.put(:port, new_port)
+      |> Map.put(:scheme, new_scheme)
+      |> Map.put(:path, current_path)
+      |> Map.put(:query_string, current_query)
+      |> Map.put(:headers, updated_headers)
+
+    # Rebuild URL using HttpUtils to ensure consistency
+    new_url = HttpUtils.build_url(updated_request)
+
+    Map.put(updated_request, :url, new_url)
   end
 
   defp rewrite_url(request, target_url) do
@@ -242,9 +278,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp add_headers(headers, additions, data, type) when is_map(additions) do
     Enum.reduce(additions, headers, fn {name, value}, acc ->
       resolved_value = HttpUtils.resolve_variables(value, data)
-      # For response headers, wrap in list to match expected header format for Req.Response
-      # For request headers, keep as string
-      header_value = if type == :response, do: [resolved_value], else: resolved_value
+      # For Req.Response headers, wrap in list to match expected header format
+      # For plain response or request headers, keep as string
+      header_value = if type == :req_response, do: [resolved_value], else: resolved_value
       Map.put(acc, name, header_value)
     end)
   end
@@ -275,8 +311,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
       if existing_key do
         resolved_value = HttpUtils.resolve_variables(new_value, data)
-        # For response headers, wrap in list; for request headers, keep as string
-        header_value = if type == :response, do: [resolved_value], else: resolved_value
+
+        # For Req.Response headers, wrap in list; for plain response or request headers, keep as string
+        header_value = if type == :req_response, do: [resolved_value], else: resolved_value
 
         acc
         |> Map.delete(existing_key)
@@ -414,7 +451,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       |> modify_query_params(query_transforms["modify"] || query_transforms[:modify])
 
     query_string = HttpUtils.build_query_string(new_query)
-    Map.put(request, :query_string, query_string)
+
+    # Update both query_string and URL to reflect changes
+    updated_request = Map.put(request, :query_string, query_string)
+
+    if updated_request[:url] do
+      uri = URI.parse(updated_request.url)
+
+      new_url =
+        %{uri | query: if(query_string == "", do: nil, else: query_string)} |> URI.to_string()
+
+      Map.put(updated_request, :url, new_url)
+    else
+      updated_request
+    end
   end
 
   defp add_query_params(params, nil), do: params
@@ -445,4 +495,31 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   end
 
   # Helper Functions - delegated to HttpUtils
+
+  defp extract_path_from_url(nil), do: nil
+
+  defp extract_path_from_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{path: path} when is_binary(path) and path != "" -> path
+      _ -> "/"
+    end
+  end
+
+  defp extract_query_from_url(nil), do: nil
+
+  defp extract_query_from_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{query: query} -> query
+      _ -> nil
+    end
+  end
+
+  defp extract_scheme_from_url(nil), do: nil
+
+  defp extract_scheme_from_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme} when is_binary(scheme) -> scheme
+      _ -> "http"
+    end
+  end
 end

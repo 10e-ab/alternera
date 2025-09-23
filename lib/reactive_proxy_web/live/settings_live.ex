@@ -165,8 +165,8 @@ defmodule ReactiveProxyWeb.SettingsLive do
            actor: current_user
          ) do
       {:ok, api_key} ->
-        # Get the generated key from metadata
-        generated_key = Map.get(api_key.__metadata__ || %{}, :key)
+        # Get the generated key from metadata - same as tenant_show_live.ex
+        generated_key = api_key.__metadata__[:plaintext_api_key]
 
         {:noreply,
          socket

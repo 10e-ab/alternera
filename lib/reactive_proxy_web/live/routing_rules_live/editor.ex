@@ -228,6 +228,85 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   @impl true
+  def handle_event(
+        "update_condition",
+        %{"key" => key, "field" => field} = params,
+        socket
+      )
+      when not is_map_key(params, "value") do
+    # Handle select dropdown change events which send the value differently
+    # The value comes directly in params with the name attribute as key
+    value = Map.get(params, "operator") || ""
+
+    rule = socket.assigns.rule
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_rule = Map.put(rule, :conditions, new_conditions)
+    changeset = build_changeset(updated_rule)
+
+    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  @impl true
+  def handle_event("update_condition_operator", params, socket) do
+    # Extract the key from the operator_key field name and the value
+    {key, value} =
+      case params do
+        %{"operator_item_0" => val} ->
+          {"item_0", val}
+
+        %{"operator_item_1" => val} ->
+          {"item_1", val}
+
+        %{"operator_item_2" => val} ->
+          {"item_2", val}
+
+        %{"operator_item_3" => val} ->
+          {"item_3", val}
+
+        %{"operator_item_4" => val} ->
+          {"item_4", val}
+
+        _ ->
+          # Try to extract key from any operator_* field
+          case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
+            {field_name, val} ->
+              key = String.replace_prefix(field_name, "operator_", "")
+              {key, val}
+
+            _ ->
+              {nil, nil}
+          end
+      end
+
+    if key && value do
+      rule = socket.assigns.rule
+      conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+      updated_condition =
+        Map.get(conditions, key, %{})
+        |> Map.put("operator", value)
+
+      new_conditions = Map.put(conditions, key, updated_condition)
+      updated_rule = Map.put(rule, :conditions, new_conditions)
+      changeset = build_changeset(updated_rule)
+
+      {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
   def handle_event("update_condition_method", %{"key" => key, "value" => method_value}, socket) do
     rule = socket.assigns.rule
 
@@ -249,8 +328,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
   @impl true
   def handle_event("update_condition", params, socket) do
-    # Fallback handler for malformed condition update events
-    Logger.debug("Ignoring malformed update_condition event: #{inspect(params)}")
+    # Fallback handler for unmatched update_condition events
+    require Logger
+    Logger.debug("Ignoring update_condition event: #{inspect(params)}")
     {:noreply, socket}
   end
 
@@ -347,6 +427,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           "host" -> %{"type" => "rewrite_host", "target_host" => ""}
           "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
           "path" -> %{"type" => "rewrite", "new_path" => ""}
+          "query" -> %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
           _ -> %{"type" => transformation_type}
         end
 
@@ -825,17 +906,30 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />
                       <select
-                        phx-change="update_condition"
-                        phx-value-key={key}
-                        phx-value-field="operator"
+                        name={"operator_#{key}"}
+                        phx-change="update_condition_operator"
                         phx-target={@myself}
                         value={Map.get(condition, "operator", "equals")}
                         class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       >
-                        <option value="equals">Equals</option>
-                        <option value="starts_with">Starts with</option>
-                        <option value="contains">Contains</option>
-                        <option value="regex">Regex</option>
+                        <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                          Equals
+                        </option>
+                        <option
+                          value="starts_with"
+                          selected={Map.get(condition, "operator") == "starts_with"}
+                        >
+                          Starts with
+                        </option>
+                        <option
+                          value="contains"
+                          selected={Map.get(condition, "operator") == "contains"}
+                        >
+                          Contains
+                        </option>
+                        <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                          Regex
+                        </option>
                       </select>
                     </div>
                   </div>
@@ -897,6 +991,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               <option value="host">Host Rewrite</option>
               <option value="headers">Header Manipulation</option>
               <option value="path">Path Transformation</option>
+              <option value="query">Query Parameters</option>
             </select>
           </div>
 
@@ -916,6 +1011,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       Headers
                     <% "rewrite" -> %>
                       Path Rewrite
+                    <% "query" -> %>
+                      Query Parameters
                     <% _ -> %>
                       {transformation["type"] || "Transformation"}
                   <% end %>
@@ -1037,6 +1134,55 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         phx-value-field="remove"
                         phx-target={@myself}
                         placeholder="Authorization, Cookie"
+                        value={Enum.join(transformation["remove"] || [], ", ")}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                <% "query" -> %>
+                  <div class="space-y-2">
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Add Query Parameters (JSON format)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="add"
+                        phx-target={@myself}
+                        placeholder='{"api_key": "secret123", "format": "json"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Modify Query Parameters (JSON format - replaces existing values)
+                      </label>
+                      <textarea
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="modify"
+                        phx-target={@myself}
+                        placeholder='{"page": "1", "limit": "100"}'
+                        rows="2"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
+                    </div>
+                    <div>
+                      <label class="text-xs text-gray-600 dark:text-gray-400">
+                        Remove Query Parameters (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="remove"
+                        phx-target={@myself}
+                        placeholder="secret, debug"
                         value={Enum.join(transformation["remove"] || [], ", ")}
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />

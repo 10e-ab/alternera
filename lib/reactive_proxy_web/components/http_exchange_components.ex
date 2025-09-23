@@ -1683,18 +1683,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :total_count, :integer, default: 0
 
   def applied_rules_table(assigns) do
-    # Set defaults for optional assigns
-    assigns =
-      Map.merge(
-        %{
-          page: 1,
-          per_page: 20,
-          total_count: 0,
-          expanded_rules: MapSet.new()
-        },
-        assigns
-      )
-
     ~H"""
     <div class="space-y-6">
       <%!-- Time Range Controls --%>
