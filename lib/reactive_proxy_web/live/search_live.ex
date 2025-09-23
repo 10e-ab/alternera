@@ -392,7 +392,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             method: exchange.method || "GET",
             url: exchange.url || "/",
             # Start with no conditions, user can add them later
-            conditions: [],
+            conditions: %{},
             request_headers: exchange.request_headers,
             query_params: exchange.query_params,
             request_text_body: exchange.request_text_body,
@@ -415,7 +415,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             # No delay by default
             response_delay_ms: 0,
             # Empty for mock type
-            assertions: [],
+            assertions: %{},
             client_ip: exchange.client_ip,
             user_agent: exchange.user_agent,
             created_from_request_id: exchange.id
@@ -426,9 +426,37 @@ defmodule ReactiveProxyWeb.SearchLive do
                  tenant: tenant_id,
                  authorize?: true
                ) do
-            {:ok, _test} ->
-              socket = notify_success(socket, "Test created successfully (as mock)")
-              {:noreply, socket}
+            {:ok, created_test} ->
+              # Update the test to add a REACTIVE-PROXY-MOCK-ID header condition with the test's ID
+              updated_conditions = %{
+                "0" => %{
+                  "type" => "header",
+                  "field" => "REACTIVE-PROXY-MOCK-ID",
+                  "operator" => "equals",
+                  "value" => created_test.id
+                }
+              }
+
+              case Ash.update(created_test, %{"conditions" => updated_conditions},
+                     actor: current_user,
+                     tenant: tenant_id,
+                     authorize?: true
+                   ) do
+                {:ok, _updated_test} ->
+                  socket = notify_success(socket, "Test created successfully (as mock)")
+                  {:noreply, socket}
+
+                {:error, update_error} ->
+                  Logger.error(
+                    "[SearchLive] Failed to update test conditions: #{inspect(update_error)}"
+                  )
+
+                  # Still created successfully, just without the condition
+                  socket =
+                    notify_success(socket, "Test created (without REACTIVE_MOCK_ID condition)")
+
+                  {:noreply, socket}
+              end
 
             {:error, error} ->
               Logger.error("[SearchLive] Failed to create test: #{inspect(error)}")

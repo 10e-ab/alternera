@@ -264,13 +264,11 @@
                         <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
                           Conditions
                         </h4>
-                        <%= if test.conditions && length(test.conditions) > 0 do %>
+                        <%= if test.conditions && is_map(test.conditions) && map_size(test.conditions) > 0 do %>
                           <ul class="space-y-1">
-                            <%= for condition <- test.conditions do %>
+                            <%= for {_key, condition} <- test.conditions do %>
                               <li class="text-gray-600 dark:text-gray-400">
-                                • {condition["type"] || "unknown"}
-                                {if condition["operator"], do: condition["operator"]}
-                                {condition["pattern"] || condition["value"] || ""}
+                                • {ReactiveProxyWeb.TestsLive.format_condition(condition)}
                               </li>
                             <% end %>
                           </ul>
@@ -295,9 +293,9 @@
                           <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
                             Assertions
                           </h4>
-                          <%= if test.assertions && length(test.assertions) > 0 do %>
+                          <%= if test.assertions && is_map(test.assertions) && map_size(test.assertions) > 0 do %>
                             <ul class="space-y-1">
-                              <%= for assertion <- test.assertions do %>
+                              <%= for {_key, assertion} <- test.assertions do %>
                                 <li class="text-gray-600 dark:text-gray-400">
                                   • {assertion["type"] || "unknown"}: {assertion["expected"] || ""}
                                 </li>
@@ -377,7 +375,6 @@
           test={@selected_test}
           tenant_id={@tenant_id}
           current_user={@current_user}
-          parent_id={@myself || "tests-live"}
         />
       </div>
     </div>

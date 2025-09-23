@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       socket
       |> assign(:page_title, "Test Management")
       |> assign(:current_scope, current_user)
+      |> assign(:current_user, current_user)
       |> assign(:tenant_id, tenant_id)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
@@ -41,6 +42,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:current_page, 1)
       |> assign(:per_page, get_row_limit(initial_filters))
       |> assign(:total_pages, 0)
+      |> assign(:show_editor, false)
+      |> assign(:selected_test, nil)
       |> stream(:tests, [], reset: true)
       |> load_tests()
 
@@ -53,15 +56,14 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp apply_action(socket, :edit, %{"id" => id}) do
-    try do
-      test = Test.read!(id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id)
+    case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+      {:ok, test} ->
+        socket
+        |> assign(:page_title, "Edit Test")
+        |> assign(:selected_test, test)
+        |> assign(:show_editor, true)
 
-      socket
-      |> assign(:page_title, "Edit Test")
-      |> assign(:selected_test, test)
-      |> assign(:show_editor, true)
-    rescue
-      _ ->
+      {:error, _} ->
         socket
         |> put_flash(:error, "Test not found")
         |> push_navigate(to: ~p"/tests")
@@ -75,8 +77,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       type: :mock,
       enabled: true,
       priority: 100,
-      conditions: [],
-      assertions: []
+      conditions: %{},
+      assertions: %{}
     })
     |> assign(:show_editor, true)
   end
@@ -148,41 +150,85 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    case Test.read!(test_id, actor: current_user, tenant: tenant_id) do
-      test ->
-        case Test.update!(test, %{enabled: !test.enabled}, actor: current_user, tenant: tenant_id) do
-          _updated_test ->
-            socket =
-              socket
-              |> notify_success("Test #{if(!test.enabled, do: "enabled", else: "disabled")}")
-              |> load_tests()
+    try do
+      # Get a fresh copy from the database - don't use cached state
+      fresh_test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
-            {:noreply, socket}
-        end
+      # Toggle based on the fresh database state
+      new_enabled = !fresh_test.enabled
+
+      result =
+        fresh_test
+        |> Ash.Changeset.for_update(
+          :update,
+          %{enabled: new_enabled},
+          actor: current_user
+        )
+        |> Ash.update(tenant: tenant_id)
+
+      case result do
+        {:ok, updated_test} ->
+          socket =
+            socket
+            |> notify_success("Test #{if(updated_test.enabled, do: "enabled", else: "disabled")}")
+            |> load_tests()
+
+          {:noreply, socket}
+
+        {:error, changeset} ->
+          Logger.error("Failed to toggle test: #{inspect(changeset)}")
+          socket = notify_error(socket, "Failed to toggle test")
+          {:noreply, socket}
+      end
+    rescue
+      Ash.Error.Query.NotFound ->
+        Logger.error("Test not found with ID: #{test_id}")
+        socket = notify_error(socket, "Test not found")
+        {:noreply, socket}
+
+      e ->
+        Logger.error("Exception in toggle_enabled: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while toggling the test")
+        {:noreply, socket}
     end
-  rescue
-    _ ->
-      socket = notify_error(socket, "Test not found or update failed")
-      {:noreply, socket}
   end
 
   def handle_event("delete_test", %{"test-id" => test_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    case Test.destroy!(test_id, actor: current_user, tenant: tenant_id) do
-      :ok ->
-        socket =
-          socket
-          |> notify_success("Test deleted")
-          |> load_tests()
+    try do
+      # Get the test first
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
+      # Delete it
+      result = Ash.destroy(test, actor: current_user, tenant: tenant_id)
+
+      case result do
+        :ok ->
+          socket =
+            socket
+            |> notify_success("Test deleted")
+            |> load_tests()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete test: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to delete test")
+          {:noreply, socket}
+      end
+    rescue
+      Ash.Error.Query.NotFound ->
+        Logger.error("Test not found with ID: #{test_id}")
+        socket = notify_error(socket, "Test not found")
+        {:noreply, socket}
+
+      e ->
+        Logger.error("Exception in delete_test: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while deleting the test")
         {:noreply, socket}
     end
-  rescue
-    _ ->
-      socket = notify_error(socket, "Failed to delete test")
-      {:noreply, socket}
   end
 
   def handle_event("toggle_expand", %{"test-id" => test_id}, socket) do
@@ -214,12 +260,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     selected_test = socket.assigns.selected_test
 
     # Prepare test params
-    test_params = prepare_test_params(test_params, tenant_id)
+    test_params = prepare_test_params(test_params)
 
     result =
       if selected_test && Map.has_key?(selected_test, :id) do
+        # For update, don't include tenant_id in params
         Test.update!(selected_test.id, test_params, actor: current_user, tenant: tenant_id)
       else
+        # For create, include tenant_id in params
         Test.create!(Map.put(test_params, :tenant_id, tenant_id),
           actor: current_user,
           tenant: tenant_id
@@ -294,12 +342,12 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Get paginated results
     offset = (page - 1) * per_page
 
+    # Use Ash.read directly to avoid caching issues
     tests =
       try do
-        Test.list_by_priority!(
-          actor: current_user,
-          tenant: tenant_id
-        )
+        Test
+        |> Ash.Query.sort([:priority, :inserted_at])
+        |> Ash.read!(actor: current_user, tenant: tenant_id)
         |> apply_filters(filters)
         |> Enum.slice(offset, per_page)
       rescue
@@ -309,10 +357,9 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Get total count
     total_count =
       try do
-        Test.list_by_priority!(
-          actor: current_user,
-          tenant: tenant_id
-        )
+        Test
+        |> Ash.Query.sort([:priority, :inserted_at])
+        |> Ash.read!(actor: current_user, tenant: tenant_id)
         |> apply_filters(filters)
         |> length()
       rescue
@@ -402,9 +449,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  defp prepare_test_params(params, tenant_id) do
+  defp prepare_test_params(params) do
     params
-    |> Map.put("tenant_id", tenant_id)
     |> Map.update("enabled", true, fn v -> v == "true" end)
     |> Map.update("priority", 100, &String.to_integer/1)
     |> Map.update("status_code", 200, &String.to_integer/1)
@@ -415,8 +461,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp decode_json_fields(params) do
     params
     |> Map.update("response_headers", %{}, &decode_json/1)
-    |> Map.update("conditions", [], &decode_json/1)
-    |> Map.update("assertions", [], &decode_json/1)
+    |> Map.update("conditions", %{}, &decode_json/1)
+    |> Map.update("assertions", %{}, &decode_json/1)
   end
 
   defp decode_json(value) when is_binary(value) do
@@ -427,4 +473,32 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp decode_json(value), do: value
+
+  # Helper function to format condition for display
+  def format_condition(condition) when is_map(condition) do
+    case condition["type"] do
+      "header" ->
+        "Header: #{condition["field"]} #{condition["operator"]} #{condition["value"]}"
+
+      "path" ->
+        "Path #{condition["operator"] || "matches"} #{condition["pattern"]}"
+
+      "method" ->
+        "Method = #{condition["value"]}"
+
+      "protocol" ->
+        "Protocol = #{condition["value"]}"
+
+      "query" ->
+        "Query: #{condition["field"]} #{condition["operator"]} #{condition["value"]}"
+
+      "port" ->
+        "Port #{condition["operator"] || "="} #{condition["value"]}"
+
+      _ ->
+        "#{condition["type"] || "unknown"}: #{condition["value"] || condition["pattern"] || ""}"
+    end
+  end
+
+  def format_condition(_), do: "Invalid condition"
 end

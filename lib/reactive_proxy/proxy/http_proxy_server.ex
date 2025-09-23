@@ -1355,7 +1355,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests on this SSL connection
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_id)
 
-      {:error, :request_not_found, message} ->
+      {:error, :not_found, message} ->
         Logger.warning("❌ Mock failed - request not found: #{mock_id}")
 
         error_response =
@@ -1366,7 +1366,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_id)
 
-      {:error, :response_not_found, message} ->
+      {:error, :test_disabled, message} ->
         Logger.warning("❌ Mock failed - response not found: #{mock_id}")
 
         error_response =
@@ -1447,7 +1447,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Send the mocked response to client
         send_response_to_client(socket, response)
 
-      {:error, :request_not_found, message} ->
+      {:error, :not_found, message} ->
         Logger.warning("❌ Mock failed - request not found: #{mock_id}")
 
         error_response =
@@ -1455,7 +1455,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         send_response_to_client(socket, error_response)
 
-      {:error, :response_not_found, message} ->
+      {:error, :test_disabled, message} ->
         Logger.warning("❌ Mock failed - response not found: #{mock_id}")
 
         error_response =
@@ -1491,7 +1491,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests on this SSL connection
         handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
 
-      {:error, :request_not_found, message} ->
+      {:error, :not_found, message} ->
         Logger.warning("❌ Mock failed - request not found: #{mock_id}")
 
         error_response =
@@ -1502,7 +1502,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests on this SSL connection
         handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
 
-      {:error, :response_not_found, message} ->
+      {:error, :test_disabled, message} ->
         Logger.warning("❌ Mock failed - response not found: #{mock_id}")
 
         error_response =

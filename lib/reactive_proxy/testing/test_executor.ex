@@ -286,7 +286,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       status: status_code,
       headers: %{
         "Content-Type" => ["application/json"],
-        "X-Reactive-Test-Error" => ["true"]
+        "Reactive-Proxy-Test-Error" => ["true"]
       },
       body: body
     }
@@ -298,17 +298,17 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     # Add test metadata headers
     metadata_headers = %{
-      "X-Reactive-Test-Executed" => "true",
-      "X-Reactive-Test-Id" => to_string(test_response.metadata.test_id),
-      "X-Reactive-Test-Type" => to_string(test_response.metadata.test_type),
-      "X-Reactive-Test-Match-Count" => to_string(test_response.metadata.match_count),
-      "X-Reactive-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
+      "Reactive-Proxy-Test-Executed" => "true",
+      "Reactive-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
+      "Reactive-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
+      "Reactive-Proxy-Test-Match-Count" => to_string(test_response.metadata.match_count),
+      "Reactive-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
     }
 
     # Add test name if present
     metadata_headers =
       if test_response.metadata.test_name do
-        Map.put(metadata_headers, "X-Reactive-Test-Name", test_response.metadata.test_name)
+        Map.put(metadata_headers, "Reactive-Proxy-Test-Name", test_response.metadata.test_name)
       else
         metadata_headers
       end
@@ -318,7 +318,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       if test_response.metadata.response_delay_ms do
         Map.put(
           metadata_headers,
-          "X-Reactive-Test-Delay-Ms",
+          "Reactive-Proxy-Test-Delay-Ms",
           to_string(test_response.metadata.response_delay_ms)
         )
       else

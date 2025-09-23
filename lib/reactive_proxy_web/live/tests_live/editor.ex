@@ -19,9 +19,26 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   @impl true
   def update(%{test: test} = assigns, socket) do
     # Convert lists to maps for UI if needed
+    conditions = list_to_map_for_ui(test.conditions)
+
+    # For new mocks, add default REACTIVE-PROXY-MOCK-ID header condition
+    conditions =
+      if is_nil(test.id) && test.type == :mock && map_size(conditions) == 0 do
+        %{
+          "item_0" => %{
+            "type" => "header",
+            "field" => "REACTIVE-PROXY-MOCK-ID",
+            "operator" => "equals",
+            "value" => ""
+          }
+        }
+      else
+        conditions
+      end
+
     test = %{
       test
-      | conditions: list_to_map_for_ui(test.conditions),
+      | conditions: conditions,
         assertions: list_to_map_for_ui(test.assertions)
     }
 
@@ -36,16 +53,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   @impl true
-  def handle_event("validate", %{"test" => test_params}, socket) do
-    # Just store the params for now
-    test = socket.assigns.test
-
-    updated_test =
-      test
-      |> Map.merge(atomize_keys(test_params))
-
-    socket = assign(socket, :test, updated_test)
-
+  def handle_event("validate", %{"test" => _test_params}, socket) do
+    # Don't update the test during validation to avoid JSON re-encoding issues
+    # The form values are already preserved through the form inputs
     {:noreply, socket}
   end
 
@@ -55,17 +65,27 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    # Convert maps back to lists for storage
-    conditions = map_to_list(test.conditions)
-    assertions = map_to_list(test.assertions)
+    # Conditions and assertions should stay as maps, not lists
+    # Get conditions from the test struct (which has UI updates)
+    conditions = test.conditions || %{}
+    assertions = Map.get(test_params, "assertions", "{}") |> decode_json()
 
     # Prepare final params
     final_params =
       test_params
       |> Map.put("conditions", conditions)
       |> Map.put("assertions", assertions)
-      |> Map.put("tenant_id", tenant_id)
       |> prepare_test_params()
+
+    # Add tenant_id only for create, not for update
+    final_params_with_tenant =
+      if test.id do
+        # For update, don't include tenant_id
+        final_params
+      else
+        # For create, include tenant_id
+        Map.put(final_params, "tenant_id", tenant_id)
+      end
 
     result =
       if test.id do
@@ -75,7 +95,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           authorize?: true
         )
       else
-        Ash.create(Testing.Test, final_params,
+        Ash.create(Testing.Test, final_params_with_tenant,
           actor: current_user,
           tenant: tenant_id,
           authorize?: true
@@ -164,20 +184,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     ]
   end
 
-  defp map_to_list(nil), do: []
+  # Removed unused function map_to_list/1
 
-  defp map_to_list(map) when is_map(map) do
-    map
-    |> Map.values()
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp map_to_list(list) when is_list(list), do: list
-
-  defp atomize_keys(map) do
-    map
-    |> Enum.into(%{}, fn {k, v} -> {String.to_atom(k), v} end)
-  end
+  # Removed unused function atomize_keys/1
 
   defp prepare_test_params(params) do
     params
@@ -195,7 +204,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp decode_json_fields(params) do
     params
     |> Map.update("response_headers", %{}, &decode_json/1)
-    |> Map.update("assertions", [], &decode_json/1)
+
+    # Don't decode assertions here as it's already handled in map_to_list
   end
 
   defp decode_json(value) when is_binary(value) do
@@ -206,6 +216,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp decode_json(value), do: value
+
+  # Removed unused function update_mock_id_condition/2
 
   @impl true
   def render(assigns) do
@@ -234,7 +246,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             type="text"
             id="test_name"
             name="test[name]"
-            value={@test[:name] || ""}
+            value={Map.get(@test, :name, "")}
             required
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             placeholder="Enter test name"
@@ -253,10 +265,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             name="test[type]"
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
-            <option value="mock" selected={to_string(@test[:type]) == "mock"}>
+            <option value="mock" selected={to_string(Map.get(@test, :type)) == "mock"}>
               Mock - Return predefined response
             </option>
-            <option value="assert" selected={to_string(@test[:type]) == "assert"}>
+            <option value="assert" selected={to_string(Map.get(@test, :type)) == "assert"}>
               Assert - Validate exchange
             </option>
           </select>
@@ -275,7 +287,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             rows="2"
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             placeholder="Describe what this test does"
-          ><%= @test[:description] || "" %></textarea>
+          ><%= Map.get(@test, :description, "") %></textarea>
         </div>
 
         <div class="grid grid-cols-2 gap-4">
@@ -290,7 +302,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               type="number"
               id="test_priority"
               name="test[priority]"
-              value={@test[:priority] || 100}
+              value={Map.get(@test, :priority, 100)}
               min="1"
               max="1000"
               required
@@ -311,16 +323,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               name="test[method]"
               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <option value="" selected={@test[:method] == "" || is_nil(@test[:method])}>
+              <option
+                value=""
+                selected={Map.get(@test, :method) == "" || is_nil(Map.get(@test, :method))}
+              >
                 Any Method
               </option>
-              <option value="GET" selected={@test[:method] == "GET"}>GET</option>
-              <option value="POST" selected={@test[:method] == "POST"}>POST</option>
-              <option value="PUT" selected={@test[:method] == "PUT"}>PUT</option>
-              <option value="PATCH" selected={@test[:method] == "PATCH"}>PATCH</option>
-              <option value="DELETE" selected={@test[:method] == "DELETE"}>DELETE</option>
-              <option value="HEAD" selected={@test[:method] == "HEAD"}>HEAD</option>
-              <option value="OPTIONS" selected={@test[:method] == "OPTIONS"}>OPTIONS</option>
+              <option value="GET" selected={Map.get(@test, :method) == "GET"}>GET</option>
+              <option value="POST" selected={Map.get(@test, :method) == "POST"}>POST</option>
+              <option value="PUT" selected={Map.get(@test, :method) == "PUT"}>PUT</option>
+              <option value="PATCH" selected={Map.get(@test, :method) == "PATCH"}>PATCH</option>
+              <option value="DELETE" selected={Map.get(@test, :method) == "DELETE"}>DELETE</option>
+              <option value="HEAD" selected={Map.get(@test, :method) == "HEAD"}>HEAD</option>
+              <option value="OPTIONS" selected={Map.get(@test, :method) == "OPTIONS"}>OPTIONS</option>
             </select>
           </div>
         </div>
@@ -331,7 +346,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               type="checkbox"
               name="test[enabled]"
               value="true"
-              checked={@test[:enabled] != false}
+              checked={Map.get(@test, :enabled, true)}
               class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
             />
             <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">Enabled</span>
@@ -349,7 +364,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             type="text"
             id="test_url"
             name="test[url]"
-            value={@test[:url] || ""}
+            value={Map.get(@test, :url, "")}
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             placeholder="/api/v1/users"
           />
@@ -366,7 +381,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             type="text"
             id="test_host_pattern"
             name="test[host_pattern]"
-            value={@test[:host_pattern] || ""}
+            value={Map.get(@test, :host_pattern, "")}
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             placeholder="*.example.com or localhost:8082"
           />
@@ -593,7 +608,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
         <%!-- Mock-specific fields --%>
         <div
-          :if={to_string(@test[:type]) != "assert"}
+          :if={to_string(Map.get(@test, :type)) != "assert"}
           class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-4"
         >
           <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-3">
@@ -612,7 +627,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 type="number"
                 id="test_status_code"
                 name="test[status_code]"
-                value={@test[:status_code] || 200}
+                value={Map.get(@test, :status_code, 200)}
                 min="100"
                 max="599"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -630,7 +645,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 type="number"
                 id="test_response_delay"
                 name="test[response_delay_ms]"
-                value={@test[:response_delay_ms] || 0}
+                value={Map.get(@test, :response_delay_ms, 0)}
                 min="0"
                 max="60000"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -650,7 +665,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               name="test[response_headers]"
               rows="3"
               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs"
-            ><%= Jason.encode!(@test[:response_headers] || %{}, pretty: true) %></textarea>
+              phx-debounce="500"
+            ><%= Jason.encode!(Map.get(@test, :response_headers, %{}), pretty: true) %></textarea>
           </div>
 
           <div>
@@ -666,13 +682,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               rows="6"
               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs"
               placeholder="Response body content"
-            ><%= @test[:response_text_body] || "" %></textarea>
+            ><%= Map.get(@test, :response_text_body, "") %></textarea>
           </div>
         </div>
 
         <%!-- Assert-specific fields --%>
         <div
-          :if={to_string(@test[:type]) == "assert"}
+          :if={to_string(Map.get(@test, :type)) == "assert"}
           class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-4"
         >
           <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-3">
@@ -691,8 +707,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               name="test[assertions]"
               rows="6"
               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs"
+              phx-debounce="500"
               placeholder="[]"
-            ><%= Jason.encode!(@test[:assertions] || [], pretty: true) %></textarea>
+            ><%= Jason.encode!(Map.get(@test, :assertions, []), pretty: true) %></textarea>
           </div>
         </div>
 
@@ -701,7 +718,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <button
             type="button"
             phx-click="close_editor"
-            phx-target={@parent_id}
             class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
           >
             Cancel

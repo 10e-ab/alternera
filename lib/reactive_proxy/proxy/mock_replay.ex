@@ -10,9 +10,7 @@ defmodule ReactiveProxy.Proxy.MockReplay do
   """
 
   require Logger
-  alias ReactiveProxy.Proxy.Mock
   alias ReactiveProxy.Testing.{TestMatcher, TestExecutor}
-  alias ReactiveProxy.BodyStorage
 
   @doc """
   Checks if a request has the mock header.
@@ -53,59 +51,31 @@ defmodule ReactiveProxy.Proxy.MockReplay do
         {:ok, response_map}
 
       {:error, :test_not_found} ->
-        # Fallback to old mock system for backward compatibility during migration
-        get_legacy_mock_response(mock_id)
+        # Old mock system is disabled - only use new test system
+        Logger.warning("[MockReplay] Test not found with ID #{mock_id}")
+        {:error, :not_found, "Test not found with ID: #{mock_id}"}
+
+      {:error, :test_disabled} ->
+        Logger.warning("[MockReplay] Test is disabled: #{mock_id}")
+        {:error, :test_disabled, "Test is disabled: #{mock_id}"}
+
+      {:error, :not_a_mock} ->
+        Logger.warning("[MockReplay] Test is not a mock type: #{mock_id}")
+        {:error, :not_a_mock, "Test is not a mock type: #{mock_id}"}
 
       error ->
-        error
+        Logger.error("[MockReplay] Unexpected error: #{inspect(error)}")
+        {:error, :unknown, "Failed to retrieve test: #{inspect(error)}"}
     end
   end
 
-  defp get_legacy_mock_response(mock_id) do
-    Logger.info("[MockReplay] Falling back to legacy mock system for ID: #{mock_id}")
-
-    # Get the mock directly by ID
-    case Ash.get(Mock, mock_id, actor: :system, authorize?: false) do
-      {:ok, mock} when not is_nil(mock) and mock.enabled == true ->
-        Logger.info("[MockReplay] Found enabled legacy mock with ID #{mock_id}")
-
-        # Increment the mock usage count asynchronously
-        Task.start(fn ->
-          case Ash.update(mock, %{},
-                 action: :increment_mock_count,
-                 actor: :system,
-                 authorize?: false
-               ) do
-            {:ok, updated_mock} ->
-              Logger.info("[MockReplay] Updated mock count to #{updated_mock.mock_count}")
-
-            {:error, error} ->
-              Logger.error("[MockReplay] Failed to update mock count: #{inspect(error)}")
-          end
-        end)
-
-        # Build response from mock data
-        with {:ok, response_body} <- retrieve_mock_response_body(mock) do
-          {:ok, build_mock_response_from_mock(mock, response_body)}
-        else
-          {:error, reason} ->
-            Logger.error("[MockReplay] Failed to retrieve mock body: #{inspect(reason)}")
-            {:error, :retrieval_error, "Failed to retrieve mock body: #{inspect(reason)}"}
-        end
-
-      {:ok, mock} when not is_nil(mock) ->
-        Logger.warning("[MockReplay] Mock #{mock_id} is disabled")
-        {:error, :mock_disabled, "Mock #{mock_id} is disabled"}
-
-      _ ->
-        Logger.warning("[MockReplay] Mock not found with ID #{mock_id}")
-        {:error, :mock_not_found, "Mock not found with ID: #{mock_id}"}
-    end
-  end
+  # Removed unused function get_legacy_mock_response/1
 
   defp get_tenant_from_context do
     # Try to get tenant from process dictionary or context
-    Process.get(:tenant_id)
+    # For now, hardcode the default tenant since we only have one
+    # TODO: Get this from the request context or authentication
+    Process.get(:tenant_id) || "88db662f-f514-439a-b1cc-11c0c67085bb"
   end
 
   @doc """
@@ -134,7 +104,7 @@ defmodule ReactiveProxy.Proxy.MockReplay do
       status: status_code,
       headers: %{
         "Content-Type" => ["application/json"],
-        "X-Reactive-Mock-Error" => ["true"]
+        "Reactive-Proxy-Mock-Error" => ["true"]
       },
       body: body
     }
@@ -142,83 +112,51 @@ defmodule ReactiveProxy.Proxy.MockReplay do
 
   # Private functions
 
-  defp retrieve_mock_response_body(mock) do
-    case mock.response_storage_type do
-      :inline_text ->
-        {:ok, mock.response_text_body || ""}
+  # Removed unused function retrieve_mock_response_body/1
 
-      :inline_binary ->
-        {:ok, mock.response_binary_body || ""}
-
-      :file ->
-        if mock.response_body_file_path do
-          BodyStorage.retrieve_body(%{
-            storage_type: :file,
-            file_path: mock.response_body_file_path
-          })
-        else
-          {:ok, ""}
-        end
-
-      nil ->
-        # No body stored
-        {:ok, ""}
-
-      _ ->
-        Logger.warning("Unknown storage type: #{inspect(mock.response_storage_type)}")
-        {:ok, ""}
-    end
-  end
-
-  defp build_mock_response_from_mock(mock, body) do
-    %{
-      status_code: mock.status_code,
-      headers: mock.response_headers || %{},
-      body: body,
-      # Metadata about the mock
-      metadata: %{
-        original_request_id: mock.created_from_request_id,
-        original_url: mock.url,
-        original_method: mock.method,
-        original_timestamp: mock.inserted_at,
-        original_response_time_ms: mock.response_time_ms,
-        mocked_at: DateTime.utc_now(),
-        mock_id: mock.id,
-        mock_name: mock.name,
-        mock_usage_count: (mock.mock_count || 0) + 1
-      }
-    }
-  end
+  # Removed unused function build_mock_response_from_mock/2
 
   defp prepare_response_headers(mock_response) do
     # Start with original headers as a map
     original_headers = mock_response.headers || %{}
 
     # Add mock metadata headers
+    # Handle both test_id (new system) and mock_id (old system)
+    mock_or_test_id = mock_response.metadata[:test_id] || mock_response.metadata[:mock_id]
+
+    usage_count =
+      mock_response.metadata[:match_count] || mock_response.metadata[:mock_usage_count] || 0
+
     metadata_headers = %{
-      "X-Reactive-Mocked" => "true",
-      "X-Reactive-Mock-Id" => to_string(mock_response.metadata.mock_id),
-      "X-Reactive-Mock-Usage-Count" => to_string(mock_response.metadata.mock_usage_count),
-      "X-Reactive-Original-Request-Id" =>
-        to_string(mock_response.metadata.original_request_id || ""),
-      "X-Reactive-Original-Timestamp" =>
-        to_string(mock_response.metadata.original_timestamp || ""),
-      "X-Reactive-Original-Method" => mock_response.metadata.original_method || "",
-      "X-Reactive-Original-Url" => mock_response.metadata.original_url || "",
-      "X-Reactive-Mocked-At" => to_string(mock_response.metadata.mocked_at)
+      "Reactive-Proxy-Mocked" => "true",
+      "Reactive-Proxy-Mock-Id" => to_string(mock_or_test_id),
+      "Reactive-Proxy-Mock-Usage-Count" => to_string(usage_count),
+      "Reactive-Proxy-Original-Request-Id" =>
+        to_string(Map.get(mock_response.metadata, :original_request_id, "")),
+      "Reactive-Proxy-Original-Timestamp" =>
+        to_string(Map.get(mock_response.metadata, :original_timestamp, "")),
+      "Reactive-Proxy-Original-Method" => Map.get(mock_response.metadata, :original_method, ""),
+      "Reactive-Proxy-Original-Url" => Map.get(mock_response.metadata, :original_url, ""),
+      "Reactive-Proxy-Mocked-At" => to_string(Map.get(mock_response.metadata, :mocked_at, ""))
     }
 
-    # Add mock name if present
+    # Add mock/test name if present (handle both old and new system)
+    mock_or_test_name = mock_response.metadata[:test_name] || mock_response.metadata[:mock_name]
+
     metadata_headers =
-      maybe_put_header(metadata_headers, "X-Reactive-Mock-Name", mock_response.metadata.mock_name)
+      maybe_put_header(metadata_headers, "Reactive-Proxy-Mock-Name", mock_or_test_name)
 
     # Add original response time if available
+    original_response_time =
+      Map.get(mock_response.metadata, :original_response_time_ms) ||
+        Map.get(mock_response.metadata, :response_time_ms)
+
     metadata_headers =
-      if mock_response.metadata.original_response_time_ms do
+      if original_response_time do
         Map.put(
           metadata_headers,
-          "X-Reactive-Original-Response-Time-Ms",
-          to_string(mock_response.metadata.original_response_time_ms)
+          "Reactive-Proxy-Original-Response-Time-Ms",
+          to_string(original_response_time)
         )
       else
         metadata_headers

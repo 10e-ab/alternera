@@ -8,27 +8,25 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
 
-  @test_header "reactive-test-id"
-  @test_header_uppercase "REACTIVE-TEST-ID"
-  # For backward compatibility
-  @mock_header "reactive-mock-id"
-  @mock_header_uppercase "REACTIVE-MOCK-ID"
+  # Header names (we'll normalize to uppercase for comparison)
+  @test_header "REACTIVE-PROXY-TEST-ID"
+  @mock_header "REACTIVE-PROXY-MOCK-ID"
 
   @doc """
   Checks if a request has a test/mock header.
   Returns {:test_id, test_id} if present, :no_header otherwise.
-  Supports both new test headers and legacy mock headers.
   """
   def check_test_header(headers) when is_map(headers) do
-    # Check for test ID headers (new and legacy)
-    # Legacy mock headers for backward compatibility
+    # Normalize headers to uppercase keys for case-insensitive comparison
+    normalized_headers =
+      headers
+      |> Enum.map(fn {k, v} -> {String.upcase(k), v} end)
+      |> Map.new()
+
+    # Check for test ID headers (both test and mock variants)
     test_id =
-      Map.get(headers, @test_header) ||
-        Map.get(headers, @test_header_uppercase) ||
-        Map.get(headers, "Reactive-Test-Id") ||
-        Map.get(headers, @mock_header) ||
-        Map.get(headers, @mock_header_uppercase) ||
-        Map.get(headers, "Reactive-Mock-Id")
+      Map.get(normalized_headers, @test_header) ||
+        Map.get(normalized_headers, @mock_header)
 
     if test_id do
       {:test_id, test_id}
@@ -204,7 +202,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp evaluate_condition(%{"type" => "header"} = condition, request) do
-    header_name = Map.get(condition, "name", "")
+    # Support both "field" and "name" for backward compatibility
+    header_name = Map.get(condition, "field") || Map.get(condition, "name", "")
     expected_value = Map.get(condition, "value")
     operator = Map.get(condition, "operator", "equals")
 
@@ -226,7 +225,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp evaluate_condition(%{"type" => "query"} = condition, request) do
-    param_name = Map.get(condition, "name", "")
+    # Support both "field" and "name" for backward compatibility
+    param_name = Map.get(condition, "field") || Map.get(condition, "name", "")
     expected_value = Map.get(condition, "value")
     operator = Map.get(condition, "operator", "equals")
 
