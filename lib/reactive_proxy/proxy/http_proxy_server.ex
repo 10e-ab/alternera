@@ -3517,6 +3517,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       [path_only] -> path_only
     end
   end
+
   defp extract_path_from_uri({:absoluteURI, _, _, _, path}), do: path
   defp extract_path_from_uri(_), do: "/"
 
@@ -3534,18 +3535,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp apply_routing_rules(request_data, url, tenant_id) do
     # Prepare request for routing engine
-    request = %{
+    scheme = if(String.starts_with?(url, "https://"), do: "https", else: "http")
+
+    # Build request with scheme first so port extraction can use it
+    base_request = %{
       method: request_data.method,
       url: url,
       headers: request_data.headers,
       host: HttpUtils.extract_host_from_url(url),
       path: extract_path_from_uri(request_data.uri),
       query_string: extract_query_from_uri(request_data.uri),
-      scheme: if(String.starts_with?(url, "https://"), do: "https", else: "http"),
+      scheme: scheme,
       client_ip: request_data.client_ip,
       request_id: request_data[:request_id] || HttpUtils.generate_request_id(),
       tenant_id: tenant_id
     }
+
+    # Add port with proper default based on scheme
+    request = Map.put(base_request, :port, HttpUtils.extract_port_from_request(base_request))
 
     # Apply routing rules through the engine
     case ReactiveProxy.Proxy.RoutingRuleEngine.apply_rules(request, tenant_id) do
@@ -3611,6 +3618,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       [_path_only] -> nil
     end
   end
+
   defp extract_query_from_uri({:absoluteURI, _, _, _, path}) do
     # Extract query string from absoluteURI path if present
     case String.split(path, "?", parts: 2) do
@@ -3618,6 +3626,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       [_path_only] -> nil
     end
   end
+
   defp extract_query_from_uri(_), do: nil
 
   defp generate_request_id do

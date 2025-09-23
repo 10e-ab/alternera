@@ -420,7 +420,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
     if updated_request[:url] do
       uri = URI.parse(updated_request.url)
-      new_url = %{uri | query: if(query_string == "", do: nil, else: query_string)} |> URI.to_string()
+
+      new_url =
+        %{uri | query: if(query_string == "", do: nil, else: query_string)} |> URI.to_string()
+
       Map.put(updated_request, :url, new_url)
     else
       updated_request

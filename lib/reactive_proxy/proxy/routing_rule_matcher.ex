@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
     if not host_match do
       Logger.debug(
-        "Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}"
+        "Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}:#{request[:port]}"
       )
     end
 
@@ -51,18 +51,72 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   @doc """
   Checks if the host pattern matches the request host.
+  Handles patterns with explicit ports (e.g., "example.com:443").
   """
   def host_matches?(rule, request) do
+    pattern = rule.host_pattern
+
+    # Check if the pattern includes a port
+    {pattern_host, pattern_port} = split_host_port(pattern)
+
+    # Get request host (without port) and port separately
     request_host = get_request_host(request)
+    request_port = request[:port] || HttpUtils.extract_port_from_request(request)
 
-    case rule[:compiled_pattern] || compile_pattern(rule.host_pattern) do
-      %Regex{} = regex ->
-        Regex.match?(regex, request_host)
+    # First check if the host part matches
+    # Note: Don't use the pre-compiled pattern if we split off a port,
+    # as it was compiled from the full pattern including port
+    host_pattern_matches =
+      if pattern_port do
+        # Pattern had a port, so compile just the host part
+        case compile_pattern(pattern_host) do
+          %Regex{} = regex ->
+            Regex.match?(regex, request_host)
 
-      nil ->
-        false
+          nil ->
+            false
+        end
+      else
+        # No port in pattern, can use the pre-compiled pattern
+        case rule[:compiled_pattern] || compile_pattern(pattern_host) do
+          %Regex{} = regex ->
+            Regex.match?(regex, request_host)
+
+          nil ->
+            false
+        end
+      end
+
+    # If host matches and pattern had a port, also check port
+    if host_pattern_matches && pattern_port do
+      request_port == pattern_port
+    else
+      host_pattern_matches
     end
   end
+
+  # Helper to split host:port pattern
+  defp split_host_port(pattern) when is_binary(pattern) do
+    # Don't split if it's a regex pattern or wildcard without port
+    if String.starts_with?(pattern, "^") || String.contains?(pattern, "*") do
+      # For wildcards and regex, check if there's a port at the end
+      case Regex.run(~r/^(.+):(\d+)$/, pattern) do
+        [_, host, port_str] ->
+          case Integer.parse(port_str) do
+            {port, ""} -> {host, port}
+            _ -> {pattern, nil}
+          end
+
+        _ ->
+          {pattern, nil}
+      end
+    else
+      # For exact matches, use the utility function
+      HttpUtils.parse_host_port(pattern)
+    end
+  end
+
+  defp split_host_port(_), do: {nil, nil}
 
   @doc """
   Evaluates all conditions in the rule against the request.

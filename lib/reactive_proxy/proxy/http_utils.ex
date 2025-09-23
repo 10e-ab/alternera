@@ -19,14 +19,22 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   @doc """
   Extracts host from various request formats with consistent priority.
+  Returns only the hostname part, without port.
   """
   def get_host_from_request(request) do
-    cond do
-      host = request[:headers]["Host"] -> host
-      host = request[:headers]["host"] -> host
-      host = request[:host] -> host
-      url = request[:url] -> extract_host_from_url(url)
-      true -> "unknown"
+    host_with_port =
+      cond do
+        host = request[:headers]["Host"] -> host
+        host = request[:headers]["host"] -> host
+        host = request[:host] -> host
+        url = request[:url] -> extract_host_from_url(url)
+        true -> "unknown"
+      end
+
+    # Strip port if present (e.g., "example.com:8080" -> "example.com")
+    case parse_host_port(host_with_port) do
+      {hostname, _port} when is_binary(hostname) -> hostname
+      _ -> host_with_port
     end
   end
 
@@ -115,12 +123,48 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   @doc """
   Extracts port from request with fallback hierarchy.
+  Returns default port based on scheme if no port is explicitly provided.
   """
   def extract_port_from_request(request) do
     cond do
-      port = request[:port] -> port
-      host = get_host_from_request(request) -> extract_port_from_host(host)
-      true -> nil
+      # Explicit port in request takes precedence
+      port = request[:port] ->
+        port
+
+      # Try to extract from Host header directly (before stripping)
+      host_header = request[:headers]["Host"] || request[:headers]["host"] ->
+        case extract_port_from_host(host_header) do
+          nil ->
+            # No port in host string, use default based on scheme
+            case request[:scheme] do
+              "https" -> 443
+              "http" -> 80
+              _ -> nil
+            end
+
+          port ->
+            port
+        end
+
+      # Try to extract from URL if present
+      url = request[:url] ->
+        case URI.parse(url) do
+          %URI{port: port} when is_integer(port) -> port
+          %URI{scheme: "https"} -> 443
+          %URI{scheme: "http"} -> 80
+          _ -> nil
+        end
+
+      # Last resort: check scheme for defaults
+      scheme = request[:scheme] ->
+        case scheme do
+          "https" -> 443
+          "http" -> 80
+          _ -> nil
+        end
+
+      true ->
+        nil
     end
   end
 
