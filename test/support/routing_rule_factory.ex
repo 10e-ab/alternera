@@ -3,8 +3,6 @@ defmodule ReactiveProxy.RoutingRuleFactory do
   Factory functions for creating routing rule test data.
   """
 
-  alias ReactiveProxy.Repo
-
   @doc """
   Creates a basic routing rule map for testing.
   """

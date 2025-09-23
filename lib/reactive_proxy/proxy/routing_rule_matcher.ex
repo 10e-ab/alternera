@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
     if not host_match do
       Logger.debug(
-        "Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}"
+        "Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}:#{request[:port]}"
       )
     end
 
@@ -51,18 +51,72 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   @doc """
   Checks if the host pattern matches the request host.
+  Handles patterns with explicit ports (e.g., "example.com:443").
   """
   def host_matches?(rule, request) do
+    pattern = rule.host_pattern
+
+    # Check if the pattern includes a port
+    {pattern_host, pattern_port} = split_host_port(pattern)
+
+    # Get request host (without port) and port separately
     request_host = get_request_host(request)
+    request_port = request[:port] || HttpUtils.extract_port_from_request(request)
 
-    case rule[:compiled_pattern] || compile_pattern(rule.host_pattern) do
-      %Regex{} = regex ->
-        Regex.match?(regex, request_host)
+    # First check if the host part matches
+    # Note: Don't use the pre-compiled pattern if we split off a port,
+    # as it was compiled from the full pattern including port
+    host_pattern_matches =
+      if pattern_port do
+        # Pattern had a port, so compile just the host part
+        case compile_pattern(pattern_host) do
+          %Regex{} = regex ->
+            Regex.match?(regex, request_host)
 
-      nil ->
-        false
+          nil ->
+            false
+        end
+      else
+        # No port in pattern, can use the pre-compiled pattern
+        case rule[:compiled_pattern] || compile_pattern(pattern_host) do
+          %Regex{} = regex ->
+            Regex.match?(regex, request_host)
+
+          nil ->
+            false
+        end
+      end
+
+    # If host matches and pattern had a port, also check port
+    if host_pattern_matches && pattern_port do
+      request_port == pattern_port
+    else
+      host_pattern_matches
     end
   end
+
+  # Helper to split host:port pattern
+  defp split_host_port(pattern) when is_binary(pattern) do
+    # Don't split if it's a regex pattern or wildcard without port
+    if String.starts_with?(pattern, "^") || String.contains?(pattern, "*") do
+      # For wildcards and regex, check if there's a port at the end
+      case Regex.run(~r/^(.+):(\d+)$/, pattern) do
+        [_, host, port_str] ->
+          case Integer.parse(port_str) do
+            {port, ""} -> {host, port}
+            _ -> {pattern, nil}
+          end
+
+        _ ->
+          {pattern, nil}
+      end
+    else
+      # For exact matches, use the utility function
+      HttpUtils.parse_host_port(pattern)
+    end
+  end
+
+  defp split_host_port(_), do: {nil, nil}
 
   @doc """
   Evaluates all conditions in the rule against the request.
@@ -93,21 +147,28 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   # Private Functions
 
   defp evaluate_condition_object(
-         %{"type" => "path", "pattern" => pattern, "operator" => operator},
+         %{"type" => "path", "pattern" => pattern} = condition,
          request
        ) do
     request_path = request[:path] || "/"
+    comparison = Map.get(condition, "comparison", "equals")
 
-    # Normalize paths - ensure both have or don't have leading slash for comparison
-    normalized_request_path = String.trim_leading(request_path, "/")
-    normalized_pattern = String.trim_leading(pattern, "/")
+    case comparison do
+      "matches" ->
+        # "matches" means wildcard matching
+        pattern_regex = compile_wildcard_pattern(pattern)
+        pattern_regex && Regex.match?(pattern_regex, request_path)
 
-    case operator do
       "equals" ->
-        # For equals, compare both normalized and original to handle both cases
+        # Normalize paths - ensure both have or don't have leading slash for comparison
+        normalized_request_path = String.trim_leading(request_path, "/")
+        normalized_pattern = String.trim_leading(pattern, "/")
         request_path == pattern || normalized_request_path == normalized_pattern
 
       "starts_with" ->
+        normalized_request_path = String.trim_leading(request_path, "/")
+        normalized_pattern = String.trim_leading(pattern, "/")
+
         String.starts_with?(request_path, pattern) ||
           String.starts_with?(normalized_request_path, normalized_pattern)
 
@@ -122,46 +183,161 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
       _ ->
         # Default to equals for unknown operators
+        normalized_request_path = String.trim_leading(request_path, "/")
+        normalized_pattern = String.trim_leading(pattern, "/")
         request_path == pattern || normalized_request_path == normalized_pattern
     end
   end
 
-  defp evaluate_condition_object(%{"type" => "method", "value" => allowed_methods}, request) do
+  defp evaluate_condition_object(
+         %{"type" => "method", "value" => allowed_methods} = condition,
+         request
+       ) do
+    # Handle both "value" and "comparison" fields
+    comparison = Map.get(condition, "comparison", "equals")
     request_method = String.upcase(to_string(request[:method] || ""))
     methods = if is_list(allowed_methods), do: allowed_methods, else: [allowed_methods]
-    request_method in Enum.map(methods, &String.upcase/1)
+
+    case comparison do
+      "equals" ->
+        request_method in Enum.map(methods, &String.upcase/1)
+
+      _ ->
+        request_method in Enum.map(methods, &String.upcase/1)
+    end
   end
 
   defp evaluate_condition_object(
-         %{"type" => "header", "name" => header_name, "value" => expected_value},
+         %{"type" => "headers"} = condition,
          request
        ) do
+    # Support both "headers" and "header" type names
+    pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
+    expected_value = Map.get(condition, "value")
+    comparison = Map.get(condition, "comparison", "equals")
+
     request_headers = normalize_headers(request[:headers] || %{})
-    normalized_name = String.downcase(header_name)
-    actual_value = Map.get(request_headers, normalized_name)
 
-    case expected_value do
-      nil -> Map.has_key?(request_headers, normalized_name)
-      value -> actual_value == value
+    case comparison do
+      "exists" ->
+        # Check if any header matching the pattern exists
+        if String.contains?(pattern, "*") do
+          # Wildcard pattern - check if any header matches
+          pattern_prefix = String.replace(pattern, "*", "")
+          normalized_prefix = String.downcase(pattern_prefix)
+
+          Enum.any?(request_headers, fn {key, _value} ->
+            String.starts_with?(key, normalized_prefix)
+          end)
+        else
+          # Exact header name
+          normalized_name = String.downcase(pattern)
+          Map.has_key?(request_headers, normalized_name)
+        end
+
+      "equals" ->
+        # Check if header matches pattern and has expected value
+        if String.contains?(pattern, "*") do
+          # Wildcard pattern - check if any matching header has the expected value
+          pattern_prefix = String.replace(pattern, "*", "")
+          normalized_prefix = String.downcase(pattern_prefix)
+
+          Enum.any?(request_headers, fn {key, value} ->
+            String.starts_with?(key, normalized_prefix) && value == expected_value
+          end)
+        else
+          # Exact header name
+          normalized_name = String.downcase(pattern)
+          actual_value = Map.get(request_headers, normalized_name)
+          actual_value == expected_value
+        end
+
+      _ ->
+        # Default behavior
+        if expected_value == nil do
+          # Just check existence
+          normalized_name = String.downcase(pattern)
+          Map.has_key?(request_headers, normalized_name)
+        else
+          # Check value
+          normalized_name = String.downcase(pattern)
+          actual_value = Map.get(request_headers, normalized_name)
+          actual_value == expected_value
+        end
     end
   end
 
   defp evaluate_condition_object(
-         %{"type" => "query", "name" => param_name, "value" => expected_value},
+         %{"type" => "header"} = condition,
          request
        ) do
-    query_params = parse_query_string(request[:query_string] || "")
-    actual_value = Map.get(query_params, param_name)
+    # Delegate to headers handler
+    evaluate_condition_object(Map.put(condition, "type", "headers"), request)
+  end
 
-    case expected_value do
-      nil -> Map.has_key?(query_params, param_name)
-      value -> actual_value == value
+  defp evaluate_condition_object(
+         %{"type" => "query"} = condition,
+         request
+       ) do
+    pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
+    expected_value = Map.get(condition, "value")
+    comparison = Map.get(condition, "comparison", "equals")
+
+    query_params = parse_query_string(request[:query_string] || "")
+
+    case comparison do
+      "exists" ->
+        # Check if parameter exists
+        Map.has_key?(query_params, pattern)
+
+      "equals" ->
+        # Check if parameter has expected value
+        actual_value = Map.get(query_params, pattern)
+        actual_value == expected_value
+
+      _ ->
+        # Default behavior
+        actual_value = Map.get(query_params, pattern)
+
+        case expected_value do
+          nil -> Map.has_key?(query_params, pattern)
+          value -> actual_value == value
+        end
     end
   end
 
-  defp evaluate_condition_object(%{"type" => "protocol", "value" => expected_protocol}, request) do
-    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
-    String.downcase(expected_protocol) == request_scheme
+  defp evaluate_condition_object(
+         %{"type" => "protocol", "value" => expected_protocol} = condition,
+         request
+       ) do
+    comparison = Map.get(condition, "comparison", "equals")
+
+    # Try to extract scheme from URL if scheme field is not present
+    request_scheme =
+      if request[:scheme] do
+        String.downcase(to_string(request[:scheme]))
+      else
+        # Try to extract from URL
+        case request[:url] do
+          url when is_binary(url) ->
+            cond do
+              String.starts_with?(url, "https://") -> "https"
+              String.starts_with?(url, "http://") -> "http"
+              true -> "http"
+            end
+
+          _ ->
+            "http"
+        end
+      end
+
+    case comparison do
+      "equals" ->
+        String.downcase(expected_protocol) == request_scheme
+
+      _ ->
+        String.downcase(expected_protocol) == request_scheme
+    end
   end
 
   defp evaluate_condition_object(%{"type" => "port", "value" => expected_port}, request) do

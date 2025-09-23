@@ -9,23 +9,6 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Accounts
 
-  # Helper to apply rules and check cache behavior
-  defp apply_rules_for_tenant(tenant_id) do
-    request = %{
-      host: "test.example.com",
-      method: "GET",
-      path: "/test",
-      url: "https://test.example.com/test",
-      headers: %{},
-      query_string: ""
-    }
-
-    case GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant_id}) do
-      {:ok, _transformed_request, applied_rules} -> applied_rules
-      {:ok, _} -> []
-    end
-  end
-
   setup do
     # Create a tenant with a unique name
     {:ok, tenant} =
@@ -45,7 +28,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
   describe "cache TTL optimization" do
     test "cache persists for configured TTL duration", %{tenant: tenant} do
       # Create a routing rule
-      {:ok, rule} =
+      {:ok, _rule} =
         RoutingRule
         |> Ash.Changeset.for_create(
           :create,
@@ -101,7 +84,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
 
     test "cache is invalidated when rules change", %{tenant: tenant} do
       # Create initial rule
-      {:ok, rule1} =
+      {:ok, _rule1} =
         RoutingRule
         |> Ash.Changeset.for_create(
           :create,
@@ -134,7 +117,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       assert length(applied_before) == 1
 
       # Create another rule (should trigger cache invalidation via PubSub)
-      {:ok, rule2} =
+      {:ok, _rule2} =
         RoutingRule
         |> Ash.Changeset.for_create(
           :create,
@@ -233,7 +216,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
 
     test "cache is invalidated when rule is deleted", %{tenant: tenant} do
       # Create two rules
-      {:ok, rule1} =
+      {:ok, _rule1} =
         RoutingRule
         |> Ash.Changeset.for_create(
           :create,
@@ -294,7 +277,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
 
     test "compiled patterns are cached correctly", %{tenant: tenant} do
       # Create a rule with wildcard pattern
-      {:ok, rule} =
+      {:ok, _rule} =
         RoutingRule
         |> Ash.Changeset.for_create(
           :create,
