@@ -151,7 +151,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          request
        ) do
     request_path = request[:path] || "/"
-    comparison = Map.get(condition, "comparison", "equals")
+    # Support both "operator" (from database) and "comparison" (legacy) fields
+    comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
 
     case comparison do
       "matches" ->
@@ -194,7 +195,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          request
        ) do
     # Handle both "value" and "comparison" fields
-    comparison = Map.get(condition, "comparison", "equals")
+    comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
     request_method = String.upcase(to_string(request[:method] || ""))
     methods = if is_list(allowed_methods), do: allowed_methods, else: [allowed_methods]
 
@@ -214,7 +215,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     # Support both "headers" and "header" type names
     pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
     expected_value = Map.get(condition, "value")
-    comparison = Map.get(condition, "comparison", "equals")
+    comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
 
     request_headers = normalize_headers(request[:headers] || %{})
 
@@ -281,7 +282,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
        ) do
     pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
     expected_value = Map.get(condition, "value")
-    comparison = Map.get(condition, "comparison", "equals")
+    comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
 
     query_params = parse_query_string(request[:query_string] || "")
 
@@ -310,7 +311,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          %{"type" => "protocol", "value" => expected_protocol} = condition,
          request
        ) do
-    comparison = Map.get(condition, "comparison", "equals")
+    comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
 
     # Try to extract scheme from URL if scheme field is not present
     request_scheme =
