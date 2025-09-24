@@ -43,12 +43,36 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   Returns {:ok, test, match_info} or {:error, reason}
   """
   def find_matching_test(request, tenant_id) do
+    Logger.debug("[TestMatcher] Finding matching test for request")
+    Logger.debug("[TestMatcher] Request details: #{inspect(request, limit: :infinity)}")
+
     case check_test_header(request[:headers] || %{}) do
       {:test_id, test_id} ->
-        # Header-based match
-        find_test_by_id(test_id, tenant_id)
+        Logger.debug("[TestMatcher] Found test header with ID: #{test_id}")
+        # Header-based lookup, but still need to validate ALL conditions
+        case find_test_by_id(test_id, tenant_id) do
+          {:ok, test, lookup_info} ->
+            # Even with header match, we must validate ALL conditions
+            case evaluate_test_conditions(test, request) do
+              {:match, matched_conditions} ->
+                # Include the header match in the matched conditions
+                all_conditions = Map.merge(matched_conditions, %{header: test_id})
+                {:ok, test, %{match_type: :header, matched_conditions: all_conditions}}
+
+              :no_match ->
+                Logger.warning(
+                  "[TestMatcher] Test #{test_id} found by header but conditions don't match"
+                )
+
+                {:error, :conditions_not_met}
+            end
+
+          error ->
+            error
+        end
 
       :no_header ->
+        Logger.debug("[TestMatcher] No test header found, checking conditions")
         # Condition-based match
         find_test_by_conditions(request, tenant_id)
     end
@@ -62,6 +86,12 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     Enum.map(conditions, &compile_condition/1)
   end
 
+  def compile_conditions(conditions) when is_map(conditions) do
+    conditions
+    |> Map.values()
+    |> Enum.map(&compile_condition/1)
+  end
+
   def compile_conditions(_), do: []
 
   @doc """
@@ -69,14 +99,17 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   Evaluates all conditions - ALL must match.
   """
   def matches?(test, request) do
-    conditions = test.conditions || []
+    conditions = test.conditions || %{}
 
-    if conditions == [] do
+    if conditions == %{} do
       # No conditions means it doesn't match (unless matched by header)
       false
     else
       # All conditions must match
-      Enum.all?(conditions, fn condition ->
+      # Conditions are stored as a map, so we need to get the values
+      conditions
+      |> Map.values()
+      |> Enum.all?(fn condition ->
         evaluate_condition(condition, request)
       end)
     end
@@ -91,7 +124,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
            tenant: tenant_id
          ) do
       {:ok, test} when not is_nil(test) and test.enabled == true ->
-        {:ok, test, %{match_type: :header, matched_conditions: %{header: test_id}}}
+        # Note: When found by header, we still return the test
+        # The actual condition evaluation happens in find_matching_test
+        {:ok, test, %{match_type: :header_lookup, test_id: test_id}}
 
       {:ok, test} when not is_nil(test) ->
         {:error, :test_disabled}
@@ -138,18 +173,28 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp evaluate_test_conditions(test, request) do
-    conditions = test.conditions || []
+    conditions = test.conditions || %{}
 
-    if conditions == [] do
+    Logger.debug("[TestMatcher] Evaluating test: #{test.name || test.id}")
+    Logger.debug("[TestMatcher] Number of conditions: #{map_size(conditions)}")
+
+    if conditions == %{} do
       :no_match
     else
+      # Conditions are stored as a map, so we need to get the values
       matched =
-        Enum.reduce_while(conditions, %{}, fn condition, acc ->
+        conditions
+        |> Map.values()
+        |> Enum.reduce_while(%{}, fn condition, acc ->
+          Logger.debug("[TestMatcher] Evaluating condition type: #{condition["type"]}")
+
           case evaluate_condition(condition, request) do
             {:match, details} ->
+              Logger.debug("[TestMatcher] Condition matched: #{inspect(condition)}")
               {:cont, Map.merge(acc, details)}
 
             :no_match ->
+              Logger.debug("[TestMatcher] Condition did not match: #{inspect(condition)}")
               {:halt, :no_match}
           end
         end)
@@ -167,12 +212,81 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     condition
   end
 
-  defp evaluate_condition(%{"type" => "host", "pattern" => pattern} = condition, request) do
+  defp evaluate_condition(%{"type" => "url"} = condition, request) do
     operator = Map.get(condition, "operator", "equals")
+    # Trim whitespace from the value to handle any accidental spaces
+    value = String.trim(Map.get(condition, "value", ""))
+
+    # Build the full URL from request components
+    scheme = request[:scheme] || "http"
+    host = HttpUtils.get_host_from_request(request)
+    path = request[:path] || "/"
+    query_string = request[:query_string] || ""
+    port = request[:port]
+
+    Logger.warning("[TestMatcher] URL condition - Building URL from components:")
+    Logger.warning("  scheme: #{inspect(scheme)}")
+    Logger.warning("  host: #{inspect(host)}")
+    Logger.warning("  port: #{inspect(port)}")
+    Logger.warning("  path: #{inspect(path)}")
+    Logger.warning("  query_string: #{inspect(query_string)}")
+
+    # Construct full URL with proper port handling
+    # Include port if it's non-standard (not 80 for http or 443 for https)
+    request_url =
+      cond do
+        port && port != 80 && port != 443 ->
+          "#{scheme}://#{host}:#{port}#{path}"
+
+        port == 443 && scheme == "https" ->
+          "#{scheme}://#{host}#{path}"
+
+        port == 80 && scheme == "http" ->
+          "#{scheme}://#{host}#{path}"
+
+        port ->
+          "#{scheme}://#{host}:#{port}#{path}"
+
+        true ->
+          "#{scheme}://#{host}#{path}"
+      end
+
+    request_url = if query_string != "", do: "#{request_url}?#{query_string}", else: request_url
+
+    Logger.warning("[TestMatcher] URL condition evaluation:")
+    Logger.warning("  Expected: '#{value}'")
+    Logger.warning("  Actual: '#{request_url}'")
+    Logger.warning("  Operator: #{operator}")
+
+    # For equals operator, also check if URLs are equivalent (e.g., with/without default ports)
+    match_result =
+      if operator == "equals" do
+        # Normalize both URLs for comparison
+        normalized_request = normalize_url(request_url)
+        normalized_value = normalize_url(value)
+        Logger.warning("  Normalized request: '#{normalized_request}'")
+        Logger.warning("  Normalized value: '#{normalized_value}'")
+        normalized_request == normalized_value || request_url == value
+      else
+        match_pattern?(request_url, value, operator)
+      end
+
+    Logger.warning("  Match result: #{match_result}")
+
+    if match_result do
+      {:match, %{url: %{pattern: value, actual: request_url, operator: operator}}}
+    else
+      :no_match
+    end
+  end
+
+  defp evaluate_condition(%{"type" => "host"} = condition, request) do
+    operator = Map.get(condition, "operator", "equals")
+    value = Map.get(condition, "value", "")
     request_host = HttpUtils.get_host_from_request(request)
 
-    if match_pattern?(request_host, pattern, operator) do
-      {:match, %{host: %{pattern: pattern, actual: request_host, operator: operator}}}
+    if match_pattern?(request_host, value, operator) do
+      {:match, %{host: %{pattern: value, actual: request_host, operator: operator}}}
     else
       :no_match
     end
@@ -285,6 +399,41 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # Unknown conditions don't match
     :no_match
   end
+
+  defp normalize_url(url) when is_binary(url) do
+    # Parse the URL and normalize it
+    case URI.parse(url) do
+      %URI{scheme: "https", host: host, port: 443, path: path, query: query} ->
+        # Remove default HTTPS port
+        normalized_path = path || "/"
+        base = "https://#{host}#{normalized_path}"
+        if query, do: "#{base}?#{query}", else: base
+
+      %URI{scheme: "http", host: host, port: 80, path: path, query: query} ->
+        # Remove default HTTP port
+        normalized_path = path || "/"
+        base = "http://#{host}#{normalized_path}"
+        if query, do: "#{base}?#{query}", else: base
+
+      %URI{scheme: scheme, host: host, port: port, path: path, query: query} when port != nil ->
+        # Keep non-default ports
+        normalized_path = path || "/"
+        base = "#{scheme}://#{host}:#{port}#{normalized_path}"
+        if query, do: "#{base}?#{query}", else: base
+
+      %URI{scheme: scheme, host: host, path: path, query: query} ->
+        # No port specified
+        normalized_path = path || "/"
+        base = "#{scheme}://#{host}#{normalized_path}"
+        if query, do: "#{base}?#{query}", else: base
+
+      _ ->
+        # Fallback to original URL if parsing fails
+        url
+    end
+  end
+
+  defp normalize_url(url), do: url
 
   defp match_pattern?(value, pattern, operator) do
     case operator do
