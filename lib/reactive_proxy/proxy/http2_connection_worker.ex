@@ -251,13 +251,14 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
     # Convert method to string for HTTP/2
     method_string = method |> to_string() |> String.upcase()
 
-    # Properly encode the path to ensure all characters are valid for Mint
-    encoded_path = encode_request_path(path)
+    # Minimally encode the path - only encode characters that Mint absolutely cannot handle
+    # but preserve existing encoding (%, +, etc.)
+    safe_path = make_path_safe_for_mint(path)
 
     # Ensure proper headers
     headers = ensure_host_header(state.conn, headers, state.host, state.port)
 
-    case Mint.HTTP.request(state.conn, method_string, encoded_path, headers, body) do
+    case Mint.HTTP.request(state.conn, method_string, safe_path, headers, body) do
       {:ok, conn, request_ref} ->
         # Store the request
         request_data = %{
@@ -441,21 +442,73 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
     Keyword.put(conn_opts, :mode, :active)
   end
 
-  defp encode_request_path(path) do
-    # We need to encode characters that Mint/HTTP doesn't allow,
-    # but preserve URL structure (/, ?, &, =, etc.)
-    # Split path and query string to handle them separately
-    case String.split(path, "?", parts: 2) do
-      [path_part, query_part] ->
-        # For the path, encode but preserve slashes
-        encoded_path = URI.encode(path_part, &(&1 == ?/ || URI.char_unreserved?(&1)))
-        # For query string, encode but preserve standard query characters
-        encoded_query = URI.encode(query_part, &(&1 in [?&, ?=] || URI.char_unreserved?(&1)))
-        encoded_path <> "?" <> encoded_query
+  # Minimally encode path to make it safe for Mint
+  # Only encode characters that URI.char_unescaped? returns false for
+  # BUT preserve already-encoded sequences (like %20, %2B, etc.)
+  defp make_path_safe_for_mint(path) do
+    # Characters that URI.char_unescaped? returns false for (must be encoded)
+    # Based on testing: { } < > | \ ^ ` space and control characters
+    unsafe_chars = [
+      # space
+      {?\s, "%20"},
+      # {
+      {?{, "%7B"},
+      # }
+      {?}, "%7D"},
+      # <
+      {?<, "%3C"},
+      # >
+      {?>, "%3E"},
+      # |
+      {?|, "%7C"},
+      # \
+      {?\\, "%5C"},
+      # ^
+      {?^, "%5E"},
+      # `
+      {?`, "%60"},
+      # "
+      {?", "%22"},
+      # tab
+      {?\t, "%09"},
+      # newline
+      {?\n, "%0A"},
+      # carriage return
+      {?\r, "%0D"}
+    ]
 
-      [path_part] ->
-        # No query string
-        URI.encode(path_part, &(&1 == ?/ || URI.char_unreserved?(&1)))
+    # Convert to charlist for character-by-character processing
+    chars = String.to_charlist(path)
+
+    # Process each character
+    result = process_chars_for_mint(chars, [], unsafe_chars)
+
+    # Convert back to string
+    IO.iodata_to_binary(result)
+  end
+
+  defp process_chars_for_mint([], acc, _unsafe), do: Enum.reverse(acc)
+
+  # Handle percent-encoded sequences - preserve them as-is
+  defp process_chars_for_mint([?%, c1, c2 | rest], acc, unsafe)
+       when c1 in ?0..?9 or c1 in ?A..?F or
+              (c1 in ?a..?f and
+                 c2 in ?0..?9) or c2 in ?A..?F or c2 in ?a..?f do
+    # Valid percent encoding, keep it
+    process_chars_for_mint(rest, [c2, c1, ?% | acc], unsafe)
+  end
+
+  # Handle unsafe characters
+  defp process_chars_for_mint([char | rest], acc, unsafe) do
+    case List.keyfind(unsafe, char, 0) do
+      {^char, encoded} ->
+        # Unsafe character, add encoded version (as a reversed charlist to maintain order)
+        encoded_chars = encoded |> String.to_charlist() |> Enum.reverse()
+        process_chars_for_mint(rest, encoded_chars ++ acc, unsafe)
+
+      nil ->
+        # Safe character, keep as-is
+        process_chars_for_mint(rest, [char | acc], unsafe)
     end
   end
 
