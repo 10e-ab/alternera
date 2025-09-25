@@ -83,10 +83,10 @@ config :reactive_proxy,
   ignored_hosts: [],
   # Feature flags for gradual migration
   features: [
-    # Enable Mint-based HTTP client instead of Req
+    # Enable Mint-based HTTP client with HTTP/2 support instead of Req
     use_mint_client: true,
     # Enable HTTP/2 protocol support
-    enable_http2: false,
+    enable_http2: true,
     # Enable WebSocket support
     enable_websocket: false
   ],

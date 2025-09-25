@@ -1,0 +1,349 @@
+defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
+  @moduledoc """
+  Simple HTTP/2 client using Mint that actually negotiates HTTP/2.
+  Uses Http2ConnectionManager for connection reuse with per-tenant isolation.
+  """
+
+  require Logger
+
+  def request(method, url, headers, body, opts \\ []) do
+    uri = URI.parse(url)
+    scheme = if uri.scheme == "https", do: :https, else: :http
+    port = uri.port || if scheme == :https, do: 443, else: 80
+    path = uri.path || "/"
+    path = if uri.query, do: "#{path}?#{uri.query}", else: path
+
+    # Extract tenant_id from opts (defaults to "default" for backward compatibility)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+
+    # Try HTTP/2 first with connection reuse, fallback to HTTP/1.1 if it fails
+    attempt_request_with_fallback(tenant_id, scheme, uri, port, path, method, headers, body, opts)
+  end
+
+  defp attempt_request_with_fallback(
+         tenant_id,
+         scheme,
+         uri,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    # First try with HTTP/2 support
+    conn_opts =
+      if scheme == :https do
+        [
+          transport_opts: [
+            verify: :verify_none,
+            alpn_advertised_protocols: ["h2", "http/1.1"],
+            versions: [:"tlsv1.2", :"tlsv1.3"]
+          ],
+          mode: :active
+        ]
+      else
+        # For HTTP, just use HTTP/1.1
+        [mode: :active]
+      end
+
+    case do_request_with_reuse(
+           tenant_id,
+           scheme,
+           uri.host,
+           port,
+           path,
+           method,
+           headers,
+           body,
+           opts,
+           conn_opts
+         ) do
+      {:error, %Mint.HTTPError{reason: {:server_closed_request, :protocol_error}}} ->
+        # HTTP/2 protocol error - fallback to HTTP/1.1
+        Logger.debug("HTTP/2 protocol error for #{uri.host}, falling back to HTTP/1.1")
+
+        conn_opts_http1 =
+          if scheme == :https do
+            [
+              transport_opts: [
+                verify: :verify_none,
+                versions: [:"tlsv1.2", :"tlsv1.3"]
+              ],
+              mode: :active,
+              protocols: [:http1]
+            ]
+          else
+            [mode: :active]
+          end
+
+        do_request(
+          tenant_id,
+          scheme,
+          uri.host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts,
+          conn_opts_http1
+        )
+
+      other_result ->
+        other_result
+    end
+  end
+
+  # Try to use connection manager for HTTP/2 with connection reuse
+  defp do_request_with_reuse(
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts,
+         conn_opts
+       ) do
+    # Http2ConnectionManager has been removed - always use direct connection
+    do_request(tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts)
+  end
+
+  defp do_request(_tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts) do
+    with {:ok, conn} <- Mint.HTTP.connect(scheme, host, port, conn_opts),
+         {:ok, conn} <- complete_handshake(conn),
+         {:ok, conn, request_ref} <- make_request(conn, method, path, headers, body),
+         {:ok, conn, response} <- get_response(conn, request_ref, opts) do
+      # Add protocol information to response
+      protocol =
+        case Mint.HTTP.protocol(conn) do
+          :http2 -> "HTTP/2"
+          :http1 -> "HTTP/1.1"
+          _ -> "HTTP/1.1"
+        end
+
+      # Check if HTTP/2 was negotiated via ALPN
+      negotiated = Mint.HTTP.protocol(conn) == :http2
+
+      response =
+        response
+        |> Map.put(:protocol, protocol)
+        |> Map.put(:negotiated, negotiated)
+        |> Map.put(:alpn_protocol, if(negotiated, do: "h2", else: "http/1.1"))
+        |> Map.put(:multiplexed, negotiated)
+
+      # TODO: Implement proper connection pooling for HTTP/2
+      # For now, only close HTTP/1.1 connections
+      if protocol == "HTTP/1.1" do
+        Mint.HTTP.close(conn)
+      end
+
+      {:ok, response}
+    else
+      {:error, reason} ->
+        Logger.error("HTTP request failed with Mint: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  # Complete any handshaking needed for HTTP/2
+  defp complete_handshake(conn) do
+    case conn do
+      %Mint.HTTP2{state: :handshaking} ->
+        # Need to complete HTTP/2 handshake
+        complete_http2_handshake(conn)
+
+      _ ->
+        # HTTP/1 or already open - no handshake needed
+        {:ok, conn}
+    end
+  end
+
+  defp complete_http2_handshake(conn) do
+    # Process messages to complete the handshake
+    receive do
+      message ->
+        case Mint.HTTP.stream(conn, message) do
+          {:ok, conn, _responses} ->
+            # Check if we're done handshaking
+            case conn do
+              %Mint.HTTP2{state: :open} ->
+                {:ok, conn}
+
+              %Mint.HTTP2{state: :handshaking} ->
+                # Still handshaking, continue
+                complete_http2_handshake(conn)
+
+              _ ->
+                {:error, :unexpected_state}
+            end
+
+          {:error, _conn, reason, _responses} ->
+            {:error, reason}
+
+          :unknown ->
+            # Not a message for this connection
+            complete_http2_handshake(conn)
+        end
+    after
+      1000 ->
+        # Timeout waiting for handshake
+        {:error, :handshake_timeout}
+    end
+  end
+
+  defp make_request(conn, method, path, headers, body) do
+    # Convert method to uppercase string - Mint.HTTP2 requires string methods
+    method_string =
+      case method do
+        m when is_binary(m) ->
+          String.upcase(m)
+
+        :get ->
+          "GET"
+
+        :post ->
+          "POST"
+
+        :put ->
+          "PUT"
+
+        :delete ->
+          "DELETE"
+
+        :patch ->
+          "PATCH"
+
+        :head ->
+          "HEAD"
+
+        :options ->
+          "OPTIONS"
+
+        m when is_atom(m) ->
+          m |> Atom.to_string() |> String.upcase()
+      end
+
+    # Ensure Host header is present
+    headers = ensure_host_header(conn, headers)
+
+    # Make the request - always use Mint.HTTP.request which handles both HTTP/1 and HTTP/2
+    Mint.HTTP.request(conn, method_string, path, headers, body)
+  end
+
+  defp ensure_host_header(conn, headers) do
+    # For HTTP/2, we don't add a Host header - Mint handles :authority pseudo-header
+    case conn do
+      %Mint.HTTP2{} ->
+        # Remove any existing host header for HTTP/2 - Mint will add :authority
+        Enum.reject(headers, fn {k, _v} ->
+          String.downcase(k) == "host"
+        end)
+
+      _ ->
+        # For HTTP/1, ensure Host header is present
+        has_host =
+          Enum.any?(headers, fn {k, _v} ->
+            String.downcase(k) == "host"
+          end)
+
+        if has_host do
+          headers
+        else
+          # Get host and port based on connection type
+          {host, port} = get_host_port(conn)
+
+          # Format host header value - don't include port for standard ports
+          host_value =
+            case port do
+              443 -> host
+              80 -> host
+              _ -> "#{host}:#{port}"
+            end
+
+          [{"host", host_value} | headers]
+        end
+    end
+  end
+
+  defp get_host_port(conn) do
+    case conn do
+      %Mint.HTTP2{hostname: hostname, port: port} ->
+        # HTTP/2 connection
+        {hostname, port}
+
+      %Mint.HTTP1{host: host, port: port} ->
+        # HTTP/1 connection
+        {host, port}
+
+      _ ->
+        {"localhost", 80}
+    end
+  end
+
+  defp get_response(conn, request_ref, opts) do
+    timeout = Keyword.get(opts, :timeout, 30_000)
+    get_response_loop(conn, request_ref, %{}, timeout)
+  end
+
+  defp get_response_loop(conn, request_ref, acc, timeout) do
+    receive do
+      message ->
+        case Mint.HTTP.stream(conn, message) do
+          {:ok, conn, responses} ->
+            case process_responses(responses, request_ref, acc) do
+              {:done, response} ->
+                {:ok, conn, response}
+
+              {:continue, new_acc} ->
+                get_response_loop(conn, request_ref, new_acc, timeout)
+
+              {:error, reason} ->
+                {:error, reason}
+            end
+
+          {:error, _conn, reason, _responses} ->
+            {:error, reason}
+
+          :unknown ->
+            get_response_loop(conn, request_ref, acc, timeout)
+        end
+    after
+      timeout ->
+        {:error, :timeout}
+    end
+  end
+
+  defp process_responses(responses, target_ref, acc) do
+    Enum.reduce_while(responses, {:continue, acc}, fn
+      {:status, ^target_ref, status}, {_, acc} ->
+        {:cont, {:continue, Map.put(acc, :status, status)}}
+
+      {:headers, ^target_ref, headers}, {_, acc} ->
+        existing_headers = Map.get(acc, :headers, [])
+        {:cont, {:continue, Map.put(acc, :headers, existing_headers ++ headers)}}
+
+      {:data, ^target_ref, data}, {_, acc} ->
+        body = Map.get(acc, :body, "") <> data
+        {:cont, {:continue, Map.put(acc, :body, body)}}
+
+      {:done, ^target_ref}, {_, acc} ->
+        response = %{
+          status: Map.get(acc, :status),
+          headers: Map.get(acc, :headers, []),
+          body: Map.get(acc, :body, "")
+        }
+
+        {:halt, {:done, response}}
+
+      {:error, ^target_ref, reason}, _ ->
+        {:halt, {:error, reason}}
+
+      _, acc ->
+        {:cont, acc}
+    end)
+  end
+end

@@ -60,14 +60,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Status
               </th>
-              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Rules
+              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                Protocol
               </th>
               <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Time
               </th>
               <th class="w-52 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Size
+              </th>
+              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                Rules
               </th>
             </tr>
           </thead>
@@ -91,7 +94,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 )
               ]}
             >
-              <td colspan="7" class="p-0">
+              <td colspan="8" class="p-0">
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
                   <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
@@ -119,8 +122,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       Pending
                     </span>
                   </div>
-                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle">
-                    <.rules_applied_badge rules_applied={Map.get(exchange, :rules_applied, false)} />
+                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
+                    <.protocol_badge protocol={Map.get(exchange, :protocol_version, "HTTP/1.1")} />
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                     <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
@@ -138,6 +141,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   </div>
                   <div class="table-cell w-52 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                     {body_sizes_display(exchange)}
+                  </div>
+                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle">
+                    <.rules_applied_badge rules_applied={Map.get(exchange, :rules_applied, false)} />
                   </div>
                 </div>
                 
@@ -1097,6 +1103,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
+  Renders a protocol version badge with appropriate coloring.
+  """
+  attr :protocol, :string, required: true
+
+  def protocol_badge(assigns) do
+    ~H"""
+    <.badge
+      color={protocol_color(@protocol)}
+      variant="outline"
+      class="text-xs font-mono"
+    >
+      {format_protocol(@protocol)}
+    </.badge>
+    """
+  end
+
+  @doc """
   Renders a status code badge with appropriate coloring.
   """
   attr :status_code, :integer, required: true
@@ -1123,6 +1146,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp method_color("HEAD"), do: "indigo"
   defp method_color("OPTIONS"), do: "cyan"
   defp method_color(_), do: "gray"
+
+  defp protocol_color("HTTP/2"), do: "blue"
+  defp protocol_color("h2"), do: "blue"
+  defp protocol_color("h2c"), do: "indigo"
+  defp protocol_color("HTTP/1.1"), do: "gray"
+  defp protocol_color("HTTP/1.0"), do: "orange"
+  defp protocol_color(_), do: "gray"
+
+  defp format_protocol("HTTP/2"), do: "HTTP/2"
+  defp format_protocol("h2"), do: "HTTP/2"
+  defp format_protocol("H2"), do: "HTTP/2"
+  defp format_protocol("h2c"), do: "HTTP/2"
+  defp format_protocol("HTTP/1.1"), do: "HTTP/1.1"
+  defp format_protocol("HTTP/1.0"), do: "HTTP/1.0"
+  defp format_protocol("1.1"), do: "HTTP/1.1"
+  defp format_protocol("1.0"), do: "HTTP/1.0"
+  defp format_protocol(nil), do: "HTTP/1.1"
+  defp format_protocol(protocol), do: protocol
 
   defp status_color(0), do: "red"
   defp status_color(code) when code in 200..299, do: "green"
@@ -1789,7 +1830,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   )
                 ]}
               >
-                <td colspan="7" class="p-0">
+                <td colspan="8" class="p-0">
                   <!-- Main row content using table layout for perfect alignment -->
                   <div class="main-row-content table table-fixed w-full cursor-pointer">
                     <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">

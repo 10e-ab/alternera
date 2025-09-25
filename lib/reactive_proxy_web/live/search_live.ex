@@ -572,7 +572,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       :response_is_truncated,
       :retry_count,
       :rules_applied,
-      :applied_rule_ids
+      :applied_rule_ids,
+      :protocol_version,
+      :protocol_negotiated,
+      :alpn_protocol,
+      :http2_stream_id,
+      :http2_multiplexed
     ]
 
     # Add fields needed for filtering

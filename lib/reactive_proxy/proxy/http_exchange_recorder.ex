@@ -346,6 +346,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     normalized_headers = normalize_response_headers(response.headers)
     redacted_response_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
+    # Extract protocol information from response
+    protocol_info = extract_protocol_info(response)
+
     %{
       # Request fields
       method: prepared_request.method,
@@ -371,6 +374,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
       applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, []))
     }
+    |> Map.merge(protocol_info)
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(response_storage))
   end
@@ -555,4 +559,29 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp extract_rule_ids(_), do: []
+
+  # Extract protocol information from response
+  defp extract_protocol_info(%Req.Response{} = response) do
+    # Check if response has private data with protocol info
+    private = Map.get(response, :private, %{})
+
+    %{
+      protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
+      protocol_negotiated: Map.get(private, :protocol_negotiated, false),
+      alpn_protocol: Map.get(private, :alpn_protocol),
+      http2_stream_id: Map.get(private, :http2_stream_id),
+      http2_multiplexed: Map.get(private, :http2_multiplexed, false)
+    }
+  end
+
+  defp extract_protocol_info(_response) do
+    # Fallback for non-Req.Response structs
+    %{
+      protocol_version: "HTTP/1.1",
+      protocol_negotiated: false,
+      alpn_protocol: nil,
+      http2_stream_id: nil,
+      http2_multiplexed: false
+    }
+  end
 end

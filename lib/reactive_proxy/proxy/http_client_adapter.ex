@@ -10,6 +10,14 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   Make an HTTP request using either Req or Mint client based on feature flag.
 
   Returns a normalized response structure that works with the existing proxy server.
+
+  ## Options
+
+    * `:tenant_id` - The tenant ID for connection pooling isolation (defaults to "default")
+    * `:timeout` - Request timeout in milliseconds
+    * `:follow_redirects` - Whether to follow redirects
+    * `:decode_body` - Whether to decode the response body
+
   """
   def request(method, url, headers, body, opts \\ []) do
     if use_mint_client?() do
@@ -21,22 +29,35 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
 
   # Check if Mint client should be used
   defp use_mint_client? do
-    Application.get_env(:reactive_proxy, :features, [])
-    |> Keyword.get(:use_mint_client, false)
+    # Enable Mint client for HTTP/2 support
+    true
   end
 
-  # Make request using the new Mint-based client
+  # Make request using the new Mint-based client with HTTP/2 support
   defp make_mint_request(method, url, headers, body, opts) do
-    case ReactiveProxy.Proxy.HttpClientV2.request(method, url, headers, body, opts) do
+    # Use the simple HTTP/2 client that actually works
+    case ReactiveProxy.Proxy.SimpleHttp2Client.request(method, url, headers, body, opts) do
       {:ok, response} ->
         # Convert headers from list of tuples to map format that Req uses
         headers_map = convert_headers_to_map(response.headers)
 
-        # Convert to Req.Response format for compatibility
+        # Extract protocol information from response (already a string from SimpleHttp2Client)
+        protocol_version = Map.get(response, :protocol, "HTTP/1.1")
+        negotiated = Map.get(response, :negotiated, false)
+
+        # Convert to Req.Response format for compatibility with protocol tracking
         req_response = %Req.Response{
           status: response.status,
           headers: headers_map,
-          body: response.body
+          body: response.body,
+          # Add private data for protocol tracking
+          private: %{
+            protocol_version: protocol_version,
+            protocol_negotiated: negotiated,
+            alpn_protocol: Map.get(response, :alpn_protocol),
+            http2_stream_id: Map.get(response, :stream_id),
+            http2_multiplexed: Map.get(response, :multiplexed, false)
+          }
         }
 
         {:ok, req_response}
@@ -128,7 +149,8 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   """
   def get_pool_stats(host, port) do
     if use_mint_client?() do
-      ReactiveProxy.Proxy.HttpClientV2.get_pool_stats(host, port)
+      # Use enhanced client for pool stats
+      ReactiveProxy.Proxy.HttpClientV2Enhanced.get_pool_stats(host, port)
     else
       nil
     end

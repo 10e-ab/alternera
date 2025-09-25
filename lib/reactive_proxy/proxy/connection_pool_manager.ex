@@ -1,6 +1,17 @@
 defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
   @moduledoc """
-  Manages connection pools for HTTP/1 and HTTP/2 protocols.
+  Manages connection pools for HTTP/1 and HTTP/2 protocols with per-tenant isolation.
+
+  ## Per-Tenant Isolation
+
+  All connection pools are isolated per tenant to ensure:
+  - No cross-tenant data leakage through shared connections
+  - Compliance with multi-tenant security requirements
+  - Independent resource management per tenant
+
+  Pool IDs are structured as `{tenant_id, scheme, host, port}` tuples.
+  For backward compatibility, also supports `{scheme, host, port}` with default tenant.
+
   Uses Finch for HTTP/1 pooling and tracks statistics.
   """
 
@@ -30,25 +41,47 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
     {:ok, state}
   end
 
+  @doc """
+  Ensures a connection pool exists for the given pool_id.
+
+  ## Parameters
+
+    * `pool_id` - Either `{tenant_id, scheme, host, port}` or `{scheme, host, port}` (legacy)
+    * `config` - Pool configuration map with :size, :count, :protocol, etc.
+
+  ## Examples
+
+      # Per-tenant pool (recommended)
+      ConnectionPoolManager.ensure_pool({"tenant-1", :https, "api.com", 443}, config)
+
+      # Legacy format (uses default tenant)
+      ConnectionPoolManager.ensure_pool({:https, "api.com", 443}, config)
+
+  """
   def ensure_pool(pool_id, config) do
-    GenServer.call(@server_name, {:ensure_pool, pool_id, config})
+    normalized_id = normalize_pool_id(pool_id)
+    GenServer.call(@server_name, {:ensure_pool, normalized_id, config})
   end
 
   def checkout(pool_id, timeout_ms) do
-    GenServer.call(@server_name, {:checkout, pool_id, timeout_ms}, timeout_ms + 1000)
+    normalized_id = normalize_pool_id(pool_id)
+    GenServer.call(@server_name, {:checkout, normalized_id, timeout_ms}, timeout_ms + 1000)
   catch
     :exit, {:timeout, _} ->
       {:error, :pool_timeout}
   end
 
   def checkin(pool_id, conn, conn_state) do
-    GenServer.cast(@server_name, {:checkin, pool_id, conn, conn_state})
+    normalized_id = normalize_pool_id(pool_id)
+    GenServer.cast(@server_name, {:checkin, normalized_id, conn, conn_state})
     :ok
   end
 
   def get_pool_stats(pool_id) do
-    case :ets.lookup(@ets_table, pool_id) do
-      [{^pool_id, stats}] -> {:ok, stats}
+    normalized_id = normalize_pool_id(pool_id)
+
+    case :ets.lookup(@ets_table, normalized_id) do
+      [{^normalized_id, stats}] -> {:ok, stats}
       [] -> {:error, :not_found}
     end
   end
@@ -59,7 +92,8 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
   end
 
   def close_pool(pool_id) do
-    GenServer.call(@server_name, {:close_pool, pool_id})
+    normalized_id = normalize_pool_id(pool_id)
+    GenServer.call(@server_name, {:close_pool, normalized_id})
   end
 
   def close_all_pools() do
@@ -67,15 +101,17 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
   end
 
   def set_pool_size(pool_id, size) do
-    GenServer.call(@server_name, {:set_pool_size, pool_id, size})
+    normalized_id = normalize_pool_id(pool_id)
+    GenServer.call(@server_name, {:set_pool_size, normalized_id, size})
   end
 
   def health_check(pool_id) do
-    GenServer.call(@server_name, {:health_check, pool_id})
+    normalized_id = normalize_pool_id(pool_id)
+    GenServer.call(@server_name, {:health_check, normalized_id})
   end
 
-  def get_negotiated_protocol(host, port) do
-    pool_id = build_pool_id(:https, host, port)
+  def get_negotiated_protocol(host, port, tenant_id \\ "default") do
+    pool_id = build_pool_id(tenant_id, :https, host, port)
 
     case get_pool_stats(pool_id) do
       {:ok, stats} ->
@@ -83,7 +119,7 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
 
       {:error, :not_found} ->
         # Try HTTP as well
-        pool_id_http = build_pool_id(:http, host, port)
+        pool_id_http = build_pool_id(tenant_id, :http, host, port)
 
         case get_pool_stats(pool_id_http) do
           {:ok, stats} -> {:ok, stats.protocol}
@@ -175,14 +211,51 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
 
   # Private functions
 
+  @doc false
+  def build_pool_id(tenant_id, scheme, host, port) do
+    {tenant_id, scheme, host, port}
+  end
+
   defp build_pool_id(scheme, host, port) do
-    {scheme, host, port}
+    # Legacy support - uses default tenant
+    {"default", scheme, host, port}
+  end
+
+  @doc false
+  def get_pool_id(tenant_id, scheme, host, port) do
+    # Public function for tests
+    build_pool_id(tenant_id, scheme, host, port)
+  end
+
+  defp normalize_pool_id({tenant_id, scheme, host, port}) when is_binary(tenant_id) do
+    # Already in correct format
+    {tenant_id, scheme, host, port}
+  end
+
+  defp normalize_pool_id({scheme, host, port}) when is_atom(scheme) do
+    # Legacy format - add default tenant
+    {"default", scheme, host, port}
+  end
+
+  defp normalize_pool_id({nil, scheme, host, port}) do
+    # Handle nil tenant_id
+    {"default", scheme, host, port}
+  end
+
+  defp normalize_pool_id(pool_id) do
+    # Return as-is for other formats (will likely error later)
+    pool_id
   end
 
   defp create_pool(pool_id, config) do
     # In production, this would configure Finch pools
     # For now, we simulate success
-    Logger.debug("Creating pool for #{inspect(pool_id)} with config: #{inspect(config)}")
+    {tenant_id, scheme, host, port} = pool_id
+
+    Logger.debug(
+      "Creating pool for tenant=#{tenant_id} #{scheme}://#{host}:#{port} with config: #{inspect(config)}"
+    )
+
     :ok
   end
 

@@ -1646,8 +1646,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       prepared_request =
         HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
 
-      # Make upstream request
-      case make_upstream_request(request_data, url) do
+      # Make upstream request with tenant isolation
+      case make_upstream_request(request_data, url, tenant_id) do
         {:ok, {response, retry_count}} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -1768,8 +1768,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         _ -> {"unknown", 80}
       end
 
-    # Make upstream request without recording
-    case make_upstream_request(request_data, url) do
+    # Make upstream request without recording (with tenant isolation)
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    case make_upstream_request(request_data, url, tenant_id) do
       {:ok, {response, _retry_count}} ->
         # Track successful HTTP passthrough
         if tenant_id && request_start_time do
@@ -1892,7 +1894,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_request(request_data, url) do
+  defp make_upstream_request(request_data, url, tenant_id \\ nil) do
     headers = Map.to_list(request_data.headers)
 
     # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
@@ -1946,12 +1948,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     method = String.downcase(request_data.method)
 
-    # Use the adapter to switch between Req and Mint
+    # Use the adapter to switch between Req and Mint with tenant isolation
     case ReactiveProxy.Proxy.HttpClientAdapter.request(
            String.to_atom(method),
            url,
            headers,
            request_data.body,
+           tenant_id: tenant_id || "default",
            timeout: get_timeout(:upstream_response, 600_000),
            follow_redirects: false,
            decode_body: false

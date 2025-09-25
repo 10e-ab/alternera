@@ -6,15 +6,17 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManagerTest do
   setup do
     # The ConnectionPoolManager is already started by the application
     # so we just need to ensure it's running and clean up pools after each test
-    pid = case Process.whereis(ConnectionPoolManager) do
-      nil ->
-        # Start it only if not running (e.g., when running tests in isolation)
-        {:ok, new_pid} = ConnectionPoolManager.start_link([])
-        new_pid
-      existing_pid ->
-        # Use the existing one from the application
-        existing_pid
-    end
+    pid =
+      case Process.whereis(ConnectionPoolManager) do
+        nil ->
+          # Start it only if not running (e.g., when running tests in isolation)
+          {:ok, new_pid} = ConnectionPoolManager.start_link([])
+          new_pid
+
+        existing_pid ->
+          # Use the existing one from the application
+          existing_pid
+      end
 
     # Clean up pools before the test
     ConnectionPoolManager.close_all_pools()
@@ -180,8 +182,11 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManagerTest do
     test "get_pool_stats/1 returns detailed statistics", %{pool_id: pool_id} do
       assert {:ok, stats} = ConnectionPoolManager.get_pool_stats(pool_id)
 
+      # Pool ID gets normalized with tenant_id
+      expected_id = {"default", :https, "stats.com", 443}
+
       assert %{
-               id: ^pool_id,
+               id: ^expected_id,
                protocol: :http1,
                size: 5,
                active: active,
@@ -311,9 +316,90 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManagerTest do
     end
   end
 
+  describe "per-tenant isolation" do
+    @tag :tenant_isolation
+    test "maintains separate pools for different tenants" do
+      tenant1 = "tenant-001"
+      tenant2 = "tenant-002"
+      scheme = :https
+      host = "shared-api.com"
+      port = 443
+
+      # Create pools for both tenants
+      pool_id_1 = {tenant1, scheme, host, port}
+      pool_id_2 = {tenant2, scheme, host, port}
+
+      config = %{size: 3, count: 1, protocol: :http1, max_idle_time_ms: 30_000, conn_opts: []}
+
+      assert :ok = ConnectionPoolManager.ensure_pool(pool_id_1, config)
+      assert :ok = ConnectionPoolManager.ensure_pool(pool_id_2, config)
+
+      # Check both pools exist independently
+      assert {:ok, stats1} = ConnectionPoolManager.get_pool_stats(pool_id_1)
+      assert {:ok, stats2} = ConnectionPoolManager.get_pool_stats(pool_id_2)
+
+      assert stats1.id == pool_id_1
+      assert stats2.id == pool_id_2
+
+      # Checkout from tenant1's pool
+      {:ok, conn1} = ConnectionPoolManager.checkout(pool_id_1, 1000)
+
+      # Stats should only affect tenant1's pool
+      {:ok, updated_stats1} = ConnectionPoolManager.get_pool_stats(pool_id_1)
+      {:ok, unchanged_stats2} = ConnectionPoolManager.get_pool_stats(pool_id_2)
+
+      assert updated_stats1.total_requests == 1
+      assert unchanged_stats2.total_requests == 0
+    end
+
+    @tag :tenant_isolation
+    test "prevents cross-tenant connection sharing" do
+      tenant1 = "tenant-001"
+      tenant2 = "tenant-002"
+      scheme = :https
+      host = "sensitive-api.com"
+      port = 443
+
+      pool_id_1 = {tenant1, scheme, host, port}
+      pool_id_2 = {tenant2, scheme, host, port}
+
+      config = %{size: 1, count: 1, protocol: :http1, max_idle_time_ms: 30_000, conn_opts: []}
+
+      # Create pool for tenant1 and checkout connection
+      ConnectionPoolManager.ensure_pool(pool_id_1, config)
+      {:ok, conn1} = ConnectionPoolManager.checkout(pool_id_1, 1000)
+
+      # Return connection to pool
+      ConnectionPoolManager.checkin(pool_id_1, conn1, :ok)
+
+      # Tenant2 should not be able to get tenant1's connection
+      assert {:error, :pool_not_found} = ConnectionPoolManager.checkout(pool_id_2, 1000)
+
+      # Create pool for tenant2
+      ConnectionPoolManager.ensure_pool(pool_id_2, config)
+      {:ok, conn2} = ConnectionPoolManager.checkout(pool_id_2, 1000)
+
+      # Connections should be different
+      assert conn1 != conn2
+    end
+
+    @tag :tenant_isolation
+    test "supports backward compatibility with 3-tuple pool_id" do
+      # Legacy format without tenant_id
+      legacy_pool_id = {:https, "legacy.com", 443}
+      config = %{size: 2, count: 1, protocol: :http1, max_idle_time_ms: 30_000, conn_opts: []}
+
+      assert :ok = ConnectionPoolManager.ensure_pool(legacy_pool_id, config)
+      assert {:ok, conn} = ConnectionPoolManager.checkout(legacy_pool_id, 1000)
+      assert conn != nil
+
+      ConnectionPoolManager.checkin(legacy_pool_id, conn, :ok)
+    end
+  end
+
   describe "error handling" do
     test "handles connection errors gracefully" do
-      pool_id = {:https, "error.com", 443}
+      pool_id = {"tenant-1", :https, "error.com", 443}
       config = %{size: 1, count: 1, protocol: :http1, max_idle_time_ms: 30_000, conn_opts: []}
 
       ConnectionPoolManager.ensure_pool(pool_id, config)
@@ -331,7 +417,7 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManagerTest do
     end
 
     test "handles concurrent operations safely" do
-      pool_id = {:https, "concurrent.com", 443}
+      pool_id = {"tenant-1", :https, "concurrent.com", 443}
       config = %{size: 10, count: 1, protocol: :http1, max_idle_time_ms: 30_000, conn_opts: []}
 
       ConnectionPoolManager.ensure_pool(pool_id, config)
