@@ -108,8 +108,57 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
          opts,
          conn_opts
        ) do
-    # Http2ConnectionManager has been removed - always use direct connection
-    do_request(tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts)
+    # Try to use the worker-based connection manager if available
+    # But don't let it block for too long - fallback quickly if there are issues
+    if Code.ensure_loaded?(ReactiveProxy.Proxy.Http2ConnectionManagerV2) &&
+         Process.whereis(ReactiveProxy.Proxy.Http2ConnectionManagerV2) do
+      try do
+        # Use the new worker-based manager with a shorter timeout
+        case ReactiveProxy.Proxy.Http2ConnectionManagerV2.request(
+               tenant_id,
+               scheme,
+               host,
+               port,
+               method,
+               path,
+               headers,
+               body,
+               Keyword.put(opts, :conn_opts, conn_opts)
+             ) do
+          {:ok, response} ->
+            {:ok, response}
+
+          {:error, _reason} ->
+            # Fallback to creating a new connection
+            do_request(
+              tenant_id,
+              scheme,
+              host,
+              port,
+              path,
+              method,
+              headers,
+              body,
+              opts,
+              conn_opts
+            )
+        end
+      catch
+        :exit, {:timeout, _} ->
+          Logger.debug("HTTP/2 connection manager timed out, falling back to direct connection")
+          do_request(tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts)
+
+        :exit, {:noproc, _} ->
+          Logger.debug(
+            "HTTP/2 connection manager not available, falling back to direct connection"
+          )
+
+          do_request(tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts)
+      end
+    else
+      # Fallback to creating a new connection
+      do_request(tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts)
+    end
   end
 
   defp do_request(_tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts) do
@@ -134,12 +183,10 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
         |> Map.put(:negotiated, negotiated)
         |> Map.put(:alpn_protocol, if(negotiated, do: "h2", else: "http/1.1"))
         |> Map.put(:multiplexed, negotiated)
+        |> Map.put(:connection_reused, false)
 
-      # TODO: Implement proper connection pooling for HTTP/2
-      # For now, only close HTTP/1.1 connections
-      if protocol == "HTTP/1.1" do
-        Mint.HTTP.close(conn)
-      end
+      # Close the connection since it's not managed by the pool
+      Mint.HTTP.close(conn)
 
       {:ok, response}
     else
@@ -230,8 +277,30 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
     # Ensure Host header is present
     headers = ensure_host_header(conn, headers)
 
+    # Properly encode the path to ensure all characters are valid
+    # This uses URI.encode which only encodes characters that aren't allowed in URIs
+    encoded_path = encode_request_path(path)
+
     # Make the request - always use Mint.HTTP.request which handles both HTTP/1 and HTTP/2
-    Mint.HTTP.request(conn, method_string, path, headers, body)
+    Mint.HTTP.request(conn, method_string, encoded_path, headers, body)
+  end
+
+  defp encode_request_path(path) do
+    # We need to encode characters that Mint/HTTP doesn't allow,
+    # but preserve URL structure (/, ?, &, =, etc.)
+    # Split path and query string to handle them separately
+    case String.split(path, "?", parts: 2) do
+      [path_part, query_part] ->
+        # For the path, encode but preserve slashes
+        encoded_path = URI.encode(path_part, &(&1 == ?/ || URI.char_unreserved?(&1)))
+        # For query string, encode but preserve standard query characters
+        encoded_query = URI.encode(query_part, &(&1 in [?&, ?=] || URI.char_unreserved?(&1)))
+        encoded_path <> "?" <> encoded_query
+
+      [path_part] ->
+        # No query string
+        URI.encode(path_part, &(&1 == ?/ || URI.char_unreserved?(&1)))
+    end
   end
 
   defp ensure_host_header(conn, headers) do

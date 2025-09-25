@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Application do
         finch_child_spec(),
         # Connection pool manager for HTTP client
         ReactiveProxy.Proxy.ConnectionPoolManager,
+        # HTTP/2 connection manager V2 for persistent connections using workers
+        ReactiveProxy.Proxy.Http2ConnectionManagerV2,
         # Registry to track LiveView pause states
         {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
         # Proxy message buffer GenServer
