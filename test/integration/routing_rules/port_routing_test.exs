@@ -2,6 +2,8 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.RoutingRuleFactory
 
+  @moduletag :integration
+
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRules
 

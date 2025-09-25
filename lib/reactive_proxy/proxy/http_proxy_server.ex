@@ -329,6 +329,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               "Request Timeout - Client took too long to send initial request"
             )
 
+          {:error, :etimedout} ->
+            # Handle timeout from recv operations
+            Logger.warning("[Conn #{connection_id}] Request body timeout")
+
+            send_error_response(
+              socket,
+              408,
+              "Request Timeout - Client took too long to send request body"
+            )
+
           {:error, reason} ->
             Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
             send_error_response(socket, 400, "Bad Request")
@@ -350,9 +360,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp parse_request_with_client_ip(socket, connection_id, client_ip) do
     with {:ok, request_line} <- read_request_line(socket, connection_id),
-         {:ok, headers} <- read_headers(socket, connection_id),
-         {:ok, body} <- read_body(socket, headers) do
+         {:ok, headers} <- read_headers(socket, connection_id) do
       {method, uri, version} = parse_request_line(request_line)
+      {:ok, body} = read_body(socket, headers, method)
 
       request_data = %{
         method: method,
@@ -423,7 +433,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_body(socket, headers) do
+  defp read_body(socket, headers, method) do
+    # Methods that typically don't have a body
+    no_body_methods = ["GET", "HEAD", "DELETE", "OPTIONS"]
+
     # Check for chunked transfer encoding
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
@@ -432,23 +445,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
       end)
 
+    content_length = get_content_length(headers)
+
     cond do
+      # If Transfer-Encoding: chunked is present
       transfer_encoding == "chunked" ->
-        result = read_chunked_body(socket)
+        # For methods that typically don't have a body, don't try to read chunked body
+        # This handles the case where clients send Transfer-Encoding header without body
+        if String.upcase(to_string(method)) in Enum.map(no_body_methods, &String.upcase/1) do
+          Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
+          {:ok, ""}
+        else
+          result = read_chunked_body_with_timeout(socket)
 
-        case result do
-          {:ok, _body} ->
-            result
+          case result do
+            {:ok, _body} ->
+              result
 
-          {:error, reason} ->
-            Logger.error("Failed to read chunked body: #{inspect(reason)}")
-            result
+            {:error, reason} ->
+              Logger.error("Failed to read chunked body: #{inspect(reason)}")
+              result
+          end
         end
 
       true ->
         # Regular content-length based reading
-        content_length = get_content_length(headers)
-
         if content_length > 0 do
           :inet.setopts(socket, packet: :raw)
           body_timeout = get_timeout(:request_body, 60_000)
@@ -459,9 +480,61 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_chunked_body(socket) do
+  defp read_chunked_body_with_timeout(socket) do
     :inet.setopts(socket, packet: :line)
-    read_chunked_body_parts(socket, [])
+
+    # Use a very short timeout first to check if there's actually chunked data
+    case :gen_tcp.recv(socket, 0, 100) do
+      {:ok, "0\r\n"} ->
+        # Empty chunked body (just the terminator)
+        # Read trailing headers if any
+        :gen_tcp.recv(socket, 0, 100)
+        {:ok, ""}
+
+      {:ok, size_line} ->
+        # There's actual chunked data, read it properly
+        read_chunked_body_from_first_line(socket, size_line, [])
+
+      {:error, :timeout} ->
+        # No chunked data available, treat as empty body
+        Logger.debug("Transfer-Encoding: chunked header present but no body data")
+        {:ok, ""}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp read_chunked_body_from_first_line(socket, size_line, acc) do
+    # Parse chunk size (hex number)
+    size_str = String.trim(size_line)
+
+    case Integer.parse(size_str, 16) do
+      {0, _} ->
+        # Last chunk, read trailing headers if any
+        :gen_tcp.recv(socket, 0, 1000)
+        {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
+
+      {size, _} ->
+        # Read chunk data
+        :inet.setopts(socket, packet: :raw)
+        chunk_timeout = get_timeout(:request_chunk, 30_000)
+
+        case :gen_tcp.recv(socket, size, chunk_timeout) do
+          {:ok, chunk} ->
+            # Read trailing CRLF
+            :gen_tcp.recv(socket, 2, 1000)
+            # Switch back to line mode for next chunk size
+            :inet.setopts(socket, packet: :line)
+            read_chunked_body_parts(socket, [chunk | acc])
+
+          error ->
+            error
+        end
+
+      _ ->
+        {:error, :invalid_chunk_size}
+    end
   end
 
   defp read_chunked_body_parts(socket, acc) do
@@ -1643,6 +1716,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           # Determine appropriate error code based on the error type
           {status_code, status_text} = determine_error_status(reason)
+          Logger.debug("Error #{inspect(reason)} mapped to #{status_code} #{status_text}")
           Logger.info("Determined status for error: #{status_code} #{status_text}")
 
           # Format error body based on Accept header
@@ -1843,7 +1917,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         headers
       end
 
-    options = [
+    _options = [
       body: request_data.body,
       headers: headers,
       # Timeout for receiving response from upstream
@@ -1872,18 +1946,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     method = String.downcase(request_data.method)
 
-    try do
-      case apply(Req, String.to_atom(method), [url, options]) do
-        {:ok, %Req.Response{} = response} ->
-          # For now, set retry_count to 0 - we'll see retries in logs
-          {:ok, {response, 0}}
+    # Use the adapter to switch between Req and Mint
+    case ReactiveProxy.Proxy.HttpClientAdapter.request(
+           String.to_atom(method),
+           url,
+           headers,
+           request_data.body,
+           timeout: get_timeout(:upstream_response, 600_000),
+           follow_redirects: false,
+           decode_body: false
+         ) do
+      {:ok, %Req.Response{} = response} ->
+        # For now, set retry_count to 0
+        {:ok, {response, 0}}
 
-        {:error, reason} ->
-          {:error, reason}
-      end
-    rescue
-      error ->
-        {:error, error}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -3079,6 +3157,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {504,
          "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
 
+      # Also handle timeout as an atom (from Mint client)
+      :timeout ->
+        {504, "Gateway Timeout"}
+
+      # Handle pool timeout from Mint
+      :pool_timeout ->
+        {504, "Gateway Timeout"}
+
       # Connection errors - all 502s
       %Req.TransportError{reason: :econnrefused} ->
         {502, "Bad Gateway"}
@@ -3093,6 +3179,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {502, "Bad Gateway"}
 
       %Req.TransportError{reason: :enotconn} ->
+        {502, "Bad Gateway"}
+
+      # Handle connection errors from Mint client as atoms
+      :connection_refused ->
+        {502, "Bad Gateway"}
+
+      :dns_resolution_failed ->
+        {502, "Bad Gateway"}
+
+      :no_route_to_host ->
+        {502, "Bad Gateway"}
+
+      :ssl_handshake_failed ->
         {502, "Bad Gateway"}
 
       # Storage errors

@@ -29,6 +29,10 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Repo,
         {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: ReactiveProxy.PubSub},
+        # Finch HTTP client for Mint-based requests
+        finch_child_spec(),
+        # Connection pool manager for HTTP client
+        ReactiveProxy.Proxy.ConnectionPoolManager,
         # Registry to track LiveView pause states
         {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
         # Proxy message buffer GenServer
@@ -87,5 +91,25 @@ defmodule ReactiveProxy.Application do
     else
       []
     end
+  end
+
+  defp finch_child_spec do
+    # Configure Finch pools for different protocols
+    # Default configuration for most hosts
+    default_pool_config = [
+      size: 50,
+      count: 1,
+      conn_opts: [
+        transport_opts: [
+          verify: :verify_none
+        ]
+      ]
+    ]
+
+    {Finch,
+     name: ReactiveProxy.Finch,
+     pools: %{
+       default: default_pool_config
+     }}
   end
 end

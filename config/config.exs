@@ -81,6 +81,15 @@ config :reactive_proxy,
   ],
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
+  # Feature flags for gradual migration
+  features: [
+    # Enable Mint-based HTTP client instead of Req
+    use_mint_client: true,
+    # Enable HTTP/2 protocol support
+    enable_http2: false,
+    # Enable WebSocket support
+    enable_websocket: false
+  ],
   # Storage paths - can be overridden in runtime.exs or environment variables
   storage_paths: [
     # Directory for storing SSL certificates
