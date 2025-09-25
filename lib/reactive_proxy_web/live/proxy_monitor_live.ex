@@ -6,11 +6,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   use ReactiveProxyWeb, :live_view
   require Logger
+  require Ash.Query
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
 
@@ -140,6 +142,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:time_range, 5)
       # Default to last 5 minutes for applied rules
       |> assign(:rules_time_range, 5)
+      # Default to last 5 minutes for WebSocket sessions
+      |> assign(:ws_time_range, 5)
       # Pagination for applied rules
       |> assign(:rules_page, 1)
       |> assign(:rules_per_page, 20)
@@ -149,6 +153,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:passthrough_hosts_map, %{})
       # Initialize stream for passthrough hosts
       |> stream(:passthrough_hosts, [], reset: true)
+      # Initialize WebSocket data
+      |> assign(:ws_stats, %{
+        active_sessions: 0,
+        total_sessions: 0,
+        messages_sent: 0,
+        messages_received: 0
+      })
+      |> assign(:selected_ws_session, nil)
+      |> stream(:websocket_sessions, [], reset: true)
+      |> stream(:websocket_messages, [], reset: true)
       # Initialize stream for rule executions
       |> stream(:rule_executions, [], reset: true)
 
@@ -617,6 +631,34 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  def handle_info(:check_websocket_stream, socket) do
+    Logger.info("[Debug Check] Checking WebSocket stream after 1 second")
+    Logger.info("[Debug Check] Active tab: #{socket.assigns.active_tab}")
+    Logger.info("[Debug Check] ws_sessions_empty: #{socket.assigns[:ws_sessions_empty]}")
+
+    # Check if sessions are still in database
+    if socket.assigns.current_tenant_id do
+      sessions =
+        WebSocketSession
+        |> Ash.Query.sort(connected_at: :desc)
+        |> Ash.Query.limit(100)
+        |> Ash.read!(tenant: socket.assigns.current_tenant_id, authorize?: false)
+
+      Logger.info("[Debug Check] Sessions in database: #{length(sessions)}")
+
+      # If we have sessions but they're not showing, reload them
+      if length(sessions) > 0 and socket.assigns[:ws_sessions_empty] == true do
+        Logger.warning("[Debug Check] Sessions disappeared from UI! Reloading...")
+        socket = load_websocket_data(socket)
+        {:noreply, socket}
+      else
+        {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info(:monitor_health, socket) do
     # Schedule next health check
     Process.send_after(self(), :monitor_health, @health_check_interval)
@@ -749,6 +791,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
+    Logger.info("[Tab Switch] Switching to tab: #{tab}")
     socket = assign(socket, :active_tab, tab)
 
     # Load initial passthrough stats and hosts when switching to that tab
@@ -781,6 +824,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       if tab == "applied_rules" and socket.assigns.current_tenant_id do
         load_rule_executions(socket)
+      else
+        socket
+      end
+
+    # Load WebSocket data when switching to websocket tab
+    socket =
+      if tab == "websocket" and socket.assigns.current_tenant_id do
+        Logger.info("[Tab Switch] Loading WebSocket data for websocket tab")
+        socket = load_websocket_data(socket)
+        Logger.info("[Tab Switch] WebSocket data loaded successfully")
+
+        # Schedule a debug check to see if data is still there after 1 second
+        Process.send_after(self(), :check_websocket_stream, 1000)
+        socket
       else
         socket
       end
@@ -1111,6 +1168,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end
 
     {:noreply, final_socket}
+  end
+
+  def handle_event("change_ws_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    socket =
+      socket
+      |> assign(:ws_time_range, time_range)
+      |> load_websocket_data()
+
+    {:noreply, socket}
   end
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
@@ -1665,6 +1733,39 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  def handle_event("view_ws_messages", %{"session-id" => session_id}, socket) do
+    tenant_id = socket.assigns.current_tenant_id
+    session = Ash.get(WebSocketSession, session_id, tenant: tenant_id, authorize?: false)
+
+    if session do
+      # Load messages for this session
+      messages =
+        WebSocketMessage
+        |> Ash.Query.filter(session_id: session_id)
+        |> Ash.Query.sort(sequence_number: :asc)
+        |> Ash.Query.limit(100)
+        |> Ash.read!(tenant: tenant_id, authorize?: false)
+
+      socket =
+        socket
+        |> assign(:selected_ws_session, session)
+        |> stream(:websocket_messages, messages, reset: true)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_ws_messages", _params, socket) do
+    socket =
+      socket
+      |> assign(:selected_ws_session, nil)
+      |> stream(:websocket_messages, [], reset: true)
+
+    {:noreply, socket}
+  end
+
   defp apply_filters_immediately(socket, filters) do
     apply_filters_immediately(socket, filters, true)
   end
@@ -2112,10 +2213,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Helper to get body content from exchange based on type
   defp get_body_content_from_exchange(exchange, :request) do
     cond do
-      is_binary(exchange.request_text_body) ->
+      Map.has_key?(exchange, :request_text_body) and is_binary(exchange.request_text_body) ->
         exchange.request_text_body
 
-      is_binary(exchange.request_binary_body) ->
+      Map.has_key?(exchange, :request_binary_body) and is_binary(exchange.request_binary_body) ->
         case String.valid?(exchange.request_binary_body) do
           true -> exchange.request_binary_body
           false -> ""
@@ -2128,10 +2229,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp get_body_content_from_exchange(exchange, :response) do
     cond do
-      is_binary(exchange.response_text_body) ->
+      Map.has_key?(exchange, :response_text_body) and is_binary(exchange.response_text_body) ->
         exchange.response_text_body
 
-      is_binary(exchange.response_binary_body) ->
+      Map.has_key?(exchange, :response_binary_body) and is_binary(exchange.response_binary_body) ->
         case String.valid?(exchange.response_binary_body) do
           true -> exchange.response_binary_body
           false -> ""
@@ -2146,10 +2247,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp search_body_content_exchange(exchange, :request, search_terms) do
     search_body =
       cond do
-        is_binary(exchange.request_text_body) ->
+        Map.has_key?(exchange, :request_text_body) and is_binary(exchange.request_text_body) ->
           exchange.request_text_body
 
-        is_binary(exchange.request_binary_body) && String.valid?(exchange.request_binary_body) ->
+        (Map.has_key?(exchange, :request_binary_body) and is_binary(exchange.request_binary_body)) &&
+            String.valid?(exchange.request_binary_body) ->
           exchange.request_binary_body
 
         true ->
@@ -2170,10 +2272,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp search_body_content_exchange(exchange, :response, search_terms) do
     search_body =
       cond do
-        is_binary(exchange.response_text_body) ->
+        Map.has_key?(exchange, :response_text_body) and is_binary(exchange.response_text_body) ->
           exchange.response_text_body
 
-        is_binary(exchange.response_binary_body) && String.valid?(exchange.response_binary_body) ->
+        (Map.has_key?(exchange, :response_binary_body) and
+           is_binary(exchange.response_binary_body)) &&
+            String.valid?(exchange.response_binary_body) ->
           exchange.response_binary_body
 
         true ->
@@ -2937,4 +3041,104 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
     end
   end
+
+  # WebSocket helper functions
+  defp load_websocket_data(socket, _opts \\ []) do
+    tenant_id = socket.assigns.current_tenant_id
+    _time_range_minutes = socket.assigns[:ws_time_range] || 5
+
+    # For now, just load all sessions without time filtering
+    # TODO: Add proper time range filtering once Ash filter syntax is clarified
+    sessions =
+      WebSocketSession
+      |> Ash.Query.sort(connected_at: :desc)
+      |> Ash.Query.limit(100)
+      |> Ash.read!(tenant: tenant_id, authorize?: false)
+
+    Logger.info("[WebSocket Tab] Loading #{length(sessions)} sessions for tenant #{tenant_id}")
+    Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
+
+    # Calculate statistics
+    stats = calculate_websocket_stats(sessions, tenant_id)
+
+    # ALWAYS reset the stream, just like load_rule_executions does
+    socket
+    |> assign(:ws_stats, stats)
+    |> assign(:ws_sessions_empty, Enum.empty?(sessions))
+    |> stream(:websocket_sessions, sessions, reset: true)
+  end
+
+  defp calculate_websocket_stats(sessions, _tenant_id) do
+    active_count = Enum.count(sessions, &(&1.status in ["connecting", "connected"]))
+
+    # Calculate aggregate stats from sessions
+    {total_messages_sent, total_messages_received} =
+      Enum.reduce(sessions, {0, 0}, fn session, {sent_acc, recv_acc} ->
+        sent = session.messages_sent || 0
+        recv = session.messages_received || 0
+        {sent_acc + sent, recv_acc + recv}
+      end)
+
+    %{
+      active_sessions: active_count,
+      total_sessions: length(sessions),
+      messages_sent: total_messages_sent,
+      messages_received: total_messages_received
+    }
+  end
+
+  defp format_duration(%{connected_at: connected_at, disconnected_at: nil} = _session)
+       when not is_nil(connected_at) do
+    seconds = DateTime.diff(DateTime.utc_now(), connected_at)
+    format_seconds(seconds)
+  end
+
+  defp format_duration(%{connected_at: connected_at, disconnected_at: disconnected_at})
+       when not is_nil(connected_at) and not is_nil(disconnected_at) do
+    seconds = DateTime.diff(disconnected_at, connected_at)
+    format_seconds(seconds)
+  end
+
+  defp format_duration(_), do: "-"
+
+  defp format_seconds(seconds) when seconds < 60, do: "#{seconds}s"
+
+  defp format_seconds(seconds) when seconds < 3600 do
+    minutes = div(seconds, 60)
+    secs = rem(seconds, 60)
+    "#{minutes}m #{secs}s"
+  end
+
+  defp format_seconds(seconds) do
+    hours = div(seconds, 3600)
+    minutes = div(rem(seconds, 3600), 60)
+    "#{hours}h #{minutes}m"
+  end
+
+  defp format_bytes(nil), do: "0 B"
+  defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_bytes(bytes), do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
+
+  defp format_timestamp(nil, _timezone), do: "-"
+
+  defp format_timestamp(timestamp, timezone) do
+    case DateTime.shift_zone(timestamp, timezone) do
+      {:ok, shifted} ->
+        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
+
+      {:error, _} ->
+        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S UTC")
+    end
+  end
+
+  defp format_ws_time_range(5), do: "5 minutes"
+  defp format_ws_time_range(15), do: "15 minutes"
+  defp format_ws_time_range(30), do: "30 minutes"
+  defp format_ws_time_range(60), do: "hour"
+  defp format_ws_time_range(360), do: "6 hours"
+  defp format_ws_time_range(1440), do: "24 hours"
+  defp format_ws_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
+  defp format_ws_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
+  defp format_ws_time_range(minutes), do: "#{div(minutes, 1440)} days"
 end

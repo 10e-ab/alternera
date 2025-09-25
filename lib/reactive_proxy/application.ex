@@ -51,6 +51,8 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Proxy.PassthroughStatsAggregator,
         # Routing rule engine for processing request transformations
         ReactiveProxy.Proxy.RoutingRuleEngine,
+        # WebSocket recorder for tracking WebSocket sessions and messages
+        ReactiveProxy.Proxy.WebSocketRecorder,
         # Start settings cache before proxy server
         ReactiveProxy.SettingsCache,
         # Start a worker by calling: ReactiveProxy.Worker.start_link(arg)

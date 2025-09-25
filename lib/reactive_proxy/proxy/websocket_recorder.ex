@@ -1,0 +1,355 @@
+defmodule ReactiveProxy.Proxy.WebSocketRecorder do
+  @moduledoc """
+  Records WebSocket sessions and messages to the database.
+  Manages active session tracking and statistics.
+  """
+  require Logger
+
+  alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
+  alias ReactiveProxy.Proxy
+
+  use GenServer
+
+  # Client API
+
+  @doc """
+  Start the WebSocket recorder GenServer.
+  """
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @doc """
+  Record a new WebSocket session.
+  """
+  def record_session(attrs) do
+    GenServer.call(__MODULE__, {:record_session, attrs})
+  end
+
+  @doc """
+  Update session status to connected.
+  """
+  def record_connection(session_id, headers \\ %{}) do
+    GenServer.cast(__MODULE__, {:update_connection, session_id, headers})
+  end
+
+  @doc """
+  Record a WebSocket message.
+  """
+  def record_message(session_id, direction, message_type, payload) do
+    GenServer.cast(__MODULE__, {:record_message, session_id, direction, message_type, payload})
+  end
+
+  @doc """
+  Record session closure.
+  """
+  def record_close(session_id, code, reason) do
+    GenServer.cast(__MODULE__, {:record_close, session_id, code, reason})
+  end
+
+  @doc """
+  Get session statistics.
+  """
+  def get_session_stats(session_id) do
+    GenServer.call(__MODULE__, {:get_stats, session_id})
+  end
+
+  @doc """
+  List all active WebSocket sessions.
+  """
+  def list_active_sessions() do
+    GenServer.call(__MODULE__, :list_active)
+  end
+
+  @doc """
+  Update traffic statistics for a session.
+  """
+  def update_stats(session_id, bytes_sent, bytes_received) do
+    GenServer.cast(__MODULE__, {:update_stats, session_id, bytes_sent, bytes_received})
+  end
+
+  # GenServer callbacks
+
+  @impl true
+  def init(_opts) do
+    # Store active sessions in memory for quick access
+    state = %{
+      sessions: %{},
+      message_counters: %{},
+      stats: %{}
+    }
+
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call({:record_session, attrs}, _from, state) do
+    case create_session(attrs) do
+      {:ok, session} ->
+        new_state = put_in(state, [:sessions, session.session_id], session)
+        new_state = put_in(new_state, [:message_counters, session.session_id], 0)
+
+        new_state =
+          put_in(new_state, [:stats, session.session_id], %{
+            bytes_sent: 0,
+            bytes_received: 0,
+            messages_sent: 0,
+            messages_received: 0
+          })
+
+        {:reply, {:ok, session}, new_state}
+
+      {:error, reason} = error ->
+        Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
+        {:reply, error, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:get_stats, session_id}, _from, state) do
+    stats = get_in(state, [:stats, session_id]) || %{}
+    {:reply, stats, state}
+  end
+
+  @impl true
+  def handle_call(:list_active, _from, state) do
+    active_sessions =
+      state.sessions
+      |> Enum.filter(fn {_, session} -> session.status in ["connecting", "connected"] end)
+      |> Enum.map(fn {_, session} -> session end)
+
+    {:reply, active_sessions, state}
+  end
+
+  @impl true
+  def handle_cast({:update_connection, session_id, headers}, state) do
+    if session = get_in(state, [:sessions, session_id]) do
+      case update_session_connected(session, headers) do
+        {:ok, updated_session} ->
+          new_state = put_in(state, [:sessions, session_id], updated_session)
+          {:noreply, new_state}
+
+        {:error, reason} ->
+          Logger.error("Failed to update session connection: #{inspect(reason)}")
+          {:noreply, state}
+      end
+    else
+      {:noreply, state}
+    end
+  end
+
+  @impl true
+  def handle_cast({:record_message, session_id, direction, message_type, payload}, state) do
+    if session = get_in(state, [:sessions, session_id]) do
+      # Get and increment message counter
+      counter = get_in(state, [:message_counters, session_id]) || 0
+      new_counter = counter + 1
+      state = put_in(state, [:message_counters, session_id], new_counter)
+
+      # Update stats
+      payload_size = byte_size(payload)
+      stats = get_in(state, [:stats, session_id]) || %{}
+
+      updated_stats =
+        case direction do
+          :client_to_server ->
+            %{
+              stats
+              | bytes_received: (stats[:bytes_received] || 0) + payload_size,
+                messages_received: (stats[:messages_received] || 0) + 1
+            }
+
+          :server_to_client ->
+            %{
+              stats
+              | bytes_sent: (stats[:bytes_sent] || 0) + payload_size,
+                messages_sent: (stats[:messages_sent] || 0) + 1
+            }
+
+          _ ->
+            stats
+        end
+
+      state = put_in(state, [:stats, session_id], updated_stats)
+
+      # Record message to database asynchronously
+      Task.start(fn ->
+        create_message(
+          %{
+            session_id: session.id,
+            direction: to_string(direction),
+            message_type: to_string(message_type),
+            opcode: message_type_to_opcode(message_type),
+            payload_size: payload_size,
+            payload_preview: WebSocketMessage.generate_preview(payload),
+            timestamp: DateTime.utc_now(),
+            sequence_number: new_counter
+          },
+          session.tenant_id
+        )
+      end)
+
+      # Periodically update session stats in database
+      if rem(new_counter, 10) == 0 do
+        Task.start(fn ->
+          update_session_stats(session, updated_stats)
+        end)
+      end
+
+      {:noreply, state}
+    else
+      {:noreply, state}
+    end
+  end
+
+  @impl true
+  def handle_cast({:record_close, session_id, code, reason}, state) do
+    if session = get_in(state, [:sessions, session_id]) do
+      stats = get_in(state, [:stats, session_id]) || %{}
+
+      case close_session(session, code, reason, stats) do
+        {:ok, _updated_session} ->
+          # Remove from active sessions
+          new_state =
+            state
+            |> update_in([:sessions], &Map.delete(&1, session_id))
+            |> update_in([:message_counters], &Map.delete(&1, session_id))
+            |> update_in([:stats], &Map.delete(&1, session_id))
+
+          {:noreply, new_state}
+
+        {:error, reason} ->
+          Logger.error("Failed to close session: #{inspect(reason)}")
+          {:noreply, state}
+      end
+    else
+      {:noreply, state}
+    end
+  end
+
+  @impl true
+  def handle_cast({:update_stats, session_id, bytes_sent, bytes_received}, state) do
+    if get_in(state, [:sessions, session_id]) do
+      stats = get_in(state, [:stats, session_id]) || %{}
+
+      updated_stats = %{
+        stats
+        | bytes_sent: (stats[:bytes_sent] || 0) + bytes_sent,
+          bytes_received: (stats[:bytes_received] || 0) + bytes_received
+      }
+
+      new_state = put_in(state, [:stats, session_id], updated_stats)
+      {:noreply, new_state}
+    else
+      {:noreply, state}
+    end
+  end
+
+  # Private functions
+
+  defp create_session(attrs) do
+    # Extract tenant_id for multi-tenant context
+    tenant_id = Map.get(attrs, :tenant_id)
+
+    Logger.debug("Creating WebSocket session with attrs: #{inspect(attrs)}")
+    Logger.debug("Tenant ID for WebSocket session: #{inspect(tenant_id)}")
+
+    # Ensure tenant_id is in the attributes for the changeset
+    attrs_with_tenant = Map.put(attrs, :tenant_id, tenant_id)
+
+    changeset = Ash.Changeset.for_create(WebSocketSession, :create, attrs_with_tenant)
+
+    case Ash.create(changeset, tenant: tenant_id) do
+      {:ok, session} ->
+        {:ok, session}
+
+      {:error, error} ->
+        Logger.error("Failed to create WebSocket session: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp update_session_connected(session, headers) do
+    changeset = Ash.Changeset.for_update(session, :connect, %{headers: headers})
+
+    case Ash.update(changeset, tenant: session.tenant_id) do
+      {:ok, session} ->
+        {:ok, session}
+
+      {:error, error} ->
+        Logger.error("Failed to update session connection: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp update_session_stats(session, stats) do
+    changeset = Ash.Changeset.for_update(session, :update_stats, stats)
+
+    case Ash.update(changeset, tenant: session.tenant_id) do
+      {:ok, session} ->
+        {:ok, session}
+
+      {:error, error} ->
+        Logger.error("Failed to update session stats: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp close_session(session, code, reason, stats) do
+    attrs =
+      Map.merge(stats, %{
+        close_code: code,
+        close_reason: to_string(reason)
+      })
+
+    changeset = Ash.Changeset.for_update(session, :close_session, attrs)
+
+    case Ash.update(changeset, tenant: session.tenant_id) do
+      {:ok, session} ->
+        {:ok, session}
+
+      {:error, error} ->
+        Logger.error("Failed to close session: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp create_message(attrs, tenant_id) do
+    # Determine the message type and use the appropriate create action
+    message_type = Map.get(attrs, :message_type, "text")
+
+    # Use the appropriate create action based on message type
+    action =
+      case message_type do
+        "text" -> :create_text_message
+        "binary" -> :create_binary_message
+        "close" -> :create_close_message
+        "ping" -> :create_ping_message
+        "pong" -> :create_pong_message
+        _ -> :create
+      end
+
+    changeset = Ash.Changeset.for_create(WebSocketMessage, action, attrs)
+    result = Ash.create(changeset, tenant: tenant_id)
+
+    case result do
+      {:ok, message} ->
+        message
+
+      {:error, reason} ->
+        Logger.error("Failed to record WebSocket message: #{inspect(reason)}")
+        nil
+    end
+  end
+
+  defp message_type_to_opcode(type) do
+    case type do
+      :text -> 1
+      :binary -> 2
+      :close -> 8
+      :ping -> 9
+      :pong -> 10
+      _ -> 0
+    end
+  end
+end

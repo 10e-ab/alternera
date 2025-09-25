@@ -95,6 +95,7 @@ defmodule ReactiveProxy.MixProject do
 
       # Mint HTTP client dependencies for HTTP/2 and WebSocket support
       {:mint, "~> 1.5"},
+      {:mint_web_socket, "~> 1.0"},
       {:finch, "~> 0.18"},
       {:nimble_pool, "~> 1.0"},
       {:castore, "~> 1.0"},
