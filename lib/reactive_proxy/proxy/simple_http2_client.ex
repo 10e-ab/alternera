@@ -31,17 +31,33 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
          body,
          opts
        ) do
-    # First try with HTTP/2 support
+    # Check if user specified protocols preference
+    protocols = Keyword.get(opts, :protocols, [:http2, :http1])
+
+    # First try with HTTP/2 support (unless explicitly disabled)
     conn_opts =
       if scheme == :https do
-        [
+        base_opts = [
           transport_opts: [
             verify: :verify_none,
-            alpn_advertised_protocols: ["h2", "http/1.1"],
             versions: [:"tlsv1.2", :"tlsv1.3"]
           ],
           mode: :active
         ]
+
+        # Add ALPN based on protocol preference
+        if protocols == [:http1] do
+          # HTTP/1 only - no ALPN or just http/1.1
+          Keyword.put(base_opts, :protocols, [:http1])
+        else
+          # Support HTTP/2 negotiation
+          transport_opts = Keyword.get(base_opts, :transport_opts, [])
+
+          transport_opts =
+            Keyword.put(transport_opts, :alpn_advertised_protocols, ["h2", "http/1.1"])
+
+          Keyword.put(base_opts, :transport_opts, transport_opts)
+        end
       else
         # For HTTP, just use HTTP/1.1
         [mode: :active]
@@ -161,38 +177,63 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
     end
   end
 
-  defp do_request(_tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts) do
-    with {:ok, conn} <- Mint.HTTP.connect(scheme, host, port, conn_opts),
-         {:ok, conn} <- complete_handshake(conn),
-         {:ok, conn, request_ref} <- make_request(conn, method, path, headers, body),
-         {:ok, conn, response} <- get_response(conn, request_ref, opts) do
-      # Add protocol information to response
-      protocol =
-        case Mint.HTTP.protocol(conn) do
-          :http2 -> "HTTP/2"
-          :http1 -> "HTTP/1.1"
-          _ -> "HTTP/1.1"
-        end
+  defp do_request(tenant_id, scheme, host, port, path, method, headers, body, opts, conn_opts) do
+    # Check if we should use HTTP/1 pooling (when protocols are restricted to HTTP/1)
+    protocols = Keyword.get(conn_opts, :protocols, [:http2, :http1])
 
-      # Check if HTTP/2 was negotiated via ALPN
-      negotiated = Mint.HTTP.protocol(conn) == :http2
+    if protocols == [:http1] && scheme in [:http, :https] do
+      # Use per-tenant HTTP/1 pool via Http1PoolManager
+      url = "#{scheme}://#{host}:#{port}#{path}"
 
-      response =
-        response
-        |> Map.put(:protocol, protocol)
-        |> Map.put(:negotiated, negotiated)
-        |> Map.put(:alpn_protocol, if(negotiated, do: "h2", else: "http/1.1"))
-        |> Map.put(:multiplexed, negotiated)
-        |> Map.put(:connection_reused, false)
+      case ReactiveProxy.Proxy.Http1PoolManager.request(
+             tenant_id,
+             method,
+             url,
+             headers,
+             body,
+             opts
+           ) do
+        {:ok, response} ->
+          {:ok, response}
 
-      # Close the connection since it's not managed by the pool
-      Mint.HTTP.close(conn)
-
-      {:ok, response}
+        {:error, reason} ->
+          Logger.error("HTTP/1 pool request failed for tenant #{tenant_id}: #{inspect(reason)}")
+          {:error, reason}
+      end
     else
-      {:error, reason} ->
-        Logger.error("HTTP request failed with Mint: #{inspect(reason)}")
-        {:error, reason}
+      # Use Mint directly for HTTP/2 or when not using pools
+      with {:ok, conn} <- Mint.HTTP.connect(scheme, host, port, conn_opts),
+           {:ok, conn} <- complete_handshake(conn),
+           {:ok, conn, request_ref} <- make_request(conn, method, path, headers, body),
+           {:ok, conn, response} <- get_response(conn, request_ref, opts) do
+        # Add protocol information to response
+        protocol =
+          case Mint.HTTP.protocol(conn) do
+            :http2 -> "HTTP/2"
+            :http1 -> "HTTP/1.1"
+            _ -> "HTTP/1.1"
+          end
+
+        # Check if HTTP/2 was negotiated via ALPN
+        negotiated = Mint.HTTP.protocol(conn) == :http2
+
+        response =
+          response
+          |> Map.put(:protocol, protocol)
+          |> Map.put(:negotiated, negotiated)
+          |> Map.put(:alpn_protocol, if(negotiated, do: "h2", else: "http/1.1"))
+          |> Map.put(:multiplexed, negotiated)
+          |> Map.put(:connection_reused, false)
+
+        # Close the connection since it's not managed by the pool
+        Mint.HTTP.close(conn)
+
+        {:ok, response}
+      else
+        {:error, reason} ->
+          Logger.error("HTTP request failed with Mint: #{inspect(reason)}")
+          {:error, reason}
+      end
     end
   end
 

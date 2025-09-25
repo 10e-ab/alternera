@@ -29,10 +29,12 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Repo,
         {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: ReactiveProxy.PubSub},
-        # Finch HTTP client for Mint-based requests
+        # Finch HTTP client for Mint-based requests (kept for backward compatibility)
         finch_child_spec(),
         # Connection pool manager for HTTP client
         ReactiveProxy.Proxy.ConnectionPoolManager,
+        # HTTP/1 per-tenant pool manager using Finch
+        ReactiveProxy.Proxy.Http1PoolManager,
         # HTTP/2 connection manager V2 for persistent connections using workers
         ReactiveProxy.Proxy.Http2ConnectionManagerV2,
         # Registry to track LiveView pause states
