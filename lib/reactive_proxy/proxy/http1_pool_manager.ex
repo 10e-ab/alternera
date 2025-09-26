@@ -13,13 +13,19 @@ defmodule ReactiveProxy.Proxy.Http1PoolManager do
 
   @registry ReactiveProxy.Http1PoolRegistry
   @supervisor ReactiveProxy.Http1PoolSupervisor
+  # Connections per pool
   @default_pool_size 25
-  @default_pool_count 1
+  # Number of pools (partitions) for better concurrency
+  @default_pool_count 4
 
   defmodule State do
     @moduledoc false
     defstruct pools: %{}, pool_configs: %{}
   end
+
+  # Module attribute to track if we've already created the pool
+  # This is a simple cache to avoid GenServer calls
+  @finch_registry :http1_finch_registry
 
   # Client API
 
@@ -39,26 +45,59 @@ defmodule ReactiveProxy.Proxy.Http1PoolManager do
   Makes an HTTP/1 request using the tenant's isolated connection pool.
   """
   def request(tenant_id, method, url, headers, body, opts \\ []) do
-    case get_pool(tenant_id, opts) do
-      {:ok, finch_name} ->
-        finch_method = method |> to_string() |> String.upcase()
-        request = Finch.build(finch_method, url, headers, body)
+    # Check ETS cache first to avoid GenServer bottleneck
+    case :ets.lookup(@finch_registry, tenant_id) do
+      [{^tenant_id, finch_name}] ->
+        # Found in cache, use directly
+        Logger.debug(
+          "HTTP/1 Pool Manager: Using cached pool #{inspect(finch_name)} for tenant #{tenant_id}"
+        )
 
-        finch_opts = [
-          receive_timeout: Keyword.get(opts, :timeout, 30_000),
-          pool_timeout: Keyword.get(opts, :pool_timeout, 5_000)
-        ]
+        make_finch_request(finch_name, method, url, headers, body, opts)
 
-        case Finch.request(request, finch_name, finch_opts) do
-          {:ok, response} ->
-            {:ok, build_response(response)}
+      [] ->
+        # Not in cache, need to get/create via GenServer
+        Logger.debug("HTTP/1 Pool Manager: No cached pool for tenant #{tenant_id}, creating...")
+
+        case get_pool(tenant_id, opts) do
+          {:ok, finch_name} ->
+            # Cache it for next time
+            :ets.insert(@finch_registry, {tenant_id, finch_name})
+            Logger.debug("HTTP/1 Pool Manager: Created and cached pool #{inspect(finch_name)}")
+            make_finch_request(finch_name, method, url, headers, body, opts)
 
           {:error, reason} ->
-            Logger.warning("HTTP/1 request failed for tenant #{tenant_id}: #{inspect(reason)}")
             {:error, reason}
         end
+    end
+  end
+
+  defp make_finch_request(finch_name, method, url, headers, body, opts) do
+    start_time = System.monotonic_time(:millisecond)
+    Logger.debug("HTTP/1 Pool Manager: Starting request to #{url}")
+
+    finch_method = method |> to_string() |> String.upcase()
+    request = Finch.build(finch_method, url, headers, body)
+
+    finch_opts = [
+      receive_timeout: Keyword.get(opts, :timeout, 30_000),
+      # Connection checkout timeout
+      pool_timeout: Keyword.get(opts, :pool_timeout, 5_000)
+    ]
+
+    Logger.debug("HTTP/1 Pool Manager: Calling Finch.request with #{inspect(finch_name)}")
+    result = Finch.request(request, finch_name, finch_opts)
+
+    end_time = System.monotonic_time(:millisecond)
+    duration = end_time - start_time
+
+    case result do
+      {:ok, response} ->
+        Logger.info("HTTP/1 Pool Manager: Request completed in #{duration}ms")
+        {:ok, build_response(response)}
 
       {:error, reason} ->
+        Logger.warning("HTTP/1 request failed after #{duration}ms: #{inspect(reason)}")
         {:error, reason}
     end
   end
@@ -80,6 +119,9 @@ defmodule ReactiveProxy.Proxy.Http1PoolManager do
   # GenServer callbacks
 
   def init(_opts) do
+    # Create ETS table for caching pool names
+    :ets.new(@finch_registry, [:set, :public, :named_table, {:read_concurrency, true}])
+
     # Create a registry for tracking Finch instances
     Registry.start_link(keys: :unique, name: @registry)
 
@@ -152,7 +194,9 @@ defmodule ReactiveProxy.Proxy.Http1PoolManager do
     pool_size = Keyword.get(opts, :pool_size, @default_pool_size)
     pool_count = Keyword.get(opts, :pool_count, @default_pool_count)
 
-    pool_config = [
+    # Use :default for dynamic per-host pooling
+    # Finch will automatically create pools per {scheme, host, port} tuple
+    default_pool_config = [
       size: pool_size,
       count: pool_count,
       conn_opts: [
@@ -163,9 +207,11 @@ defmodule ReactiveProxy.Proxy.Http1PoolManager do
     ]
 
     # Child spec for the new Finch instance
+    # Using :default means Finch creates pools dynamically per host
     child_spec = %{
       id: finch_name,
-      start: {Finch, :start_link, [[name: finch_name, pools: %{default: pool_config}]]},
+      start:
+        {Finch, :start_link, [[name: finch_name, pools: %{:default => default_pool_config}]]},
       restart: :permanent
     }
 

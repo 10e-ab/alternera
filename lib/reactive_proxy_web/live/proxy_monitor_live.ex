@@ -1738,10 +1738,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     session = Ash.get(WebSocketSession, session_id, tenant: tenant_id, authorize?: false)
 
     if session do
-      # Load messages for this session
+      # Load messages for this session using the session's database ID
       messages =
         WebSocketMessage
-        |> Ash.Query.filter(session_id: session_id)
+        |> Ash.Query.filter(session_id == ^session.id)
         |> Ash.Query.sort(sequence_number: :asc)
         |> Ash.Query.limit(100)
         |> Ash.read!(tenant: tenant_id, authorize?: false)

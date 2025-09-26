@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   @doc """
   Initiate a WebSocket connection upgrade.
   """
-  def upgrade_connection(client_socket, upstream_url, headers) do
+  def upgrade_connection(client_socket, upstream_url, headers, db_session_id \\ nil) do
     session_id = generate_session_id()
 
     Logger.debug("Starting WebSocket upgrade to: #{upstream_url}")
@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
       session = %{
         id: session_id,
+        db_session_id: db_session_id || session_id,
         client_socket: client_socket,
         upstream_conn: conn,
         websocket: websocket,
@@ -154,7 +155,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
         {:ok, _conn} = HTTP.close(conn)
 
         # Record session closure
-        WebSocketRecorder.record_close(session.id, code, reason)
+        WebSocketRecorder.record_close(session.db_session_id, code, reason)
 
         {:ok, %{session | status: :closed}}
 
@@ -242,7 +243,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
         Logger.debug("WebSocket upgrade request sent with ref: #{inspect(ref)}")
         {:ok, conn, ref, ws_key}
 
-      {:error, conn, reason} ->
+      {:error, _conn, reason} ->
         Logger.error("Failed to send WebSocket upgrade: #{inspect(reason)}")
         {:error, reason}
     end
@@ -293,7 +294,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
                   other
               end
 
-            {:error, conn, reason} ->
+            {:error, _conn, reason} ->
               Logger.error("Failed to stream response: #{inspect(reason)}")
               {:error, reason}
           end
@@ -333,7 +334,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
           {:ok, conn, websocket} ->
             {:halt, {:ok, conn, websocket, %{status: 101, headers: headers}}}
 
-          {:error, conn, reason} ->
+          {:error, _conn, reason} ->
             Logger.error("Failed to create WebSocket: #{inspect(reason)}")
             # Log the expected vs actual for debugging
             expected_accept =
@@ -365,12 +366,12 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     case frame do
       {:text, data} ->
         forward_to_upstream(session, {:text, data})
-        WebSocketRecorder.record_message(session.id, :client_to_server, :text, data)
+        WebSocketRecorder.record_message(session.db_session_id, :client_to_server, :text, data)
         {:ok, session}
 
       {:binary, data} ->
         forward_to_upstream(session, {:binary, data})
-        WebSocketRecorder.record_message(session.id, :client_to_server, :binary, data)
+        WebSocketRecorder.record_message(session.db_session_id, :client_to_server, :binary, data)
         {:ok, session}
 
       {:ping, data} ->
@@ -393,12 +394,12 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     case frame do
       {:text, data} ->
         forward_to_client(session, {:text, data})
-        WebSocketRecorder.record_message(session.id, :server_to_client, :text, data)
+        WebSocketRecorder.record_message(session.db_session_id, :server_to_client, :text, data)
         {:ok, session}
 
       {:binary, data} ->
         forward_to_client(session, {:binary, data})
-        WebSocketRecorder.record_message(session.id, :server_to_client, :binary, data)
+        WebSocketRecorder.record_message(session.db_session_id, :server_to_client, :binary, data)
         {:ok, session}
 
       {:ping, data} ->

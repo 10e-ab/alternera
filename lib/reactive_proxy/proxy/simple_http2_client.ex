@@ -32,7 +32,8 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
          opts
        ) do
     # Check if user specified protocols preference
-    protocols = Keyword.get(opts, :protocols, [:http2, :http1])
+    # FORCE HTTP/1 ONLY - DO NOT CHANGE
+    protocols = [:http1]
 
     # First try with HTTP/2 support (unless explicitly disabled)
     conn_opts =
@@ -182,13 +183,11 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
     protocols = Keyword.get(conn_opts, :protocols, [:http2, :http1])
 
     if protocols == [:http1] && scheme in [:http, :https] do
-      # Use per-tenant HTTP/1 pool via Http1PoolManager
-      url = "#{scheme}://#{host}:#{port}#{path}"
-
+      # Use Http1PoolManager with Finch for proper connection pooling
       case ReactiveProxy.Proxy.Http1PoolManager.request(
              tenant_id,
              method,
-             url,
+             "#{scheme}://#{host}:#{port}#{path}",
              headers,
              body,
              opts
@@ -197,7 +196,7 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
           {:ok, response}
 
         {:error, reason} ->
-          Logger.error("HTTP/1 pool request failed for tenant #{tenant_id}: #{inspect(reason)}")
+          Logger.error("HTTP/1 pool request failed: #{inspect(reason)}")
           {:error, reason}
       end
     else
@@ -330,45 +329,69 @@ defmodule ReactiveProxy.Proxy.SimpleHttp2Client do
   # Only encode characters that URI.char_unescaped? returns false for
   # BUT preserve already-encoded sequences (like %20, %2B, etc.)
   defp make_path_safe_for_mint(path) do
-    # Characters that URI.char_unescaped? returns false for (must be encoded)
-    # Based on testing: { } < > | \ ^ ` space and control characters
-    unsafe_chars = [
-      # space
-      {?\s, "%20"},
-      # {
-      {?{, "%7B"},
-      # }
-      {?}, "%7D"},
-      # <
-      {?<, "%3C"},
-      # >
-      {?>, "%3E"},
-      # |
-      {?|, "%7C"},
-      # \
-      {?\\, "%5C"},
-      # ^
-      {?^, "%5E"},
-      # `
-      {?`, "%60"},
-      # "
-      {?", "%22"},
-      # tab
-      {?\t, "%09"},
-      # newline
-      {?\n, "%0A"},
-      # carriage return
-      {?\r, "%0D"}
-    ]
+    # Fast path: if the path contains no unsafe characters, return as-is
+    if path_is_safe?(path) do
+      path
+    else
+      # Characters that URI.char_unescaped? returns false for (must be encoded)
+      # Based on testing: { } < > | \ ^ ` space and control characters
+      unsafe_chars = [
+        # space
+        {?\s, "%20"},
+        # {
+        {?{, "%7B"},
+        # }
+        {?}, "%7D"},
+        # <
+        {?<, "%3C"},
+        # >
+        {?>, "%3E"},
+        # |
+        {?|, "%7C"},
+        # \
+        {?\\, "%5C"},
+        # ^
+        {?^, "%5E"},
+        # `
+        {?`, "%60"},
+        # "
+        {?", "%22"},
+        # tab
+        {?\t, "%09"},
+        # newline
+        {?\n, "%0A"},
+        # carriage return
+        {?\r, "%0D"}
+      ]
 
-    # Convert to charlist for character-by-character processing
-    chars = String.to_charlist(path)
+      # Convert to charlist for character-by-character processing
+      chars = String.to_charlist(path)
 
-    # Process each character
-    result = process_chars_for_mint(chars, [], unsafe_chars)
+      # Process each character
+      result = process_chars_for_mint(chars, [], unsafe_chars)
 
-    # Convert back to string
-    IO.iodata_to_binary(result)
+      # Convert back to string
+      IO.iodata_to_binary(result)
+    end
+  end
+
+  # Quick check if path needs encoding at all
+  defp path_is_safe?(path) do
+    not String.contains?(path, [
+      " ",
+      "{",
+      "}",
+      "<",
+      ">",
+      "|",
+      "\\",
+      "^",
+      "`",
+      "\"",
+      "\t",
+      "\n",
+      "\r"
+    ])
   end
 
   defp process_chars_for_mint([], acc, _unsafe), do: Enum.reverse(acc)

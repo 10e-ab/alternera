@@ -6,7 +6,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   require Logger
 
   alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
-  alias ReactiveProxy.Proxy
 
   use GenServer
 
@@ -176,12 +175,13 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       Task.start(fn ->
         create_message(
           %{
+            # This is the database ID
             session_id: session.id,
             direction: to_string(direction),
             message_type: to_string(message_type),
             opcode: message_type_to_opcode(message_type),
             payload_size: payload_size,
-            payload_preview: WebSocketMessage.generate_preview(payload),
+            payload_preview: generate_preview(payload),
             timestamp: DateTime.utc_now(),
             sequence_number: new_counter
           },
@@ -352,4 +352,14 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       _ -> 0
     end
   end
+
+  defp generate_preview(payload) when is_binary(payload) do
+    if String.printable?(payload) do
+      String.slice(payload, 0, 500)
+    else
+      "[Binary data: #{byte_size(payload)} bytes]"
+    end
+  end
+
+  defp generate_preview(_), do: nil
 end

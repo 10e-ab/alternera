@@ -377,7 +377,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
 
           # Store in ETS for fast lookup
           key = {state.tenant_id, state.scheme, state.host, state.port}
-          :ets.insert(@connection_registry, {key, self()})
+          :ets.insert(:tenant_http2_connections, {key, self()})
 
           {:ok, %{state | conn: conn}}
 
