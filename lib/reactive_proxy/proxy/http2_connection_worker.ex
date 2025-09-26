@@ -131,23 +131,47 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
               {:ok, conn, _ref} ->
                 %{state | conn: conn}
 
-              {:error, _conn, _reason} ->
-                # Ping failed, connection might be dead
-                state
+              {:error, conn, reason} ->
+                # Ping failed, connection is dead
+                Logger.debug(
+                  "HTTP/2 ping failed for #{state.host}:#{state.port}: #{inspect(reason)}"
+                )
+
+                # Close the connection and mark it as nil so next request will reconnect
+                try do
+                  Mint.HTTP.close(conn)
+                catch
+                  _, _ -> :ok
+                end
+
+                %{state | conn: nil}
             end
           else
-            # Connection not open
-            state
+            # Connection not open - it's dead
+            Logger.debug(
+              "HTTP/2 connection to #{state.host}:#{state.port} is closed during ping check"
+            )
+
+            %{state | conn: nil}
           end
 
         _ ->
-          # Not an HTTP/2 connection
+          # Not an HTTP/2 connection or no connection
           state
       end
 
-    # Schedule next ping
-    Process.send_after(self(), :send_ping, @ping_interval)
-    {:noreply, state}
+    # If we have no active requests and no connection, shut down
+    if state.conn == nil && map_size(state.requests) == 0 do
+      Logger.debug(
+        "Shutting down idle worker with dead connection for #{state.host}:#{state.port}"
+      )
+
+      {:stop, :normal, state}
+    else
+      # Schedule next ping
+      Process.send_after(self(), :send_ping, @ping_interval)
+      {:noreply, state}
+    end
   end
 
   def handle_info(message, state) do
@@ -226,7 +250,15 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
       state.conn == nil ->
         # No connection, establish one
         Logger.debug("Establishing new connection to #{state.host}:#{state.port}")
-        establish_connection(state)
+
+        case establish_connection(state) do
+          {:ok, state} ->
+            {:ok, state}
+
+          {:error, reason} ->
+            Logger.warning("Failed to establish connection: #{inspect(reason)}")
+            {:error, reason}
+        end
 
       Mint.HTTP.open?(state.conn) ->
         # Connection exists and is open
@@ -243,7 +275,17 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
         end
 
         state = %{state | conn: nil}
-        establish_connection(state)
+
+        # Try to reconnect once
+        case establish_connection(state) do
+          {:ok, state} ->
+            {:ok, state}
+
+          {:error, reason} ->
+            # If reconnection fails, we should shut down this worker
+            Logger.warning("Failed to reconnect: #{inspect(reason)}, shutting down worker")
+            {:error, reason}
+        end
     end
   end
 

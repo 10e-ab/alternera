@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
     case get_or_create_connection(tenant_id, uri, opts) do
       {:ok, worker_pid} ->
         # Make request through the worker
-        ConnectionWorker.request(worker_pid, method, uri, headers, body, opts)
+        __MODULE__.ConnectionWorker.request(worker_pid, method, uri, headers, body, opts)
 
       {:error, :http2_not_supported} ->
         # Fallback to HTTP/1.1
@@ -81,7 +81,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
       Enum.map(connections, fn {{tenant_id, scheme, host, port}, worker_pid} ->
         worker_stats =
           try do
-            ConnectionWorker.get_stats(worker_pid)
+            __MODULE__.ConnectionWorker.get_stats(worker_pid)
           catch
             _, _ -> %{status: :dead}
           end
@@ -209,6 +209,10 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
           idle_ref = Process.send_after(self(), :check_idle, @idle_timeout)
 
           {:ok, %{state | ping_ref: ping_ref, idle_ref: idle_ref}}
+
+        {:error, :http2_not_supported} ->
+          Logger.info("Server doesn't support HTTP/2, stopping worker")
+          {:stop, :http2_not_supported}
 
         {:error, reason} ->
           Logger.error("Failed to establish HTTP/2 connection: #{inspect(reason)}")
@@ -371,15 +375,27 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
         {:ok, conn} ->
           protocol = Mint.HTTP.protocol(conn)
 
-          Logger.info(
-            "Established #{protocol} connection to #{state.host}:#{state.port} for tenant #{state.tenant_id}"
-          )
+          # IMPORTANT: Check if we actually got HTTP/2
+          # If Mint negotiated HTTP/1.1, we should NOT use this client
+          if protocol != :http2 do
+            Logger.info(
+              "Server doesn't support HTTP/2, got #{protocol} for #{state.host}:#{state.port}"
+            )
 
-          # Store in ETS for fast lookup
-          key = {state.tenant_id, state.scheme, state.host, state.port}
-          :ets.insert(:tenant_http2_connections, {key, self()})
+            # Close the connection and return error
+            Mint.HTTP.close(conn)
+            {:error, :http2_not_supported}
+          else
+            Logger.info(
+              "Established HTTP/2 connection to #{state.host}:#{state.port} for tenant #{state.tenant_id}"
+            )
 
-          {:ok, %{state | conn: conn}}
+            # Store in ETS for fast lookup
+            key = {state.tenant_id, state.scheme, state.host, state.port}
+            :ets.insert(:tenant_http2_connections, {key, self()})
+
+            {:ok, %{state | conn: conn}}
+          end
 
         {:error, reason} ->
           {:error, reason}
@@ -535,11 +551,12 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
     # Fast path: check ETS first
     case :ets.lookup(@connection_registry, key) do
       [{^key, worker_pid}] when is_pid(worker_pid) ->
-        # Verify worker is still alive
-        if Process.alive?(worker_pid) do
+        # Verify worker is still alive AND connection is open
+        if Process.alive?(worker_pid) && connection_alive?(worker_pid) do
           {:ok, worker_pid}
         else
-          # Worker died, clean up and create new one
+          # Worker died or connection is closed, clean up and create new one
+          Logger.debug("Removing dead connection for #{host}:#{port}, creating new one")
           :ets.delete(@connection_registry, key)
           create_connection(tenant_id, scheme, host, port, opts)
         end
@@ -550,11 +567,20 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
     end
   end
 
+  defp connection_alive?(worker_pid) do
+    try do
+      Http2ConnectionWorker.alive?(worker_pid)
+    catch
+      :exit, _ -> false
+      _, _ -> false
+    end
+  end
+
   defp create_connection(tenant_id, scheme, host, port, _opts) do
     child_spec = %{
       id: make_ref(),
       start:
-        {ConnectionWorker, :start_link,
+        {__MODULE__.ConnectionWorker, :start_link,
          [
            [
              tenant_id: tenant_id,

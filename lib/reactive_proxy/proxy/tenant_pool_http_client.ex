@@ -70,34 +70,67 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
   @doc """
   Make an HTTP request using the tenant's isolated connection pool.
 
-  Automatically uses HTTP/2 for HTTPS when available, falls back to HTTP/1.1.
+  Protocol selection can be controlled by:
+  1. Client headers (Upgrade: h2c or X-Upstream-Protocol)
+  2. The `:protocol_preference` option
+  3. Default behavior (auto-detect)
+
   This is the fast path - direct ETS lookup, no GenServer.
   """
   def request(method, url, headers, body, opts \\ []) do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
 
-    # Check if we should try HTTP/2 first (for HTTPS URLs)
+    # Detect client preference from headers or use configured preference
+    client_preference = ReactiveProxy.Proxy.ProtocolDetector.detect_client_preference(headers)
+    protocol_pref = Keyword.get(opts, :protocol_preference, client_preference)
+
+    # Parse URL to determine scheme
     uri = URI.parse(url)
 
-    if uri.scheme == "https" && should_try_http2?(uri.host, uri.port) do
-      # Try HTTP/2 first for HTTPS
-      case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
-        {:ok, response} ->
-          # HTTP/2 succeeded - convert response format
-          {:ok, convert_http2_response(response)}
+    case protocol_pref do
+      :http1 ->
+        # Client explicitly wants HTTP/1.1
+        make_http1_request(tenant_id, method, url, headers, body, opts)
 
-        {:error, :http2_not_supported} ->
-          # Mark this host as not supporting HTTP/2 and fallback
-          mark_http2_not_supported(uri.host, uri.port)
-          make_http1_request(tenant_id, method, url, headers, body, opts)
+      :http2 when uri.scheme == "https" ->
+        # Client wants HTTP/2 (only possible with HTTPS)
+        try_http2_with_fallback(tenant_id, method, url, headers, body, opts)
 
-        {:error, _reason} ->
-          # HTTP/2 failed, try HTTP/1.1 fallback
+      :http2 when uri.scheme == "http" ->
+        # Client wants h2c (HTTP/2 over cleartext)
+        # For now, fallback to HTTP/1.1 as h2c requires special handling
+        # TODO: Implement h2c upgrade mechanism
+        make_http1_request(tenant_id, method, url, headers, body, opts)
+
+      :auto ->
+        # Auto mode: try HTTP/2 for HTTPS with caching
+        if uri.scheme == "https" && should_try_http2?(uri.host, uri.port) do
+          try_http2_with_fallback(tenant_id, method, url, headers, body, opts)
+        else
           make_http1_request(tenant_id, method, url, headers, body, opts)
-      end
-    else
-      # Use HTTP/1.1 directly (HTTP or known non-HTTP/2 host)
-      make_http1_request(tenant_id, method, url, headers, body, opts)
+        end
+
+      _ ->
+        # Default to HTTP/1.1 for HTTP URLs or when HTTP/2 not applicable
+        make_http1_request(tenant_id, method, url, headers, body, opts)
+    end
+  end
+
+  defp try_http2_with_fallback(tenant_id, method, url, headers, body, opts) do
+    case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
+      {:ok, response} ->
+        # HTTP/2 succeeded - convert response format
+        {:ok, convert_http2_response(response)}
+
+      {:error, :http2_not_supported} ->
+        # Mark this host as not supporting HTTP/2 and fallback
+        uri = URI.parse(url)
+        mark_http2_not_supported(uri.host, uri.port)
+        make_http1_request(tenant_id, method, url, headers, body, opts)
+
+      {:error, _reason} ->
+        # HTTP/2 failed, try HTTP/1.1 fallback
+        make_http1_request(tenant_id, method, url, headers, body, opts)
     end
   end
 
