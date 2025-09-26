@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Application do
         finch_child_spec(),
         # Connection pool manager for HTTP client
         ReactiveProxy.Proxy.ConnectionPoolManager,
+        # Tenant-isolated HTTP/2 client with multiplexed connections
+        ReactiveProxy.Proxy.TenantHttp2Client,
         # Tenant-isolated HTTP client with per-tenant pools and fast direct access
         ReactiveProxy.Proxy.TenantPoolHttpClient,
         # Fast HTTP client with optimized pooling (single global pool)

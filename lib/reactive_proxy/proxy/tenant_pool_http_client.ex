@@ -54,6 +54,15 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
         {:write_concurrency, true}
       ])
 
+      # Create cache for HTTP/2 support tracking
+      :ets.new(:http2_support_cache, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true},
+        {:write_concurrency, true}
+      ])
+
       {:ok, %{}}
     end
   end
@@ -61,11 +70,38 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
   @doc """
   Make an HTTP request using the tenant's isolated connection pool.
 
-  This is the fast path - direct ETS lookup and Finch call, no GenServer.
+  Automatically uses HTTP/2 for HTTPS when available, falls back to HTTP/1.1.
+  This is the fast path - direct ETS lookup, no GenServer.
   """
   def request(method, url, headers, body, opts \\ []) do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
 
+    # Check if we should try HTTP/2 first (for HTTPS URLs)
+    uri = URI.parse(url)
+
+    if uri.scheme == "https" && should_try_http2?(uri.host, uri.port) do
+      # Try HTTP/2 first for HTTPS
+      case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
+        {:ok, response} ->
+          # HTTP/2 succeeded - convert response format
+          {:ok, convert_http2_response(response)}
+
+        {:error, :http2_not_supported} ->
+          # Mark this host as not supporting HTTP/2 and fallback
+          mark_http2_not_supported(uri.host, uri.port)
+          make_http1_request(tenant_id, method, url, headers, body, opts)
+
+        {:error, _reason} ->
+          # HTTP/2 failed, try HTTP/1.1 fallback
+          make_http1_request(tenant_id, method, url, headers, body, opts)
+      end
+    else
+      # Use HTTP/1.1 directly (HTTP or known non-HTTP/2 host)
+      make_http1_request(tenant_id, method, url, headers, body, opts)
+    end
+  end
+
+  defp make_http1_request(tenant_id, method, url, headers, body, opts) do
     # Fast path: Check ETS first (no blocking)
     finch_name =
       case :ets.lookup(@pool_registry, tenant_id) do
@@ -79,6 +115,39 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
 
     # Make request directly with Finch (no GenServer)
     make_request(finch_name, method, url, headers, body, opts)
+  end
+
+  # Track hosts that don't support HTTP/2 to avoid unnecessary attempts
+  @http2_support_cache :http2_support_cache
+
+  defp should_try_http2?(host, port) do
+    # Check if we've previously determined this host doesn't support HTTP/2
+    case :ets.lookup(@http2_support_cache, {host, port}) do
+      [{_, false}] -> false
+      _ -> true
+    end
+  end
+
+  defp mark_http2_not_supported(host, port) do
+    # Cache for 1 hour that this host doesn't support HTTP/2
+    :ets.insert(@http2_support_cache, {{host, port}, false})
+    # Could add TTL logic here if needed
+  end
+
+  defp convert_http2_response(response) do
+    # Convert HTTP/2 response to Req.Response format
+    %Req.Response{
+      status: response.status,
+      headers: response.headers,
+      body: response.body,
+      private: %{
+        protocol_version: response.protocol || "HTTP/2",
+        tenant_isolated: true,
+        pool_based: true,
+        multiplexed: Map.get(response, :multiplexed, true),
+        connection_reused: Map.get(response, :connection_reused, true)
+      }
+    }
   end
 
   @doc """
