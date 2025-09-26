@@ -33,7 +33,15 @@ defmodule ReactiveProxy.Application do
         finch_child_spec(),
         # Connection pool manager for HTTP client
         ReactiveProxy.Proxy.ConnectionPoolManager,
-        # HTTP/1 per-tenant pool manager using Finch
+        # Tenant-isolated HTTP client with per-tenant pools and fast direct access
+        ReactiveProxy.Proxy.TenantPoolHttpClient,
+        # Fast HTTP client with optimized pooling (single global pool)
+        ReactiveProxy.Proxy.FastHttpClient,
+        # Registry for HTTP worker pool
+        {Registry, keys: :duplicate, name: ReactiveProxy.HttpWorkerRegistry},
+        # HTTP worker pool for message-passing based requests
+        ReactiveProxy.Proxy.HttpWorkerPool,
+        # HTTP/1 per-tenant pool manager using Finch (kept for backward compatibility)
         ReactiveProxy.Proxy.Http1PoolManager,
         # HTTP/2 connection manager V2 for persistent connections using workers
         ReactiveProxy.Proxy.Http2ConnectionManagerV2,
