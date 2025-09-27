@@ -141,6 +141,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
     @moduledoc false
     use GenServer
     require Logger
+    require Mint.HTTP2
 
     @idle_timeout :timer.minutes(5)
     @ping_interval :timer.seconds(30)
@@ -225,7 +226,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
       {:reply, alive, state}
     end
 
-    def handle_call({:request, method, uri, headers, body, opts}, from, state) do
+    def handle_call({:request, method, uri, headers, body, _opts}, from, state) do
       state = %{state | last_activity: System.monotonic_time(:millisecond)}
 
       # Ensure connection is still valid
@@ -237,10 +238,18 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
         path = uri.path || "/"
         path = if uri.query, do: "#{path}?#{uri.query}", else: path
 
+        # Filter out HTTP/1.1-only headers that are forbidden in HTTP/2
+        filtered_headers = filter_http2_headers(headers)
+
+        # Debug: Log what headers we're sending
+        Logger.debug("HTTP/2 request to #{state.host}:#{state.port}#{path}")
+        Logger.debug("  Method: #{method |> to_string() |> String.upcase()}")
+        Logger.debug("  Headers after filtering: #{inspect(filtered_headers)}")
+
         # Make the request
         method_string = method |> to_string() |> String.upcase()
 
-        case Mint.HTTP.request(state.conn, method_string, path, headers, body) do
+        case Mint.HTTP.request(state.conn, method_string, path, filtered_headers, body) do
           {:ok, conn, request_ref} ->
             # Store request info for response handling
             request_info = %{
@@ -359,12 +368,12 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
     defp establish_connection(state) do
       scheme_atom = if state.scheme == "https", do: :https, else: :http
 
-      # Configure for HTTP/2
+      # Configure for HTTP/2 with ALPN
       transport_opts =
         if scheme_atom == :https do
           [
             verify: :verify_none,
-            alpn_advertised_protocols: ["h2", "http/1.1"],
+            # Let Mint handle ALPN automatically
             versions: [:"tlsv1.2", :"tlsv1.3"],
             reuse_sessions: true
           ]
@@ -374,37 +383,94 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
 
       conn_opts = [
         protocols: [:http2, :http1],
-        transport_opts: transport_opts
+        transport_opts: transport_opts,
+        # Important: Set active mode for HTTP/2 handshake
+        mode: :active
       ]
 
       case Mint.HTTP.connect(scheme_atom, state.host, state.port, conn_opts) do
         {:ok, conn} ->
-          protocol = Mint.HTTP.protocol(conn)
+          # Complete HTTP/2 handshake if needed
+          case complete_handshake(conn) do
+            {:ok, conn} ->
+              protocol = Mint.HTTP.protocol(conn)
 
-          # IMPORTANT: Check if we actually got HTTP/2
-          # If Mint negotiated HTTP/1.1, we should NOT use this client
-          if protocol != :http2 do
-            Logger.info(
-              "Server doesn't support HTTP/2, got #{protocol} for #{state.host}:#{state.port}"
-            )
+              # NOW check if we actually got HTTP/2 (after handshake)
+              if protocol != :http2 do
+                Logger.info(
+                  "Server doesn't support HTTP/2, got #{protocol} for #{state.host}:#{state.port}"
+                )
 
-            # Close the connection and return error
-            Mint.HTTP.close(conn)
-            {:error, :http2_not_supported}
-          else
-            Logger.info(
-              "Established HTTP/2 connection to #{state.host}:#{state.port} for tenant #{state.tenant_id}"
-            )
+                # Close the connection and return error
+                Mint.HTTP.close(conn)
+                {:error, :http2_not_supported}
+              else
+                Logger.info(
+                  "Established HTTP/2 connection to #{state.host}:#{state.port} for tenant #{state.tenant_id}"
+                )
 
-            # Store in ETS for fast lookup
-            key = {state.tenant_id, state.scheme, state.host, state.port}
-            :ets.insert(:tenant_http2_connections, {key, self()})
+                # Store in ETS for fast lookup
+                key = {state.tenant_id, state.scheme, state.host, state.port}
+                :ets.insert(:tenant_http2_connections, {key, self()})
 
-            {:ok, %{state | conn: conn}}
+                {:ok, %{state | conn: conn}}
+              end
+
+            {:error, reason} ->
+              Logger.warning(
+                "HTTP/2 handshake failed for #{state.host}:#{state.port}: #{inspect(reason)}"
+              )
+
+              {:error, reason}
           end
 
         {:error, reason} ->
           {:error, reason}
+      end
+    end
+
+    # Complete HTTP/2 handshake if needed
+    defp complete_handshake(conn) do
+      case conn do
+        %Mint.HTTP2{state: :handshaking} ->
+          # Need to complete HTTP/2 handshake
+          complete_http2_handshake(conn)
+
+        _ ->
+          # HTTP/1.1 or already open
+          {:ok, conn}
+      end
+    end
+
+    defp complete_http2_handshake(conn, timeout \\ 5000) do
+      receive do
+        message ->
+          case Mint.HTTP.stream(conn, message) do
+            {:ok, conn, _responses} ->
+              # Check if handshake is complete
+              case conn do
+                %Mint.HTTP2{state: :open} ->
+                  {:ok, conn}
+
+                %Mint.HTTP2{state: :handshaking} ->
+                  # Still handshaking, continue
+                  complete_http2_handshake(conn, timeout)
+
+                _ ->
+                  {:error, :unexpected_state}
+              end
+
+            {:error, _conn, reason, _responses} ->
+              {:error, reason}
+
+            :unknown ->
+              # Not a message for this connection, continue waiting
+              complete_http2_handshake(conn, timeout)
+          end
+      after
+        timeout ->
+          Logger.warning("HTTP/2 handshake timeout after #{timeout}ms")
+          {:error, :handshake_timeout}
       end
     end
 
@@ -542,6 +608,42 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
         connection_reused: true,
         duration_ms: duration
       }
+    end
+
+    # HTTP/2 forbids certain HTTP/1.1 connection-specific headers
+    # See RFC 7540 Section 8.1.2.2
+    # These headers MUST be removed when converting from HTTP/1.x to HTTP/2:
+    # - Connection-specific headers relate to the connection layer, not applicable in HTTP/2's multiplexed model
+    # - Host header conflicts with :authority pseudo-header (causes protocol_error on strict servers like Google)
+    # - Transfer-Encoding is replaced by HTTP/2's framing layer
+    # - TE is only allowed with value "trailers"
+    @forbidden_http2_headers [
+      "connection",
+      "keep-alive",
+      "proxy-connection",
+      "transfer-encoding",
+      "upgrade",
+      "host",
+      "te"  # Special case: "te: trailers" is allowed
+    ]
+
+    defp filter_http2_headers(headers) do
+      Enum.reject(headers, fn {name, _value} ->
+        lower_name = String.downcase(name)
+
+        # Check if it's a forbidden header
+        if lower_name in @forbidden_http2_headers do
+          # Special case: "te: trailers" is allowed
+          if lower_name == "te" do
+            value = elem({name, _value}, 1)
+            String.downcase(value) != "trailers"
+          else
+            true
+          end
+        else
+          false
+        end
+      end)
     end
 
     defp cleanup_ets_entry(state) do

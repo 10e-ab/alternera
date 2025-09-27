@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
   Start the supervision tree for tenant pools.
   Called from application supervisor.
   """
-  def child_spec(opts) do
+  def child_spec(_opts) do
     children = [
       # Supervisor for Finch instances
       {DynamicSupervisor, name: @pool_supervisor, strategy: :one_for_one},
@@ -87,6 +87,11 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
     # Parse URL to determine scheme
     uri = URI.parse(url)
 
+    # Log what's happening for debugging
+    Logger.debug("TenantPoolHttpClient.request for #{url}")
+    Logger.debug("  Protocol preference: #{inspect(protocol_pref)}")
+    Logger.debug("  URI scheme: #{uri.scheme}")
+
     case protocol_pref do
       :http1 ->
         # Client explicitly wants HTTP/1.1
@@ -104,9 +109,17 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
 
       :auto ->
         # Auto mode: try HTTP/2 for HTTPS with caching
-        if uri.scheme == "https" && should_try_http2?(uri.host, uri.port) do
+        should_try = should_try_http2?(uri.host, uri.port || 443)
+
+        Logger.debug(
+          "  Auto mode: should_try_http2?(#{uri.host}, #{uri.port || 443}) = #{should_try}"
+        )
+
+        if uri.scheme == "https" && should_try do
+          Logger.debug("  -> Trying HTTP/2 with fallback")
           try_http2_with_fallback(tenant_id, method, url, headers, body, opts)
         else
+          Logger.debug("  -> Using HTTP/1.1 (scheme=#{uri.scheme}, should_try=#{should_try})")
           make_http1_request(tenant_id, method, url, headers, body, opts)
         end
 
@@ -117,32 +130,45 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
   end
 
   defp try_http2_with_fallback(tenant_id, method, url, headers, body, opts) do
+    Logger.debug("try_http2_with_fallback: Attempting HTTP/2 for #{url}")
+
     case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
       {:ok, response} ->
         # HTTP/2 succeeded - convert response format
+        Logger.debug("try_http2_with_fallback: HTTP/2 SUCCESS! Protocol: #{response[:protocol]}")
         {:ok, convert_http2_response(response)}
 
       {:error, :http2_not_supported} ->
         # Mark this host as not supporting HTTP/2 and fallback
+        Logger.debug("try_http2_with_fallback: Server doesn't support HTTP/2, falling back")
         uri = URI.parse(url)
         mark_http2_not_supported(uri.host, uri.port)
         make_http1_request(tenant_id, method, url, headers, body, opts)
 
       {:error, %Mint.TransportError{reason: :closed}} ->
         # Connection was closed - retry once with HTTP/2 before falling back
-        Logger.debug("HTTP/2 connection closed, retrying once")
+        Logger.debug("try_http2_with_fallback: HTTP/2 connection closed, retrying once")
+
         case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
           {:ok, response} ->
+            Logger.debug("try_http2_with_fallback: Retry succeeded with HTTP/2")
             {:ok, convert_http2_response(response)}
 
-          {:error, _} ->
+          {:error, reason} ->
             # Second attempt failed, fallback to HTTP/1.1
-            Logger.debug("HTTP/2 retry failed, falling back to HTTP/1.1")
+            Logger.debug(
+              "try_http2_with_fallback: Retry failed (#{inspect(reason)}), falling back to HTTP/1.1"
+            )
+
             make_http1_request(tenant_id, method, url, headers, body, opts)
         end
 
-      {:error, _reason} ->
+      {:error, reason} ->
         # For other errors, fallback to HTTP/1.1 for reliability
+        Logger.debug(
+          "try_http2_with_fallback: HTTP/2 error (#{inspect(reason)}), falling back to HTTP/1.1"
+        )
+
         make_http1_request(tenant_id, method, url, headers, body, opts)
     end
   end
@@ -190,8 +216,11 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
         protocol_version: response.protocol || "HTTP/2",
         tenant_isolated: true,
         pool_based: true,
+        http2_multiplexed: Map.get(response, :multiplexed, true),
         multiplexed: Map.get(response, :multiplexed, true),
-        connection_reused: Map.get(response, :connection_reused, true)
+        connection_reused: Map.get(response, :connection_reused, true),
+        protocol_negotiated: true,
+        alpn_protocol: "h2"
       }
     }
   end

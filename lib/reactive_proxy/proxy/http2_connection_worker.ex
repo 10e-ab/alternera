@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
 
   use GenServer
   require Logger
+  require Mint.HTTP2
 
   @idle_timeout :timer.minutes(5)
   @connect_timeout 5000
@@ -113,6 +114,8 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
     if idle_time > @idle_timeout && map_size(state.requests) == 0 do
       Logger.debug("Closing idle HTTP/2 connection to #{state.host}:#{state.port}")
       if state.conn, do: Mint.HTTP.close(state.conn)
+      # Clean up ETS entry before stopping
+      cleanup_ets_entry(state)
       {:stop, :normal, state}
     else
       # Schedule next check
@@ -166,6 +169,8 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
         "Shutting down idle worker with dead connection for #{state.host}:#{state.port}"
       )
 
+      # Clean up ETS entry before stopping
+      cleanup_ets_entry(state)
       {:stop, :normal, state}
     else
       # Schedule next ping
@@ -223,9 +228,7 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
   # Private functions
 
   defp establish_connection(state) do
-    Logger.debug(
-      "Establishing HTTP/2 connection to #{state.scheme}://#{state.host}:#{state.port}"
-    )
+    Logger.debug("Establishing connection to #{state.scheme}://#{state.host}:#{state.port}")
 
     case Mint.HTTP.connect(state.scheme, state.host, state.port, state.conn_opts) do
       {:ok, conn} ->
@@ -237,6 +240,7 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
             {:ok, %{state | conn: conn}}
 
           {:error, reason} ->
+            Logger.warning("Handshake failed for #{state.host}:#{state.port}: #{inspect(reason)}")
             {:error, reason}
         end
 
@@ -434,17 +438,18 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
     end
   end
 
-  defp complete_http2_handshake(conn, timeout \\ 500) do
+  defp complete_http2_handshake(conn, timeout \\ 5000) do
     receive do
       message ->
         case Mint.HTTP.stream(conn, message) do
           {:ok, conn, _responses} ->
             case conn do
               %Mint.HTTP2{state: :open} ->
+                Logger.debug("HTTP/2 handshake completed successfully")
                 {:ok, conn}
 
               %Mint.HTTP2{state: :handshaking} ->
-                # Continue with reduced timeout
+                # Still handshaking, continue waiting
                 complete_http2_handshake(conn, timeout)
 
               _ ->
@@ -452,15 +457,16 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
             end
 
           {:error, _conn, reason, _responses} ->
+            Logger.debug("HTTP/2 handshake error: #{inspect(reason)}")
             {:error, reason}
 
           :unknown ->
-            # Not our message, continue waiting
+            # Not a message for this connection, continue waiting
             complete_http2_handshake(conn, timeout)
         end
     after
       timeout ->
-        Logger.debug("HTTP/2 handshake timeout after #{timeout}ms")
+        Logger.warning("HTTP/2 handshake timeout after #{timeout}ms")
         {:error, :handshake_timeout}
     end
   end
@@ -468,9 +474,9 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
   defp ensure_http2_opts(conn_opts, :https) do
     transport_opts = Keyword.get(conn_opts, :transport_opts, [])
 
+    # Let Mint handle ALPN automatically - it does this when protocols is set
     transport_opts =
       transport_opts
-      |> Keyword.put_new(:alpn_advertised_protocols, ["h2", "http/1.1"])
       |> Keyword.put_new(:versions, [:"tlsv1.2", :"tlsv1.3"])
       |> Keyword.put_new(:verify, :verify_none)
 
@@ -481,7 +487,9 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
   end
 
   defp ensure_http2_opts(conn_opts, _scheme) do
-    Keyword.put(conn_opts, :mode, :active)
+    conn_opts
+    |> Keyword.put(:mode, :active)
+    |> Keyword.put(:protocols, [:http1])
   end
 
   # Minimally encode path to make it safe for Mint
@@ -576,5 +584,18 @@ defmodule ReactiveProxy.Proxy.Http2ConnectionWorker do
           [{"host", host_value} | headers]
         end
     end
+  end
+
+  defp cleanup_ets_entry(state) do
+    key = {state.tenant_id, state.scheme, state.host, state.port}
+    :ets.delete(:tenant_http2_connections, key)
+    Logger.debug("Cleaned up ETS entry for #{state.host}:#{state.port}")
+  end
+
+  # Cleanup on termination
+  def terminate(_reason, state) do
+    if state.conn, do: Mint.HTTP.close(state.conn)
+    cleanup_ets_entry(state)
+    :ok
   end
 end
