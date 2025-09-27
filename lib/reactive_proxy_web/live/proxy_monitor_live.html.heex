@@ -470,6 +470,23 @@
               </select>
             </div>
 
+            <%!-- Protocol Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
+                Protocol
+              </label>
+              <select
+                name="filters[protocol]"
+                id="protocol-filter"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="" selected={(@filters["protocol"] || "") == ""}>All</option>
+                <option value="http1" selected={@filters["protocol"] == "http1"}>HTTP/1.x</option>
+                <option value="http2" selected={@filters["protocol"] == "http2"}>HTTP/2</option>
+                <option value="none" selected={@filters["protocol"] == "none"}>Unknown</option>
+              </select>
+            </div>
+
             <%!-- Response Time Min --%>
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">

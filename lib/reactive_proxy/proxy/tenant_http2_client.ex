@@ -624,7 +624,8 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
       "transfer-encoding",
       "upgrade",
       "host",
-      "te"  # Special case: "te: trailers" is allowed
+      # Special case: "te: trailers" is allowed
+      "te"
     ]
 
     defp filter_http2_headers(headers) do

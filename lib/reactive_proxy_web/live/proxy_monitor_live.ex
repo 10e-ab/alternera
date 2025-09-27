@@ -60,6 +60,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "all" => "",
       "methods" => [],
       "status" => "",
+      "protocol" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1959,6 +1960,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> filter_by_all(filters["all"])
       |> filter_by_methods(filters["methods"])
       |> filter_by_status(filters["status"])
+      |> filter_by_protocol(filters["protocol"])
       |> filter_by_url(filters["url"])
       |> filter_by_query_params(filters["query_params"])
       |> filter_by_headers(filters["headers"])
@@ -1989,6 +1991,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           get_body_content_from_exchange(exchange, :request),
           value_to_string(Map.get(exchange, :user_agent)),
           value_to_string(Map.get(exchange, :client_ip)),
+          value_to_string(Map.get(exchange, :protocol_version)),
 
           # Response fields (if present)
           if exchange.status_code do
@@ -2088,6 +2091,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             {parsed_code, ""} -> code == parsed_code
             _ -> false
           end
+      end
+    end)
+  end
+
+  defp filter_by_protocol(exchanges, nil), do: exchanges
+  defp filter_by_protocol(exchanges, ""), do: exchanges
+
+  defp filter_by_protocol(exchanges, protocol_filter) do
+    Enum.filter(exchanges, fn exchange ->
+      protocol = Map.get(exchange, :protocol_version, "")
+
+      case protocol_filter do
+        "http1" -> protocol in ["HTTP/1.0", "HTTP/1.1"]
+        "http2" -> protocol == "HTTP/2"
+        "none" -> protocol == "" or is_nil(protocol)
+        _ -> true
       end
     end)
   end
