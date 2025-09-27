@@ -1184,7 +1184,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               end
 
               # Forward without recording - just proxy the request
-              handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data)
+              handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id)
             else
               # Continue with normal HTTPS request processing
               Logger.info(
@@ -1241,7 +1241,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               Logger.debug("About to make upstream HTTPS request for #{final_host}")
 
               upstream_result =
-                make_upstream_https_request(request_data_with_rules, final_host, final_port)
+                make_upstream_https_request(
+                  request_data_with_rules,
+                  final_host,
+                  final_port,
+                  tenant_id
+                )
 
               Logger.debug("Upstream request result: #{inspect(upstream_result)}")
 
@@ -1748,9 +1753,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data) do
+  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id \\ nil) do
     # Forward HTTPS request to upstream without recording
-    case make_upstream_https_request(host, port, request_data) do
+    case make_upstream_https_request(request_data, host, port, tenant_id) do
       {:ok, {response, _retry_count}} ->
         # Send response back to client through SSL
         send_ssl_response_to_client(ssl_socket, response)
@@ -3154,7 +3159,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_https_request(request_data, host, port) do
+  defp make_upstream_https_request(request_data, host, port, tenant_id \\ nil) do
     # Build the full URL for the upstream request - handle URI tuple properly
     path =
       case request_data.uri do
@@ -3180,7 +3185,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Use our existing make_upstream_request function
-    make_upstream_request(request_data, url)
+    make_upstream_request(request_data, url, tenant_id)
   end
 
   defp build_url_from_request(request_data, host, port) do

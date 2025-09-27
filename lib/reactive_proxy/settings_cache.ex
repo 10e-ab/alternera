@@ -215,6 +215,7 @@ defmodule ReactiveProxy.SettingsCache do
       redact_query_params: tenant.redact_query_params || [],
       redact_body_patterns: tenant.redact_body_patterns || [],
       save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
+      protocol_preference: tenant.protocol_preference || :auto,
       active_certificate_id: active_certificate_id,
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,

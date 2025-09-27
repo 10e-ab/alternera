@@ -54,15 +54,6 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
         {:write_concurrency, true}
       ])
 
-      # Create cache for HTTP/2 support tracking
-      :ets.new(:http2_support_cache, [
-        :set,
-        :public,
-        :named_table,
-        {:read_concurrency, true},
-        {:write_concurrency, true}
-      ])
-
       {:ok, %{}}
     end
   end
@@ -70,12 +61,11 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
   @doc """
   Make an HTTP request using the tenant's isolated connection pool.
 
-  Protocol selection can be controlled by:
-  1. Client headers (Upgrade: h2c or X-Upstream-Protocol)
-  2. The `:protocol_preference` option
-  3. Default behavior (auto-detect)
+  Protocol selection is handled by Finch based on pool configuration:
+  - :http1 preference -> pool configured with protocols: [:http1]
+  - :http2/:auto preference -> pool configured with protocols: [:http2, :http1]
 
-  This is the fast path - direct ETS lookup, no GenServer.
+  Finch automatically handles ALPN negotiation and fallback to HTTP/1.1.
   """
   def request(method, url, headers, body, opts \\ []) do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
@@ -84,153 +74,33 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
     client_preference = ReactiveProxy.Proxy.ProtocolDetector.detect_client_preference(headers)
     protocol_pref = Keyword.get(opts, :protocol_preference, client_preference)
 
-    # Parse URL to determine scheme
-    uri = URI.parse(url)
-
-    # Log what's happening for debugging
     Logger.debug("TenantPoolHttpClient.request for #{url}")
-    Logger.debug("  Protocol preference: #{inspect(protocol_pref)}")
-    Logger.debug("  URI scheme: #{uri.scheme}")
+    Logger.debug("  Tenant: #{tenant_id}, Protocol preference: #{inspect(protocol_pref)}")
 
-    case protocol_pref do
-      :http1 ->
-        # Client explicitly wants HTTP/1.1
-        make_http1_request(tenant_id, method, url, headers, body, opts)
+    # Get or create the appropriate pool for this tenant and protocol preference
+    finch_name = ensure_pool_exists(tenant_id, protocol_pref, opts)
 
-      :http2 when uri.scheme == "https" ->
-        # Client wants HTTP/2 (only possible with HTTPS)
-        try_http2_with_fallback(tenant_id, method, url, headers, body, opts)
-
-      :http2 when uri.scheme == "http" ->
-        # Client wants h2c (HTTP/2 over cleartext)
-        # For now, fallback to HTTP/1.1 as h2c requires special handling
-        # TODO: Implement h2c upgrade mechanism
-        make_http1_request(tenant_id, method, url, headers, body, opts)
-
-      :auto ->
-        # Auto mode: try HTTP/2 for HTTPS with caching
-        should_try = should_try_http2?(uri.host, uri.port || 443)
-
-        Logger.debug(
-          "  Auto mode: should_try_http2?(#{uri.host}, #{uri.port || 443}) = #{should_try}"
-        )
-
-        if uri.scheme == "https" && should_try do
-          Logger.debug("  -> Trying HTTP/2 with fallback")
-          try_http2_with_fallback(tenant_id, method, url, headers, body, opts)
-        else
-          Logger.debug("  -> Using HTTP/1.1 (scheme=#{uri.scheme}, should_try=#{should_try})")
-          make_http1_request(tenant_id, method, url, headers, body, opts)
-        end
-
-      _ ->
-        # Default to HTTP/1.1 for HTTP URLs or when HTTP/2 not applicable
-        make_http1_request(tenant_id, method, url, headers, body, opts)
-    end
+    # Make request directly with Finch (it handles protocol negotiation)
+    # Pass the protocol preference so we can track what pool type was used
+    make_request(
+      finch_name,
+      method,
+      url,
+      headers,
+      body,
+      Keyword.put(opts, :pool_protocol_pref, protocol_pref)
+    )
   end
 
-  defp try_http2_with_fallback(tenant_id, method, url, headers, body, opts) do
-    Logger.debug("try_http2_with_fallback: Attempting HTTP/2 for #{url}")
-
-    case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
-      {:ok, response} ->
-        # HTTP/2 succeeded - convert response format
-        Logger.debug("try_http2_with_fallback: HTTP/2 SUCCESS! Protocol: #{response[:protocol]}")
-        {:ok, convert_http2_response(response)}
-
-      {:error, :http2_not_supported} ->
-        # Mark this host as not supporting HTTP/2 and fallback
-        Logger.debug("try_http2_with_fallback: Server doesn't support HTTP/2, falling back")
-        uri = URI.parse(url)
-        mark_http2_not_supported(uri.host, uri.port)
-        make_http1_request(tenant_id, method, url, headers, body, opts)
-
-      {:error, %Mint.TransportError{reason: :closed}} ->
-        # Connection was closed - retry once with HTTP/2 before falling back
-        Logger.debug("try_http2_with_fallback: HTTP/2 connection closed, retrying once")
-
-        case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
-          {:ok, response} ->
-            Logger.debug("try_http2_with_fallback: Retry succeeded with HTTP/2")
-            {:ok, convert_http2_response(response)}
-
-          {:error, reason} ->
-            # Second attempt failed, fallback to HTTP/1.1
-            Logger.debug(
-              "try_http2_with_fallback: Retry failed (#{inspect(reason)}), falling back to HTTP/1.1"
-            )
-
-            make_http1_request(tenant_id, method, url, headers, body, opts)
-        end
-
-      {:error, reason} ->
-        # For other errors, fallback to HTTP/1.1 for reliability
-        Logger.debug(
-          "try_http2_with_fallback: HTTP/2 error (#{inspect(reason)}), falling back to HTTP/1.1"
-        )
-
-        make_http1_request(tenant_id, method, url, headers, body, opts)
-    end
-  end
-
-  defp make_http1_request(tenant_id, method, url, headers, body, opts) do
-    # Fast path: Check ETS first (no blocking)
-    finch_name =
-      case :ets.lookup(@pool_registry, tenant_id) do
-        [{^tenant_id, name}] ->
-          name
-
-        [] ->
-          # Slow path: Create pool if needed (rare, only on first request per tenant)
-          ensure_pool_exists(tenant_id, opts)
-      end
-
-    # Make request directly with Finch (no GenServer)
-    make_request(finch_name, method, url, headers, body, opts)
-  end
-
-  # Track hosts that don't support HTTP/2 to avoid unnecessary attempts
-  @http2_support_cache :http2_support_cache
-
-  defp should_try_http2?(host, port) do
-    # Check if we've previously determined this host doesn't support HTTP/2
-    case :ets.lookup(@http2_support_cache, {host, port}) do
-      [{_, false}] -> false
-      _ -> true
-    end
-  end
-
-  defp mark_http2_not_supported(host, port) do
-    # Cache for 1 hour that this host doesn't support HTTP/2
-    :ets.insert(@http2_support_cache, {{host, port}, false})
-    # Could add TTL logic here if needed
-  end
-
-  defp convert_http2_response(response) do
-    # Convert HTTP/2 response to Req.Response format
-    %Req.Response{
-      status: response.status,
-      headers: response.headers,
-      body: response.body,
-      private: %{
-        protocol_version: response.protocol || "HTTP/2",
-        tenant_isolated: true,
-        pool_based: true,
-        http2_multiplexed: Map.get(response, :multiplexed, true),
-        multiplexed: Map.get(response, :multiplexed, true),
-        connection_reused: Map.get(response, :connection_reused, true),
-        protocol_negotiated: true,
-        alpn_protocol: "h2"
-      }
-    }
-  end
+  # Simplified pool management - let Finch handle protocol negotiation
 
   @doc """
   Pre-create pools for known tenants at startup to avoid lazy creation delays.
   """
   def warm_up_tenants(tenant_ids, opts \\ []) do
     Enum.each(tenant_ids, fn tenant_id ->
-      ensure_pool_exists(tenant_id, opts)
+      # Default to :auto protocol for warm-up
+      ensure_pool_exists(tenant_id, :auto, opts)
     end)
 
     Logger.info("Pre-created pools for #{length(tenant_ids)} tenants")
@@ -238,35 +108,82 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
 
   # Private functions
 
-  defp ensure_pool_exists(tenant_id, opts) do
+  defp ensure_pool_exists(tenant_id, protocol_pref, opts) do
+    # Determine pool key based on protocol preference
+    pool_key =
+      case protocol_pref do
+        :http1 -> {tenant_id, :http1}
+        # Both :http2 and :auto use the same pool config
+        _ -> {tenant_id, :auto}
+      end
+
     # Double-check pattern for thread safety
-    case :ets.lookup(@pool_registry, tenant_id) do
-      [{^tenant_id, name}] ->
+    case :ets.lookup(@pool_registry, pool_key) do
+      [{^pool_key, name}] ->
         name
 
       [] ->
-        # Use a named lock per tenant to prevent duplicate pool creation
-        lock_key = {:pool_creation, tenant_id}
+        # Use a simple mutex for local node operations
+        lock_ref = make_ref()
 
-        :global.trans(lock_key, fn ->
-          # Check again inside the lock
-          case :ets.lookup(@pool_registry, tenant_id) do
-            [{^tenant_id, name}] ->
-              name
+        try do
+          # Try to insert lock marker - if it succeeds, we own the lock
+          if :ets.insert_new(@pool_registry, {{:lock, pool_key}, lock_ref}) do
+            # We got the lock, create the pool
+            try do
+              # Check if pool was created while we were waiting
+              case :ets.lookup(@pool_registry, pool_key) do
+                [{^pool_key, name}] ->
+                  name
 
-            [] ->
-              # Create the pool
-              create_pool_for_tenant(tenant_id, opts)
+                [] ->
+                  # Create the pool with appropriate protocol config
+                  create_pool_for_tenant(tenant_id, protocol_pref, opts)
+              end
+            after
+              # Remove our lock
+              :ets.delete(@pool_registry, {:lock, pool_key})
+            end
+          else
+            # Someone else has the lock, wait a bit and try again
+            Process.sleep(50)
+            ensure_pool_exists(tenant_id, protocol_pref, opts)
           end
-        end)
+        catch
+          _, _ ->
+            # If anything goes wrong, try to remove lock and retry
+            :ets.delete(@pool_registry, {:lock, pool_key})
+            ensure_pool_exists(tenant_id, protocol_pref, opts)
+        end
     end
   end
 
-  defp create_pool_for_tenant(tenant_id, opts) do
-    finch_name = :"ReactiveProxy.Finch.Tenant.#{tenant_id}"
+  defp create_pool_for_tenant(tenant_id, protocol_pref, opts) do
+    # Determine pool configuration based on protocol preference
+    {pool_key, finch_name, protocols} =
+      case protocol_pref do
+        :http1 ->
+          # HTTP/1.1 only pool
+          {
+            {tenant_id, :http1},
+            :"ReactiveProxy.Finch.Tenant.#{tenant_id}.HTTP1",
+            [:http1]
+          }
+
+        _ ->
+          # HTTP/2 with automatic fallback to HTTP/1.1
+          {
+            {tenant_id, :auto},
+            :"ReactiveProxy.Finch.Tenant.#{tenant_id}.Auto",
+            # Finch will use ALPN to negotiate
+            [:http2, :http1]
+          }
+      end
 
     pool_config = %{
       default: [
+        # Let Finch handle protocol negotiation
+        protocols: protocols,
         size: Keyword.get(opts, :pool_size, @default_pool_size),
         count: Keyword.get(opts, :pool_count, @default_pool_count),
         max_idle_time: 30_000,
@@ -288,13 +205,13 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
     case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
       {:ok, _pid} ->
         # Store in ETS for fast lookup
-        :ets.insert(@pool_registry, {tenant_id, finch_name})
-        Logger.info("Created HTTP pool for tenant: #{tenant_id}")
+        :ets.insert(@pool_registry, {pool_key, finch_name})
+        Logger.info("Created pool for tenant #{tenant_id} with protocols: #{inspect(protocols)}")
         finch_name
 
       {:error, {:already_started, _pid}} ->
         # Pool already exists (race condition, but harmless)
-        :ets.insert(@pool_registry, {tenant_id, finch_name})
+        :ets.insert(@pool_registry, {pool_key, finch_name})
         finch_name
 
       {:error, reason} ->
@@ -318,7 +235,9 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
       {:ok, response} ->
         duration = System.monotonic_time(:millisecond) - start_time
         Logger.debug("TenantPool request completed in #{duration}ms")
-        {:ok, build_response(response)}
+        # Pass the protocol preference to build_response
+        pool_protocol_pref = Keyword.get(opts, :pool_protocol_pref, :auto)
+        {:ok, build_response(response, pool_protocol_pref)}
 
       {:error, reason} = error ->
         duration = System.monotonic_time(:millisecond) - start_time
@@ -335,7 +254,10 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
     method |> Atom.to_string() |> String.upcase()
   end
 
-  defp build_response(%Finch.Response{status: status, headers: headers, body: body}) do
+  defp build_response(
+         %Finch.Response{status: status, headers: headers, body: body},
+         pool_protocol_pref
+       ) do
     headers_map =
       headers
       |> Enum.reduce(%{}, fn {key, value}, acc ->
@@ -343,14 +265,46 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
         Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
       end)
 
+    # Determine protocol based on pool type and response characteristics
+    # If pool is HTTP/1-only, it's definitely HTTP/1.1
+    # If pool supports HTTP/2, we need to detect from headers
+    protocol =
+      case pool_protocol_pref do
+        :http1 ->
+          "HTTP/1.1"
+
+        _ ->
+          # For :auto or :http2 pools, check if response has HTTP/1.1-specific headers
+          # HTTP/2 doesn't use Connection, Keep-Alive, Transfer-Encoding, Upgrade headers
+          has_http1_headers =
+            Enum.any?(headers, fn {key, _value} ->
+              String.downcase(key) in [
+                "connection",
+                "keep-alive",
+                "proxy-connection",
+                "transfer-encoding",
+                "upgrade"
+              ]
+            end)
+
+          if has_http1_headers do
+            "HTTP/1.1"
+          else
+            # No HTTP/1.1 specific headers, likely HTTP/2
+            "HTTP/2"
+          end
+      end
+
     %Req.Response{
       status: status,
       headers: headers_map,
       body: body,
       private: %{
-        protocol_version: "HTTP/1.1",
+        protocol_version: protocol,
         tenant_isolated: true,
-        pool_based: true
+        pool_based: true,
+        http2_multiplexed: protocol == "HTTP/2",
+        protocol_negotiated: pool_protocol_pref != :http1
       }
     }
   end

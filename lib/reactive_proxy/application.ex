@@ -33,10 +33,12 @@ defmodule ReactiveProxy.Application do
         finch_child_spec(),
         # Connection pool manager for HTTP client
         ReactiveProxy.Proxy.ConnectionPoolManager,
-        # Tenant-isolated HTTP/2 client with multiplexed connections
-        ReactiveProxy.Proxy.TenantHttp2Client,
-        # Tenant-isolated HTTP client with per-tenant pools and fast direct access
+        # Tenant-isolated HTTP client with Finch pools and automatic protocol negotiation
         ReactiveProxy.Proxy.TenantPoolHttpClient,
+        # Protocol detection and caching
+        ReactiveProxy.Proxy.ProtocolCache,
+        # Mint-based HTTP client with direct protocol detection
+        ReactiveProxy.Proxy.MintPoolHttpClient,
         # Fast HTTP client with optimized pooling (single global pool)
         ReactiveProxy.Proxy.FastHttpClient,
         # Registry for HTTP worker pool
@@ -45,8 +47,6 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Proxy.HttpWorkerPool,
         # HTTP/1 per-tenant pool manager using Finch (kept for backward compatibility)
         ReactiveProxy.Proxy.Http1PoolManager,
-        # HTTP/2 connection manager V2 for persistent connections using workers
-        ReactiveProxy.Proxy.Http2ConnectionManagerV2,
         # Registry to track LiveView pause states
         {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
         # Proxy message buffer GenServer

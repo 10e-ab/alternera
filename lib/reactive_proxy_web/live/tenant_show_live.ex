@@ -728,7 +728,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         "proxy" ->
           %{
-            "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n")
+            "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
+            "protocol_preference" => to_string(tenant.protocol_preference || :auto)
           }
 
         "file_storage" ->
@@ -791,7 +792,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         "proxy" ->
           %{
-            ignored_hosts: parse_list_field(form_params["ignored_hosts"])
+            ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
+            protocol_preference: String.to_existing_atom(form_params["protocol_preference"])
           }
 
         "file_storage" ->

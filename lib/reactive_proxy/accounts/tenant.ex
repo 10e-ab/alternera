@@ -52,7 +52,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redact_headers,
         :redact_query_params,
         :redact_body_patterns,
-        :save_large_payload_to_file_domains
+        :save_large_payload_to_file_domains,
+        :protocol_preference
       ]
     end
 
@@ -71,7 +72,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redact_headers,
         :redact_query_params,
         :redact_body_patterns,
-        :save_large_payload_to_file_domains
+        :save_large_payload_to_file_domains,
+        :protocol_preference
       ]
     end
 
@@ -189,6 +191,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "List of domain patterns whose large payloads (>64KB) should be saved to files instead of being truncated"
       default []
       public? true
+    end
+
+    attribute :protocol_preference, :atom do
+      description "HTTP protocol preference for upstream connections (auto, http1)"
+      default :auto
+      public? true
+      constraints one_of: [:auto, :http1]
     end
 
     create_timestamp :inserted_at
