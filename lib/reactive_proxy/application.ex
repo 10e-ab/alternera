@@ -29,10 +29,24 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Repo,
         {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: ReactiveProxy.PubSub},
-        # Finch HTTP client for Mint-based requests
+        # Finch HTTP client for Mint-based requests (kept for backward compatibility)
         finch_child_spec(),
         # Connection pool manager for HTTP client
         ReactiveProxy.Proxy.ConnectionPoolManager,
+        # Tenant-isolated HTTP client with Finch pools and automatic protocol negotiation
+        ReactiveProxy.Proxy.TenantPoolHttpClient,
+        # Protocol detection and caching
+        ReactiveProxy.Proxy.ProtocolCache,
+        # Mint-based HTTP client with direct protocol detection
+        ReactiveProxy.Proxy.MintPoolHttpClient,
+        # Fast HTTP client with optimized pooling (single global pool)
+        ReactiveProxy.Proxy.FastHttpClient,
+        # Registry for HTTP worker pool
+        {Registry, keys: :duplicate, name: ReactiveProxy.HttpWorkerRegistry},
+        # HTTP worker pool for message-passing based requests
+        ReactiveProxy.Proxy.HttpWorkerPool,
+        # HTTP/1 per-tenant pool manager using Finch (kept for backward compatibility)
+        ReactiveProxy.Proxy.Http1PoolManager,
         # Registry to track LiveView pause states
         {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
         # Proxy message buffer GenServer
@@ -47,6 +61,8 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Proxy.PassthroughStatsAggregator,
         # Routing rule engine for processing request transformations
         ReactiveProxy.Proxy.RoutingRuleEngine,
+        # WebSocket recorder for tracking WebSocket sessions and messages
+        ReactiveProxy.Proxy.WebSocketRecorder,
         # Start settings cache before proxy server
         ReactiveProxy.SettingsCache,
         # Start a worker by calling: ReactiveProxy.Worker.start_link(arg)

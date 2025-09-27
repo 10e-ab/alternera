@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebSocket Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .controls {
+            margin: 20px 0;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            font-size: 16px;
+        }
+        input {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            font-size: 14px;
+        }
+        #messages {
+            border: 1px solid #ccc;
+            height: 400px;
+            overflow-y: auto;
+            padding: 10px;
+            background: #f5f5f5;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        .message {
+            margin: 5px 0;
+            padding: 5px;
+            border-left: 3px solid #007bff;
+            background: white;
+        }
+        .sent {
+            border-left-color: #28a745;
+        }
+        .received {
+            border-left-color: #007bff;
+        }
+        .error {
+            border-left-color: #dc3545;
+            color: #dc3545;
+        }
+        .system {
+            border-left-color: #ffc107;
+            color: #856404;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+        .connected {
+            background: #d4edda;
+            color: #155724;
+        }
+        .disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+    </style>
+</head>
+<body>
+    <h1>WebSocket Proxy Test</h1>
+
+    <div class="status disconnected" id="status">
+        Status: Disconnected
+    </div>
+
+    <div class="controls">
+        <input type="text" id="wsUrl" placeholder="WebSocket URL (e.g., ws://echo.websocket.org)" value="ws://echo.websocket.org">
+        <input type="text" id="proxyUrl" placeholder="Proxy URL (default: http://localhost:8888)" value="http://localhost:8888">
+        <button onclick="connectWebSocket()">Connect</button>
+        <button onclick="disconnectWebSocket()">Disconnect</button>
+    </div>
+
+    <div class="controls">
+        <input type="text" id="messageInput" placeholder="Enter message to send" onkeypress="if(event.key === 'Enter') sendMessage()">
+        <button onclick="sendMessage()">Send Message</button>
+        <button onclick="sendPing()">Send Ping</button>
+        <button onclick="clearMessages()">Clear Messages</button>
+    </div>
+
+    <div id="messages"></div>
+
+    <script>
+        let ws = null;
+        let messageCount = 0;
+
+        function log(message, className = '') {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message ' + className;
+            const timestamp = new Date().toLocaleTimeString();
+            messageDiv.textContent = `[${timestamp}] ${message}`;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            messageCount++;
+        }
+
+        function updateStatus(connected) {
+            const statusDiv = document.getElementById('status');
+            if (connected) {
+                statusDiv.className = 'status connected';
+                statusDiv.textContent = 'Status: Connected';
+            } else {
+                statusDiv.className = 'status disconnected';
+                statusDiv.textContent = 'Status: Disconnected';
+            }
+        }
+
+        function connectWebSocket() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                log('Already connected!', 'error');
+                return;
+            }
+
+            const wsUrl = document.getElementById('wsUrl').value;
+            const proxyUrl = document.getElementById('proxyUrl').value;
+
+            if (!wsUrl) {
+                log('Please enter a WebSocket URL', 'error');
+                return;
+            }
+
+            // Parse the WebSocket URL
+            const url = new URL(wsUrl);
+            const proxyHost = new URL(proxyUrl);
+
+            // Connect through proxy by replacing host/port
+            const proxiedUrl = `${url.protocol}//${proxyHost.hostname}:${proxyHost.port}${url.pathname}${url.search}`;
+
+            log(`Connecting to ${wsUrl} through proxy ${proxyUrl}...`, 'system');
+            log(`Actual connection URL: ${proxiedUrl}`, 'system');
+
+            try {
+                // Add the target host as a header (the proxy will use this)
+                ws = new WebSocket(proxiedUrl, [], {
+                    headers: {
+                        'Host': url.host
+                    }
+                });
+
+                ws.onopen = function(event) {
+                    log('WebSocket connection established!', 'system');
+                    updateStatus(true);
+                };
+
+                ws.onmessage = function(event) {
+                    log('Received: ' + event.data, 'received');
+                };
+
+                ws.onclose = function(event) {
+                    log(`Connection closed (code: ${event.code}, reason: ${event.reason || 'none'})`, 'system');
+                    updateStatus(false);
+                    ws = null;
+                };
+
+                ws.onerror = function(error) {
+                    log('WebSocket error occurred', 'error');
+                    console.error('WebSocket error:', error);
+                };
+
+            } catch (error) {
+                log('Failed to create WebSocket: ' + error.message, 'error');
+            }
+        }
+
+        function disconnectWebSocket() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.close();
+                log('Disconnecting...', 'system');
+            } else {
+                log('Not connected', 'error');
+            }
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const message = input.value;
+
+            if (!message) {
+                log('Please enter a message', 'error');
+                return;
+            }
+
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                log('Not connected to WebSocket', 'error');
+                return;
+            }
+
+            ws.send(message);
+            log('Sent: ' + message, 'sent');
+            input.value = '';
+        }
+
+        function sendPing() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                log('Not connected to WebSocket', 'error');
+                return;
+            }
+
+            // Send a ping frame (this will be a text message in browser WebSocket)
+            ws.send('PING');
+            log('Sent: PING', 'sent');
+        }
+
+        function clearMessages() {
+            document.getElementById('messages').innerHTML = '';
+            messageCount = 0;
+            log('Messages cleared', 'system');
+        }
+
+        // Auto-connect to echo server for quick testing
+        window.onload = function() {
+            log('WebSocket test client ready. Click Connect to start.', 'system');
+            log('Default target: ws://echo.websocket.org (public echo server)', 'system');
+            log('Your proxy will intercept and forward the WebSocket connection.', 'system');
+        };
+    </script>
+</body>
+</html>

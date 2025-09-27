@@ -1,0 +1,472 @@
+defmodule ReactiveProxy.Proxy.MintHttp2Pool do
+  @moduledoc """
+  HTTP/2 connection pool using gen_statem and Mint.
+
+  Provides connection multiplexing for HTTP/2 with:
+  - Stream multiplexing on a single connection
+  - Automatic reconnection on failure
+  - Protocol detection using Mint.HTTP.protocol/1
+  - Fallback to HTTP/1.1 when HTTP/2 is not supported
+  """
+
+  @behaviour :gen_statem
+
+  require Logger
+
+  defstruct [
+    :name,
+    :conn,
+    :scheme,
+    :host,
+    :port,
+    :requests,
+    :connecting_from,
+    :buffer,
+    :protocol
+  ]
+
+  @default_timeout 30_000
+
+  # Client API
+
+  @doc """
+  Start a new HTTP/2 connection pool.
+  """
+  def child_spec(opts) do
+    %{
+      id: Keyword.get(opts, :name, __MODULE__),
+      start: {__MODULE__, :start_link, [opts]}
+    }
+  end
+
+  def start_link(opts) do
+    name = Keyword.fetch!(opts, :name)
+    :gen_statem.start_link({:local, name}, __MODULE__, opts, [])
+  end
+
+  @doc """
+  Make an HTTP request using the HTTP/2 connection.
+  """
+  def request(pool, scheme, host, port, path, method, headers, body, opts) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+
+    case :gen_statem.call(
+           pool,
+           {:request, scheme, host, port, path, method, headers, body},
+           timeout + 1000
+         ) do
+      {:ok, response} -> {:ok, response}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # gen_statem callbacks
+
+  @impl true
+  def callback_mode, do: :state_functions
+
+  @impl true
+  def init(opts) do
+    state = %__MODULE__{
+      name: Keyword.fetch!(opts, :name),
+      conn: nil,
+      scheme: nil,
+      host: nil,
+      port: nil,
+      requests: %{},
+      connecting_from: nil,
+      buffer: [],
+      protocol: nil
+    }
+
+    {:ok, :disconnected, state}
+  end
+
+  # State: disconnected - no connection established
+
+  def disconnected(
+        {:call, from},
+        {:request, scheme, host, port, path, method, headers, body},
+        state
+      ) do
+    # Need to establish connection
+    Logger.debug("HTTP/2 pool connecting to #{scheme}://#{host}:#{port}")
+
+    case establish_connection(scheme, host, port) do
+      {:ok, conn, "HTTP/1.1"} ->
+        # Got HTTP/1.1 connection when we wanted HTTP/2
+        # Close the connection and return error to trigger fallback
+        Mint.HTTP.close(conn)
+        Logger.debug("HTTP/2 pool got HTTP/1.1 connection, triggering fallback")
+
+        {:keep_state_and_data,
+         {:reply, from,
+          {:error,
+           %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
+
+      {:ok, conn, protocol} ->
+        # Connection established with HTTP/2, make the request
+        new_state = %{
+          state
+          | conn: conn,
+            scheme: scheme,
+            host: host,
+            port: port,
+            protocol: protocol
+        }
+
+        case make_request(conn, path, method, headers, body) do
+          {:ok, conn, ref} ->
+            # Track the request
+            new_state = %{
+              new_state
+              | conn: conn,
+                requests: Map.put(new_state.requests, ref, {from, %{}, []})
+            }
+
+            {:next_state, :connected, new_state}
+
+          {:error, conn, reason} ->
+            # Request failed
+            Logger.error("Failed to make request: #{inspect(reason)}")
+            Mint.HTTP.close(conn)
+            {:keep_state, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+        end
+
+      {:error, reason} ->
+        # Connection failed
+        Logger.error("Failed to connect: #{inspect(reason)}")
+        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+    end
+  end
+
+  def disconnected(:info, _msg, _state) do
+    :keep_state_and_data
+  end
+
+  # State: connected - connection established and active
+
+  def connected({:call, from}, {:request, scheme, host, port, path, method, headers, body}, state) do
+    # Verify we're connected to the right host
+    if state.scheme == scheme and state.host == host and state.port == port do
+      # Check if this is actually an HTTP/1.1 connection
+      if state.protocol == "HTTP/1.1" do
+        # We have an HTTP/1.1 connection, trigger fallback
+        Mint.HTTP.close(state.conn)
+        Logger.debug("HTTP/2 pool has HTTP/1.1 connection, triggering fallback")
+
+        {:next_state, :disconnected, %{state | conn: nil},
+         {:reply, from,
+          {:error,
+           %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
+      else
+        # Make request on existing connection
+        case make_request(state.conn, path, method, headers, body) do
+          {:ok, conn, ref} ->
+            # Track the request
+            new_state = %{
+              state
+              | conn: conn,
+                requests: Map.put(state.requests, ref, {from, %{}, []})
+            }
+
+            {:keep_state, new_state}
+
+          {:error, conn, reason} ->
+            # Request failed, close connection
+            Logger.error("Request failed: #{inspect(reason)}")
+            Mint.HTTP.close(conn)
+
+            # Try to reconnect and retry
+            case establish_connection(scheme, host, port) do
+              {:ok, new_conn, protocol} ->
+                case make_request(new_conn, path, method, headers, body) do
+                  {:ok, new_conn2, ref} ->
+                    new_state = %{
+                      state
+                      | conn: new_conn2,
+                        protocol: protocol,
+                        requests: %{ref => {from, %{}, []}}
+                    }
+
+                    {:keep_state, new_state}
+
+                  {:error, _, reason2} ->
+                    Mint.HTTP.close(new_conn)
+
+                    {:next_state, :disconnected, %{state | conn: nil},
+                     [{:reply, from, {:error, reason2}}]}
+                end
+
+              {:error, reason2} ->
+                {:next_state, :disconnected, %{state | conn: nil},
+                 [{:reply, from, {:error, reason2}}]}
+            end
+        end
+      end
+    else
+      # Wrong host, need to reconnect
+      if state.conn, do: Mint.HTTP.close(state.conn)
+
+      new_state = %{state | conn: nil, scheme: nil, host: nil, port: nil, protocol: nil}
+
+      disconnected(
+        {:call, from},
+        {:request, scheme, host, port, path, method, headers, body},
+        new_state
+      )
+    end
+  end
+
+  def connected(:info, message, state) do
+    case Mint.HTTP.stream(state.conn, message) do
+      {:ok, conn, responses} ->
+        new_state = %{state | conn: conn}
+        handle_responses(new_state, responses)
+
+      {:error, conn, reason, responses} ->
+        # Handle any responses we got before the error
+        new_state = %{state | conn: conn}
+        new_state = handle_responses_state(new_state, responses)
+
+        # Log error and close connection
+        Logger.error("Connection error: #{inspect(reason)}")
+        Mint.HTTP.close(conn)
+
+        # Reply to all pending requests with error
+        replies =
+          Enum.map(new_state.requests, fn {_ref, {from, _, _}} ->
+            {:reply, from, {:error, reason}}
+          end)
+
+        {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}, replies}
+
+      :unknown ->
+        # Not a message for this connection
+        :keep_state_and_data
+    end
+  end
+
+  # Private functions
+
+  defp establish_connection(scheme, host, port) do
+    conn_opts = [
+      mode: :active,
+      # Try HTTP/2 with fallback to HTTP/1.1
+      protocols: [:http2, :http1],
+      transport_opts: transport_opts(scheme)
+    ]
+
+    case Mint.HTTP.connect(scheme, host, port, conn_opts) do
+      {:ok, conn} ->
+        # Detect the negotiated protocol
+        protocol =
+          case Mint.HTTP.protocol(conn) do
+            :http2 -> "HTTP/2"
+            :http1 -> "HTTP/1.1"
+            _ -> "HTTP/1.1"
+          end
+
+        Logger.debug("Connected with protocol: #{protocol}")
+        {:ok, conn, protocol}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp transport_opts(:https) do
+    [
+      verify: :verify_none,
+      versions: [:"tlsv1.2", :"tlsv1.3"],
+      reuse_sessions: true,
+      alpn_advertised_protocols: ["h2", "http/1.1"]
+    ]
+  end
+
+  defp transport_opts(_), do: []
+
+  # List of headers that are forbidden in HTTP/2
+  @forbidden_http2_headers [
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    # Special case: "te: trailers" is allowed
+    "te"
+  ]
+
+  defp make_request(conn, path, method, headers, body) do
+    method = normalize_method(method)
+
+    # Filter out HTTP/1.1-only headers that are forbidden in HTTP/2
+    filtered_headers = filter_http2_headers(headers)
+
+    case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
+      {:ok, conn, ref} ->
+        {:ok, conn, ref}
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
+    end
+  end
+
+  defp filter_http2_headers(headers) do
+    Enum.reject(headers, fn {name, value} ->
+      lower_name = String.downcase(name)
+
+      # Check if it's a forbidden header
+      if lower_name in @forbidden_http2_headers do
+        # Special case: "te: trailers" is allowed
+        if lower_name == "te" do
+          String.downcase(value) != "trailers"
+        else
+          true
+        end
+      else
+        false
+      end
+    end)
+  end
+
+  defp normalize_method(method) when is_binary(method), do: String.upcase(method)
+
+  defp normalize_method(method) when is_atom(method),
+    do: method |> Atom.to_string() |> String.upcase()
+
+  defp handle_responses(state, responses) do
+    new_state = handle_responses_state(state, responses)
+
+    # Check for completed requests and send replies
+    {completed, pending} =
+      Map.split_with(new_state.requests, fn {_ref, {_from, _meta, responses}} ->
+        Enum.any?(responses, fn
+          {:done, _} -> true
+          _ -> false
+        end)
+      end)
+
+    # Send replies for completed requests
+    replies =
+      Enum.map(completed, fn {_ref, {from, meta, responses}} ->
+        response = build_response(meta, responses, state.protocol, state.host)
+        {:reply, from, {:ok, response}}
+      end)
+
+    {:keep_state, %{new_state | requests: pending}, replies}
+  end
+
+  defp handle_responses_state(state, responses) do
+    Enum.reduce(responses, state, fn response, acc_state ->
+      case response do
+        {:status, ref, status} ->
+          update_request(acc_state, ref, fn {from, meta, resps} ->
+            {from, Map.put(meta, :status, status), resps ++ [{:status, status}]}
+          end)
+
+        {:headers, ref, headers} ->
+          update_request(acc_state, ref, fn {from, meta, resps} ->
+            existing_headers = Map.get(meta, :headers, [])
+
+            {from, Map.put(meta, :headers, existing_headers ++ headers),
+             resps ++ [{:headers, headers}]}
+          end)
+
+        {:data, ref, data} ->
+          update_request(acc_state, ref, fn {from, meta, resps} ->
+            {from, meta, resps ++ [{:data, data}]}
+          end)
+
+        {:done, ref} ->
+          update_request(acc_state, ref, fn {from, meta, resps} ->
+            {from, meta, resps ++ [{:done, ref}]}
+          end)
+
+        {:error, ref, error} ->
+          # Error response means the request is done - complete it immediately
+          update_request(acc_state, ref, fn {from, meta, resps} ->
+            # Add both the error and a synthetic done marker to complete the request
+            {from, meta, resps ++ [{:error, error}, {:done, ref}]}
+          end)
+
+        _ ->
+          acc_state
+      end
+    end)
+  end
+
+  defp update_request(state, ref, fun) do
+    case Map.get(state.requests, ref) do
+      nil ->
+        state
+
+      request_data ->
+        %{state | requests: Map.put(state.requests, ref, fun.(request_data))}
+    end
+  end
+
+  defp build_response(meta, responses, protocol, host) do
+    # Check if this is an error response
+    error =
+      Enum.find(responses, fn
+        {:error, _} -> true
+        _ -> false
+      end)
+
+    case error do
+      {:error, error_reason} ->
+        # Return an error response for protocol errors
+        Logger.warning("HTTP/2 request failed with error: #{inspect(error_reason)}")
+
+        %Req.Response{
+          # Indicates connection/protocol error
+          status: 0,
+          headers: %{},
+          body: "",
+          private: %{
+            protocol_version: protocol,
+            mint_detected: true,
+            connection_type: :multiplexed,
+            host: host,
+            http2_multiplexed: protocol == "HTTP/2",
+            error: error_reason
+          }
+        }
+
+      nil ->
+        # Normal response processing
+        # Extract body from data responses
+        body =
+          responses
+          |> Enum.filter(fn
+            {:data, _} -> true
+            _ -> false
+          end)
+          |> Enum.map(fn {:data, data} -> data end)
+          |> Enum.join()
+
+        # Convert headers to map format
+        headers_map =
+          Map.get(meta, :headers, [])
+          |> Enum.reduce(%{}, fn {key, value}, acc ->
+            key_lower = String.downcase(key)
+            Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
+          end)
+
+        %Req.Response{
+          status: Map.get(meta, :status, 200),
+          headers: headers_map,
+          body: body,
+          private: %{
+            protocol_version: protocol,
+            mint_detected: true,
+            connection_type: :multiplexed,
+            host: host,
+            http2_multiplexed: protocol == "HTTP/2"
+          }
+        }
+    end
+  end
+end

@@ -7,55 +7,186 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   require Logger
 
   @doc """
-  Make an HTTP request using either Req or Mint client based on feature flag.
+  Make an HTTP request using the configured client implementation.
 
   Returns a normalized response structure that works with the existing proxy server.
+
+  ## Options
+
+    * `:tenant_id` - The tenant ID for connection pooling isolation (defaults to "default")
+    * `:timeout` - Request timeout in milliseconds
+    * `:follow_redirects` - Whether to follow redirects
+    * `:decode_body` - Whether to decode the response body
+
   """
   def request(method, url, headers, body, opts \\ []) do
-    if use_mint_client?() do
-      make_mint_request(method, url, headers, body, opts)
-    else
-      make_req_request(method, url, headers, body, opts)
+    case get_client_implementation() do
+      :mint_pool ->
+        # Use Mint-based pools with direct protocol detection (RECOMMENDED)
+        make_mint_pool_request(method, url, headers, body, opts)
+
+      :tenant_pool ->
+        # Use tenant-isolated pools with direct access
+        make_tenant_pool_request(method, url, headers, body, opts)
+
+      :fast_http ->
+        # Use the FastHttpClient (single global pool, no tenant isolation)
+        make_fast_http_request(method, url, headers, body, opts)
+
+      :worker_pool ->
+        # Use the worker pool for message-passing based requests
+        make_worker_pool_request(method, url, headers, body, opts)
+
+      :req ->
+        # Use Req directly
+        make_req_request(method, url, headers, body, opts)
+
+      _ ->
+        # Default to Mint-based pools for accurate protocol detection
+        make_mint_pool_request(method, url, headers, body, opts)
     end
   end
 
-  # Check if Mint client should be used
-  defp use_mint_client? do
-    Application.get_env(:reactive_proxy, :features, [])
-    |> Keyword.get(:use_mint_client, false)
+  # Get the configured client implementation
+  defp get_client_implementation do
+    # Can be configured via environment variable or application config
+    case System.get_env("HTTP_CLIENT_IMPL") do
+      "mint_pool" ->
+        :mint_pool
+
+      "tenant_pool" ->
+        :tenant_pool
+
+      "fast" ->
+        :fast_http
+
+      "worker_pool" ->
+        :worker_pool
+
+      "req" ->
+        :req
+
+      nil ->
+        # Default to mint_pool for direct protocol detection
+        Application.get_env(:reactive_proxy, :http_client, :mint_pool)
+
+      impl ->
+        String.to_atom(impl)
+    end
   end
 
-  # Make request using the new Mint-based client
-  defp make_mint_request(method, url, headers, body, opts) do
-    case ReactiveProxy.Proxy.HttpClientV2.request(method, url, headers, body, opts) do
-      {:ok, response} ->
-        # Convert headers from list of tuples to map format that Req uses
-        headers_map = convert_headers_to_map(response.headers)
+  # Make request using Mint-based pools with protocol detection
+  defp make_mint_pool_request(method, url, headers, body, opts) do
+    # Get tenant's protocol preference from settings cache
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
 
-        # Convert to Req.Response format for compatibility
+    # Add protocol preference to options if not already specified
+    opts_with_protocol =
+      if Keyword.has_key?(opts, :protocol_preference) do
+        opts
+      else
+        protocol_pref = Map.get(settings, :protocol_preference, :auto)
+
+        Logger.debug(
+          "HttpClientAdapter: Tenant #{tenant_id} has protocol_preference: #{inspect(protocol_pref)}"
+        )
+
+        Keyword.put(opts, :protocol_preference, protocol_pref)
+      end
+
+    case ReactiveProxy.Proxy.MintPoolHttpClient.request(
+           method,
+           url,
+           headers,
+           body,
+           opts_with_protocol
+         ) do
+      {:ok, response} ->
+        {:ok, response}
+
+      {:error, reason} ->
+        {:error, convert_error_to_req_format(reason)}
+    end
+  end
+
+  # Make request using tenant-isolated pools (RECOMMENDED)
+  defp make_tenant_pool_request(method, url, headers, body, opts) do
+    # Get tenant's protocol preference from settings cache
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+
+    # Add protocol preference to options if not already specified
+    opts_with_protocol =
+      if Keyword.has_key?(opts, :protocol_preference) do
+        opts
+      else
+        protocol_pref = Map.get(settings, :protocol_preference, :auto)
+
+        Logger.debug(
+          "HttpClientAdapter: Tenant #{tenant_id} has protocol_preference: #{inspect(protocol_pref)}"
+        )
+
+        Keyword.put(opts, :protocol_preference, protocol_pref)
+      end
+
+    case ReactiveProxy.Proxy.TenantPoolHttpClient.request(
+           method,
+           url,
+           headers,
+           body,
+           opts_with_protocol
+         ) do
+      {:ok, response} ->
+        {:ok, response}
+
+      {:error, reason} ->
+        {:error, convert_error_to_req_format(reason)}
+    end
+  end
+
+  # Make request using the FastHttpClient (single global pool)
+  defp make_fast_http_request(method, url, headers, body, opts) do
+    case ReactiveProxy.Proxy.FastHttpClient.request(method, url, headers, body, opts) do
+      {:ok, response} ->
+        {:ok, response}
+
+      {:error, reason} ->
+        {:error, convert_error_to_req_format(reason)}
+    end
+  end
+
+  # Make request using the worker pool (true non-blocking with message passing)
+  defp make_worker_pool_request(method, url, headers, body, opts) do
+    case ReactiveProxy.Proxy.HttpWorkerPool.request(method, url, headers, body, opts) do
+      {:ok, response} ->
+        # Convert response to Req.Response format
         req_response = %Req.Response{
           status: response.status,
-          headers: headers_map,
-          body: response.body
+          headers: response.headers,
+          body: response.body,
+          private: %{
+            protocol_version: response.protocol || "HTTP/1.1",
+            worker_processed: true
+          }
         }
 
         {:ok, req_response}
 
       {:error, reason} ->
-        {:error, convert_mint_error(reason)}
+        {:error, convert_error_to_req_format(reason)}
     end
   end
 
-  # Convert headers from list of tuples to map with list values
-  defp convert_headers_to_map(headers) when is_list(headers) do
-    headers
-    |> Enum.reduce(%{}, fn {key, value}, acc ->
-      key_lower = String.downcase(key)
-      Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
-    end)
-  end
+  # Convert generic errors to Req-compatible format
+  defp convert_error_to_req_format(:timeout), do: %Req.TransportError{reason: :timeout}
+  defp convert_error_to_req_format(:pool_timeout), do: %Req.TransportError{reason: :timeout}
+  defp convert_error_to_req_format({:error, reason}), do: %Req.TransportError{reason: reason}
 
-  defp convert_headers_to_map(headers) when is_map(headers), do: headers
+  defp convert_error_to_req_format(reason) when is_atom(reason),
+    do: %Req.TransportError{reason: reason}
+
+  defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: inspect(reason)}
 
   # Make request using the existing Req client
   defp make_req_request(method, url, headers, body, opts) do
@@ -99,43 +230,25 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
     end
   end
 
-  # Convert Mint errors to Req-compatible error types
-  defp convert_mint_error(:timeout), do: %Req.TransportError{reason: :timeout}
-  defp convert_mint_error(:connection_refused), do: %Req.TransportError{reason: :econnrefused}
-  defp convert_mint_error(:dns_resolution_failed), do: %Req.TransportError{reason: :nxdomain}
-  defp convert_mint_error(:no_route_to_host), do: %Req.TransportError{reason: :ehostunreach}
-  defp convert_mint_error(:pool_timeout), do: %Req.TransportError{reason: :timeout}
-
-  defp convert_mint_error({:http_error, status}) do
-    %Req.HTTPError{reason: {:http_error, status}}
-  end
-
-  defp convert_mint_error({:protocol_error, reason}) do
-    %Req.HTTPError{reason: reason}
-  end
-
-  defp convert_mint_error({:unknown, reason}) do
-    %Req.TransportError{reason: reason}
-  end
-
-  defp convert_mint_error(reason) do
-    %Req.TransportError{reason: reason}
-  end
-
   @doc """
   Get pool statistics for monitoring.
-  Only available when using Mint client.
   """
-  def get_pool_stats(host, port) do
-    if use_mint_client?() do
-      ReactiveProxy.Proxy.HttpClientV2.get_pool_stats(host, port)
-    else
-      nil
+  def get_pool_stats(_host, _port) do
+    case get_client_implementation() do
+      :mint_pool ->
+        ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+
+      :fast_http ->
+        ReactiveProxy.Proxy.FastHttpClient.get_pool_stats()
+
+      :worker_pool ->
+        ReactiveProxy.Proxy.HttpWorkerPool.get_stats()
+
+      :tenant_pool ->
+        ReactiveProxy.Proxy.TenantPoolHttpClient.get_stats()
+
+      _ ->
+        nil
     end
   end
-
-  @doc """
-  Check if using Mint client.
-  """
-  def using_mint_client?, do: use_mint_client?()
 end

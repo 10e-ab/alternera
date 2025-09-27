@@ -1,0 +1,391 @@
+defmodule ReactiveProxy.Proxy.WebSocketMessage do
+  @moduledoc """
+  Ash resource for WebSocket message tracking.
+  Records individual messages sent through WebSocket connections.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Proxy,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer],
+    primary_read_warning?: false
+
+  postgres do
+    table "websocket_messages"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :session, on_delete: :delete, on_update: :update
+    end
+  end
+
+  code_interface do
+    domain ReactiveProxy.Proxy
+    define :create
+    define :read
+    define :destroy
+    define :create_text_message
+    define :create_binary_message
+    define :create_close_message
+    define :create_ping_message
+    define :create_pong_message
+    define :by_session, args: [:session_id]
+    define :by_direction, args: [:direction]
+    define :by_message_type, args: [:message_type]
+    define :recent_messages, args: [{:optional, :minutes_ago}]
+    define :control_frames
+    define :data_frames
+  end
+
+  actions do
+    defaults [:destroy]
+
+    read :read do
+      primary? true
+      prepare build(sort: [timestamp: :desc])
+    end
+
+    read :by_session do
+      argument :session_id, :uuid, allow_nil?: false
+      filter expr(session_id == ^arg(:session_id))
+      prepare build(sort: [sequence_number: :asc])
+    end
+
+    read :by_direction do
+      argument :direction, :string, allow_nil?: false
+      filter expr(direction == ^arg(:direction))
+      prepare build(sort: [timestamp: :desc])
+    end
+
+    read :by_message_type do
+      argument :message_type, :string, allow_nil?: false
+      filter expr(message_type == ^arg(:message_type))
+      prepare build(sort: [timestamp: :desc])
+    end
+
+    read :recent_messages do
+      argument :minutes_ago, :integer, default: 60
+      filter expr(timestamp > ago(^arg(:minutes_ago), :minute))
+      prepare build(sort: [timestamp: :desc])
+    end
+
+    read :control_frames do
+      filter expr(message_type in ["close", "ping", "pong"])
+      prepare build(sort: [timestamp: :desc])
+    end
+
+    read :data_frames do
+      filter expr(message_type in ["text", "binary", "continuation"])
+      prepare build(sort: [timestamp: :desc])
+    end
+
+    create :create do
+      primary? true
+
+      accept [
+        :session_id,
+        :direction,
+        :message_type,
+        :opcode,
+        :payload_size,
+        :payload_preview,
+        :is_masked,
+        :is_compressed,
+        :is_fragmented,
+        :sequence_number,
+        :metadata
+      ]
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :timestamp) do
+          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
+    end
+
+    create :create_text_message do
+      accept [
+        :session_id,
+        :direction,
+        :payload_size,
+        :payload_preview,
+        :is_masked,
+        :is_compressed,
+        :is_fragmented,
+        :sequence_number,
+        :metadata
+      ]
+
+      change set_attribute(:message_type, "text")
+      change set_attribute(:opcode, 1)
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :timestamp) do
+          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
+    end
+
+    create :create_binary_message do
+      accept [
+        :session_id,
+        :direction,
+        :payload_size,
+        :payload_preview,
+        :is_masked,
+        :is_compressed,
+        :is_fragmented,
+        :sequence_number,
+        :metadata
+      ]
+
+      change set_attribute(:message_type, "binary")
+      change set_attribute(:opcode, 2)
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :timestamp) do
+          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
+    end
+
+    create :create_close_message do
+      accept [
+        :session_id,
+        :direction,
+        :payload_size,
+        :payload_preview,
+        :is_masked,
+        :sequence_number,
+        :metadata
+      ]
+
+      change set_attribute(:message_type, "close")
+      change set_attribute(:opcode, 8)
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :timestamp) do
+          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
+    end
+
+    create :create_ping_message do
+      accept [
+        :session_id,
+        :direction,
+        :payload_size,
+        :payload_preview,
+        :is_masked,
+        :sequence_number,
+        :metadata
+      ]
+
+      change set_attribute(:message_type, "ping")
+      change set_attribute(:opcode, 9)
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :timestamp) do
+          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
+    end
+
+    create :create_pong_message do
+      accept [
+        :session_id,
+        :direction,
+        :payload_size,
+        :payload_preview,
+        :is_masked,
+        :sequence_number,
+        :metadata
+      ]
+
+      change set_attribute(:message_type, "pong")
+      change set_attribute(:opcode, 10)
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :timestamp) do
+          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Users with any role in the session's tenant can read messages
+    policy action_type(:read) do
+      authorize_if expr(exists(session.tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Only system can create messages (from proxy server)
+    policy action_type(:create) do
+      authorize_if always()
+    end
+
+    # Tenant admins and owners can delete messages
+    policy action_type(:destroy) do
+      authorize_if expr(
+                     exists(
+                       session.tenant.memberships,
+                       user_id == ^actor(:id) and role in [:admin, :owner]
+                     )
+                   )
+    end
+  end
+
+  preparations do
+    # Default to ordering by timestamp descending (newest first)
+    prepare build(sort: [timestamp: :desc])
+  end
+
+  changes do
+    change fn changeset, _context ->
+             # Generate payload preview if payload data is provided
+             case Ash.Changeset.get_attribute(changeset, :payload_preview) do
+               nil ->
+                 case Ash.Changeset.get_attribute(changeset, :metadata) do
+                   %{"payload" => payload} when is_binary(payload) ->
+                     preview = generate_payload_preview(payload)
+                     Ash.Changeset.change_attribute(changeset, :payload_preview, preview)
+
+                   _ ->
+                     changeset
+                 end
+
+               _ ->
+                 changeset
+             end
+           end,
+           on: [:create]
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :direction, :string do
+      allow_nil? false
+      description "Direction of the message (client_to_server or server_to_client)"
+      public? true
+    end
+
+    attribute :message_type, :string do
+      allow_nil? false
+      description "Type of WebSocket message"
+      public? true
+    end
+
+    attribute :opcode, :integer do
+      allow_nil? false
+      description "WebSocket opcode (0-15)"
+      public? true
+      constraints min: 0, max: 15
+    end
+
+    attribute :payload_size, :integer do
+      default 0
+      description "Size of the message payload in bytes"
+      public? true
+      constraints min: 0
+    end
+
+    attribute :payload_preview, :string do
+      description "Preview of the message payload (truncated for large messages)"
+      public? true
+    end
+
+    attribute :is_masked, :boolean do
+      default false
+      description "Whether the WebSocket message was masked"
+      public? true
+    end
+
+    attribute :is_compressed, :boolean do
+      default false
+      description "Whether the WebSocket message was compressed"
+      public? true
+    end
+
+    attribute :is_fragmented, :boolean do
+      default false
+      description "Whether the WebSocket message was fragmented"
+      public? true
+    end
+
+    attribute :timestamp, :utc_datetime_usec do
+      allow_nil? false
+      description "Timestamp when the message was processed"
+      public? true
+    end
+
+    attribute :sequence_number, :integer do
+      allow_nil? false
+      description "Sequential number of the message within the session"
+      public? true
+      constraints min: 0
+    end
+
+    attribute :metadata, :map do
+      default %{}
+      description "Additional metadata about the message"
+      public? true
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :session, ReactiveProxy.Proxy.WebSocketSession do
+      allow_nil? false
+      source_attribute :session_id
+      description "The WebSocket session this message belongs to"
+      public? true
+    end
+  end
+
+  calculations do
+    calculate :is_control_frame, :boolean, expr(message_type in ["close", "ping", "pong"]) do
+      description "Whether this is a WebSocket control frame"
+      public? true
+    end
+
+    calculate :is_data_frame,
+              :boolean,
+              expr(message_type in ["text", "binary", "continuation"]) do
+      description "Whether this is a WebSocket data frame"
+      public? true
+    end
+
+    calculate :is_large_message, :boolean, expr(payload_size > 1024) do
+      description "Whether this message has a payload larger than 1KB"
+      public? true
+    end
+  end
+
+  # Helper function for generating payload previews
+  defp generate_payload_preview(payload) when is_binary(payload) do
+    if String.printable?(payload) do
+      String.slice(payload, 0, 500)
+    else
+      "[Binary data: #{byte_size(payload)} bytes]"
+    end
+  end
+
+  defp generate_payload_preview(_), do: nil
+end
