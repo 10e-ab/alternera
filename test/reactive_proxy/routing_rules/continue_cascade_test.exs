@@ -10,6 +10,15 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
   alias ReactiveProxy.Accounts
 
   setup do
+    # Ensure RoutingRuleEngine is started
+    case Process.whereis(RoutingRuleEngine) do
+      nil ->
+        {:ok, _pid} = RoutingRuleEngine.start_link([])
+
+      pid when is_pid(pid) ->
+        :ok
+    end
+
     # Create a tenant with a unique name
     {:ok, tenant} =
       Accounts.Tenant

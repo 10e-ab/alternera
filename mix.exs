@@ -92,6 +92,13 @@ defmodule ReactiveProxy.MixProject do
       {:swoosh, "~> 1.16"},
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.5"},
+
+      # Mint HTTP client dependencies for HTTP/2 and WebSocket support
+      {:mint, "~> 1.5"},
+      {:mint_web_socket, "~> 1.0"},
+      {:finch, "~> 0.18"},
+      {:nimble_pool, "~> 1.0"},
+      {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 0.26"},
@@ -124,7 +131,7 @@ defmodule ReactiveProxy.MixProject do
       setup: ["deps.get", "ash.setup", "assets.setup", "assets.build", "run priv/repo/seeds.exs"],
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
-      test: ["ash.setup --quiet", "test"],
+      test: ["ecto.create --quiet", "ecto.migrate --quiet", "ash.setup --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy"],
       "assets.deploy": [

@@ -65,6 +65,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         # Multitenancy fields
         :tenant_id,
         :proxy_user_id,
+        # Protocol fields
+        :protocol_version,
+        :protocol_negotiated,
+        :alpn_protocol,
+        :http2_stream_id,
+        :http2_multiplexed,
         # Legacy field (will be migrated)
         :user_id
       ]
@@ -186,6 +192,32 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :auth_ip, :string do
       allow_nil? true
       description "IP address used for authentication if IP auth was used"
+    end
+
+    # Protocol attributes
+    attribute :protocol_version, :string do
+      default "HTTP/1.1"
+      description "HTTP protocol version used for the request/response"
+    end
+
+    attribute :protocol_negotiated, :boolean do
+      default false
+      description "Whether the protocol was negotiated (e.g., via ALPN)"
+    end
+
+    attribute :alpn_protocol, :string do
+      allow_nil? true
+      description "The ALPN negotiated protocol (e.g., 'h2', 'http/1.1')"
+    end
+
+    attribute :http2_stream_id, :integer do
+      allow_nil? true
+      description "HTTP/2 stream identifier for multiplexed connections"
+    end
+
+    attribute :http2_multiplexed, :boolean do
+      default false
+      description "Whether HTTP/2 multiplexing was used for this exchange"
     end
 
     # Response attributes
