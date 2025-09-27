@@ -71,6 +71,11 @@ DO NOT:
 * **IMPORTANT:** When working with Ash resources, queries, changesets, or any Ash-related functionality, **always** use the specialized Ash agent via the Task tool
 * The Ash agent has comprehensive knowledge of Ash patterns, best practices, and common pitfalls
 * Use the Ash agent for tasks like creating resources, defining attributes/relationships, working with policies, implementing calculations, or debugging Ash-related issues
+* **CRITICAL: Database Migrations with Ash**
+  - **NEVER** use `mix ecto.gen.migration` for Ash resources
+  - **ALWAYS** use `mix ash.codegen initial_migration` to generate migrations for Ash resources
+  - After modifying an Ash resource schema, use `mix ash.codegen initial_migration` to generate the proper migration
+  - This ensures migrations are properly synchronized with Ash resource definitions
 
 ## LiveView Guidelines
 * **IMPORTANT:** When working with Phoenix LiveView modules, templates, forms, streams, or any LiveView-related functionality, **always** use the specialized LiveView expert agent via the Task tool
