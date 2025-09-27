@@ -37,7 +37,11 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
         case :gen_tcp.recv(socket, 0, 1000) do
           {:ok, data} when byte_size(data) > 0 ->
             protocol = identify_protocol(data)
-            Logger.info("[Conn #{connection_id}] Detected protocol: #{inspect(protocol)} from first bytes: #{inspect(binary_part(data, 0, min(10, byte_size(data))))}")
+
+            Logger.info(
+              "[Conn #{connection_id}] Detected protocol: #{inspect(protocol)} from first bytes: #{inspect(binary_part(data, 0, min(10, byte_size(data))))}"
+            )
+
             {:ok, protocol, data}
 
           {:error, :timeout} ->
@@ -90,8 +94,15 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   defp is_http1_request?(data) do
     # Check if it starts with a valid HTTP method
     http_methods = [
-      "GET ", "POST ", "PUT ", "DELETE ", "HEAD ",
-      "OPTIONS ", "PATCH ", "CONNECT ", "TRACE "
+      "GET ",
+      "POST ",
+      "PUT ",
+      "DELETE ",
+      "HEAD ",
+      "OPTIONS ",
+      "PATCH ",
+      "CONNECT ",
+      "TRACE "
     ]
 
     Enum.any?(http_methods, fn method ->
@@ -114,7 +125,13 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
         # We have the full preface (or more)
         case binary_part(initial_data, 0, @http2_preface_length) do
           @http2_preface ->
-            remaining = binary_part(initial_data, @http2_preface_length, byte_size(initial_data) - @http2_preface_length)
+            remaining =
+              binary_part(
+                initial_data,
+                @http2_preface_length,
+                byte_size(initial_data) - @http2_preface_length
+              )
+
             {:ok, remaining}
 
           _ ->
@@ -123,9 +140,11 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
       else
         # Need to read more to get the full preface
         bytes_needed = @http2_preface_length - byte_size(initial_data)
+
         case :gen_tcp.recv(socket, bytes_needed, 5000) do
           {:ok, more_data} ->
             full_preface = initial_data <> more_data
+
             if full_preface == @http2_preface do
               {:ok, <<>>}
             else

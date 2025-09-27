@@ -9,40 +9,40 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
 
   # HTTP/2 Frame Types (RFC 7540)
-  @frame_type_data          0x00
-  @frame_type_headers        0x01
-  @frame_type_priority       0x02
-  @frame_type_rst_stream     0x03
-  @frame_type_settings       0x04
-  @frame_type_push_promise   0x05
-  @frame_type_ping           0x06
-  @frame_type_goaway         0x07
-  @frame_type_window_update  0x08
-  @frame_type_continuation   0x09
+  @frame_type_data 0x00
+  @frame_type_headers 0x01
+  @frame_type_priority 0x02
+  @frame_type_rst_stream 0x03
+  @frame_type_settings 0x04
+  @frame_type_push_promise 0x05
+  @frame_type_ping 0x06
+  @frame_type_goaway 0x07
+  @frame_type_window_update 0x08
+  @frame_type_continuation 0x09
 
   # Settings parameters
-  @settings_header_table_size      0x01
-  @settings_enable_push            0x02
+  @settings_header_table_size 0x01
+  @settings_enable_push 0x02
   @settings_max_concurrent_streams 0x03
-  @settings_initial_window_size    0x04
-  @settings_max_frame_size         0x05
-  @settings_max_header_list_size   0x06
+  @settings_initial_window_size 0x04
+  @settings_max_frame_size 0x05
+  @settings_max_header_list_size 0x06
 
   # Error codes
-  @no_error            0x00
-  @protocol_error      0x01
-  @internal_error      0x02
-  @flow_control_error  0x03
-  @settings_timeout    0x04
-  @stream_closed       0x05
-  @frame_size_error    0x06
-  @refused_stream      0x07
-  @cancel              0x08
-  @compression_error   0x09
-  @connect_error       0x0a
-  @enhance_your_calm   0x0b
-  @inadequate_security 0x0c
-  @http_1_1_required   0x0d
+  @no_error 0x00
+  @protocol_error 0x01
+  @internal_error 0x02
+  @flow_control_error 0x03
+  @settings_timeout 0x04
+  @stream_closed 0x05
+  @frame_size_error 0x06
+  @refused_stream 0x07
+  @cancel 0x08
+  @compression_error 0x09
+  @connect_error 0x0A
+  @enhance_your_calm 0x0B
+  @inadequate_security 0x0C
+  @http_1_1_required 0x0D
 
   defmodule State do
     @moduledoc false
@@ -53,10 +53,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       :user_id,
       :auth_info,
       streams: %{},
-      next_stream_id: 2,  # Server initiated streams use even numbers
+      # Server initiated streams use even numbers
+      next_stream_id: 2,
       settings: %{
         header_table_size: 4096,
-        enable_push: false,  # Disabled for proxies
+        # Disabled for proxies
+        enable_push: false,
         max_concurrent_streams: 100,
         initial_window_size: 65535,
         max_frame_size: 16384,
@@ -72,7 +74,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     @moduledoc false
     defstruct [
       :id,
-      :state,  # :idle, :open, :half_closed_local, :half_closed_remote, :closed
+      # :idle, :open, :half_closed_local, :half_closed_remote, :closed
+      :state,
       :method,
       :path,
       :authority,
@@ -110,17 +113,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_settings(state) do
-    settings_payload = [
-      # Disable server push (we're a proxy)
-      <<@settings_enable_push::16, 0::32>>,
-      # Max concurrent streams
-      <<@settings_max_concurrent_streams::16, state.settings.max_concurrent_streams::32>>,
-      # Initial window size
-      <<@settings_initial_window_size::16, state.settings.initial_window_size::32>>,
-      # Max frame size
-      <<@settings_max_frame_size::16, state.settings.max_frame_size::32>>
-    ]
-    |> IO.iodata_to_binary()
+    settings_payload =
+      [
+        # Disable server push (we're a proxy)
+        <<@settings_enable_push::16, 0::32>>,
+        # Max concurrent streams
+        <<@settings_max_concurrent_streams::16, state.settings.max_concurrent_streams::32>>,
+        # Initial window size
+        <<@settings_initial_window_size::16, state.settings.initial_window_size::32>>,
+        # Max frame size
+        <<@settings_max_frame_size::16, state.settings.max_frame_size::32>>
+      ]
+      |> IO.iodata_to_binary()
 
     frame = build_frame(@frame_type_settings, 0x00, 0, settings_payload)
     :gen_tcp.send(state.socket, frame)
@@ -181,7 +185,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         length: length,
         type: type,
         flags: flags,
-        stream_id: stream_id &&& 0x7FFFFFFF,  # Clear reserved bit
+        # Clear reserved bit
+        stream_id: stream_id &&& 0x7FFFFFFF,
         payload: payload
       }
 
@@ -248,7 +253,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:error, @protocol_error, "SETTINGS frame on non-zero stream"}
   end
 
-  defp handle_headers_frame(%{stream_id: stream_id, payload: _payload, flags: _flags} = _frame, state) do
+  defp handle_headers_frame(
+         %{stream_id: stream_id, payload: _payload, flags: _flags} = _frame,
+         state
+       ) do
     # For now, we'll just log and send a simple error response
     # In a real implementation, we'd need HPACK decompression
     Logger.info("[HTTP/2] Received HEADERS frame on stream #{stream_id}")
@@ -293,16 +301,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp parse_settings(<<>>), do: %{}
+
   defp parse_settings(<<id::16, value::32, rest::binary>>) do
-    setting = case id do
-      @settings_header_table_size -> {:header_table_size, value}
-      @settings_enable_push -> {:enable_push, value == 1}
-      @settings_max_concurrent_streams -> {:max_concurrent_streams, value}
-      @settings_initial_window_size -> {:initial_window_size, value}
-      @settings_max_frame_size -> {:max_frame_size, value}
-      @settings_max_header_list_size -> {:max_header_list_size, value}
-      _ -> {:"unknown_#{id}", value}
-    end
+    setting =
+      case id do
+        @settings_header_table_size -> {:header_table_size, value}
+        @settings_enable_push -> {:enable_push, value == 1}
+        @settings_max_concurrent_streams -> {:max_concurrent_streams, value}
+        @settings_initial_window_size -> {:initial_window_size, value}
+        @settings_max_frame_size -> {:max_frame_size, value}
+        @settings_max_header_list_size -> {:max_header_list_size, value}
+        _ -> {:"unknown_#{id}", value}
+      end
 
     {key, val} = setting
     Map.put(parse_settings(rest), key, val)
@@ -314,7 +324,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_goaway(state, error_code, debug_data) when is_binary(debug_data) do
-    last_stream_id = 0  # We haven't processed any streams successfully yet
+    # We haven't processed any streams successfully yet
+    last_stream_id = 0
     payload = <<last_stream_id::32, error_code::32, debug_data::binary>>
     frame = build_frame(@frame_type_goaway, 0x00, 0, payload)
     :gen_tcp.send(state.socket, frame)
@@ -326,7 +337,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # In real implementation, this would use HPACK encoding
 
     # Send HEADERS frame with END_HEADERS flag
-    headers_payload = <<>>  # Would contain HPACK-encoded headers
+    # Would contain HPACK-encoded headers
+    headers_payload = <<>>
     headers_frame = build_frame(@frame_type_headers, 0x04, stream_id, headers_payload)
     :gen_tcp.send(state.socket, headers_frame)
 

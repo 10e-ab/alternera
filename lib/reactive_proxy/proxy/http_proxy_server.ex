@@ -310,7 +310,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # TLS connection - could be HTTPS with ALPN for HTTP/2
           # For now, we don't support direct TLS connections
           Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
-          :gen_tcp.send(socket, "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n")
+
+          :gen_tcp.send(
+            socket,
+            "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n"
+          )
+
           :gen_tcp.close(socket)
 
         {:ok, :http1, initial_data} ->
@@ -332,7 +337,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.info("[Conn #{connection_id}] HTTP/2 cleartext connection detected")
 
     # Validate the HTTP/2 preface
-    case ReactiveProxy.Proxy.ConnectionProtocolDetector.validate_http2_preface(socket, initial_data) do
+    case ReactiveProxy.Proxy.ConnectionProtocolDetector.validate_http2_preface(
+           socket,
+           initial_data
+         ) do
       {:ok, remaining_data} ->
         # TODO: Get user_id and auth_info from somewhere (maybe initial HTTP/2 headers)
         user_id = nil
@@ -389,6 +397,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           408,
           "Request Timeout - Client took too long to send initial request"
         )
+
         :gen_tcp.close(socket)
 
       {:error, :etimedout} ->
@@ -400,6 +409,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           408,
           "Request Timeout - Client took too long to send request body"
         )
+
         :gen_tcp.close(socket)
 
       {:error, reason} ->
@@ -427,7 +437,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         headers: headers,
         body: body,
         client_ip: client_ip,
-        client_protocol: "HTTP/1.1"  # Default to HTTP/1.1 for non-detected connections
+        # Default to HTTP/1.1 for non-detected connections
+        client_protocol: "HTTP/1.1"
       }
 
       {:ok, request_data}

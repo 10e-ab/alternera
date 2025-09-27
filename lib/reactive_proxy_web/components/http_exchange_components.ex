@@ -314,6 +314,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
+            <div :if={
+              Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
+            }>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocols:</span>
+              <div class="mt-1 flex items-center gap-4">
+                <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
+                  <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
+                </div>
+                <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">Upstream →</span>
+                  <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
+                </div>
+              </div>
+            </div>
+
             <div :if={Map.get(@request, :proxy_user_name)}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
               <div class="mt-1">
