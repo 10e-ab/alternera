@@ -963,6 +963,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "all" => "",
       "methods" => [],
       "status" => "",
+      "protocol" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -2099,16 +2100,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp filter_by_protocol(exchanges, ""), do: exchanges
 
   defp filter_by_protocol(exchanges, protocol_filter) do
-    Enum.filter(exchanges, fn exchange ->
-      protocol = Map.get(exchange, :protocol_version, "")
+    Logger.debug(
+      "Filtering by protocol: #{protocol_filter}, exchanges count: #{length(exchanges)}"
+    )
 
-      case protocol_filter do
-        "http1" -> protocol in ["HTTP/1.0", "HTTP/1.1"]
-        "http2" -> protocol == "HTTP/2"
-        "none" -> protocol == "" or is_nil(protocol)
-        _ -> true
-      end
-    end)
+    result =
+      Enum.filter(exchanges, fn exchange ->
+        protocol = Map.get(exchange, :protocol_version, "")
+
+        case protocol_filter do
+          "http1" -> protocol in ["HTTP/1.0", "HTTP/1.1"]
+          "http2" -> protocol == "HTTP/2"
+          "none" -> protocol == "" or is_nil(protocol)
+          _ -> true
+        end
+      end)
+
+    Logger.debug("After protocol filter: #{length(result)} exchanges")
+    result
   end
 
   defp filter_by_url(exchanges, nil), do: exchanges
@@ -2718,6 +2727,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "all" => params["all"] || "",
       "methods" => params["methods"] || [],
       "status" => params["status"] || "",
+      "protocol" => params["protocol"] || "",
       "url" => params["url"] || "",
       "query_params" => params["query_params"] || "",
       "headers" => params["headers"] || "",
@@ -2874,6 +2884,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> filter_by_all(filters["all"])
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
+    |> filter_by_protocol(filters["protocol"])
     |> filter_by_url(filters["url"])
     |> filter_by_query_params(filters["query_params"])
     |> filter_by_headers(filters["headers"])
