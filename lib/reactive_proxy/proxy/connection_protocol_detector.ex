@@ -1,0 +1,153 @@
+defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
+  @moduledoc """
+  Detects the protocol being used by a client connection by examining the first bytes.
+  Supports HTTP/1.1, HTTP/2 cleartext (h2c with prior knowledge), and TLS connections.
+
+  This is different from ProtocolDetector which examines HTTP headers.
+  This module examines the raw bytes to determine the wire protocol.
+  """
+
+  require Logger
+
+  # HTTP/2 connection preface that clients send with prior knowledge
+  @http2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+  @http2_preface_length byte_size(@http2_preface)
+
+  # TLS record header starts with content type 0x16 (handshake)
+  @tls_handshake_byte 0x16
+
+  @doc """
+  Detects the protocol from a socket by reading and examining the first bytes.
+
+  Since Elixir's :gen_tcp doesn't support MSG_PEEK, we read the bytes and
+  return them along with the detected protocol so the caller can handle them.
+
+  Returns:
+    - {:ok, :http2_cleartext, preface_data} - HTTP/2 with prior knowledge (h2c)
+    - {:ok, :tls, first_bytes} - TLS connection (could negotiate HTTP/2 via ALPN)
+    - {:ok, :http1, first_bytes} - Plain HTTP/1.1
+    - {:error, reason} - Detection failed
+  """
+  def detect_protocol(socket, connection_id) do
+    # Ensure socket is in raw mode for reading
+    case :inet.setopts(socket, packet: :raw, active: false, mode: :binary) do
+      :ok ->
+        # Read enough bytes to detect the protocol
+        # We need at least 5 bytes for TLS or the HTTP/2 preface start
+        case :gen_tcp.recv(socket, 0, 1000) do
+          {:ok, data} when byte_size(data) > 0 ->
+            protocol = identify_protocol(data)
+            Logger.info("[Conn #{connection_id}] Detected protocol: #{inspect(protocol)} from first bytes: #{inspect(binary_part(data, 0, min(10, byte_size(data))))}")
+            {:ok, protocol, data}
+
+          {:error, :timeout} ->
+            Logger.warning("[Conn #{connection_id}] Timeout waiting for initial data")
+            {:error, :timeout}
+
+          {:error, reason} ->
+            Logger.error("[Conn #{connection_id}] Failed to read from socket: #{inspect(reason)}")
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        Logger.error("[Conn #{connection_id}] Failed to set socket options: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Identifies the protocol from the data bytes.
+  """
+  def identify_protocol(data) when is_binary(data) do
+    cond do
+      # Check for HTTP/2 preface
+      String.starts_with?(data, "PRI * HTTP/2.0") ->
+        :http2_cleartext
+
+      # Check for TLS handshake
+      is_tls_handshake?(data) ->
+        :tls
+
+      # Check for HTTP/1.x methods
+      is_http1_request?(data) ->
+        :http1
+
+      # Default to HTTP/1.1 if we can't determine
+      true ->
+        :http1
+    end
+  end
+
+  # Check if data starts with TLS handshake
+  defp is_tls_handshake?(<<@tls_handshake_byte, 0x03, _minor, _rest::binary>>) do
+    # 0x03 is the major version for all TLS versions (1.0-1.3)
+    true
+  end
+
+  defp is_tls_handshake?(_), do: false
+
+  # Check if data starts with an HTTP method
+  defp is_http1_request?(data) do
+    # Check if it starts with a valid HTTP method
+    http_methods = [
+      "GET ", "POST ", "PUT ", "DELETE ", "HEAD ",
+      "OPTIONS ", "PATCH ", "CONNECT ", "TRACE "
+    ]
+
+    Enum.any?(http_methods, fn method ->
+      String.starts_with?(data, method)
+    end)
+  end
+
+  @doc """
+  Validates and consumes the complete HTTP/2 preface.
+  The initial data buffer should contain at least the start of the preface.
+
+  Returns:
+    - {:ok, remaining_data} - Preface valid, returns any extra data after preface
+    - {:error, :invalid_preface} - Not a valid HTTP/2 preface
+  """
+  def validate_http2_preface(socket, initial_data) do
+    if String.starts_with?(initial_data, @http2_preface) do
+      # We have at least the start of the preface
+      if byte_size(initial_data) >= @http2_preface_length do
+        # We have the full preface (or more)
+        case binary_part(initial_data, 0, @http2_preface_length) do
+          @http2_preface ->
+            remaining = binary_part(initial_data, @http2_preface_length, byte_size(initial_data) - @http2_preface_length)
+            {:ok, remaining}
+
+          _ ->
+            {:error, :invalid_preface}
+        end
+      else
+        # Need to read more to get the full preface
+        bytes_needed = @http2_preface_length - byte_size(initial_data)
+        case :gen_tcp.recv(socket, bytes_needed, 5000) do
+          {:ok, more_data} ->
+            full_preface = initial_data <> more_data
+            if full_preface == @http2_preface do
+              {:ok, <<>>}
+            else
+              {:error, :invalid_preface}
+            end
+
+          error ->
+            error
+        end
+      end
+    else
+      {:error, :invalid_preface}
+    end
+  end
+
+  @doc """
+  Checks if the given binary data looks like an HTTP/2 frame.
+  HTTP/2 frames start with a 9-byte header.
+  """
+  def looks_like_http2_frame?(<<_length::24, _type::8, _flags::8, _stream_id::32, _rest::binary>>) do
+    true
+  end
+
+  def looks_like_http2_frame?(_), do: false
+end

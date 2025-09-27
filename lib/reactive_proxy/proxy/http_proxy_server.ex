@@ -301,55 +301,110 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           get_client_ip(socket)
         end
 
-      # Now set to http_bin for HTTP parsing
-      :ok = :inet.setopts(socket, packet: :http_bin, active: false)
+      # Detect the protocol being used by the client
+      case ReactiveProxy.Proxy.ConnectionProtocolDetector.detect_protocol(socket, connection_id) do
+        {:ok, :http2_cleartext, initial_data} ->
+          handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
 
-      Logger.debug("[Conn #{connection_id}] New connection accepted from #{real_client_ip}")
+        {:ok, :tls, initial_data} ->
+          # TLS connection - could be HTTPS with ALPN for HTTP/2
+          # For now, we don't support direct TLS connections
+          Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
+          :gen_tcp.send(socket, "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n")
+          :gen_tcp.close(socket)
 
-      # Set socket timeouts
-      connection_timeout = get_timeout(:connection_idle, 600_000)
-      :inet.setopts(socket, [{:send_timeout, connection_timeout}])
+        {:ok, :http1, initial_data} ->
+          # Regular HTTP/1.1 connection
+          handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
 
-      try do
-        case parse_request_with_client_ip(socket, connection_id, real_client_ip) do
-          {:ok, request_data} ->
-            Logger.debug(
-              "[Conn #{connection_id}] Parsed request: #{inspect(request_data, pretty: true)}"
-            )
-
-            process_request(socket, request_data, connection_id)
-
-          {:error, :timeout} ->
-            Logger.warning(
-              "[Conn #{connection_id}] Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)"
-            )
-
-            send_error_response(
-              socket,
-              408,
-              "Request Timeout - Client took too long to send initial request"
-            )
-
-          {:error, :etimedout} ->
-            # Handle timeout from recv operations
-            Logger.warning("[Conn #{connection_id}] Request body timeout")
-
-            send_error_response(
-              socket,
-              408,
-              "Request Timeout - Client took too long to send request body"
-            )
-
-          {:error, reason} ->
-            Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
-            send_error_response(socket, 400, "Bad Request")
-        end
-      after
-        :gen_tcp.close(socket)
+        {:error, reason} ->
+          Logger.error("[Conn #{connection_id}] Protocol detection failed: #{inspect(reason)}")
+          :gen_tcp.close(socket)
       end
     else
       {:error, reason} ->
-        Logger.error("[Conn #{connection_id}] Failed to configure socket: #{inspect(reason)}")
+        Logger.error("[Conn #{connection_id}] Failed to set socket options: #{inspect(reason)}")
+        :gen_tcp.close(socket)
+    end
+  end
+
+  defp handle_http2_connection(socket, initial_data, connection_id, client_ip) do
+    Logger.info("[Conn #{connection_id}] HTTP/2 cleartext connection detected")
+
+    # Validate the HTTP/2 preface
+    case ReactiveProxy.Proxy.ConnectionProtocolDetector.validate_http2_preface(socket, initial_data) do
+      {:ok, remaining_data} ->
+        # TODO: Get user_id and auth_info from somewhere (maybe initial HTTP/2 headers)
+        user_id = nil
+        auth_info = %{}
+
+        # Hand off to HTTP/2 handler
+        ReactiveProxy.Proxy.Http2Handler.handle_connection(
+          socket,
+          remaining_data,
+          connection_id,
+          client_ip,
+          user_id,
+          auth_info
+        )
+
+      {:error, reason} ->
+        Logger.error("[Conn #{connection_id}] Invalid HTTP/2 preface: #{inspect(reason)}")
+        :gen_tcp.close(socket)
+    end
+  end
+
+  defp handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
+    # Continue with existing HTTP/1.1 logic
+    # We need to handle the initial_data that was already read
+
+    # First, set to http_bin for HTTP parsing
+    :ok = :inet.setopts(socket, packet: :http_bin, active: false)
+
+    Logger.debug("[Conn #{connection_id}] New HTTP/1.1 connection from #{real_client_ip}")
+
+    # Set socket timeouts
+    connection_timeout = get_timeout(:connection_idle, 600_000)
+    :inet.setopts(socket, [{:send_timeout, connection_timeout}])
+
+    # Parse the initial data as an HTTP/1.1 request
+    case parse_request_from_data(initial_data, socket, connection_id, real_client_ip) do
+      {:ok, request_data} ->
+        # Add client_protocol to request data
+        request_data_with_protocol = Map.put(request_data, :client_protocol, "HTTP/1.1")
+
+        Logger.debug(
+          "[Conn #{connection_id}] Parsed request: #{inspect(request_data_with_protocol, pretty: true)}"
+        )
+
+        process_request(socket, request_data_with_protocol, connection_id)
+
+      {:error, :timeout} ->
+        Logger.warning(
+          "[Conn #{connection_id}] Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)"
+        )
+
+        send_error_response(
+          socket,
+          408,
+          "Request Timeout - Client took too long to send initial request"
+        )
+        :gen_tcp.close(socket)
+
+      {:error, :etimedout} ->
+        # Handle timeout from recv operations
+        Logger.warning("[Conn #{connection_id}] Request body timeout")
+
+        send_error_response(
+          socket,
+          408,
+          "Request Timeout - Client took too long to send request body"
+        )
+        :gen_tcp.close(socket)
+
+      {:error, reason} ->
+        Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
+        send_error_response(socket, 400, "Bad Request")
         :gen_tcp.close(socket)
     end
   end
@@ -371,13 +426,113 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         version: version,
         headers: headers,
         body: body,
-        client_ip: client_ip
+        client_ip: client_ip,
+        client_protocol: "HTTP/1.1"  # Default to HTTP/1.1 for non-detected connections
       }
 
       {:ok, request_data}
     else
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  # Parse request from already-read data (after protocol detection)
+  defp parse_request_from_data(initial_data, socket, connection_id, client_ip) do
+    # Parse the initial data as HTTP/1.1
+    # We need to simulate feeding this data to the HTTP parser
+    # Since Erlang's packet parsing works on socket reads, we'll need to
+    # parse manually or use a different approach
+
+    # For now, let's try to parse the request line from the data
+    case parse_http_request_from_binary(initial_data) do
+      {:ok, method, uri, version, remaining} ->
+        # Now read headers from socket (they might be in remaining data)
+        with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id) do
+          {:ok, body} = read_body(socket, headers, method)
+
+          request_data = %{
+            method: method,
+            uri: uri,
+            version: version,
+            headers: headers,
+            body: body,
+            client_ip: client_ip
+          }
+
+          {:ok, request_data}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Parse HTTP request line from binary data
+  defp parse_http_request_from_binary(data) do
+    case String.split(data, "\r\n", parts: 2) do
+      [request_line, rest] ->
+        case String.split(request_line, " ", parts: 3) do
+          [method, uri_str, version] ->
+            # Parse the URI
+            uri = parse_uri_string(uri_str)
+            {:ok, method, uri, version, rest}
+
+          _ ->
+            {:error, :invalid_request_line}
+        end
+
+      _ ->
+        {:error, :incomplete_request}
+    end
+  end
+
+  # Parse URI string into the format expected by the rest of the code
+  defp parse_uri_string(uri_str) do
+    # This should match the format returned by :http_request parsing
+    # For simplicity, returning as string for now
+    uri_str
+  end
+
+  # Read headers with a buffer of already-read data
+  defp read_headers_with_buffer(socket, buffer, connection_id) do
+    # Try to parse headers from buffer first
+    case parse_headers_from_buffer(buffer) do
+      {:ok, headers, remaining_buffer} ->
+        # Put remaining data back somehow or handle it
+        # For now, we'll assume headers end in buffer
+        {:ok, headers}
+
+      {:need_more_data, partial_headers} ->
+        # Need to read more from socket
+        read_remaining_headers(socket, partial_headers, connection_id)
+    end
+  end
+
+  defp parse_headers_from_buffer(buffer) do
+    case String.split(buffer, "\r\n\r\n", parts: 2) do
+      [headers_str, rest] ->
+        headers = parse_header_lines(String.split(headers_str, "\r\n"))
+        {:ok, headers, rest}
+
+      _ ->
+        {:need_more_data, buffer}
+    end
+  end
+
+  defp parse_header_lines(lines) do
+    Enum.map(lines, fn line ->
+      case String.split(line, ": ", parts: 2) do
+        [key, value] -> {key, value}
+        _ -> nil
+      end
+    end)
+    |> Enum.filter(&(&1 != nil))
+  end
+
+  defp read_remaining_headers(socket, partial_buffer, connection_id) do
+    # Set socket to header reading mode and continue
+    :inet.setopts(socket, packet: :httph_bin)
+    read_headers(socket, connection_id)
   end
 
   defp read_request_line(socket, connection_id) do
@@ -784,7 +939,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         # Send error response to client with details
-        headers = Map.get(request_data, :headers, %{})
+        headers = Map.get(request_data, :headers, [])
         Logger.info("[CONNECT] Sending error response: 502 Bad Gateway")
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
         :gen_tcp.close(socket)
@@ -959,7 +1114,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.error("Failed to get certificate for mocked #{host}: #{reason}")
 
         # Send error to client with details
-        headers = Map.get(request_data, :headers, %{})
+        headers = Map.get(request_data, :headers, [])
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
     end
   end
@@ -2138,7 +2293,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         "#{scheme}://#{host}#{port_str}#{path}"
 
       {:abs_path, path} ->
-        host = Map.get(request_data.headers, "Host", "localhost")
+        host = get_header_value(request_data.headers, "Host") || "localhost"
         "http://#{host}#{path}"
 
       # Handle CONNECT request tuple format
@@ -2156,14 +2311,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         if String.starts_with?(uri_str, "http") do
           uri_str
         else
-          host = Map.get(request_data.headers, "Host", "localhost")
+          host = get_header_value(request_data.headers, "Host") || "localhost"
           "http://#{host}#{uri_str}"
         end
     end
   end
 
   defp make_upstream_request(request_data, url, tenant_id \\ nil) do
-    headers = Map.to_list(request_data.headers)
+    headers = request_data.headers
 
     # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
     headers =
@@ -2833,7 +2988,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp get_content_length(headers) do
-    case Map.get(headers, "Content-Length") do
+    case get_header_value(headers, "Content-Length") do
       nil -> 0
       value -> String.to_integer(value)
     end

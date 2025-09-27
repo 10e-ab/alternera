@@ -35,7 +35,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       method: request_data.method,
       url: clean_url,
       requested_at: DateTime.utc_now(),
-      client_ip: request_data.client_ip
+      client_ip: request_data.client_ip,
+      client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1")
     }
 
     # Broadcast the request for real-time UI updates (tenant-specific)
@@ -72,7 +73,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       query_params: redacted_query_params,
       body: request_data.body,
       client_ip: request_data.client_ip,
-      user_agent: Map.get(redacted_headers, "User-Agent"),
+      user_agent: get_header_value(redacted_headers, "User-Agent"),
       requested_at: DateTime.utc_now(),
       user_id: user_id,
       # user_id is actually the proxy_user_id from auth
@@ -80,6 +81,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
       auth_ip: Map.get(auth_info, :ip),
+      # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
+      client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Routing rules tracking
       routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
       matching_rules: Map.get(request_data, :matching_rules, [])
@@ -360,6 +363,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       requested_at: prepared_request.requested_at,
       auth_method: prepared_request.auth_method,
       auth_ip: prepared_request.auth_ip,
+      # Protocol information
+      client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
       # Response fields
       status_code: response.status,
       response_headers: redacted_response_headers,
@@ -397,6 +402,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       requested_at: prepared_request.requested_at,
       auth_method: prepared_request.auth_method,
       auth_ip: prepared_request.auth_ip,
+      # Protocol information
+      client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
       # Response fields (error)
       # Use provided status code (e.g., 502 for Bad Gateway)
       status_code: status_code,
@@ -584,4 +591,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       http2_multiplexed: false
     }
   end
+
+  # Helper to get header value from list of tuples
+  defp get_header_value(headers, key) when is_list(headers) do
+    case List.keyfind(headers, key, 0) do
+      {^key, value} -> value
+      nil -> nil
+    end
+  end
+
+  defp get_header_value(_headers, _key), do: nil
 end

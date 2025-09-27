@@ -66,6 +66,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :tenant_id,
         :proxy_user_id,
         # Protocol fields
+        :client_protocol,
         :protocol_version,
         :protocol_negotiated,
         :alpn_protocol,
@@ -194,7 +195,13 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "IP address used for authentication if IP auth was used"
     end
 
-    # Protocol attributes
+    # Client protocol attribute (browser/client to proxy)
+    attribute :client_protocol, :string do
+      default "HTTP/1.1"
+      description "Protocol used by the client to connect to the proxy (HTTP/1.1 or HTTP/2)"
+    end
+
+    # Protocol attributes (proxy to upstream)
     attribute :protocol_version, :string do
       default "HTTP/1.1"
       description "HTTP protocol version used for the request/response"
