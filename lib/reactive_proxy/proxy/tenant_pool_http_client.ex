@@ -128,8 +128,21 @@ defmodule ReactiveProxy.Proxy.TenantPoolHttpClient do
         mark_http2_not_supported(uri.host, uri.port)
         make_http1_request(tenant_id, method, url, headers, body, opts)
 
+      {:error, %Mint.TransportError{reason: :closed}} ->
+        # Connection was closed - retry once with HTTP/2 before falling back
+        Logger.debug("HTTP/2 connection closed, retrying once")
+        case ReactiveProxy.Proxy.TenantHttp2Client.request(method, url, headers, body, opts) do
+          {:ok, response} ->
+            {:ok, convert_http2_response(response)}
+
+          {:error, _} ->
+            # Second attempt failed, fallback to HTTP/1.1
+            Logger.debug("HTTP/2 retry failed, falling back to HTTP/1.1")
+            make_http1_request(tenant_id, method, url, headers, body, opts)
+        end
+
       {:error, _reason} ->
-        # HTTP/2 failed, try HTTP/1.1 fallback
+        # For other errors, fallback to HTTP/1.1 for reliability
         make_http1_request(tenant_id, method, url, headers, body, opts)
     end
   end

@@ -220,6 +220,11 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
       end
     end
 
+    def handle_call(:alive?, _from, state) do
+      alive = state.conn != nil && Mint.HTTP.open?(state.conn)
+      {:reply, alive, state}
+    end
+
     def handle_call({:request, method, uri, headers, body, opts}, from, state) do
       state = %{state | last_activity: System.monotonic_time(:millisecond)}
 
@@ -340,6 +345,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
       if idle_time > @idle_timeout && map_size(state.requests) == 0 do
         Logger.debug("Closing idle HTTP/2 connection to #{state.host}")
         if state.conn, do: Mint.HTTP.close(state.conn)
+        cleanup_ets_entry(state)
         {:stop, :normal, state}
       else
         # Schedule next check
@@ -537,6 +543,18 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
         duration_ms: duration
       }
     end
+
+    defp cleanup_ets_entry(state) do
+      key = {state.tenant_id, state.scheme, state.host, state.port}
+      :ets.delete(@connection_registry, key)
+      Logger.debug("Cleaned up ETS entry for #{state.host}:#{state.port}")
+    end
+
+    def terminate(_reason, state) do
+      if state.conn, do: Mint.HTTP.close(state.conn)
+      cleanup_ets_entry(state)
+      :ok
+    end
   end
 
   # Private functions
@@ -569,7 +587,7 @@ defmodule ReactiveProxy.Proxy.TenantHttp2Client do
 
   defp connection_alive?(worker_pid) do
     try do
-      Http2ConnectionWorker.alive?(worker_pid)
+      GenServer.call(worker_pid, :alive?, 5_000)
     catch
       :exit, _ -> false
       _, _ -> false
