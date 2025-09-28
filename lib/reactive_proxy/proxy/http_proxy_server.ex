@@ -741,72 +741,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          user_id,
          auth_info
        ) do
-    # Send 200 Connection established first
-    response = "HTTP/1.1 200 Connection established\r\n\r\n"
+    # Always intercept HTTPS traffic for SSL termination
+    # This allows us to inspect and record HTTPS requests
+    Logger.info("[CONNECT] Using SSL interception mode for #{host}:#{port}")
 
-    case :gen_tcp.send(socket, response) do
-      :ok ->
-        Logger.info("[CONNECT] Sent 200 Connection established, detecting protocol...")
-
-        # Set socket to passive mode to peek at the first bytes
-        :inet.setopts(socket, [{:active, false}, {:packet, :raw}])
-
-        # Peek at the first bytes to detect protocol
-        case :gen_tcp.recv(socket, 0, 100) do
-          {:ok, first_bytes} ->
-            # Put the bytes back by unreading them (we'll handle them properly later)
-            :inet.setopts(socket, [{:active, false}, {:buffer, first_bytes}])
-
-            if is_tls_handshake?(first_bytes) do
-              Logger.info("[CONNECT] 🔒 TLS handshake detected for #{host}:#{port}")
-
-              # Use SSL termination mode
-              handle_intercepted_connect_after_200(
-                socket,
-                request_data,
-                host,
-                port,
-                request_start_time,
-                user_id,
-                auth_info,
-                first_bytes
-              )
-            else
-              Logger.info("[CONNECT] 📝 Plain HTTP detected for #{host}:#{port}")
-
-              # Use HTTP interception mode for WebSocket support
-              handle_http_traffic_after_detection(
-                socket,
-                host,
-                port,
-                user_id,
-                auth_info,
-                get_client_ip(socket),
-                first_bytes
-              )
-            end
-
-          {:error, :timeout} ->
-            Logger.warning(
-              "[CONNECT] No data received, defaulting to passthrough for #{host}:#{port}"
-            )
-
-            # Fall back to passthrough mode
-            fallback_to_passthrough(socket, host, port, user_id, auth_info)
-
-          {:error, :closed} ->
-            Logger.info("[CONNECT] Connection closed during protocol detection")
-            :gen_tcp.close(socket)
-
-          {:error, reason} ->
-            Logger.error("[CONNECT] Error during protocol detection: #{inspect(reason)}")
-            :gen_tcp.close(socket)
-        end
-
-      {:error, reason} ->
-        Logger.error("[CONNECT] Failed to send 200 response: #{inspect(reason)}")
-        :gen_tcp.close(socket)
-    end
+    # Use intercepted mode (MITM) for SSL termination
+    handle_intercepted_connect(
+      socket,
+      request_data,
+      host,
+      port,
+      request_start_time,
+      user_id,
+      auth_info
+    )
   end
 
   # TLS handshake
@@ -989,6 +937,37 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  defp fallback_to_passthrough_with_200(socket, host, port, _user_id, auth_info) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    # Connect to upstream first
+    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
+      {:ok, upstream_socket} ->
+        Logger.info("[CONNECT] Connected to upstream for passthrough")
+
+        # Send 200 Connection established
+        response = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+        case :gen_tcp.send(socket, response) do
+          :ok ->
+            Logger.info("[CONNECT] Sent 200 Connection established, starting tunnel")
+            # Set socket to raw mode for tunneling
+            :inet.setopts(socket, packet: :raw, active: false)
+            tunnel_data(socket, upstream_socket, tenant_id, host)
+
+          {:error, reason} ->
+            Logger.error("[CONNECT] Failed to send 200 response: #{inspect(reason)}")
+            :gen_tcp.close(upstream_socket)
+            :gen_tcp.close(socket)
+        end
+
+      {:error, reason} ->
+        Logger.error("[CONNECT] Failed to connect upstream: #{inspect(reason)}")
+        send_error_response(socket, 502, "Bad Gateway", %{}, reason)
+        :gen_tcp.close(socket)
+    end
+  end
+
   defp handle_intercepted_connect_after_200(
          socket,
          request_data,
@@ -1017,6 +996,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       auth_info
     )
   end
+
 
   defp handle_http_traffic(client_socket, host, port, user_id, auth_info, client_ip) do
     Logger.info("🌐 Starting HTTP traffic interception for #{host}:#{port}")
