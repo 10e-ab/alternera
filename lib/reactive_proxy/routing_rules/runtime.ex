@@ -24,7 +24,7 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.RoutingRules.{Storage, Compiler}
+  alias ReactiveProxy.RoutingRules.{Storage, RulesCompiler}
 
   # Client API
 
@@ -153,28 +153,24 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   def handle_call({:load_module, tenant_id, version, opts}, _from, state) do
     force = Keyword.get(opts, :force, false)
 
-    module_name = Compiler.module_name_for_tenant(tenant_id, version)
+    module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
 
     case do_load_module(tenant_id, version, module_name, force, state) do
       {:ok, new_state} ->
         {:reply, :ok, new_state}
 
-      {:error, reason} = error ->
+      {:error, _reason} = error ->
         {:reply, error, state}
     end
   end
 
   @impl GenServer
   def handle_call({:unload_module, tenant_id, version}, _from, state) do
-    module_name = Compiler.module_name_for_tenant(tenant_id, version)
+    module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
 
-    case do_unload_module(tenant_id, version, module_name, state) do
-      {:ok, new_state} ->
-        {:reply, :ok, new_state}
-
-      {:error, reason} = error ->
-        {:reply, error, state}
-    end
+    # do_unload_module always returns {:ok, state}
+    {:ok, new_state} = do_unload_module(tenant_id, version, module_name, state)
+    {:reply, :ok, new_state}
   end
 
   @impl GenServer
@@ -202,23 +198,23 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   def handle_call({:reload_module, tenant_id}, _from, state) do
     case get_tenant_active_version(tenant_id) do
       {:ok, version} ->
-        module_name = Compiler.module_name_for_tenant(tenant_id, version)
+        module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
 
         case do_load_module(tenant_id, version, module_name, true, state) do
           {:ok, new_state} ->
             {:reply, :ok, new_state}
 
-          {:error, reason} = error ->
+          {:error, _reason} = error ->
             {:reply, error, state}
         end
 
-      {:error, reason} = error ->
+      {:error, _reason} = error ->
         {:reply, error, state}
     end
   end
 
   @impl GenServer
-  def handle_call(:purge_all_modules, _from, state) do
+  def handle_call(:purge_all_modules, _from, _state) do
     # Reset state - Erlang will handle purging when needed
     new_state = %{
       loaded_modules: %{},
@@ -349,7 +345,7 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
     end
   end
 
-  defp execute_interpreted_match(tenant_id, method, path, headers) do
+  defp execute_interpreted_match(tenant_id, _method, _path, _headers) do
     # This would call the existing interpreted rule execution
     # For now, we'll return nil to indicate no match
     # In a real implementation, this would call ReactiveProxy.RoutingRules.RuleExecution

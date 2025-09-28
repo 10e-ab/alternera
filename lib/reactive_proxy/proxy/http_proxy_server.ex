@@ -4004,7 +4004,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Pass through compiled rules tracking fields
           compiled_rules_version: transformed[:compiled_rules_version],
           rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
-          rule_evaluation_mode: transformed[:rule_evaluation_mode]
+          rule_evaluation_mode: transformed[:rule_evaluation_mode],
+          # Pass through the record_execution flag
+          record_execution: transformed[:record_execution]
         })
         |> update_uri_from_transformed(transformed)
 

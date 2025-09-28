@@ -32,7 +32,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.RoutingRules.{RoutingRule, Compiler, Storage, Runtime}
+  alias ReactiveProxy.RoutingRules.{RulesCompiler, Storage, Runtime}
 
   @compilation_timeout 60_000
 
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
       {:ok, new_state} ->
         {:reply, :ok, new_state}
 
-      {:error, reason} = error ->
+      {:error, _reason} = error ->
         {:reply, error, state}
     end
   end
@@ -280,6 +280,11 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
       {pid, ref} =
         spawn_monitor(fn ->
+          # In test environment, allow the spawned process to access the database sandbox
+          if Application.get_env(:reactive_proxy, :sql_sandbox) do
+            Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+          end
+
           case do_compile_tenant(tenant_id, load_after_compile, compiler_options) do
             :ok ->
               exit(:normal)
@@ -308,7 +313,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
     end
   end
 
-  defp do_compile_tenant(tenant_id, load_after_compile, compiler_options \\ %{}) do
+  defp do_compile_tenant(tenant_id, load_after_compile, compiler_options) do
     Logger.info("Starting compilation for tenant #{tenant_id}")
 
     with {:ok, _status} <- Storage.set_compiling(tenant_id),
@@ -319,11 +324,27 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
          :ok <- store_compiled_module(tenant_id, version, compiled, rules, compiler_options),
          :ok <- maybe_load_module(tenant_id, version, load_after_compile) do
       Logger.info("Successfully completed compilation for tenant #{tenant_id} version #{version}")
+
+      # Broadcast compilation success
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        "routing_rules:#{tenant_id}",
+        {:compilation_completed, %{tenant_id: tenant_id, version: version, status: :success}}
+      )
+
       :ok
     else
       {:error, reason} ->
         Logger.error("Compilation failed for tenant #{tenant_id}: #{inspect(reason)}")
         Storage.record_failed_compilation(tenant_id, "Compilation failed: #{inspect(reason)}")
+
+        # Broadcast compilation failure
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "routing_rules:#{tenant_id}",
+          {:compilation_completed, %{tenant_id: tenant_id, status: :failed, error: reason}}
+        )
+
         {:error, reason}
     end
   end
@@ -371,14 +392,22 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   end
 
   defp compile_rules_with_timeout(tenant_id, rules, version, compiler_options) do
+    parent = self()
+
     task =
       Task.async(fn ->
+        # In test environment, allow the task to access the database sandbox
+        if Application.get_env(:reactive_proxy, :sql_sandbox) do
+          Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+        end
+
         # Include compiler options in the compilation
         options =
           [version: version, include_source: true, optimize: true]
           |> Keyword.put(:compiler_options, compiler_options)
 
-        Compiler.compile_rules(tenant_id, rules, options)
+        # Use the rules compiler for optimized pattern matching
+        RulesCompiler.compile_rules(tenant_id, rules, options)
       end)
 
     case Task.yield(task, @compilation_timeout) || Task.shutdown(task) do
@@ -394,9 +423,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
     end
   end
 
-  defp store_compiled_module(tenant_id, version, compiled, rules, compiler_options) do
-    rules_hash = Compiler.hash_rules(rules)
-
+  defp store_compiled_module(tenant_id, version, compiled, _rules, compiler_options) do
     # Add compiler options to metadata
     metadata_with_options = Map.put(compiled.metadata, :compiler_options, compiler_options)
 
@@ -413,7 +440,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
            Storage.record_successful_compilation(
              tenant_id,
              version,
-             rules_hash,
              compiled.metadata.compilation_time_ms
            ) do
       :ok
@@ -453,4 +479,5 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   end
 
   defp maybe_load_module(_tenant_id, _version, false), do: :ok
+
 end

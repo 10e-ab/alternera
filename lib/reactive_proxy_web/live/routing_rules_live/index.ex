@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         debug_mode: false
       })
       |> assign(:compilation_task, nil)
+      |> assign(:enabled_rules_count, 0)
       |> then(fn s ->
         if tenant_id do
           s
@@ -289,8 +290,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       end
 
       # Start compilation with options and track the task
+      parent = self()
+
       task =
         Task.async(fn ->
+          # In test environment, allow the task to access the database sandbox
+          if Application.get_env(:reactive_proxy, :sql_sandbox) do
+            Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+          end
+
           # Pass the options to the compilation supervisor
           # IMPORTANT: load_after_compile is set to false to prevent automatic activation
           result =
@@ -331,11 +339,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       # Get the source code from storage
       case Storage.get_module(tenant_id, version) do
         {:ok, module_data} when not is_nil(module_data.source_code) ->
+          # Create filename with tenant and version info
+          clean_tenant_id = String.slice(tenant_id, 0..7)
+          filename = "routing_rules_#{clean_tenant_id}_v#{version}.ex"
+
           # Send the source code as a download (encode in base64)
           socket =
             socket
             |> push_event("download", %{
-              filename: "routing_rules_v#{version}.ex",
+              filename: filename,
               content: Base.encode64(module_data.source_code),
               content_type: "text/x-elixir"
             })
@@ -440,7 +452,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def handle_info(:check_compilation_progress, socket) do
     # Only check if we're still compiling
     if socket.assigns[:compiling] do
+      prev_status = socket.assigns[:compilation_status]
       socket = load_compilation_status(socket)
+      new_status = socket.assigns[:compilation_status]
+
+      # Check if compilation just completed
+      socket = if prev_status != new_status && new_status == "compiled" do
+        socket
+        |> push_event("notification", %{
+          type: "success",
+          message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+        })
+      else
+        socket
+      end
 
       # Schedule another check if still compiling
       if socket.assigns.compiling do
@@ -557,11 +582,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Compilation succeeded (alternative format)
     Process.demonitor(ref, [:flush])
 
+    socket = load_compilation_status(socket)
+
     socket =
       socket
       |> assign(:compiling, false)
-      |> put_flash(:info, "Rules compiled successfully!")
-      |> load_compilation_status()
+      |> push_event("notification", %{
+        type: "success",
+        message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+      })
 
     {:noreply, socket}
   end
@@ -578,12 +607,29 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
-  def handle_info({:DOWN, _ref, :process, _pid, _reason}, socket) do
-    # Task process crashed
-    socket =
-      socket
-      |> assign(:compiling, false)
-      |> put_flash(:error, "Compilation process crashed")
+
+  def handle_info({:compilation_completed, payload}, socket) do
+    # Handle the compilation completed broadcast
+    socket = case payload.status do
+      :success ->
+        socket
+        |> assign(:compiling, false)
+        |> load_compilation_status()  # Reload status and versions
+        |> load_rules()  # Reload rules to update hash
+        |> push_event("notification", %{
+          type: "success",
+          message: "✅ Rules compiled successfully! Version #{payload.version} is now ready to be used."
+        })
+
+      :failed ->
+        socket
+        |> assign(:compiling, false)
+        |> load_compilation_status()
+        |> push_event("notification", %{
+          type: "error",
+          message: "Compilation failed: #{inspect(payload.error)}"
+        })
+    end
 
     {:noreply, socket}
   end
@@ -603,7 +649,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         []
       end
 
-    assign(socket, :rules, rules)
+    enabled_count = Enum.count(rules, & &1.enabled)
+
+    socket
+    |> assign(:rules, rules)
+    |> assign(:enabled_rules_count, enabled_count)
   end
 
   defp get_tenant_id(session, current_user) do
@@ -734,11 +784,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 <div class="flex items-center space-x-4">
                   <!-- Compile Button -->
                   <button
+                    id="compile-rules-button"
                     phx-click="show_compile_modal"
-                    disabled={@compiling}
+                    disabled={@compiling || @enabled_rules_count == 0}
                     class={[
                       "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
-                      if(@compiling,
+                      if(@compiling || @enabled_rules_count == 0,
                         do: "bg-gray-300 text-gray-500 cursor-not-allowed",
                         else: "bg-green-600 text-white hover:bg-green-700"
                       )
@@ -895,6 +946,38 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     Last compiled: {format_datetime(@compilation_status.compiled_at)}
                   </div>
                 <% end %>
+              </div>
+            </div>
+          </div>
+
+          <!-- Compilation Progress -->
+          <div
+            :if={@compiling}
+            class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
+            data-compilation-status="compiling"
+          >
+            <div class="p-4">
+              <div class="flex items-center">
+                <div class="flex-shrink-0">
+                  <svg class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  </svg>
+                </div>
+                <div class="ml-3">
+                  <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
+                    Compilation in progress...
+                  </h3>
+                  <div class="mt-2 text-sm text-blue-700 dark:text-blue-300">
+                    <p>Compiling routing rules for optimal performance</p>
+                  </div>
+                </div>
+              </div>
+              <!-- Progress bar -->
+              <div class="mt-4">
+                <div class="bg-blue-200 dark:bg-blue-700 rounded-full h-2 overflow-hidden progress-bar">
+                  <div class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse" style="width: 100%"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -1141,10 +1224,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                               for="record-execution"
                               class="font-medium text-gray-700 dark:text-gray-300"
                             >
-                              Record rule execution metrics
+                              Record rule execution
                             </label>
                             <p class="text-gray-500 dark:text-gray-400">
-                              Track execution time and version for each rule evaluation (recommended for performance monitoring)
+                              Save detailed rule execution records to the database for performance analysis
                             </p>
                           </div>
                         </div>

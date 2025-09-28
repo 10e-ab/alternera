@@ -32,7 +32,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
 
     routes do
       base "/tenants/:tenant_id/compilation-status"
-      get :read
+      index :by_tenant
       patch :update
     end
   end

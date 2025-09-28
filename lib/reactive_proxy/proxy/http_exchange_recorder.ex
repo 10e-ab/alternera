@@ -86,7 +86,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Compiled rules tracking (passed from RuleEvaluator)
       compiled_rules_version: Map.get(request_data, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(request_data, :rule_evaluation_time_us),
-      rule_evaluation_mode: Map.get(request_data, :rule_evaluation_mode)
+      rule_evaluation_mode: Map.get(request_data, :rule_evaluation_mode),
+      # Flag to control whether to save rule execution records
+      record_execution: Map.get(request_data, :record_execution, false)
     }
   end
 
@@ -174,7 +176,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
         )
 
-        if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        # Only save rule executions if record_execution flag is set
+        should_record = Map.get(prepared_request, :record_execution, false)
+
+        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
           Logger.info(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
@@ -185,7 +190,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             tenant_id
           )
         else
-          Logger.debug("No matching_rules found, skipping RuleExecution creation")
+          if !should_record do
+            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
+          else
+            Logger.debug("No matching_rules found, skipping RuleExecution creation")
+          end
         end
 
         # Broadcast the complete exchange
@@ -256,7 +265,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
         )
 
-        if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        # Only save rule executions if record_execution flag is set
+        should_record = Map.get(prepared_request, :record_execution, false)
+
+        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
           Logger.info(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
@@ -267,7 +279,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             tenant_id
           )
         else
-          Logger.debug("No matching_rules found, skipping RuleExecution creation")
+          if !should_record do
+            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
+          else
+            Logger.debug("No matching_rules found, skipping RuleExecution creation")
+          end
         end
 
         # Broadcast the failed exchange
