@@ -143,7 +143,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     {body_sizes_display(exchange)}
                   </div>
                   <div class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle">
-                    <.rules_applied_badge rules_applied={Map.get(exchange, :rules_applied, false)} />
+                    <.rules_applied_badge
+                      rules_applied={Map.get(exchange, :rules_applied, false)}
+                      rule_mode={Map.get(exchange, :rule_evaluation_mode)}
+                      rule_time={Map.get(exchange, :rule_evaluation_time_us)}
+                      rule_version={Map.get(exchange, :compiled_rules_version)}
+                    />
                   </div>
                 </div>
                 
@@ -354,37 +359,93 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
             
-    <!-- Applied Rules Section -->
-            <div :if={
-              Map.get(@full_exchange, :rules_applied, false) &&
-                not Enum.empty?(get_applied_rules_info(@full_exchange))
-            }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Applied Routing Rules:
-              </span>
-              <div class="mt-1">
-                <ul class="space-y-1">
-                  <%= for rule_info <- get_applied_rules_info(@full_exchange) do %>
-                    <li class="flex items-center gap-2">
-                      <.icon
-                        name="hero-cog-8-tooth"
-                        class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
-                      />
-                      <a
-                        :if={rule_info.id}
-                        href={"/routing-rules/#{rule_info.id}/edit"}
-                        class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-                      >
-                        {rule_info.name}
-                      </a>
-                      <span :if={!rule_info.id} class="text-sm text-gray-600 dark:text-gray-400">
-                        {rule_info.name}
+    <!-- Applied Rules Section with Metrics -->
+            <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
+            applied_rules_info = get_applied_rules_info(@full_exchange)
+
+            # Get rule evaluation metrics
+            rule_mode =
+              case Map.get(@full_exchange, :rule_evaluation_mode) do
+                %Ash.NotLoaded{} -> nil
+                nil -> nil
+                mode -> mode
+              end
+
+            rule_time =
+              case Map.get(@full_exchange, :rule_evaluation_time_us) do
+                %Ash.NotLoaded{} -> nil
+                nil -> nil
+                time -> time
+              end
+
+            rule_version =
+              case Map.get(@full_exchange, :compiled_rules_version) do
+                %Ash.NotLoaded{} -> nil
+                nil -> nil
+                version -> version
+              end
+
+            show_rules = rules_applied && not Enum.empty?(applied_rules_info)
+
+            Logger.debug(
+              "Applied Rules display check - rules_applied: #{inspect(rules_applied)}, rules_info count: #{length(applied_rules_info)}, show_rules: #{show_rules}"
+            ) %>
+            <%= if show_rules do %>
+              <div>
+                <div class="flex items-center gap-4 mb-1">
+                  <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Applied Routing Rules:
+                  </span>
+                  <%= if rule_mode do %>
+                    <div class="flex items-center gap-3 text-xs">
+                      <span class={[
+                        "px-2 py-0.5 rounded-full font-medium",
+                        rule_mode == :compiled &&
+                          "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
+                        rule_mode == :interpreted &&
+                          "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+                      ]}>
+                        {if is_atom(rule_mode),
+                          do: rule_mode |> to_string() |> String.upcase(),
+                          else: "UNKNOWN"}
                       </span>
-                    </li>
+                      <%= if rule_time do %>
+                        <span class="text-gray-500 dark:text-gray-400">
+                          {format_evaluation_time(rule_time)}
+                        </span>
+                      <% end %>
+                      <%= if rule_version do %>
+                        <span class="text-gray-500 dark:text-gray-400">
+                          v{rule_version}
+                        </span>
+                      <% end %>
+                    </div>
                   <% end %>
-                </ul>
+                </div>
+                <div class="mt-1">
+                  <ul class="space-y-1">
+                    <%= for rule_info <- applied_rules_info do %>
+                      <li class="flex items-center gap-2">
+                        <.icon
+                          name="hero-cog-8-tooth"
+                          class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
+                        />
+                        <a
+                          :if={rule_info.id}
+                          href={"/routing-rules/#{rule_info.id}/edit"}
+                          class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+                        >
+                          {rule_info.name}
+                        </a>
+                        <span :if={!rule_info.id} class="text-sm text-gray-600 dark:text-gray-400">
+                          {rule_info.name}
+                        </span>
+                      </li>
+                    <% end %>
+                  </ul>
+                </div>
               </div>
-            </div>
+            <% end %>
 
             <div :if={
               Map.has_key?(@request, :headers) &&
@@ -1235,6 +1296,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_size(_), do: "-"
 
+  defp format_evaluation_time(nil), do: "-"
+
+  defp format_evaluation_time(microseconds) when is_number(microseconds) do
+    cond do
+      microseconds < 1000 -> "#{microseconds}μs"
+      microseconds < 1_000_000 -> "#{Float.round(microseconds / 1000, 2)}ms"
+      true -> "#{Float.round(microseconds / 1_000_000, 2)}s"
+    end
+  end
+
+  defp format_evaluation_time(_), do: "-"
+
   defp body_sizes_display(exchange) do
     # Use flat fields directly from HttpExchange struct
     request_body_size = Map.get(exchange, :request_body_size, 0)
@@ -1413,9 +1486,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
-  defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids
-  defp get_applied_rule_ids(_), do: []
+  defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}) do
+    Logger.debug("Applied rule IDs are not loaded")
+    []
+  end
+
+  defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids) do
+    Logger.debug("Found applied rule IDs: #{inspect(ids)}")
+    ids
+  end
+
+  defp get_applied_rule_ids(exchange) do
+    Logger.debug("No applied_rule_ids field or unexpected format: #{inspect(Map.keys(exchange))}")
+    []
+  end
 
   defp format_time_range(5), do: "5 minutes"
   defp format_time_range(15), do: "15 minutes"
@@ -1603,19 +1687,29 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_transformation_details(details), do: inspect(details)
 
   defp get_applied_rules_info(exchange) do
-    exchange
-    |> get_applied_rule_ids()
-    |> Enum.map(&fetch_rule_info/1)
+    rule_ids = get_applied_rule_ids(exchange)
+    Logger.debug("get_applied_rules_info: rule_ids = #{inspect(rule_ids)}")
+
+    result = Enum.map(rule_ids, &fetch_rule_info/1)
+    Logger.debug("get_applied_rules_info: result = #{inspect(result)}")
+
+    result
   end
 
   defp fetch_rule_info(rule_id) do
+    Logger.debug("fetch_rule_info: Fetching rule #{rule_id}")
+
     # Try to fetch the rule info from cache or database
     case get_cached_rule_info(rule_id) do
       nil ->
+        Logger.debug("fetch_rule_info: Rule #{rule_id} not in cache, fetching from database")
+
         # If not in cache, try to fetch from database
-        # Use admin actor to bypass authorization
-        case ReactiveProxy.RoutingRules.get_rule(rule_id, actor: %{admin: true}) do
+        # Use authorize?: false to bypass authorization
+        case ReactiveProxy.RoutingRules.get_rule(rule_id, authorize?: false) do
           {:ok, rule} ->
+            Logger.debug("fetch_rule_info: Found rule #{rule_id} - name: #{rule.name}")
+
             rule_info = %{
               id: rule_id,
               name: rule.name,
@@ -1625,7 +1719,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             cache_rule_info(rule_id, rule_info)
             rule_info
 
-          {:error, _} ->
+          {:error, error} ->
+            Logger.warning("fetch_rule_info: Failed to fetch rule #{rule_id}: #{inspect(error)}")
             # Fallback if rule not found
             %{
               id: nil,
@@ -1635,6 +1730,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         end
 
       rule_info ->
+        Logger.debug("fetch_rule_info: Rule #{rule_id} found in cache: #{inspect(rule_info)}")
         rule_info
     end
   end
@@ -1698,16 +1794,45 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   Renders a badge indicating whether routing rules were applied to the exchange.
   """
   attr :rules_applied, :boolean, required: true
+  attr :rule_mode, :atom, default: nil
+  attr :rule_time, :integer, default: nil
+  attr :rule_version, :integer, default: nil
 
   def rules_applied_badge(assigns) do
     ~H"""
-    <span
-      :if={@rules_applied}
-      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-      title="Routing rules were applied"
-    >
-      <.icon name="hero-cog-8-tooth" class="w-3 h-3 mr-1" /> Rules
-    </span>
+    <%= if @rules_applied do %>
+      <div class="flex flex-col gap-1 text-xs">
+        <div class="flex items-center gap-1">
+          <span class={[
+            "inline-flex items-center px-2 py-0.5 rounded-full font-medium",
+            @rule_mode == :compiled &&
+              "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+            @rule_mode == :interpreted &&
+              "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+            @rule_mode == nil && "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+          ]}>
+            <.icon name="hero-cog-8-tooth" class="w-3 h-3 mr-1" />
+            <%= if @rule_mode do %>
+              {if is_atom(@rule_mode),
+                do: @rule_mode |> to_string() |> String.capitalize(),
+                else: "Rules"}
+            <% else %>
+              Rules
+            <% end %>
+          </span>
+        </div>
+        <%= if @rule_time || @rule_version do %>
+          <div class="text-gray-500 dark:text-gray-400 pl-1">
+            <%= if @rule_time do %>
+              <span>{format_evaluation_time(@rule_time)}</span>
+            <% end %>
+            <%= if @rule_version do %>
+              <span class="ml-1">v{@rule_version}</span>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
     """
   end
 

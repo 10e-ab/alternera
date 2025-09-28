@@ -813,12 +813,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         # Clear tenant's connection pools if protocol preference was changed
         if section == "proxy" && Map.has_key?(update_params, :protocol_preference) &&
-           update_params.protocol_preference != tenant.protocol_preference do
+             update_params.protocol_preference != tenant.protocol_preference do
           # Remove all connection pools for this tenant to force recreation with new preference
           # Note: Protocol detection cache remains global since server capabilities don't change per tenant
           # What changes is how each tenant chooses to connect based on their preference
           ReactiveProxy.Proxy.MintPoolHttpClient.remove_pools(tenant.id)
-          Logger.info("Cleared connection pools for tenant #{tenant.id} due to protocol preference change")
+
+          Logger.info(
+            "Cleared connection pools for tenant #{tenant.id} due to protocol preference change"
+          )
         end
 
         socket =

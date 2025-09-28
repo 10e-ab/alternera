@@ -1,0 +1,449 @@
+defmodule ReactiveProxy.RoutingRules.Storage do
+  @moduledoc """
+  Handles persistence and retrieval of compiled BEAM bytecode using Ash resources.
+
+  This module provides a high-level interface for storing and retrieving compiled
+  routing rule modules in the database. It manages:
+
+  - Storing BEAM bytecode and source code
+  - Version management and cleanup
+  - Compilation status tracking
+  - Multi-tenant isolation
+
+  ## Database Schema
+
+  Uses the following Ash resources:
+  - `ReactiveProxy.RoutingRules.CompiledModule` - Stores bytecode and metadata
+  - `ReactiveProxy.RoutingRules.CompilationStatus` - Tracks compilation state
+
+  ## Version Management
+
+  Each tenant can have multiple compiled versions, with one optionally marked
+  as active. Setting active_version to nil means "use interpreted rules".
+  """
+
+  require Logger
+  alias ReactiveProxy.RoutingRules.{CompiledModule, CompilationStatus}
+
+  @doc """
+  Stores compiled bytecode and metadata in the database.
+
+  ## Parameters
+  - `tenant_id` - UUID of the tenant
+  - `version` - Version number (integer)
+  - `module_name` - Compiled module name (atom)
+  - `bytecode` - BEAM bytecode (binary)
+  - `source_code` - Optional source code (string)
+  - `metadata` - Compilation metadata (map)
+
+  ## Returns
+  - `:ok` - Successfully stored
+  - `{:error, reason}` - Storage failed
+  """
+  @spec store_bytecode(binary(), integer(), atom(), binary(), String.t() | nil, map()) ::
+          :ok | {:error, term()}
+  def store_bytecode(
+        tenant_id,
+        version,
+        module_name,
+        bytecode,
+        source_code \\ nil,
+        metadata \\ %{}
+      ) do
+    attrs = %{
+      tenant_id: tenant_id,
+      module_name: to_string(module_name),
+      version: version,
+      beam_bytecode: bytecode,
+      source_code: source_code,
+      metadata: metadata
+    }
+
+    case ReactiveProxy.RoutingRules.create_compiled_module(attrs, authorize?: false) do
+      {:ok, _module} ->
+        Logger.info("Successfully stored bytecode for tenant #{tenant_id} version #{version}")
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to store bytecode for tenant #{tenant_id} version #{version}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Retrieves bytecode for a specific tenant and version.
+
+  ## Returns
+  - `{:ok, bytecode}` - Successfully retrieved
+  - `{:error, reason}` - Retrieval failed or not found
+  """
+  @spec get_bytecode(binary(), integer()) :: {:ok, binary()} | {:error, term()}
+  def get_bytecode(tenant_id, version) do
+    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version, authorize?: false) do
+      {:ok, [module]} ->
+        {:ok, module.beam_bytecode}
+
+      {:ok, []} ->
+        Logger.warning("No compiled module found for tenant #{tenant_id} version #{version}")
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to get bytecode for tenant #{tenant_id} version #{version}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Retrieves a compiled module record with all metadata.
+
+  ## Returns
+  - `{:ok, module}` - Successfully retrieved
+  - `{:error, reason}` - Retrieval failed or not found
+  """
+  @spec get_module(binary(), integer()) :: {:ok, CompiledModule.t()} | {:error, term()}
+  def get_module(tenant_id, version) do
+    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version, authorize?: false) do
+      {:ok, [module]} ->
+        {:ok, module}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to get module for tenant #{tenant_id} version #{version}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Lists all versions available for a tenant.
+
+  ## Returns
+  - `{:ok, [version]}` - List of version numbers
+  - `{:error, reason}` - Query failed
+  """
+  @spec list_versions(binary()) :: {:ok, [integer()]} | {:error, term()}
+  def list_versions(tenant_id) do
+    case ReactiveProxy.RoutingRules.list_module_versions(tenant_id, authorize?: false) do
+      {:ok, modules} ->
+        versions = Enum.map(modules, & &1.version)
+        {:ok, versions}
+
+      {:error, error} ->
+        Logger.error("Failed to list versions for tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Gets the latest version number for a tenant.
+
+  ## Returns
+  - `{:ok, version}` - Latest version number
+  - `{:ok, nil}` - No versions exist
+  - `{:error, reason}` - Query failed
+  """
+  @spec get_latest_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
+  def get_latest_version(tenant_id) do
+    case ReactiveProxy.RoutingRules.get_latest_module(tenant_id, authorize?: false) do
+      {:ok, [module]} ->
+        {:ok, module.version}
+
+      {:ok, []} ->
+        {:ok, nil}
+
+      {:error, error} ->
+        Logger.error("Failed to get latest version for tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Deletes a specific version for a tenant.
+
+  ## Returns
+  - `:ok` - Successfully deleted
+  - `{:error, reason}` - Deletion failed
+  """
+  @spec delete_version(binary(), integer()) :: :ok | {:error, term()}
+  def delete_version(tenant_id, version) do
+    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version, authorize?: false) do
+      {:ok, [module]} ->
+        case ReactiveProxy.RoutingRules.delete_compiled_module(module, authorize?: false) do
+          :ok ->
+            Logger.info("Successfully deleted version #{version} for tenant #{tenant_id}")
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to delete version #{version} for tenant #{tenant_id}: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
+
+      {:ok, []} ->
+        Logger.warning("Version #{version} not found for tenant #{tenant_id}")
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to find version #{version} for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Cleans up old versions, keeping only the latest N versions.
+
+  ## Parameters
+  - `tenant_id` - UUID of the tenant
+  - `keep_count` - Number of versions to keep (default: 10)
+
+  ## Returns
+  - `{:ok, deleted_count}` - Number of versions deleted
+  - `{:error, reason}` - Cleanup failed
+  """
+  @spec cleanup_old_versions(binary(), integer()) :: {:ok, integer()} | {:error, term()}
+  def cleanup_old_versions(tenant_id, keep_count \\ 10) do
+    case ReactiveProxy.RoutingRules.cleanup_old_modules(
+           %{tenant_id: tenant_id, keep_count: keep_count},
+           authorize?: false
+         ) do
+      {:ok, %{deleted_count: count}} ->
+        Logger.info("Cleaned up #{count} old versions for tenant #{tenant_id}")
+        {:ok, count}
+
+      {:error, error} ->
+        Logger.error("Failed to cleanup old versions for tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # Compilation Status Management
+
+  @doc """
+  Gets the compilation status for a tenant.
+
+  ## Returns
+  - `{:ok, status}` - Compilation status record
+  - `{:error, reason}` - Query failed or not found
+  """
+  @spec get_compilation_status(binary()) :: {:ok, CompilationStatus.t()} | {:error, term()}
+  def get_compilation_status(tenant_id) do
+    case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+      {:ok, [status]} ->
+        {:ok, status}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to get compilation status for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Creates or updates compilation status for a tenant.
+
+  ## Parameters
+  - `tenant_id` - UUID of the tenant
+  - `attrs` - Status attributes map
+
+  ## Returns
+  - `{:ok, status}` - Updated status record
+  - `{:error, reason}` - Update failed
+  """
+  @spec update_compilation_status(binary(), map()) ::
+          {:ok, CompilationStatus.t()} | {:error, term()}
+  def update_compilation_status(tenant_id, attrs) do
+    case get_compilation_status(tenant_id) do
+      {:ok, status} ->
+        case ReactiveProxy.RoutingRules.update_compilation_status(status, attrs,
+               authorize?: false
+             ) do
+          {:ok, updated_status} ->
+            {:ok, updated_status}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to update compilation status for tenant #{tenant_id}: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
+
+      {:error, :not_found} ->
+        # Create new status record
+        create_attrs = Map.put(attrs, :tenant_id, tenant_id)
+
+        case ReactiveProxy.RoutingRules.create_compilation_status(create_attrs, authorize?: false) do
+          {:ok, status} ->
+            {:ok, status}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to create compilation status for tenant #{tenant_id}: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Records a successful compilation.
+
+  ## Parameters
+  - `tenant_id` - UUID of the tenant
+  - `version` - Compiled version number
+  - `rules_hash` - Hash of the compiled rules
+  - `compilation_time_ms` - Compilation duration in milliseconds
+
+  ## Returns
+  - `{:ok, status}` - Updated status record
+  - `{:error, reason}` - Update failed
+  """
+  @spec record_successful_compilation(binary(), integer(), String.t(), integer()) ::
+          {:ok, CompilationStatus.t()} | {:error, term()}
+  def record_successful_compilation(tenant_id, version, rules_hash, compilation_time_ms) do
+    # Get current available versions and add the new one
+    current_versions =
+      case get_compilation_status(tenant_id) do
+        {:ok, status} -> status.available_versions || []
+        {:error, :not_found} -> []
+        {:error, _} -> []
+      end
+
+    new_versions = Enum.uniq([version | current_versions]) |> Enum.sort(:desc)
+
+    attrs = %{
+      status: "compiled",
+      compiled_at: DateTime.utc_now(),
+      compilation_time_ms: compilation_time_ms,
+      rules_hash: rules_hash,
+      module_version: version,
+      available_versions: new_versions,
+      error_message: nil
+    }
+
+    update_compilation_status(tenant_id, attrs)
+  end
+
+  @doc """
+  Records a failed compilation.
+
+  ## Parameters
+  - `tenant_id` - UUID of the tenant
+  - `error_message` - Error description
+
+  ## Returns
+  - `{:ok, status}` - Updated status record
+  - `{:error, reason}` - Update failed
+  """
+  @spec record_failed_compilation(binary(), String.t()) ::
+          {:ok, CompilationStatus.t()} | {:error, term()}
+  def record_failed_compilation(tenant_id, error_message) do
+    attrs = %{
+      status: "failed",
+      error_message: error_message,
+      compiled_at: nil,
+      compilation_time_ms: nil
+    }
+
+    update_compilation_status(tenant_id, attrs)
+  end
+
+  @doc """
+  Sets the active version for a tenant.
+
+  Setting to nil means "use interpreted rules".
+
+  ## Returns
+  - `{:ok, status}` - Updated status record
+  - `{:error, reason}` - Update failed
+  """
+  @spec set_active_version(binary(), integer() | nil) ::
+          {:ok, CompilationStatus.t()} | {:error, term()}
+  def set_active_version(tenant_id, version) do
+    attrs = %{active_version: version}
+    update_compilation_status(tenant_id, attrs)
+  end
+
+  @doc """
+  Gets the active version for a tenant.
+
+  ## Returns
+  - `{:ok, version}` - Active version number or nil
+  - `{:error, reason}` - Query failed
+  """
+  @spec get_active_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
+  def get_active_version(tenant_id) do
+    case get_compilation_status(tenant_id) do
+      {:ok, status} ->
+        {:ok, status.active_version}
+
+      {:error, :not_found} ->
+        {:ok, nil}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Checks if compilation is currently in progress for a tenant.
+
+  ## Returns
+  - `{:ok, boolean}` - True if compiling
+  - `{:error, reason}` - Query failed
+  """
+  @spec is_compiling?(binary()) :: {:ok, boolean()} | {:error, term()}
+  def is_compiling?(tenant_id) do
+    case get_compilation_status(tenant_id) do
+      {:ok, status} ->
+        {:ok, status.status == "compiling"}
+
+      {:error, :not_found} ->
+        {:ok, false}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Sets the compilation status to "compiling".
+
+  ## Returns
+  - `{:ok, status}` - Updated status record
+  - `{:error, reason}` - Update failed
+  """
+  @spec set_compiling(binary()) :: {:ok, CompilationStatus.t()} | {:error, term()}
+  def set_compiling(tenant_id) do
+    attrs = %{
+      status: "compiling",
+      error_message: nil
+    }
+
+    update_compilation_status(tenant_id, attrs)
+  end
+end

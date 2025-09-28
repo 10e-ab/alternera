@@ -53,7 +53,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :conditions,
         :request_transformations,
         :response_transformations,
-        :metadata
+        :metadata,
+        :compilation_version
       ]
 
       change fn changeset, context ->
@@ -83,7 +84,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :conditions,
         :request_transformations,
         :response_transformations,
-        :metadata
+        :metadata,
+        :compilation_version
       ]
 
       # Disable atomic updates to avoid issues with JSONB fields
@@ -145,7 +147,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :conditions,
         :request_transformations,
         :response_transformations,
-        :metadata
+        :metadata,
+        :compilation_version
       ]
 
       require_atomic? false
@@ -254,6 +257,12 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     attribute :metadata, :map do
       default %{}
       public? true
+    end
+
+    # Compilation tracking
+    attribute :compilation_version, :string do
+      public? true
+      description "Version identifier used for rule compilation tracking"
     end
 
     create_timestamp :inserted_at

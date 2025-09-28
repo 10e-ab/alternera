@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   require Logger
 
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.Proxy.HttpUtils
@@ -402,6 +403,46 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   defp process_request(request, rules, tenant_id, start_time) do
+    # Try to use compiled rules first
+    case RuleEvaluator.evaluate(request, tenant_id, rules) do
+      {:ok, transformed_request, applied_rules} ->
+        # Calculate execution time
+        execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
+
+        # Add execution data to each applied rule for later processing
+        applied_rules_with_execution =
+          Enum.with_index(applied_rules, fn rule, index ->
+            execution_data = %{
+              routing_rule_id: rule.id,
+              tenant_id: tenant_id,
+              request_id: request[:request_id],
+              method: request[:method],
+              original_url: build_url(request),
+              transformed_url: build_url(transformed_request),
+              conditions_matched: true,
+              transformations_applied: %{
+                transformations: rule.request_transformations || [],
+                cascaded: length(applied_rules) > 1,
+                rule_order: index
+              },
+              execution_time_ms: execution_time_ms / max(length(applied_rules), 1),
+              success: true
+            }
+
+            Map.put(rule, :execution_data, execution_data)
+          end)
+
+        {:ok, transformed_request, applied_rules_with_execution}
+
+      error ->
+        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
+        # Return original request on error
+        {:ok, request, []}
+    end
+  end
+
+  # Legacy function for backward compatibility
+  defp process_request_legacy(request, rules, tenant_id, start_time) do
     # Track matching performance
     match_start = System.monotonic_time(:microsecond)
 
