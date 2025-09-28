@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.WebSocketHandler
 
   @default_port 8888
   @default_backlog 1024
@@ -329,6 +330,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               "Request Timeout - Client took too long to send initial request"
             )
 
+          {:error, :etimedout} ->
+            # Handle timeout from recv operations
+            Logger.warning("[Conn #{connection_id}] Request body timeout")
+
+            send_error_response(
+              socket,
+              408,
+              "Request Timeout - Client took too long to send request body"
+            )
+
           {:error, reason} ->
             Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
             send_error_response(socket, 400, "Bad Request")
@@ -350,9 +361,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp parse_request_with_client_ip(socket, connection_id, client_ip) do
     with {:ok, request_line} <- read_request_line(socket, connection_id),
-         {:ok, headers} <- read_headers(socket, connection_id),
-         {:ok, body} <- read_body(socket, headers) do
+         {:ok, headers} <- read_headers(socket, connection_id) do
       {method, uri, version} = parse_request_line(request_line)
+      {:ok, body} = read_body(socket, headers, method)
 
       request_data = %{
         method: method,
@@ -423,7 +434,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_body(socket, headers) do
+  defp read_body(socket, headers, method) do
+    # Methods that typically don't have a body
+    no_body_methods = ["GET", "HEAD", "DELETE", "OPTIONS"]
+
     # Check for chunked transfer encoding
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
@@ -432,23 +446,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
       end)
 
+    content_length = get_content_length(headers)
+
     cond do
+      # If Transfer-Encoding: chunked is present
       transfer_encoding == "chunked" ->
-        result = read_chunked_body(socket)
+        # For methods that typically don't have a body, don't try to read chunked body
+        # This handles the case where clients send Transfer-Encoding header without body
+        if String.upcase(to_string(method)) in Enum.map(no_body_methods, &String.upcase/1) do
+          Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
+          {:ok, ""}
+        else
+          result = read_chunked_body_with_timeout(socket)
 
-        case result do
-          {:ok, _body} ->
-            result
+          case result do
+            {:ok, _body} ->
+              result
 
-          {:error, reason} ->
-            Logger.error("Failed to read chunked body: #{inspect(reason)}")
-            result
+            {:error, reason} ->
+              Logger.error("Failed to read chunked body: #{inspect(reason)}")
+              result
+          end
         end
 
       true ->
         # Regular content-length based reading
-        content_length = get_content_length(headers)
-
         if content_length > 0 do
           :inet.setopts(socket, packet: :raw)
           body_timeout = get_timeout(:request_body, 60_000)
@@ -459,9 +481,61 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_chunked_body(socket) do
+  defp read_chunked_body_with_timeout(socket) do
     :inet.setopts(socket, packet: :line)
-    read_chunked_body_parts(socket, [])
+
+    # Use a very short timeout first to check if there's actually chunked data
+    case :gen_tcp.recv(socket, 0, 100) do
+      {:ok, "0\r\n"} ->
+        # Empty chunked body (just the terminator)
+        # Read trailing headers if any
+        :gen_tcp.recv(socket, 0, 100)
+        {:ok, ""}
+
+      {:ok, size_line} ->
+        # There's actual chunked data, read it properly
+        read_chunked_body_from_first_line(socket, size_line, [])
+
+      {:error, :timeout} ->
+        # No chunked data available, treat as empty body
+        Logger.debug("Transfer-Encoding: chunked header present but no body data")
+        {:ok, ""}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp read_chunked_body_from_first_line(socket, size_line, acc) do
+    # Parse chunk size (hex number)
+    size_str = String.trim(size_line)
+
+    case Integer.parse(size_str, 16) do
+      {0, _} ->
+        # Last chunk, read trailing headers if any
+        :gen_tcp.recv(socket, 0, 1000)
+        {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
+
+      {size, _} ->
+        # Read chunk data
+        :inet.setopts(socket, packet: :raw)
+        chunk_timeout = get_timeout(:request_chunk, 30_000)
+
+        case :gen_tcp.recv(socket, size, chunk_timeout) do
+          {:ok, chunk} ->
+            # Read trailing CRLF
+            :gen_tcp.recv(socket, 2, 1000)
+            # Switch back to line mode for next chunk size
+            :inet.setopts(socket, packet: :line)
+            read_chunked_body_parts(socket, [chunk | acc])
+
+          error ->
+            error
+        end
+
+      _ ->
+        {:error, :invalid_chunk_size}
+    end
   end
 
   defp read_chunked_body_parts(socket, acc) do
@@ -1110,7 +1184,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               end
 
               # Forward without recording - just proxy the request
-              handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data)
+              handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id)
             else
               # Continue with normal HTTPS request processing
               Logger.info(
@@ -1151,14 +1225,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   {host, port}
                 end
 
-              # Broadcast the request without inserting to database
+              # Check if recording is enabled based on compiler options
+              should_record = should_record_exchange(request_data_with_rules, tenant_id)
+
+              # Only broadcast if recording is enabled
               prepared_request =
-                HttpExchangeRecorder.broadcast_request(
-                  request_data_with_rules,
-                  url,
-                  user_id,
-                  auth_info
-                )
+                if should_record do
+                  HttpExchangeRecorder.broadcast_request(
+                    request_data_with_rules,
+                    url,
+                    user_id,
+                    auth_info
+                  )
+                else
+                  # Return a minimal structure for non-recorded requests
+                  %{request_data: request_data_with_rules, url: url, user_id: user_id}
+                end
 
               # Start timing the upstream request
               request_start_time = System.monotonic_time(:millisecond)
@@ -1167,7 +1249,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               Logger.debug("About to make upstream HTTPS request for #{final_host}")
 
               upstream_result =
-                make_upstream_https_request(request_data_with_rules, final_host, final_port)
+                make_upstream_https_request(
+                  request_data_with_rules,
+                  final_host,
+                  final_port,
+                  tenant_id
+                )
 
               Logger.debug("Upstream request result: #{inspect(upstream_result)}")
 
@@ -1233,13 +1320,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                       response_with_content_length
                     end
 
-                  # Record the complete exchange (request + response)
-                  HttpExchangeRecorder.record_exchange_async(
-                    prepared_request,
-                    final_response,
-                    response_time,
-                    retry_count
-                  )
+                  # Only record if recording is enabled
+                  if should_record do
+                    HttpExchangeRecorder.record_exchange_async(
+                      prepared_request,
+                      final_response,
+                      response_time,
+                      retry_count
+                    )
+                  end
 
                   # Send the response back to client through SSL
                   send_ssl_response_to_client(ssl_socket, final_response)
@@ -1258,15 +1347,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   {content_type, format} = determine_error_content_type(request_data.headers)
                   error_body = format_error_body(status_code, status_text, reason, format)
 
-                  # Record the failed exchange with actual status code and error body
-                  HttpExchangeRecorder.record_failed_exchange_async(
-                    prepared_request,
-                    reason,
-                    response_time,
-                    status_code,
-                    error_body,
-                    content_type
-                  )
+                  # Only record failure if recording is enabled
+                  if should_record do
+                    HttpExchangeRecorder.record_failed_exchange_async(
+                      prepared_request,
+                      reason,
+                      response_time,
+                      status_code,
+                      error_body,
+                      content_type
+                    )
+                  end
 
                   send_ssl_error_response(
                     ssl_socket,
@@ -1527,6 +1618,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_normal_http_request(socket, request_data) do
+    # Check if this is a WebSocket upgrade request
+    if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+      handle_websocket_upgrade(socket, request_data)
+    else
+      handle_regular_http_request(socket, request_data)
+    end
+  end
+
+  defp handle_regular_http_request(socket, request_data) do
     url = build_url(request_data)
 
     # Extract host from URL to check if it should be ignored
@@ -1564,17 +1664,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # For ignored hosts, just forward the request without recording
       handle_passthrough_http(socket, request_data, url, auth_info)
     else
-      # Normal processing with recording
+      # Check if recording is enabled based on compiler options
+      should_record = should_record_exchange(request_data, tenant_id)
+
+      # Normal processing with conditional recording
       request_start_time = System.monotonic_time(:millisecond)
 
-      # Broadcast the request without inserting to database
+      # Only broadcast if recording is enabled
       user_id = Map.get(request_data, :user_id)
 
       prepared_request =
-        HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+        if should_record do
+          HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+        else
+          # Return a minimal structure for non-recorded requests
+          %{request_data: request_data, url: url, user_id: user_id}
+        end
 
-      # Make upstream request
-      case make_upstream_request(request_data, url) do
+      # Make upstream request with tenant isolation
+      case make_upstream_request(request_data, url, tenant_id) do
         {:ok, {response, retry_count}} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -1626,13 +1734,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               response_with_content_length
             end
 
-          # Record the complete exchange (request + response)
-          HttpExchangeRecorder.record_exchange_async(
-            prepared_request,
-            final_response,
-            response_time,
-            retry_count
-          )
+          # Only record if recording is enabled
+          if should_record do
+            HttpExchangeRecorder.record_exchange_async(
+              prepared_request,
+              final_response,
+              response_time,
+              retry_count
+            )
+          end
 
           # Send response back to client
           send_response_to_client(socket, final_response)
@@ -1643,30 +1753,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           # Determine appropriate error code based on the error type
           {status_code, status_text} = determine_error_status(reason)
+          Logger.debug("Error #{inspect(reason)} mapped to #{status_code} #{status_text}")
           Logger.info("Determined status for error: #{status_code} #{status_text}")
 
           # Format error body based on Accept header
           {content_type, format} = determine_error_content_type(request_data.headers)
           error_body = format_error_body(status_code, status_text, reason, format)
 
-          # Record the failed exchange with actual status code and error body
-          HttpExchangeRecorder.record_failed_exchange_async(
-            prepared_request,
-            reason,
-            response_time,
-            status_code,
-            error_body,
-            content_type
-          )
+          # Only record failure if recording is enabled
+          if should_record do
+            HttpExchangeRecorder.record_failed_exchange_async(
+              prepared_request,
+              reason,
+              response_time,
+              status_code,
+              error_body,
+              content_type
+            )
+          end
 
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
     end
   end
 
-  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data) do
+  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id \\ nil) do
     # Forward HTTPS request to upstream without recording
-    case make_upstream_https_request(host, port, request_data) do
+    case make_upstream_https_request(request_data, host, port, tenant_id) do
       {:ok, {response, _retry_count}} ->
         # Send response back to client through SSL
         send_ssl_response_to_client(ssl_socket, response)
@@ -1694,8 +1807,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         _ -> {"unknown", 80}
       end
 
-    # Make upstream request without recording
-    case make_upstream_request(request_data, url) do
+    # Make upstream request without recording (with tenant isolation)
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    case make_upstream_request(request_data, url, tenant_id) do
       {:ok, {response, _retry_count}} ->
         # Track successful HTTP passthrough
         if tenant_id && request_start_time do
@@ -1787,6 +1902,259 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  defp handle_websocket_upgrade(socket, request_data) do
+    Logger.info("🔌 WebSocket upgrade request detected")
+
+    # Get tenant_id from auth_info
+    auth_info = Map.get(request_data, :auth_info, %{})
+    tenant_id = Map.get(auth_info, :tenant_id)
+    user_id = Map.get(request_data, :user_id)
+
+    Logger.debug("WebSocket auth_info: #{inspect(auth_info)}")
+    Logger.debug("WebSocket tenant_id: #{inspect(tenant_id)}, user_id: #{inspect(user_id)}")
+
+    # Build the upstream WebSocket URL
+    url = build_websocket_url(request_data)
+
+    Logger.info("WebSocket upgrade to: #{url}")
+
+    # Get client port from socket
+    client_port =
+      case :inet.peername(socket) do
+        {:ok, {_ip, port}} -> port
+        # Default if we can't get the port
+        _ -> 8888
+      end
+
+    # Record the WebSocket session
+    session_attrs = %{
+      session_id: generate_session_id(),
+      tenant_id: tenant_id,
+      client_ip: request_data.client_ip,
+      client_port: client_port,
+      upstream_url: url,
+      upstream_host: extract_host_from_url(url),
+      upstream_port: extract_port_from_url(url),
+      protocol: if(String.starts_with?(url, "wss"), do: "wss", else: "ws"),
+      # Remove status - it's set automatically by the create action
+      headers: request_data.headers,
+      metadata: %{
+        user_id: user_id,
+        auth_info: auth_info
+      }
+    }
+
+    case ReactiveProxy.Proxy.WebSocketRecorder.record_session(session_attrs) do
+      {:ok, session} ->
+        # Attempt WebSocket upgrade
+        case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
+          {:ok, ws_session} ->
+            Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
+
+            # Send 101 Switching Protocols response to client
+            response_headers = Map.get(ws_session, :response_headers, [])
+            send_websocket_upgrade_response(socket, response_headers)
+
+            # Update session status to connected
+            ReactiveProxy.Proxy.WebSocketRecorder.record_connection(
+              session.session_id,
+              request_data.headers
+            )
+
+            # Handle the WebSocket connection in a separate process
+            spawn_link(fn ->
+              handle_websocket_connection(socket, ws_session, session)
+            end)
+
+          {:error, reason} ->
+            Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
+
+            send_error_response(
+              socket,
+              500,
+              "WebSocket Upgrade Failed",
+              request_data.headers,
+              reason
+            )
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
+        send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
+    end
+  end
+
+  defp send_websocket_upgrade_response(socket, headers) do
+    # Build the 101 Switching Protocols response
+    response = "HTTP/1.1 101 Switching Protocols\r\n"
+
+    # Add the response headers
+    header_lines =
+      headers
+      |> Enum.map(fn {name, value} -> "#{name}: #{value}" end)
+      |> Enum.join("\r\n")
+
+    full_response = response <> header_lines <> "\r\n\r\n"
+
+    :gen_tcp.send(socket, full_response)
+  end
+
+  defp handle_websocket_connection(client_socket, ws_session, db_session) do
+    Logger.info("Managing WebSocket connection for session #{db_session.session_id}")
+
+    # Set socket to raw mode for WebSocket frames
+    :inet.setopts(client_socket, packet: :raw, active: true)
+
+    # Main WebSocket loop
+    websocket_loop(client_socket, ws_session, db_session.session_id)
+  end
+
+  defp websocket_loop(client_socket, ws_session, session_id) do
+    # Get the upstream socket from Mint connection
+    upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
+
+    # Set the upstream socket to active mode to receive messages
+    :inet.setopts(upstream_socket, active: :once)
+
+    receive do
+      {:tcp, ^client_socket, data} ->
+        # Handle data from client
+        case WebSocketHandler.handle_client_message(ws_session, data) do
+          {:ok, updated_session} ->
+            websocket_loop(client_socket, updated_session, session_id)
+
+          {:close, code, reason} ->
+            Logger.info("WebSocket closing: code=#{code}, reason=#{reason}")
+            WebSocketHandler.close_connection(ws_session, code, reason)
+            :gen_tcp.close(client_socket)
+
+          {:error, reason} ->
+            Logger.error("Error handling client message: #{inspect(reason)}")
+            WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
+            :gen_tcp.close(client_socket)
+        end
+
+      {tag, ^upstream_socket, data} when tag in [:tcp, :ssl] ->
+        # Handle data from upstream - need to stream it through Mint.WebSocket
+        case Mint.WebSocket.stream(ws_session.upstream_conn, {tag, upstream_socket, data}) do
+          {:ok, conn, responses} ->
+            # Update the connection in the session
+            updated_session = %{ws_session | upstream_conn: conn}
+
+            # Process WebSocket frames from responses
+            case process_upstream_responses(updated_session, responses, session_id) do
+              {:ok, final_session} ->
+                websocket_loop(client_socket, final_session, session_id)
+
+              {:close, code, reason} ->
+                Logger.info("WebSocket closing from upstream: code=#{code}, reason=#{reason}")
+                WebSocketHandler.close_connection(updated_session, code, reason)
+                :gen_tcp.close(client_socket)
+
+              {:error, reason} ->
+                Logger.error("Error processing upstream: #{inspect(reason)}")
+                WebSocketHandler.close_connection(updated_session, 1002, "Protocol Error")
+                :gen_tcp.close(client_socket)
+            end
+
+          {:error, _conn, reason} ->
+            Logger.error("Error streaming upstream WebSocket data: #{inspect(reason)}")
+            WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
+            :gen_tcp.close(client_socket)
+        end
+
+      {tag, socket} when tag in [:tcp_closed, :ssl_closed] ->
+        Logger.info(
+          "WebSocket connection closed by #{if socket == client_socket, do: "client", else: "upstream"}"
+        )
+
+        WebSocketHandler.close_connection(ws_session, 1001, "Connection Closed")
+        :gen_tcp.close(client_socket)
+
+      {tag, socket, reason} when tag in [:tcp_error, :ssl_error] ->
+        Logger.error(
+          "WebSocket TCP error on #{if socket == client_socket, do: "client", else: "upstream"}: #{inspect(reason)}"
+        )
+
+        WebSocketHandler.close_connection(ws_session, 1002, "TCP Error")
+        :gen_tcp.close(client_socket)
+
+      msg ->
+        Logger.warning("Unexpected message in WebSocket loop: #{inspect(msg)}")
+        websocket_loop(client_socket, ws_session, session_id)
+    after
+      # Ping/pong keepalive every 30 seconds
+      30_000 ->
+        case WebSocketHandler.send_ping(ws_session) do
+          {:ok, updated_session} ->
+            websocket_loop(client_socket, updated_session, session_id)
+
+          _ ->
+            Logger.warning("Failed to send ping, closing connection")
+            WebSocketHandler.close_connection(ws_session, 1001, "Ping Failed")
+            :gen_tcp.close(client_socket)
+        end
+    end
+  end
+
+  defp process_upstream_responses(session, responses, _session_id) do
+    Enum.reduce_while(responses, {:ok, session}, fn response, {:ok, acc_session} ->
+      case response do
+        {:data, _ref, data} ->
+          # This is WebSocket frame data
+          case WebSocketHandler.handle_upstream_message(acc_session, data) do
+            {:ok, updated_session} ->
+              {:cont, {:ok, updated_session}}
+
+            {:close, code, reason} ->
+              {:halt, {:close, code, reason}}
+
+            {:error, reason} ->
+              {:halt, {:error, reason}}
+          end
+
+        {:error, _ref, reason} ->
+          Logger.error("WebSocket upstream error: #{inspect(reason)}")
+          {:halt, {:error, reason}}
+
+        _other ->
+          # Ignore other response types
+          {:cont, {:ok, acc_session}}
+      end
+    end)
+  end
+
+  defp build_websocket_url(request_data) do
+    # Convert HTTP URL to WebSocket URL
+    url = build_url(request_data)
+
+    cond do
+      String.starts_with?(url, "https://") ->
+        String.replace_prefix(url, "https://", "wss://")
+
+      String.starts_with?(url, "http://") ->
+        String.replace_prefix(url, "http://", "ws://")
+
+      true ->
+        url
+    end
+  end
+
+  defp extract_port_from_url(url) do
+    case URI.parse(url) do
+      %URI{port: port} when port != nil -> port
+      %URI{scheme: "wss"} -> 443
+      %URI{scheme: "ws"} -> 80
+      %URI{scheme: "https"} -> 443
+      %URI{scheme: "http"} -> 80
+      _ -> 80
+    end
+  end
+
+  defp generate_session_id do
+    :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
+  end
+
   defp build_url(request_data) do
     case request_data.uri do
       {:absoluteURI, scheme, host, port, path} ->
@@ -1818,7 +2186,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_request(request_data, url) do
+  defp make_upstream_request(request_data, url, tenant_id \\ nil) do
     headers = Map.to_list(request_data.headers)
 
     # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
@@ -1843,7 +2211,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         headers
       end
 
-    options = [
+    _options = [
       body: request_data.body,
       headers: headers,
       # Timeout for receiving response from upstream
@@ -1872,18 +2240,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     method = String.downcase(request_data.method)
 
-    try do
-      case apply(Req, String.to_atom(method), [url, options]) do
-        {:ok, %Req.Response{} = response} ->
-          # For now, set retry_count to 0 - we'll see retries in logs
-          {:ok, {response, 0}}
+    # Use the adapter to switch between Req and Mint with tenant isolation
+    case ReactiveProxy.Proxy.HttpClientAdapter.request(
+           String.to_atom(method),
+           url,
+           headers,
+           request_data.body,
+           tenant_id: tenant_id || "default",
+           timeout: get_timeout(:upstream_response, 600_000),
+           follow_redirects: false,
+           decode_body: false
+         ) do
+      {:ok, %Req.Response{} = response} ->
+        # For now, set retry_count to 0
+        {:ok, {response, 0}}
 
-        {:error, reason} ->
-          {:error, reason}
-      end
-    rescue
-      error ->
-        {:error, error}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -2810,7 +3183,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_https_request(request_data, host, port) do
+  defp make_upstream_https_request(request_data, host, port, tenant_id \\ nil) do
     # Build the full URL for the upstream request - handle URI tuple properly
     path =
       case request_data.uri do
@@ -2836,7 +3209,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Use our existing make_upstream_request function
-    make_upstream_request(request_data, url)
+    make_upstream_request(request_data, url, tenant_id)
   end
 
   defp build_url_from_request(request_data, host, port) do
@@ -3079,6 +3452,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {504,
          "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
 
+      # Also handle timeout as an atom (from Mint client)
+      :timeout ->
+        {504, "Gateway Timeout"}
+
+      # Handle pool timeout from Mint
+      :pool_timeout ->
+        {504, "Gateway Timeout"}
+
       # Connection errors - all 502s
       %Req.TransportError{reason: :econnrefused} ->
         {502, "Bad Gateway"}
@@ -3093,6 +3474,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {502, "Bad Gateway"}
 
       %Req.TransportError{reason: :enotconn} ->
+        {502, "Bad Gateway"}
+
+      # Handle connection errors from Mint client as atoms
+      :connection_refused ->
+        {502, "Bad Gateway"}
+
+      :dns_resolution_failed ->
+        {502, "Bad Gateway"}
+
+      :no_route_to_host ->
+        {502, "Bad Gateway"}
+
+      :ssl_handshake_failed ->
         {502, "Bad Gateway"}
 
       # Storage errors
@@ -3533,6 +3927,46 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Routing Rules Integration
 
+  # Helper to check if exchange recording is enabled based on compiler options
+  defp should_record_exchange(request_data, tenant_id) do
+    # First check what evaluation mode we're in
+    case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
+      {:compiled, _module_name, version} ->
+        # We're using compiled rules, check the compiler options
+        case get_compiler_options_for_version(tenant_id, version) do
+          {:ok, options} ->
+            # Check if record_exchanges is enabled (handle both string and atom keys)
+            Map.get(options, "record_exchanges", false) ||
+              Map.get(options, :record_exchanges, false)
+
+          _ ->
+            # Default to recording if we can't get options
+            true
+        end
+
+      :interpreted ->
+        # For interpreted mode, always record
+        true
+    end
+  end
+
+  defp get_compiler_options_for_version(tenant_id, version) do
+    alias ReactiveProxy.RoutingRules.Storage
+
+    case Storage.get_module(tenant_id, version) do
+      {:ok, module_data} when is_map(module_data.metadata) ->
+        # Handle both string and atom keys
+        options =
+          Map.get(module_data.metadata, "compiler_options") ||
+            Map.get(module_data.metadata, :compiler_options, %{})
+
+        {:ok, options}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
   defp apply_routing_rules(request_data, url, tenant_id) do
     # Prepare request for routing engine
     scheme = if(String.starts_with?(url, "https://"), do: "https", else: "http")
@@ -3566,7 +4000,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           original_url: url,
           routing_rules_applied: length(matching_rules) > 0,
           matching_rules: matching_rules,
-          request_id: request.request_id
+          request_id: request.request_id,
+          # Pass through compiled rules tracking fields
+          compiled_rules_version: transformed[:compiled_rules_version],
+          rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
+          rule_evaluation_mode: transformed[:rule_evaluation_mode],
+          # Pass through the record_execution flag
+          record_execution: transformed[:record_execution]
         })
         |> update_uri_from_transformed(transformed)
 

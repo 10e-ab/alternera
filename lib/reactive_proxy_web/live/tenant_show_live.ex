@@ -728,7 +728,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         "proxy" ->
           %{
-            "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n")
+            "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
+            "protocol_preference" => to_string(tenant.protocol_preference || :auto)
           }
 
         "file_storage" ->
@@ -791,7 +792,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         "proxy" ->
           %{
-            ignored_hosts: parse_list_field(form_params["ignored_hosts"])
+            ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
+            protocol_preference: String.to_existing_atom(form_params["protocol_preference"])
           }
 
         "file_storage" ->
@@ -808,6 +810,19 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       {:ok, updated_tenant} ->
         # Update the settings cache with the new tenant data
         ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+
+        # Clear tenant's connection pools if protocol preference was changed
+        if section == "proxy" && Map.has_key?(update_params, :protocol_preference) &&
+             update_params.protocol_preference != tenant.protocol_preference do
+          # Remove all connection pools for this tenant to force recreation with new preference
+          # Note: Protocol detection cache remains global since server capabilities don't change per tenant
+          # What changes is how each tenant chooses to connect based on their preference
+          ReactiveProxy.Proxy.MintPoolHttpClient.remove_pools(tenant.id)
+
+          Logger.info(
+            "Cleared connection pools for tenant #{tenant.id} due to protocol preference change"
+          )
+        end
 
         socket =
           socket

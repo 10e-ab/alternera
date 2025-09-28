@@ -469,4 +469,24 @@ defmodule ReactiveProxyWeb.CoreComponents do
   def translate_errors(errors, field) when is_list(errors) do
     for {^field, {msg, opts}} <- errors, do: translate_error({msg, opts})
   end
+
+  @doc """
+  Formats HTTP protocol version for display.
+  Ensures consistent protocol naming: HTTP/1.1, HTTP/2, etc.
+  """
+  def format_protocol(protocol) when is_binary(protocol) do
+    case protocol do
+      "H2" -> "HTTP/2"
+      "h2" -> "HTTP/2"
+      "1.1" -> "HTTP/1.1"
+      "1.0" -> "HTTP/1.0"
+      "HTTP/2" -> "HTTP/2"
+      "HTTP/1.1" -> "HTTP/1.1"
+      "HTTP/1.0" -> "HTTP/1.0"
+      _ -> protocol
+    end
+  end
+
+  def format_protocol(nil), do: "HTTP/1.1"
+  def format_protocol(_), do: "HTTP/1.1"
 end

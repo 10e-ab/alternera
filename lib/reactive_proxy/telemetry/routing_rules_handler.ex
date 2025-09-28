@@ -142,8 +142,19 @@ defmodule ReactiveProxy.Telemetry.RoutingRulesHandler do
       ) do
     duration_ms = measurements.duration / 1000
 
+    # Handle both single rule_name and multiple rule_names
+    rule_names = Map.get(metadata, :rule_names, [Map.get(metadata, :rule_name)])
+    rule_ids = Map.get(metadata, :rule_ids, [Map.get(metadata, :rule_id)])
+
+    rule_info =
+      if length(rule_names) == 1 do
+        "#{List.first(rule_names)} (#{List.first(rule_ids)})"
+      else
+        "#{length(rule_names)} rules"
+      end
+
     Logger.debug(
-      "Rule transformation applied: #{metadata.rule_name} (#{metadata.rule_id}), " <>
+      "Rule transformation applied: #{rule_info}, " <>
         "transformations: #{measurements.transformations_count}, " <>
         "duration: #{Float.round(duration_ms, 2)}ms"
     )

@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   require Logger
 
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.Proxy.HttpUtils
@@ -158,17 +159,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
         {:reply, {:ok, transformed_request, applied_rules}, state}
 
-      {:error, reason} ->
-        # Emit error telemetry
-        :telemetry.execute(
-          [:reactive_proxy, :routing_rules, :apply, :error],
-          %{duration: System.monotonic_time(:microsecond) - start_time},
-          Map.put(metadata, :error, inspect(reason))
-        )
-
-        Logger.error("Error processing routing rules: #{inspect(reason)}")
-        state = update_in(state.stats.errors, &(&1 + 1))
-        {:reply, {:ok, request}, state}
     end
   end
 
@@ -402,169 +392,44 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   defp process_request(request, rules, tenant_id, start_time) do
-    # Track matching performance
-    match_start = System.monotonic_time(:microsecond)
+    # Try to use compiled rules first
+    case RuleEvaluator.evaluate(request, tenant_id, rules) do
+      {:ok, transformed_request, applied_rules} ->
+        # Calculate execution time
+        execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
 
-    # Find all matching rules
-    matching_rules =
-      rules
-      |> Enum.filter(&RoutingRuleMatcher.matches?(&1, request))
-      # Lower number = higher priority
-      |> Enum.sort_by(& &1.priority)
+        # Add execution data to each applied rule for later processing
+        applied_rules_with_execution =
+          Enum.with_index(applied_rules, fn rule, index ->
+            execution_data = %{
+              routing_rule_id: rule.id,
+              tenant_id: tenant_id,
+              request_id: request[:request_id],
+              method: request[:method],
+              original_url: build_url(request),
+              transformed_url: build_url(transformed_request),
+              conditions_matched: true,
+              transformations_applied: %{
+                transformations: rule.request_transformations || [],
+                cascaded: length(applied_rules) > 1,
+                rule_order: index
+              },
+              execution_time_ms: execution_time_ms / max(length(applied_rules), 1),
+              success: true
+            }
 
-    match_duration = System.monotonic_time(:microsecond) - match_start
-
-    # Emit telemetry for rule matching
-    :telemetry.execute(
-      [:reactive_proxy, :routing_rules, :match],
-      %{
-        duration: match_duration,
-        rules_evaluated: length(rules),
-        rules_matched: length(matching_rules)
-      },
-      %{
-        tenant_id: tenant_id,
-        request_method: request[:method],
-        request_host: request[:host]
-      }
-    )
-
-    if matching_rules == [] do
-      {:ok, request, []}
-    else
-      # Determine which rules to apply based on 'continue' parameter
-      # Apply all rules with continue=true, plus the first rule with continue=false
-      transform_start = System.monotonic_time(:microsecond)
-
-      # Split rules into those that continue and the first that doesn't
-      {continue_rules, terminal_rules} =
-        Enum.split_while(matching_rules, fn rule ->
-          Map.get(rule, :continue, false)
-        end)
-
-      # Include the first terminal rule if it exists
-      rules_to_apply =
-        case terminal_rules do
-          [first_terminal | _] -> continue_rules ++ [first_terminal]
-          [] -> continue_rules
-        end
-
-      # Apply transformations from all applicable rules in sequence
-      transformed =
-        RoutingRuleTransformer.apply_request_transformations(request, rules_to_apply)
-
-      transform_duration = System.monotonic_time(:microsecond) - transform_start
-
-      # Calculate total transformations count across all applied rules
-      total_transformations =
-        Enum.sum(
-          Enum.map(rules_to_apply, fn rule ->
-            length(rule.request_transformations || [])
+            Map.put(rule, :execution_data, execution_data)
           end)
-        )
 
-      # Emit telemetry for transformation (aggregated for all applied rules)
-      :telemetry.execute(
-        [:reactive_proxy, :routing_rules, :transform],
-        %{
-          duration: transform_duration,
-          transformations_count: total_transformations,
-          rules_applied_count: length(rules_to_apply)
-        },
-        %{
-          tenant_id: tenant_id,
-          rule_ids: Enum.map(rules_to_apply, & &1.id),
-          rule_names: Enum.map(rules_to_apply, & &1.name)
-        }
-      )
+        {:ok, transformed_request, applied_rules_with_execution}
 
-      # Applied rules tracked for telemetry and response processing
-      _applied_rules = rules_to_apply
-
-      # Calculate execution time for later logging
-      execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
-
-      # Prepare rule execution data for each applied rule
-      # We'll save execution records for all rules that were applied
-      # Note: request_id is kept for internal routing engine tracking (request/response correlation)
-      # while exchange_id will be added when the exchange is saved for database correlation
-
-      # Save execution records for each applied rule
-      # In test mode, save synchronously to avoid connection issues
-      # In production, save asynchronously for better performance
-      save_executions = fn ->
-        Enum.each(rules_to_apply, fn rule ->
-          rule_execution_data = %{
-            routing_rule_id: rule.id,
-            tenant_id: tenant_id,
-            request_id: request[:request_id],
-            method: request[:method],
-            original_url: build_url(request),
-            transformed_url: build_url(transformed),
-            conditions_matched: true,
-            transformations_applied: %{
-              transformations: rule.request_transformations || [],
-              cascaded: length(rules_to_apply) > 1,
-              rule_order: Enum.find_index(rules_to_apply, &(&1.id == rule.id))
-            },
-            # Distribute time across rules
-            execution_time_ms: execution_time_ms / length(rules_to_apply),
-            success: true
-          }
-
-          try do
-            Ash.create(
-              ReactiveProxy.RoutingRules.RuleExecution,
-              rule_execution_data,
-              actor: %{admin: true}
-            )
-          rescue
-            error ->
-              Logger.error("Failed to save rule execution for rule #{rule.id}: #{inspect(error)}")
-          end
-        end)
-      end
-
-      case Mix.env() do
-        :test ->
-          # Synchronous in test to avoid connection issues
-          save_executions.()
-
-        _ ->
-          # Asynchronous in production for better performance
-          Task.start(save_executions)
-      end
-
-      # Attach execution data to each applied rule for later processing
-      applied_rules_with_execution =
-        Enum.with_index(rules_to_apply, fn rule, index ->
-          execution_data = %{
-            routing_rule_id: rule.id,
-            tenant_id: tenant_id,
-            request_id: request[:request_id],
-            method: request[:method],
-            original_url: build_url(request),
-            transformed_url: build_url(transformed),
-            conditions_matched: true,
-            transformations_applied: %{
-              transformations: rule.request_transformations || [],
-              cascaded: length(rules_to_apply) > 1,
-              rule_order: index
-            },
-            execution_time_ms: execution_time_ms / length(rules_to_apply),
-            success: true
-          }
-
-          Map.put(rule, :execution_data, execution_data)
-        end)
-
-      {:ok, transformed, applied_rules_with_execution}
+      error ->
+        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
+        # Return original request on error
+        {:ok, request, []}
     end
-  rescue
-    error ->
-      Logger.error("Error in process_request: #{inspect(error)}")
-      {:error, error}
   end
+
 
   defp build_url(request) do
     HttpUtils.build_url(request)

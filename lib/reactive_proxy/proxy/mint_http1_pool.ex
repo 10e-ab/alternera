@@ -1,0 +1,442 @@
+defmodule ReactiveProxy.Proxy.MintHttp1Pool do
+  @moduledoc """
+  HTTP/1.1 connection pool using NimblePool and Mint.
+
+  Provides connection pooling for HTTP/1.1 connections with:
+  - Lazy connection establishment
+  - Connection reuse
+  - Automatic connection cleanup
+  - Protocol detection for HTTP/1.1 connections
+  """
+
+  @behaviour NimblePool
+
+  require Logger
+
+  defmodule State do
+    @moduledoc false
+    defstruct [:name, :opts]
+  end
+
+  defmodule Connection do
+    @moduledoc false
+    defstruct [:mint, :scheme, :host, :port, :last_checkin]
+  end
+
+  @doc """
+  Start a new HTTP/1.1 connection pool.
+  """
+  def child_spec(opts) do
+    %{
+      id: Keyword.get(opts, :name, __MODULE__),
+      start: {__MODULE__, :start_link, [opts]}
+    }
+  end
+
+  def start_link(opts) do
+    name = Keyword.fetch!(opts, :name)
+    pool_size = Keyword.get(opts, :pool_size, 10)
+
+    NimblePool.start_link(
+      worker: {__MODULE__, opts},
+      pool_size: pool_size,
+      lazy: true,
+      worker_idle_timeout: 30_000,
+      name: name
+    )
+  end
+
+  @doc """
+  Make an HTTP request using the pool.
+  """
+  def request(pool, scheme, host, port, path, method, headers, body, opts) do
+    pool_timeout = Keyword.get(opts, :pool_timeout, 5_000)
+    receive_timeout = Keyword.get(opts, :timeout, 30_000)
+
+    Logger.debug(
+      "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}"
+    )
+
+    NimblePool.checkout!(
+      pool,
+      :checkout,
+      fn {pid, _ref}, {state_type, conn, idle_time} ->
+        Logger.debug(
+          "Checked out connection - state: #{state_type}, idle: #{idle_time}ms, caller: #{inspect(pid)}"
+        )
+
+        start_time = System.monotonic_time(:millisecond)
+
+        # Connect if needed
+        conn = ensure_connected(conn, scheme, host, port)
+        Logger.debug("Connection ready: #{inspect(conn != nil)}")
+
+        # Ensure the connection is owned by the calling process
+        conn =
+          if conn && conn.mint do
+            case Mint.HTTP1.controlling_process(conn.mint, pid) do
+              {:ok, mint} ->
+                Logger.debug("Transferred connection to caller process #{inspect(pid)}")
+                %{conn | mint: mint}
+
+              {:error, reason} ->
+                Logger.error("Failed to transfer connection: #{inspect(reason)}")
+                # Connection is dead, reconnect
+                if conn.mint, do: Mint.HTTP1.close(conn.mint)
+                connect(scheme, host, port)
+            end
+          else
+            conn
+          end
+
+        # Make the request
+        case make_request(conn, path, method, headers, body, receive_timeout) do
+          {:ok, response, conn} ->
+            duration = System.monotonic_time(:millisecond) - start_time
+            Logger.debug("HTTP/1.1 request completed in #{duration}ms")
+
+            # Add protocol information to response
+            protocol = detect_protocol(conn)
+            response = add_protocol_metadata(response, protocol, host)
+
+            # Transfer connection back to pool process
+            parent = self()
+
+            conn =
+              case Mint.HTTP1.controlling_process(conn.mint, parent) do
+                {:ok, mint} ->
+                  %{conn | mint: mint}
+
+                {:error, _} ->
+                  # Connection is dead
+                  nil
+              end
+
+            # Return response and connection state
+            if conn && Mint.HTTP1.open?(conn.mint) do
+              {{:ok, response}, {:ok, conn}}
+            else
+              {{:ok, response}, :closed}
+            end
+
+          {:error, reason, conn} ->
+            duration = System.monotonic_time(:millisecond) - start_time
+            Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
+
+            # Transfer connection back if it's still alive
+            if conn && conn.mint do
+              parent = self()
+
+              conn =
+                case Mint.HTTP1.controlling_process(conn.mint, parent) do
+                  {:ok, mint} ->
+                    %{conn | mint: mint}
+
+                  {:error, _} ->
+                    nil
+                end
+            end
+
+            if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
+              {{:error, reason}, {:ok, conn}}
+            else
+              {{:error, reason}, :closed}
+            end
+        end
+      end,
+      pool_timeout
+    )
+  end
+
+  # NimblePool callbacks
+
+  @impl NimblePool
+  def init_pool(opts) do
+    # Initialize the pool state
+    state = %State{
+      name: Keyword.get(opts, :name),
+      opts: opts
+    }
+
+    {:ok, state}
+  end
+
+  @impl NimblePool
+  def init_worker(%State{} = pool_state) do
+    # pool_state is the State struct from init_pool
+    # Start with no connection (lazy initialization)
+    {:ok, nil, pool_state}
+  end
+
+  @impl NimblePool
+  def handle_checkout(:checkout, {pid, _} = _from, conn, pool_state) do
+    # Calculate idle time for monitoring
+    idle_time =
+      if conn && conn.last_checkin, do: System.monotonic_time() - conn.last_checkin, else: 0
+
+    # Transfer the connection to the caller if it exists
+    conn =
+      if conn && conn.mint do
+        case Mint.HTTP1.controlling_process(conn.mint, pid) do
+          {:ok, mint} ->
+            %{conn | mint: mint}
+
+          {:error, _} ->
+            # Connection is dead, will reconnect
+            nil
+        end
+      else
+        conn
+      end
+
+    # Return a tuple like Finch does: {state_type, conn, idle_time}
+    client_state =
+      if conn && conn.mint, do: {:reuse, conn, idle_time}, else: {:fresh, nil, idle_time}
+
+    {:ok, client_state, conn, pool_state}
+  end
+
+  @impl NimblePool
+  def handle_checkin({:ok, conn}, _from, _old_conn, pool_state) do
+    # Update last checkin time
+    conn = %{conn | last_checkin: System.monotonic_time()}
+
+    # Transfer back to pool process (stay in passive mode)
+    parent = self()
+
+    case Mint.HTTP1.controlling_process(conn.mint, parent) do
+      {:ok, mint} ->
+        {:ok, %{conn | mint: mint}, pool_state}
+
+      {:error, _} ->
+        {:remove, :closed, pool_state}
+    end
+  end
+
+  def handle_checkin(:closed, _from, _old_conn, pool_state) do
+    {:remove, :closed, pool_state}
+  end
+
+  @impl NimblePool
+  def handle_info(_message, conn) do
+    # Since we're using passive mode, we don't expect Mint messages
+    {:ok, conn}
+  end
+
+  @impl NimblePool
+  def terminate_worker(_reason, conn, pool_state) when conn != nil and conn.mint != nil do
+    Mint.HTTP1.close(conn.mint)
+    {:ok, pool_state}
+  end
+
+  def terminate_worker(_reason, _conn, pool_state) do
+    {:ok, pool_state}
+  end
+
+  @impl NimblePool
+  def handle_ping(_conn, pool_state) do
+    # Pool has been idle too long, stop it
+    {:stop, :idle_timeout}
+  end
+
+  # Private functions
+
+  defp ensure_connected(nil, scheme, host, port) do
+    connect(scheme, host, port)
+  end
+
+  defp ensure_connected(conn, scheme, host, port) do
+    # Check if connection matches and is open
+    if conn.scheme == scheme and conn.host == host and conn.port == port and
+         conn.mint != nil and Mint.HTTP1.open?(conn.mint) do
+      conn
+    else
+      # Need a new connection
+      if conn.mint, do: Mint.HTTP1.close(conn.mint)
+      connect(scheme, host, port)
+    end
+  end
+
+  defp connect(scheme, host, port) do
+    Logger.debug("Establishing new HTTP/1.1 connection to #{scheme}://#{host}:#{port}")
+
+    conn_opts = [
+      mode: :passive,
+      transport_opts: transport_opts(scheme)
+    ]
+
+    Logger.debug("Connection options: #{inspect(conn_opts)}")
+    start = System.monotonic_time(:millisecond)
+
+    # Use Mint.HTTP1.connect directly for HTTP/1.1
+    result = Mint.HTTP1.connect(scheme, host, port, conn_opts)
+    duration = System.monotonic_time(:millisecond) - start
+
+    case result do
+      {:ok, mint} ->
+        Logger.debug("Connected successfully in #{duration}ms")
+
+        %Connection{
+          mint: mint,
+          scheme: scheme,
+          host: host,
+          port: port,
+          last_checkin: System.monotonic_time()
+        }
+
+      {:error, reason} ->
+        Logger.error("Failed to connect after #{duration}ms: #{inspect(reason)}")
+        raise "Connection failed: #{inspect(reason)}"
+    end
+  end
+
+  defp transport_opts(:https) do
+    [
+      verify: :verify_none
+    ]
+  end
+
+  defp transport_opts(_), do: []
+
+  defp make_request(conn, path, method, headers, body, timeout) do
+    mint = conn.mint
+    method = normalize_method(method)
+
+    Logger.debug("Making request: #{method} #{path}")
+
+    # Stay in passive mode and use recv
+    case Mint.HTTP1.request(mint, method, path, headers, body) do
+      {:ok, mint, request_ref} ->
+        Logger.debug("Request sent, waiting for response...")
+
+        case receive_responses(mint, request_ref, timeout, []) do
+          {:ok, mint, responses} ->
+            Logger.debug("Got #{length(responses)} response parts")
+            # Process responses into a single response structure
+            response = process_responses(responses)
+            {:ok, response, %{conn | mint: mint}}
+
+          {:error, mint, reason} ->
+            Logger.error("Failed to receive responses: #{inspect(reason)}")
+            {:error, reason, %{conn | mint: mint}}
+
+          {:error, reason} ->
+            Logger.error("Response error: #{inspect(reason)}")
+            {:error, reason, conn}
+        end
+
+      {:error, mint, reason} ->
+        Logger.error("Failed to send request: #{inspect(reason)}")
+        {:error, reason, %{conn | mint: mint}}
+    end
+  end
+
+  defp receive_responses(mint, ref, timeout, acc) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    receive_loop(mint, ref, deadline, acc)
+  end
+
+  defp receive_loop(mint, ref, deadline, acc) do
+    now = System.monotonic_time(:millisecond)
+    remaining = max(0, deadline - now)
+
+    if remaining == 0 && acc != [] && done?(acc) do
+      # Timeout but we got all the data
+      {:ok, mint, acc}
+    else
+      case Mint.HTTP1.recv(mint, 0, remaining) do
+        {:ok, mint, responses} ->
+          # Filter responses for our request ref
+          ref_responses =
+            Enum.filter(responses, fn
+              {_type, ^ref, _data} -> true
+              {_type, ^ref} -> true
+              _ -> false
+            end)
+
+          new_acc = acc ++ ref_responses
+
+          # Check if we're done
+          if done?(ref_responses) do
+            Logger.debug("Received complete response")
+            {:ok, mint, new_acc}
+          else
+            # Continue receiving
+            receive_loop(mint, ref, deadline, new_acc)
+          end
+
+        {:error, mint, %Mint.TransportError{reason: :timeout}, _responses} ->
+          # Check if we actually got all the data we need
+          if acc != [] && done?(acc) do
+            Logger.debug("Got all data despite timeout")
+            {:ok, mint, acc}
+          else
+            Logger.error("Request timeout")
+            {:error, mint, %Mint.TransportError{reason: :timeout}}
+          end
+
+        {:error, mint, reason, _responses} ->
+          Logger.error("Receive error: #{inspect(reason)}")
+          {:error, mint, reason}
+      end
+    end
+  end
+
+  defp done?(responses) do
+    Enum.any?(responses, fn
+      {:done, _ref} -> true
+      _ -> false
+    end)
+  end
+
+  defp process_responses(responses) do
+    Enum.reduce(responses, %{status: nil, headers: [], body: ""}, fn
+      {:status, _ref, status}, acc ->
+        %{acc | status: status}
+
+      {:headers, _ref, headers}, acc ->
+        %{acc | headers: acc.headers ++ headers}
+
+      {:data, _ref, data}, acc ->
+        %{acc | body: acc.body <> data}
+
+      {:done, _ref}, acc ->
+        acc
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp normalize_method(method) when is_binary(method), do: String.upcase(method)
+
+  defp normalize_method(method) when is_atom(method),
+    do: method |> Atom.to_string() |> String.upcase()
+
+  defp detect_protocol(_conn) do
+    # Since we're using Mint.HTTP1.connect, it's always HTTP/1.1
+    "HTTP/1.1"
+  end
+
+  defp add_protocol_metadata(response, protocol, host) do
+    headers_map =
+      response.headers
+      |> Enum.reduce(%{}, fn {key, value}, acc ->
+        key_lower = String.downcase(key)
+        Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
+      end)
+
+    %Req.Response{
+      status: response.status,
+      headers: headers_map,
+      body: response.body,
+      private: %{
+        protocol_version: protocol,
+        mint_detected: true,
+        connection_type: :pooled,
+        host: host,
+        http2_multiplexed: false
+      }
+    }
+  end
+end

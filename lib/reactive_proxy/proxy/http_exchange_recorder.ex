@@ -82,7 +82,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       auth_ip: Map.get(auth_info, :ip),
       # Routing rules tracking
       routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
-      matching_rules: Map.get(request_data, :matching_rules, [])
+      matching_rules: Map.get(request_data, :matching_rules, []),
+      # Compiled rules tracking (passed from RuleEvaluator)
+      compiled_rules_version: Map.get(request_data, :compiled_rules_version),
+      rule_evaluation_time_us: Map.get(request_data, :rule_evaluation_time_us),
+      rule_evaluation_mode: Map.get(request_data, :rule_evaluation_mode),
+      # Flag to control whether to save rule execution records
+      record_execution: Map.get(request_data, :record_execution, false)
     }
   end
 
@@ -166,12 +172,29 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
         # Save rule executions now that we have the exchange ID
-        if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        Logger.debug(
+          "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
+        )
+
+        # Only save rule executions if record_execution flag is set
+        should_record = Map.get(prepared_request, :record_execution, false)
+
+        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+          Logger.info(
+            "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
+          )
+
           ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(
             prepared_request.matching_rules,
             exchange.id,
             tenant_id
           )
+        else
+          if !should_record do
+            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
+          else
+            Logger.debug("No matching_rules found, skipping RuleExecution creation")
+          end
         end
 
         # Broadcast the complete exchange
@@ -238,12 +261,29 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         Logger.debug("Failed HTTP exchange recorded successfully: #{exchange.id}")
 
         # Save rule executions now that we have the exchange ID
-        if prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        Logger.debug(
+          "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
+        )
+
+        # Only save rule executions if record_execution flag is set
+        should_record = Map.get(prepared_request, :record_execution, false)
+
+        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+          Logger.info(
+            "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
+          )
+
           ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(
             prepared_request.matching_rules,
             exchange.id,
             tenant_id
           )
+        else
+          if !should_record do
+            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
+          else
+            Logger.debug("No matching_rules found, skipping RuleExecution creation")
+          end
         end
 
         # Broadcast the failed exchange
@@ -346,6 +386,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     normalized_headers = normalize_response_headers(response.headers)
     redacted_response_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
+    # Extract protocol information from response
+    protocol_info = extract_protocol_info(response)
+
     %{
       # Request fields
       method: prepared_request.method,
@@ -369,8 +412,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       tenant_id: prepared_request.tenant_id,
       # Routing rules tracking
       rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
-      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, []))
+      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, [])),
+      # Compiled rules tracking
+      compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
+      rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
+      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode)
     }
+    |> Map.merge(protocol_info)
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(response_storage))
   end
@@ -406,7 +454,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       tenant_id: prepared_request.tenant_id,
       # Routing rules tracking
       rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
-      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, []))
+      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, [])),
+      # Compiled rules tracking
+      compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
+      rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
+      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode)
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))
@@ -551,8 +603,51 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   # Extract rule IDs from the matching rules list
   defp extract_rule_ids(matching_rules) when is_list(matching_rules) do
-    Enum.map(matching_rules, &Map.get(&1, :id)) |> Enum.reject(&is_nil/1)
+    rule_ids =
+      matching_rules
+      |> Enum.map(fn rule ->
+        # Log the rule structure for debugging
+        rule_id = Map.get(rule, :id) || Map.get(rule, "id")
+
+        if is_nil(rule_id) do
+          Logger.warning("Rule without ID found: #{inspect(Map.keys(rule))}")
+        end
+
+        rule_id
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    Logger.debug("Extracted rule IDs: #{inspect(rule_ids)} from #{length(matching_rules)} rules")
+    rule_ids
   end
 
-  defp extract_rule_ids(_), do: []
+  defp extract_rule_ids(other) do
+    Logger.debug("extract_rule_ids called with non-list: #{inspect(other)}")
+    []
+  end
+
+  # Extract protocol information from response
+  defp extract_protocol_info(%Req.Response{} = response) do
+    # Check if response has private data with protocol info
+    private = Map.get(response, :private, %{})
+
+    %{
+      protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
+      protocol_negotiated: Map.get(private, :protocol_negotiated, false),
+      alpn_protocol: Map.get(private, :alpn_protocol),
+      http2_stream_id: Map.get(private, :http2_stream_id),
+      http2_multiplexed: Map.get(private, :http2_multiplexed, false)
+    }
+  end
+
+  defp extract_protocol_info(_response) do
+    # Fallback for non-Req.Response structs
+    %{
+      protocol_version: "HTTP/1.1",
+      protocol_negotiated: false,
+      alpn_protocol: nil,
+      http2_stream_id: nil,
+      http2_multiplexed: false
+    }
+  end
 end
