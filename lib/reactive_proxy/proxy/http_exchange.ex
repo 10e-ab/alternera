@@ -62,6 +62,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         # Routing rules tracking
         :rules_applied,
         :applied_rule_ids,
+        :compiled_rules_version,
+        :rule_evaluation_time_us,
+        :rule_evaluation_mode,
         # Multitenancy fields
         :tenant_id,
         :proxy_user_id,
@@ -292,6 +295,22 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :applied_rule_ids, {:array, :uuid} do
       default []
       description "IDs of routing rules that were applied to this exchange"
+    end
+
+    attribute :compiled_rules_version, :integer do
+      allow_nil? true
+      description "Version of compiled rules used for evaluation (if compiled mode was used)"
+    end
+
+    attribute :rule_evaluation_time_us, :integer do
+      allow_nil? true
+      description "Time taken to evaluate routing rules in microseconds"
+    end
+
+    attribute :rule_evaluation_mode, :atom do
+      allow_nil? true
+      constraints one_of: [:compiled, :interpreted]
+      description "Whether rules were evaluated in compiled or interpreted mode"
     end
 
     create_timestamp :created_at

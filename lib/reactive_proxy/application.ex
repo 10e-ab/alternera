@@ -61,6 +61,10 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Proxy.PassthroughStatsAggregator,
         # Routing rule engine for processing request transformations
         ReactiveProxy.Proxy.RoutingRuleEngine,
+        # Compiled rules runtime manager for hot-code reloading
+        ReactiveProxy.RoutingRules.Runtime,
+        # Compilation supervisor for managing rule compilation
+        ReactiveProxy.RoutingRules.CompilationSupervisor,
         # WebSocket recorder for tracking WebSocket sessions and messages
         ReactiveProxy.Proxy.WebSocketRecorder,
         # Start settings cache before proxy server

@@ -37,13 +37,16 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     conditions_match = conditions_match?(rule, request)
 
     if not host_match do
+      rule_name = if is_map(rule) and not is_struct(rule), do: rule[:name], else: rule.name
+
       Logger.debug(
-        "Rule #{rule[:name] || rule.name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}:#{request[:port]}"
+        "Rule #{rule_name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}:#{request[:port]}"
       )
     end
 
     if host_match and not conditions_match do
-      Logger.debug("Rule #{rule[:name] || rule.name} - conditions mismatch")
+      rule_name = if is_map(rule) and not is_struct(rule), do: rule[:name], else: rule.name
+      Logger.debug("Rule #{rule_name} - conditions mismatch")
     end
 
     host_match && conditions_match

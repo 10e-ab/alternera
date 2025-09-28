@@ -1391,14 +1391,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   {host, port}
                 end
 
-              # Broadcast the request without inserting to database
+              # Check if recording is enabled based on compiler options
+              should_record = should_record_exchange(request_data_with_rules, tenant_id)
+
+              # Only broadcast if recording is enabled
               prepared_request =
-                HttpExchangeRecorder.broadcast_request(
-                  request_data_with_rules,
-                  url,
-                  user_id,
-                  auth_info
-                )
+                if should_record do
+                  HttpExchangeRecorder.broadcast_request(
+                    request_data_with_rules,
+                    url,
+                    user_id,
+                    auth_info
+                  )
+                else
+                  # Return a minimal structure for non-recorded requests
+                  %{request_data: request_data_with_rules, url: url, user_id: user_id}
+                end
 
               # Start timing the upstream request
               request_start_time = System.monotonic_time(:millisecond)
@@ -1478,13 +1486,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                       response_with_content_length
                     end
 
-                  # Record the complete exchange (request + response)
-                  HttpExchangeRecorder.record_exchange_async(
-                    prepared_request,
-                    final_response,
-                    response_time,
-                    retry_count
-                  )
+                  # Only record if recording is enabled
+                  if should_record do
+                    HttpExchangeRecorder.record_exchange_async(
+                      prepared_request,
+                      final_response,
+                      response_time,
+                      retry_count
+                    )
+                  end
 
                   # Send the response back to client through SSL
                   send_ssl_response_to_client(ssl_socket, final_response)
@@ -1503,15 +1513,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   {content_type, format} = determine_error_content_type(request_data.headers)
                   error_body = format_error_body(status_code, status_text, reason, format)
 
-                  # Record the failed exchange with actual status code and error body
-                  HttpExchangeRecorder.record_failed_exchange_async(
-                    prepared_request,
-                    reason,
-                    response_time,
-                    status_code,
-                    error_body,
-                    content_type
-                  )
+                  # Only record failure if recording is enabled
+                  if should_record do
+                    HttpExchangeRecorder.record_failed_exchange_async(
+                      prepared_request,
+                      reason,
+                      response_time,
+                      status_code,
+                      error_body,
+                      content_type
+                    )
+                  end
 
                   send_ssl_error_response(
                     ssl_socket,
@@ -1818,14 +1830,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # For ignored hosts, just forward the request without recording
       handle_passthrough_http(socket, request_data, url, auth_info)
     else
-      # Normal processing with recording
+      # Check if recording is enabled based on compiler options
+      should_record = should_record_exchange(request_data, tenant_id)
+
+      # Normal processing with conditional recording
       request_start_time = System.monotonic_time(:millisecond)
 
-      # Broadcast the request without inserting to database
+      # Only broadcast if recording is enabled
       user_id = Map.get(request_data, :user_id)
 
       prepared_request =
-        HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+        if should_record do
+          HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+        else
+          # Return a minimal structure for non-recorded requests
+          %{request_data: request_data, url: url, user_id: user_id}
+        end
 
       # Make upstream request with tenant isolation
       case make_upstream_request(request_data, url, tenant_id) do
@@ -1880,13 +1900,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               response_with_content_length
             end
 
-          # Record the complete exchange (request + response)
-          HttpExchangeRecorder.record_exchange_async(
-            prepared_request,
-            final_response,
-            response_time,
-            retry_count
-          )
+          # Only record if recording is enabled
+          if should_record do
+            HttpExchangeRecorder.record_exchange_async(
+              prepared_request,
+              final_response,
+              response_time,
+              retry_count
+            )
+          end
 
           # Send response back to client
           send_response_to_client(socket, final_response)
@@ -1904,15 +1926,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {content_type, format} = determine_error_content_type(request_data.headers)
           error_body = format_error_body(status_code, status_text, reason, format)
 
-          # Record the failed exchange with actual status code and error body
-          HttpExchangeRecorder.record_failed_exchange_async(
-            prepared_request,
-            reason,
-            response_time,
-            status_code,
-            error_body,
-            content_type
-          )
+          # Only record failure if recording is enabled
+          if should_record do
+            HttpExchangeRecorder.record_failed_exchange_async(
+              prepared_request,
+              reason,
+              response_time,
+              status_code,
+              error_body,
+              content_type
+            )
+          end
 
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
@@ -4069,6 +4093,46 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Routing Rules Integration
 
+  # Helper to check if exchange recording is enabled based on compiler options
+  defp should_record_exchange(request_data, tenant_id) do
+    # First check what evaluation mode we're in
+    case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
+      {:compiled, _module_name, version} ->
+        # We're using compiled rules, check the compiler options
+        case get_compiler_options_for_version(tenant_id, version) do
+          {:ok, options} ->
+            # Check if record_exchanges is enabled (handle both string and atom keys)
+            Map.get(options, "record_exchanges", false) ||
+              Map.get(options, :record_exchanges, false)
+
+          _ ->
+            # Default to recording if we can't get options
+            true
+        end
+
+      :interpreted ->
+        # For interpreted mode, always record
+        true
+    end
+  end
+
+  defp get_compiler_options_for_version(tenant_id, version) do
+    alias ReactiveProxy.RoutingRules.Storage
+
+    case Storage.get_module(tenant_id, version) do
+      {:ok, module_data} when is_map(module_data.metadata) ->
+        # Handle both string and atom keys
+        options =
+          Map.get(module_data.metadata, "compiler_options") ||
+            Map.get(module_data.metadata, :compiler_options, %{})
+
+        {:ok, options}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
   defp apply_routing_rules(request_data, url, tenant_id) do
     # Prepare request for routing engine
     scheme = if(String.starts_with?(url, "https://"), do: "https", else: "http")
@@ -4102,7 +4166,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           original_url: url,
           routing_rules_applied: length(matching_rules) > 0,
           matching_rules: matching_rules,
-          request_id: request.request_id
+          request_id: request.request_id,
+          # Pass through compiled rules tracking fields
+          compiled_rules_version: transformed[:compiled_rules_version],
+          rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
+          rule_evaluation_mode: transformed[:rule_evaluation_mode],
+          # Pass through the record_execution flag
+          record_execution: transformed[:record_execution]
         })
         |> update_uri_from_transformed(transformed)
 

@@ -2913,7 +2913,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         load_opts = opts
 
         exchange =
-          case Ash.load(exchange, [:proxy_user], load_opts) do
+          case Ash.load(
+                 exchange,
+                 [
+                   :proxy_user,
+                   :applied_rule_ids,
+                   :compiled_rules_version,
+                   :rule_evaluation_time_us,
+                   :rule_evaluation_mode
+                 ],
+                 load_opts
+               ) do
             {:ok, loaded} -> loaded
             _ -> exchange
           end
@@ -2949,7 +2959,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
         load_opts = if tenant_id, do: Keyword.put(load_opts, :tenant, tenant_id), else: load_opts
 
-        # Load proxy_user and all body fields explicitly
+        # Load proxy_user and all body fields explicitly, including routing rule metrics
         case Ash.load(
                exchange,
                [
@@ -2960,7 +2970,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  :response_binary_body,
                  :request_headers,
                  :response_headers,
-                 :query_params
+                 :query_params,
+                 :compiled_rules_version,
+                 :rule_evaluation_time_us,
+                 :rule_evaluation_mode
                ],
                load_opts
              ) do

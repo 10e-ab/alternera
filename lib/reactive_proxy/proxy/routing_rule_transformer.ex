@@ -196,7 +196,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     # Determine scheme - use HTTP for internal/local hosts unless they use HTTPS ports
     # This is a common pattern where internal services use HTTP, but respect HTTPS ports
     new_scheme =
-      if String.ends_with?(new_hostname, ".internal") or String.ends_with?(new_hostname, ".local") do
+      if new_hostname == "localhost" or String.ends_with?(new_hostname, ".internal") or
+           String.ends_with?(new_hostname, ".local") do
         # Check if the port suggests HTTPS (443 or ports commonly used for HTTPS like 8443, 9443, etc.)
         if new_port && (new_port == 443 || (new_port > 8000 && rem(new_port, 1000) == 443)) do
           "https"

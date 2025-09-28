@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.RoutingRules.{RoutingRule, CompilationSupervisor, Storage}
 
   @impl true
   def mount(_params, session, socket) do
@@ -25,11 +25,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:selected_rule, nil)
       |> assign(:show_editor, false)
       |> assign(:show_test, false)
+      |> assign(:compilation_status, nil)
+      |> assign(:available_versions, [])
+      |> assign(:active_version, nil)
+      |> assign(:compiling, false)
+      |> assign(:show_compile_modal, false)
+      |> assign(:compile_options, %{
+        record_execution: true,
+        record_exchanges: true,
+        debug_mode: false
+      })
+      |> assign(:compilation_task, nil)
+      |> assign(:enabled_rules_count, 0)
       |> then(fn s ->
         if tenant_id do
-          load_rules(s)
+          s
+          |> load_rules()
+          |> load_compilation_status()
         else
-          assign(s, :rules, [])
+          s
+          |> assign(:rules, [])
         end
       end)
 
@@ -242,6 +257,284 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
+  def handle_event("show_compile_modal", _params, socket) do
+    {:noreply, assign(socket, :show_compile_modal, true)}
+  end
+
+  def handle_event("close_compile_modal", _params, socket) do
+    {:noreply, assign(socket, :show_compile_modal, false)}
+  end
+
+  def handle_event("toggle_compile_option", %{"option" => option}, socket) do
+    options = socket.assigns.compile_options
+    key = String.to_existing_atom(option)
+    updated_options = Map.put(options, key, !Map.get(options, key))
+    {:noreply, assign(socket, :compile_options, updated_options)}
+  end
+
+  def handle_event("compile_rules", _params, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+    options = socket.assigns.compile_options
+
+    # Check if user has permission (must be tenant admin)
+    if has_compile_permission?(current_user, tenant_id) do
+      socket =
+        socket
+        |> assign(:compiling, true)
+        |> assign(:show_compile_modal, false)
+
+      # Schedule periodic status check while compiling
+      if connected?(socket) do
+        Process.send_after(self(), :check_compilation_progress, 1000)
+      end
+
+      # Start compilation with options and track the task
+      parent = self()
+
+      task =
+        Task.async(fn ->
+          # In test environment, allow the task to access the database sandbox
+          if Application.get_env(:reactive_proxy, :sql_sandbox) do
+            Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+          end
+
+          # Pass the options to the compilation supervisor
+          # IMPORTANT: load_after_compile is set to false to prevent automatic activation
+          result =
+            CompilationSupervisor.compile_tenant(tenant_id,
+              load_after_compile: false,
+              compiler_options: options
+            )
+
+          # Store the recording preferences (this would be saved to user/tenant settings)
+          if options.debug_mode do
+            require Logger
+            Logger.info("Compiling rules with debug mode enabled for tenant #{tenant_id}")
+            Logger.info("Options: #{inspect(options)}")
+          end
+
+          result
+        end)
+
+      # Store the task reference so we can handle its completion
+      socket = assign(socket, :compilation_task, task)
+
+      # Send immediate feedback
+      socket = put_flash(socket, :info, "Compilation started with selected options...")
+      {:noreply, socket}
+    else
+      socket = put_flash(socket, :error, "You don't have permission to compile rules")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("download_source", %{"version" => version_str}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    if has_compile_permission?(current_user, tenant_id) do
+      version = String.to_integer(version_str)
+
+      # Get the source code from storage
+      case Storage.get_module(tenant_id, version) do
+        {:ok, module_data} when not is_nil(module_data.source_code) ->
+          # Create filename with tenant and version info
+          clean_tenant_id = String.slice(tenant_id, 0..7)
+          filename = "routing_rules_#{clean_tenant_id}_v#{version}.ex"
+
+          # Send the source code as a download (encode in base64)
+          socket =
+            socket
+            |> push_event("download", %{
+              filename: filename,
+              content: Base.encode64(module_data.source_code),
+              content_type: "text/x-elixir"
+            })
+            |> put_flash(:info, "Downloading source for version #{version}")
+
+          {:noreply, socket}
+
+        {:ok, _} ->
+          socket = put_flash(socket, :error, "Source code not available for version #{version}")
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          socket = put_flash(socket, :error, "Failed to retrieve source for version #{version}")
+          {:noreply, socket}
+      end
+    else
+      socket = put_flash(socket, :error, "You don't have permission to download source code")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("set_active_version", params, socket) do
+    require Logger
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    version = params["version"]
+    Logger.info("set_active_version event received with params: #{inspect(params)}")
+
+    Logger.info(
+      "Version extracted: #{inspect(version)}, is_binary: #{is_binary(version)}, byte_size: #{if is_binary(version), do: byte_size(version), else: "N/A"}"
+    )
+
+    if has_compile_permission?(current_user, tenant_id) do
+      # Parse version (might be "" for nil)
+      active_version =
+        case version do
+          "" -> nil
+          nil -> nil
+          v when is_binary(v) and v != "" -> String.to_integer(v)
+          v when is_integer(v) -> v
+        end
+
+      Logger.info("Parsed active_version: #{inspect(active_version)}")
+
+      # Update active version
+      # First get the compilation status record
+      case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+        {:ok, [status]} ->
+          Logger.info(
+            "Current status before update: active_version=#{inspect(status.active_version)}"
+          )
+
+          # Update the active version on the status record
+          case RoutingRules.update_compilation_status(status, %{active_version: active_version},
+                 authorize?: false
+               ) do
+            {:ok, updated_status} ->
+              Logger.info("Successfully updated to: #{inspect(updated_status.active_version)}")
+
+              # Load the compiled module if switching to a compiled version
+              if active_version do
+                case ReactiveProxy.RoutingRules.Runtime.load_module(tenant_id, active_version) do
+                  :ok ->
+                    Logger.info(
+                      "Successfully loaded compiled module for version #{active_version}"
+                    )
+
+                  {:error, reason} ->
+                    Logger.warning("Failed to load compiled module: #{inspect(reason)}")
+                end
+              end
+
+              socket =
+                socket
+                |> put_flash(
+                  :info,
+                  "Active version updated to #{if active_version, do: "Version #{active_version}", else: "None (Interpreted)"}"
+                )
+                |> load_compilation_status()
+
+              {:noreply, socket}
+
+            {:error, error} ->
+              Logger.error("Failed to update active version: #{inspect(error)}")
+              socket = put_flash(socket, :error, "Failed to update active version")
+              {:noreply, socket}
+          end
+
+        error ->
+          Logger.error("No compilation status found: #{inspect(error)}")
+          socket = put_flash(socket, :error, "No compilation status found")
+          {:noreply, socket}
+      end
+    else
+      socket = put_flash(socket, :error, "You don't have permission to change the active version")
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_info(:check_compilation_progress, socket) do
+    # Only check if we're still compiling
+    if socket.assigns[:compiling] do
+      prev_status = socket.assigns[:compilation_status]
+      socket = load_compilation_status(socket)
+      new_status = socket.assigns[:compilation_status]
+
+      # Check if compilation just completed
+      socket = if prev_status != new_status && new_status == "compiled" do
+        socket
+        |> push_event("notification", %{
+          type: "success",
+          message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+        })
+      else
+        socket
+      end
+
+      # Schedule another check if still compiling
+      if socket.assigns.compiling do
+        Process.send_after(self(), :check_compilation_progress, 1000)
+      end
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_info({ref, result}, socket) when is_reference(ref) do
+    # Check if this is our compilation task
+    if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
+      # Clean up the task
+      Process.demonitor(ref, [:flush])
+
+      socket =
+        socket
+        |> assign(:compilation_task, nil)
+        |> assign(:compiling, false)
+
+      # Handle the compilation result
+      case result do
+        :ok ->
+          socket =
+            socket
+            |> put_flash(:info, "✅ Rules compiled successfully!")
+            # Refresh status and available versions
+            |> load_compilation_status()
+            # Refresh rules in case hash needs updating
+            |> load_rules()
+
+          {:noreply, socket}
+
+        {:error, reason} ->
+          error_message =
+            case reason do
+              :already_compiling -> "Compilation already in progress"
+              _ -> "Compilation failed: #{inspect(reason)}"
+            end
+
+          socket = put_flash(socket, :error, error_message)
+          {:noreply, socket}
+      end
+    else
+      # Not our task, ignore
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
+    # Handle task crash
+    if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
+      socket =
+        socket
+        |> assign(:compilation_task, nil)
+        |> assign(:compiling, false)
+        |> put_flash(:error, "Compilation process crashed")
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
   @impl true
   def handle_info({:rule_saved, action}, socket) do
     message =
@@ -271,6 +564,76 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
+  # Handle compilation result
+  def handle_info({ref, :ok}, socket) when is_reference(ref) do
+    # Compilation succeeded
+    Process.demonitor(ref, [:flush])
+
+    socket =
+      socket
+      |> assign(:compiling, false)
+      |> put_flash(:info, "Rules compiled successfully!")
+      |> load_compilation_status()
+
+    {:noreply, socket}
+  end
+
+  def handle_info({ref, {:ok, _compilation_result}}, socket) when is_reference(ref) do
+    # Compilation succeeded (alternative format)
+    Process.demonitor(ref, [:flush])
+
+    socket = load_compilation_status(socket)
+
+    socket =
+      socket
+      |> assign(:compiling, false)
+      |> push_event("notification", %{
+        type: "success",
+        message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_info({ref, {:error, reason}}, socket) when is_reference(ref) do
+    # Compilation failed
+    Process.demonitor(ref, [:flush])
+
+    socket =
+      socket
+      |> assign(:compiling, false)
+      |> put_flash(:error, "Compilation failed: #{inspect(reason)}")
+
+    {:noreply, socket}
+  end
+
+
+  def handle_info({:compilation_completed, payload}, socket) do
+    # Handle the compilation completed broadcast
+    socket = case payload.status do
+      :success ->
+        socket
+        |> assign(:compiling, false)
+        |> load_compilation_status()  # Reload status and versions
+        |> load_rules()  # Reload rules to update hash
+        |> push_event("notification", %{
+          type: "success",
+          message: "✅ Rules compiled successfully! Version #{payload.version} is now ready to be used."
+        })
+
+      :failed ->
+        socket
+        |> assign(:compiling, false)
+        |> load_compilation_status()
+        |> push_event("notification", %{
+          type: "error",
+          message: "Compilation failed: #{inspect(payload.error)}"
+        })
+    end
+
+    {:noreply, socket}
+  end
+
   defp load_rules(socket) do
     rules =
       if socket.assigns.tenant_id do
@@ -286,7 +649,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         []
       end
 
-    assign(socket, :rules, rules)
+    enabled_count = Enum.count(rules, & &1.enabled)
+
+    socket
+    |> assign(:rules, rules)
+    |> assign(:enabled_rules_count, enabled_count)
   end
 
   defp get_tenant_id(session, current_user) do
@@ -318,194 +685,628 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     List.insert_at(remaining, to_index, moved_rule)
   end
 
+  defp load_compilation_status(socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+      {:ok, [status | _]} ->
+        # Found a compilation status record
+        socket
+        |> assign(:compilation_status, status)
+        |> assign(:available_versions, status.available_versions || [])
+        |> assign(:active_version, status.active_version)
+
+      {:ok, []} ->
+        # No compilation status yet
+        socket
+        |> assign(:compilation_status, nil)
+        |> assign(:available_versions, [])
+        |> assign(:active_version, nil)
+
+      _ ->
+        # Error case
+        socket
+        |> assign(:compilation_status, nil)
+        |> assign(:available_versions, [])
+        |> assign(:active_version, nil)
+    end
+  end
+
+  defp has_compile_permission?(user, tenant_id) do
+    # Check if user is super admin or tenant admin
+    user && (user.is_super_admin || is_tenant_admin?(user, tenant_id))
+  end
+
+  defp is_tenant_admin?(user, tenant_id) do
+    # Check user's role in the tenant using the by_user_and_tenant query
+    case ReactiveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user.id, tenant_id,
+           authorize?: false
+         ) do
+      {:ok, [membership | _]} ->
+        # Check if the user has tenant_admin role
+        membership.role == :tenant_admin && !membership.disabled
+
+      _ ->
+        false
+    end
+  end
+
+  defp rules_changed_after_compilation?(rules, compiled_at) do
+    # Check if any rule (enabled or disabled) was modified after compilation
+    # This catches all changes including enabling/disabling rules
+    Enum.any?(rules, fn rule ->
+      DateTime.compare(rule.updated_at, compiled_at) == :gt
+    end)
+  end
+
+  defp format_datetime(datetime) do
+    Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
+  end
+
+  defp get_version_compiler_options(tenant_id, version) do
+    case Storage.get_module(tenant_id, version) do
+      {:ok, module_data} when is_map(module_data.metadata) ->
+        # Try both atom and string keys since metadata might have string keys
+        Map.get(module_data.metadata, :compiler_options) ||
+          Map.get(module_data.metadata, "compiler_options", %{})
+
+      _ ->
+        %{}
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={assigns[:current_user]}>
-      <div :if={@tenant_id == nil} class="text-center py-12">
-        <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
-        <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
-        <p class="mt-1 text-sm text-gray-500">
-          Please select a tenant from the dropdown in the navigation bar to manage routing rules.
-        </p>
-      </div>
-
-      <div :if={@tenant_id != nil}>
-        <div class="mb-6">
-          <h1 class="text-3xl font-bold">Routing Rules</h1>
-          <p class="text-gray-600 mt-1">Configure request routing and transformation rules</p>
+    <div id="routing-rules-live" phx-hook="Download">
+      <Layouts.app flash={@flash} current_user={assigns[:current_user]}>
+        <div :if={@tenant_id == nil} class="text-center py-12">
+          <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
+          <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
+          <p class="mt-1 text-sm text-gray-500">
+            Please select a tenant from the dropdown in the navigation bar to manage routing rules.
+          </p>
         </div>
 
-        <div class="bg-white dark:bg-gray-800 rounded-lg shadow">
-          <div class="p-6 border-b border-gray-200 dark:border-gray-700">
-            <div class="flex justify-between items-center">
-              <h2 class="text-lg font-medium">Rules for Tenant</h2>
-              <.link
-                patch={~p"/routing-rules/new"}
-                class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700"
-              >
-                <.icon name="hero-plus" class="h-4 w-4 mr-2" /> Add Rule
-              </.link>
-            </div>
+        <div :if={@tenant_id != nil}>
+          <div class="mb-6">
+            <h1 class="text-3xl font-bold">Routing Rules</h1>
+            <p class="text-gray-600 mt-1">Configure request routing and transformation rules</p>
           </div>
-
-          <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-              <thead class="bg-gray-50 dark:bg-gray-900">
-                <tr>
-                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Priority
-                  </th>
-                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Name / Pattern
-                  </th>
-                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Continue
-                  </th>
-                  <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                <tr :for={rule <- @rules} class="hover:bg-gray-50 dark:hover:bg-gray-700">
-                  <td class="px-6 py-4 whitespace-nowrap text-sm">
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                      {rule.priority}
-                    </span>
-                  </td>
-                  <td class="px-6 py-4">
-                    <div class="text-sm font-medium text-gray-900 dark:text-white">
-                      {rule.name}
-                    </div>
-                    <div class="text-sm text-gray-500 dark:text-gray-400">
-                      <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
-                        {rule.host_pattern}
-                      </code>
-                    </div>
-                    <div :if={rule.description} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      {rule.description}
-                    </div>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <.link
-                      phx-click="toggle_enabled"
-                      phx-value-rule_id={rule.id}
-                      class={[
-                        "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
-                        if(rule.enabled,
-                          do:
-                            "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
-                          else:
-                            "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                        )
-                      ]}
-                    >
-                      {if rule.enabled, do: "Enabled", else: "Disabled"}
-                    </.link>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    <%= if Map.get(rule, :continue, false) do %>
-                      <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                        <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
-                      </span>
+          
+    <!-- Compilation Status Bar -->
+          <div
+            :if={has_compile_permission?(@current_user, @tenant_id)}
+            class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4"
+          >
+            <div class="p-4">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center space-x-4">
+                  <!-- Compile Button -->
+                  <button
+                    id="compile-rules-button"
+                    phx-click="show_compile_modal"
+                    disabled={@compiling || @enabled_rules_count == 0}
+                    class={[
+                      "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
+                      if(@compiling || @enabled_rules_count == 0,
+                        do: "bg-gray-300 text-gray-500 cursor-not-allowed",
+                        else: "bg-green-600 text-white hover:bg-green-700"
+                      )
+                    ]}
+                  >
+                    <%= if @compiling do %>
+                      <svg
+                        class="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                      >
+                        <circle
+                          class="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          stroke-width="4"
+                        >
+                        </circle>
+                        <path
+                          class="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                        >
+                        </path>
+                      </svg>
+                      Compiling...
                     <% else %>
-                      <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
-                        <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
-                      </span>
+                      <.icon name="hero-cpu-chip" class="h-4 w-4 mr-2" /> Compile Rules
                     <% end %>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <div class="flex items-center justify-end space-x-2">
-                      <button
-                        phx-click="test_rule"
-                        phx-value-id={rule.id}
-                        class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-                        title="Test Rule"
+                  </button>
+                  
+    <!-- Version Selector and Download -->
+                  <div class="flex items-center space-x-2">
+                    <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Active Version:
+                    </label>
+                    <form phx-change="set_active_version" id="version-selector-form">
+                      <select
+                        name="version"
+                        id={"version-select-#{System.unique_integer([:positive])}"}
+                        disabled={@compiling}
+                        class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
                       >
-                        <.icon name="hero-beaker" class="h-4 w-4" />
-                      </button>
-                      <.link
-                        patch={~p"/routing-rules/#{rule}/edit"}
-                        class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
-                      >
-                        <.icon name="hero-pencil" class="h-4 w-4" />
-                      </.link>
-                      <button
-                        phx-click="delete"
-                        phx-value-id={rule.id}
-                        data-confirm="Are you sure you want to delete this rule?"
-                        class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                      >
-                        <.icon name="hero-trash" class="h-4 w-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                        <option value="" selected={@active_version == nil}>
+                          None (Use Interpreted)
+                        </option>
+                        <%= for version <- @available_versions do %>
+                          <option value={to_string(version)} selected={@active_version == version}>
+                            Version {version}
+                          </option>
+                        <% end %>
+                      </select>
+                    </form>
 
-            <div :if={@rules == []} class="text-center py-12">
-              <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
-              <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">No routing rules</h3>
-              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                Get started by creating a new routing rule.
-              </p>
-              <div class="mt-6">
-                <.link
-                  patch={~p"/routing-rules/new"}
-                  class="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
-                >
-                  <.icon name="hero-plus" class="h-4 w-4 mr-2" /> New Rule
-                </.link>
+                    <%= if @active_version && @active_version != nil do %>
+                      <button
+                        phx-click="download_source"
+                        phx-value-version={@active_version}
+                        class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                        title="Download source code for active version"
+                      >
+                        <.icon name="hero-arrow-down-tray" class="h-4 w-4" />
+                        <span class="ml-1">Source</span>
+                      </button>
+                    <% end %>
+                  </div>
+                  
+    <!-- Status Indicator and Compiler Options -->
+                  <div class="flex items-center space-x-2">
+                    <%= cond do %>
+                      <% @compiling -> %>
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                          <svg
+                            class="animate-pulse -ml-0.5 mr-1 h-2 w-2"
+                            fill="currentColor"
+                            viewBox="0 0 8 8"
+                          >
+                            <circle cx="4" cy="4" r="3" />
+                          </svg>
+                          Compiling
+                        </span>
+                      <% @compilation_status && @compilation_status.status == "compiled" && @active_version -> %>
+                        <!-- Only show compiler option badges when compiled -->
+                        <% active_options = get_version_compiler_options(@tenant_id, @active_version) %>
+                        <% # Handle both string and atom keys in options
+                        record_execution =
+                          Map.get(active_options, :record_execution) ||
+                            Map.get(active_options, "record_execution", false)
+
+                        record_exchanges =
+                          Map.get(active_options, :record_exchanges) ||
+                            Map.get(active_options, "record_exchanges", false)
+
+                        debug_mode =
+                          Map.get(active_options, :debug_mode) ||
+                            Map.get(active_options, "debug_mode", false) %>
+                        <%= if record_execution do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+                            title="Recording rule execution metrics"
+                          >
+                            <.icon name="hero-chart-bar" class="h-3 w-3 mr-1" /> Metrics
+                          </span>
+                        <% end %>
+                        <%= if record_exchanges do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                            title="Recording HTTP exchanges"
+                          >
+                            <.icon name="hero-arrows-right-left" class="h-3 w-3 mr-1" /> Recording
+                          </span>
+                        <% end %>
+                        <%= if debug_mode do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300"
+                            title="Debug mode enabled"
+                          >
+                            <.icon name="hero-bug-ant" class="h-3 w-3 mr-1" /> Debug
+                          </span>
+                        <% end %>
+                        <%= if !record_execution && !record_exchanges do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                            title="No recording enabled"
+                          >
+                            <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
+                          </span>
+                        <% end %>
+                      <% @compilation_status && @compilation_status.status == "failed" -> %>
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+                          <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
+                            <circle cx="4" cy="4" r="3" />
+                          </svg>
+                          Failed
+                        </span>
+                      <% true -> %>
+                        <!-- Show warning if rules changed -->
+                        <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@rules, @compilation_status.compiled_at) do %>
+                          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+                            <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" />
+                            Rules changed
+                          </span>
+                        <% end %>
+                    <% end %>
+                  </div>
+                </div>
+                
+    <!-- Last Compiled Info and Compiler Options -->
+                <%= if @compilation_status && @compilation_status.compiled_at do %>
+                  <div class="text-xs text-gray-500 dark:text-gray-400">
+                    Last compiled: {format_datetime(@compilation_status.compiled_at)}
+                  </div>
+                <% end %>
               </div>
             </div>
           </div>
+
+          <!-- Compilation Progress -->
+          <div
+            :if={@compiling}
+            class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
+            data-compilation-status="compiling"
+          >
+            <div class="p-4">
+              <div class="flex items-center">
+                <div class="flex-shrink-0">
+                  <svg class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  </svg>
+                </div>
+                <div class="ml-3">
+                  <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
+                    Compilation in progress...
+                  </h3>
+                  <div class="mt-2 text-sm text-blue-700 dark:text-blue-300">
+                    <p>Compiling routing rules for optimal performance</p>
+                  </div>
+                </div>
+              </div>
+              <!-- Progress bar -->
+              <div class="mt-4">
+                <div class="bg-blue-200 dark:bg-blue-700 rounded-full h-2 overflow-hidden progress-bar">
+                  <div class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse" style="width: 100%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white dark:bg-gray-800 rounded-lg shadow">
+            <div class="p-6 border-b border-gray-200 dark:border-gray-700">
+              <div class="flex justify-between items-center">
+                <h2 class="text-lg font-medium">Rules for Tenant</h2>
+                <.link
+                  patch={~p"/routing-rules/new"}
+                  class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700"
+                >
+                  <.icon name="hero-plus" class="h-4 w-4 mr-2" /> Add Rule
+                </.link>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                <thead class="bg-gray-50 dark:bg-gray-900">
+                  <tr>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                      Priority
+                    </th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                      Name / Pattern
+                    </th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                      Status
+                    </th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                      Continue
+                    </th>
+                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                  <tr :for={rule <- @rules} class="hover:bg-gray-50 dark:hover:bg-gray-700">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                        {rule.priority}
+                      </span>
+                    </td>
+                    <td class="px-6 py-4">
+                      <div class="text-sm font-medium text-gray-900 dark:text-white">
+                        {rule.name}
+                      </div>
+                      <div class="text-sm text-gray-500 dark:text-gray-400">
+                        <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                          {rule.host_pattern}
+                        </code>
+                      </div>
+                      <div
+                        :if={rule.description}
+                        class="text-xs text-gray-500 dark:text-gray-400 mt-1"
+                      >
+                        {rule.description}
+                      </div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                      <.link
+                        phx-click="toggle_enabled"
+                        phx-value-rule_id={rule.id}
+                        class={[
+                          "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
+                          if(rule.enabled,
+                            do:
+                              "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
+                            else:
+                              "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                          )
+                        ]}
+                      >
+                        {if rule.enabled, do: "Enabled", else: "Disabled"}
+                      </.link>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                      <%= if Map.get(rule, :continue, false) do %>
+                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                          <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
+                        </span>
+                      <% else %>
+                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+                          <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
+                        </span>
+                      <% end %>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                      <div class="flex items-center justify-end space-x-2">
+                        <button
+                          phx-click="test_rule"
+                          phx-value-id={rule.id}
+                          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+                          title="Test Rule"
+                        >
+                          <.icon name="hero-beaker" class="h-4 w-4" />
+                        </button>
+                        <.link
+                          patch={~p"/routing-rules/#{rule}/edit"}
+                          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                        >
+                          <.icon name="hero-pencil" class="h-4 w-4" />
+                        </.link>
+                        <button
+                          phx-click="delete"
+                          phx-value-id={rule.id}
+                          data-confirm="Are you sure you want to delete this rule?"
+                          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                        >
+                          <.icon name="hero-trash" class="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div :if={@rules == []} class="text-center py-12">
+                <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
+                <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">
+                  No routing rules
+                </h3>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  Get started by creating a new routing rule.
+                </p>
+                <div class="mt-6">
+                  <.link
+                    patch={~p"/routing-rules/new"}
+                    class="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
+                  >
+                    <.icon name="hero-plus" class="h-4 w-4 mr-2" /> New Rule
+                  </.link>
+                </div>
+              </div>
+            </div>
+          </div>
+          
+    <!-- Editor Modal -->
+          <%= if @show_editor do %>
+            <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+              <div
+                class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white dark:bg-gray-800"
+                phx-click-away="close_editor"
+              >
+                <.live_component
+                  module={ReactiveProxyWeb.RoutingRulesLive.Editor}
+                  id={@selected_rule.id || :new}
+                  rule={@selected_rule}
+                  tenant_id={@tenant_id}
+                  current_user={@current_user}
+                />
+              </div>
+            </div>
+          <% end %>
+          
+    <!-- Test Modal -->
+          <%= if @show_test do %>
+            <div
+              class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50"
+              phx-window-keydown="close_test"
+              phx-key="Escape"
+            >
+              <div
+                class="relative top-20 mx-auto p-5 border max-w-2xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
+                phx-click-away="close_test"
+              >
+                <.live_component
+                  module={ReactiveProxyWeb.RoutingRulesLive.Test}
+                  id={"test-#{@selected_rule.id}"}
+                  rule={@selected_rule}
+                  tenant_id={@tenant_id}
+                />
+              </div>
+            </div>
+          <% end %>
         </div>
         
-    <!-- Editor Modal -->
-        <%= if @show_editor do %>
-          <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-            <div
-              class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white dark:bg-gray-800"
-              phx-click-away="close_editor"
-            >
-              <.live_component
-                module={ReactiveProxyWeb.RoutingRulesLive.Editor}
-                id={@selected_rule.id || :new}
-                rule={@selected_rule}
-                tenant_id={@tenant_id}
-                current_user={@current_user}
-              />
-            </div>
-          </div>
-        <% end %>
-        
-    <!-- Test Modal -->
-        <%= if @show_test do %>
+    <!-- Compilation Options Modal -->
+        <%= if @show_compile_modal do %>
           <div
-            class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50"
-            phx-window-keydown="close_test"
-            phx-key="Escape"
+            class="fixed inset-0 z-50 overflow-y-auto"
+            aria-labelledby="modal-title"
+            role="dialog"
+            aria-modal="true"
           >
-            <div
-              class="relative top-20 mx-auto p-5 border max-w-2xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
-              phx-click-away="close_test"
-            >
-              <.live_component
-                module={ReactiveProxyWeb.RoutingRulesLive.Test}
-                id={"test-#{@selected_rule.id}"}
-                rule={@selected_rule}
-                tenant_id={@tenant_id}
-              />
+            <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:p-0">
+              <!-- Background overlay -->
+              <div
+                class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
+                phx-click="close_compile_modal"
+              >
+              </div>
+              
+    <!-- Modal panel -->
+              <div class="relative inline-block align-middle bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:max-w-lg sm:w-full">
+                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                  <div class="sm:flex sm:items-start">
+                    <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-green-100 dark:bg-green-900 sm:mx-0 sm:h-10 sm:w-10">
+                      <svg
+                        class="h-6 w-6 text-green-600 dark:text-green-400"
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                        />
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                      </svg>
+                    </div>
+                    <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
+                      <h3
+                        class="text-lg leading-6 font-medium text-gray-900 dark:text-white"
+                        id="modal-title"
+                      >
+                        Compilation Options
+                      </h3>
+                      <div class="mt-4 space-y-4">
+                        <!-- Record Rule Execution Metrics -->
+                        <div class="flex items-start">
+                          <div class="flex items-center h-5">
+                            <input
+                              id="record-execution"
+                              type="checkbox"
+                              checked={@compile_options.record_execution}
+                              phx-click="toggle_compile_option"
+                              phx-value-option="record_execution"
+                              class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                            />
+                          </div>
+                          <div class="ml-3 text-sm">
+                            <label
+                              for="record-execution"
+                              class="font-medium text-gray-700 dark:text-gray-300"
+                            >
+                              Record rule execution
+                            </label>
+                            <p class="text-gray-500 dark:text-gray-400">
+                              Save detailed rule execution records to the database for performance analysis
+                            </p>
+                          </div>
+                        </div>
+                        
+    <!-- Record HTTP Exchanges -->
+                        <div class="flex items-start">
+                          <div class="flex items-center h-5">
+                            <input
+                              id="record-exchanges"
+                              type="checkbox"
+                              checked={@compile_options.record_exchanges}
+                              phx-click="toggle_compile_option"
+                              phx-value-option="record_exchanges"
+                              class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                            />
+                          </div>
+                          <div class="ml-3 text-sm">
+                            <label
+                              for="record-exchanges"
+                              class="font-medium text-gray-700 dark:text-gray-300"
+                            >
+                              Record HTTP exchanges
+                            </label>
+                            <p class="text-gray-500 dark:text-gray-400">
+                              Store all HTTP requests and responses in the database (will impact performance with high traffic)
+                            </p>
+                          </div>
+                        </div>
+                        
+    <!-- Debug Mode -->
+                        <div class="flex items-start">
+                          <div class="flex items-center h-5">
+                            <input
+                              id="debug-mode"
+                              type="checkbox"
+                              checked={@compile_options.debug_mode}
+                              phx-click="toggle_compile_option"
+                              phx-value-option="debug_mode"
+                              class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                            />
+                          </div>
+                          <div class="ml-3 text-sm">
+                            <label
+                              for="debug-mode"
+                              class="font-medium text-gray-700 dark:text-gray-300"
+                            >
+                              Enable debug mode
+                            </label>
+                            <p class="text-gray-500 dark:text-gray-400">
+                              Generate detailed compilation logs for troubleshooting rule issues
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="bg-gray-50 dark:bg-gray-900 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+                  <button
+                    type="button"
+                    phx-click="compile_rules"
+                    class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:ml-3 sm:w-auto sm:text-sm"
+                  >
+                    Compile Rules
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="close_compile_modal"
+                    class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-700 text-base font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         <% end %>
-      </div>
-    </Layouts.app>
+      </Layouts.app>
+    </div>
     """
   end
 end
