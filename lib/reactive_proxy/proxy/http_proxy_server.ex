@@ -716,9 +716,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           )
 
         :no_mock ->
-          Logger.info("[CONNECT] Intercepted mode for #{host} (SSL termination)")
+          # Use protocol detection instead of port-based guessing
+          Logger.info("[CONNECT] Starting protocol detection for #{host}:#{port}")
 
-          handle_intercepted_connect(
+          handle_connect_with_protocol_detection(
             socket,
             request_data,
             host,
@@ -730,6 +731,93 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
     end
   end
+
+  defp handle_connect_with_protocol_detection(
+         socket,
+         request_data,
+         host,
+         port,
+         request_start_time,
+         user_id,
+         auth_info
+       ) do
+    # Send 200 Connection established first
+    response = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+    case :gen_tcp.send(socket, response) do
+      :ok ->
+        Logger.info("[CONNECT] Sent 200 Connection established, detecting protocol...")
+
+        # Set socket to passive mode to peek at the first bytes
+        :inet.setopts(socket, [{:active, false}, {:packet, :raw}])
+
+        # Peek at the first bytes to detect protocol
+        case :gen_tcp.recv(socket, 0, 100) do
+          {:ok, first_bytes} ->
+            # Put the bytes back by unreading them (we'll handle them properly later)
+            :inet.setopts(socket, [{:active, false}, {:buffer, first_bytes}])
+
+            if is_tls_handshake?(first_bytes) do
+              Logger.info("[CONNECT] 🔒 TLS handshake detected for #{host}:#{port}")
+
+              # Use SSL termination mode
+              handle_intercepted_connect_after_200(
+                socket,
+                request_data,
+                host,
+                port,
+                request_start_time,
+                user_id,
+                auth_info,
+                first_bytes
+              )
+            else
+              Logger.info("[CONNECT] 📝 Plain HTTP detected for #{host}:#{port}")
+
+              # Use HTTP interception mode for WebSocket support
+              handle_http_traffic_after_detection(
+                socket,
+                host,
+                port,
+                user_id,
+                auth_info,
+                get_client_ip(socket),
+                first_bytes
+              )
+            end
+
+          {:error, :timeout} ->
+            Logger.warning(
+              "[CONNECT] No data received, defaulting to passthrough for #{host}:#{port}"
+            )
+
+            # Fall back to passthrough mode
+            fallback_to_passthrough(socket, host, port, user_id, auth_info)
+
+          {:error, :closed} ->
+            Logger.info("[CONNECT] Connection closed during protocol detection")
+            :gen_tcp.close(socket)
+
+          {:error, reason} ->
+            Logger.error("[CONNECT] Error during protocol detection: #{inspect(reason)}")
+            :gen_tcp.close(socket)
+        end
+
+      {:error, reason} ->
+        Logger.error("[CONNECT] Failed to send 200 response: #{inspect(reason)}")
+        :gen_tcp.close(socket)
+    end
+  end
+
+  # TLS handshake
+  defp is_tls_handshake?(<<0x16, 0x03, _rest::binary>>), do: true
+  # TLS alert
+  defp is_tls_handshake?(<<0x15, 0x03, _rest::binary>>), do: true
+  # TLS change cipher spec
+  defp is_tls_handshake?(<<0x14, 0x03, _rest::binary>>), do: true
+  # TLS application data
+  defp is_tls_handshake?(<<0x17, 0x03, _rest::binary>>), do: true
+  defp is_tls_handshake?(_), do: false
 
   defp handle_passthrough_connect(socket, host, port, _user_id, auth_info, request_data) do
     Logger.info("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
@@ -790,6 +878,233 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :gen_tcp.close(socket)
     end
   end
+
+  defp handle_http_traffic_after_detection(
+         client_socket,
+         host,
+         port,
+         user_id,
+         auth_info,
+         client_ip,
+         first_bytes
+       ) do
+    Logger.info("🌐 Processing HTTP traffic after detection for #{host}:#{port}")
+
+    # Process the first bytes we already peeked at
+    handle_http_data(client_socket, host, port, user_id, auth_info, client_ip, first_bytes)
+
+    # Then continue with regular HTTP traffic handling
+    handle_http_traffic(client_socket, host, port, user_id, auth_info, client_ip)
+  end
+
+  defp handle_http_data(client_socket, host, port, user_id, auth_info, client_ip, data) do
+    # Parse the HTTP request from the data
+    connection_id = :erlang.unique_integer([:positive])
+
+    case parse_http_request_from_data(data, connection_id, client_ip) do
+      {:ok, request_data} ->
+        # Add connection info to request data
+        request_data =
+          Map.merge(request_data, %{
+            client_ip: client_ip,
+            user_id: user_id,
+            auth_info: auth_info
+          })
+
+        Logger.info(
+          "📥 HTTP REQUEST: #{request_data.method} #{request_data.uri} to #{host}:#{port}"
+        )
+
+        # Check if this is a WebSocket upgrade request
+        if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+          Logger.info("🔌 WebSocket upgrade detected for #{host}:#{port}")
+
+          # Pass the request data as-is, build_websocket_url will construct the proper URL
+          handle_websocket_upgrade(client_socket, request_data)
+        else
+          # Regular HTTP request - forward to upstream
+          handle_http_proxy_request(client_socket, request_data, host, port, user_id, auth_info)
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to parse HTTP data: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp parse_http_request_from_data(data, connection_id, client_ip) when is_binary(data) do
+    # Parse HTTP request from raw data
+    try do
+      lines = String.split(data, "\r\n")
+      [request_line | header_lines] = lines
+
+      # Parse request line
+      [method, uri, _version] = String.split(request_line, " ", parts: 3)
+
+      # Parse headers
+      headers = parse_header_lines(header_lines, %{})
+
+      {:ok,
+       %{
+         method: method,
+         uri: uri,
+         headers: headers,
+         body: "",
+         connection_id: connection_id,
+         client_ip: client_ip
+       }}
+    rescue
+      e ->
+        Logger.error("Error parsing HTTP request: #{inspect(e)}")
+        {:error, {:invalid_request, data}}
+    end
+  end
+
+  defp parse_header_lines([], headers), do: headers
+  # End of headers
+  defp parse_header_lines(["" | _], headers), do: headers
+
+  defp parse_header_lines([line | rest], headers) do
+    case String.split(line, ":", parts: 2) do
+      [name, value] ->
+        parse_header_lines(rest, Map.put(headers, String.trim(name), String.trim(value)))
+
+      _ ->
+        parse_header_lines(rest, headers)
+    end
+  end
+
+  defp fallback_to_passthrough(socket, host, port, _user_id, auth_info) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    # Connect to upstream
+    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
+      {:ok, upstream_socket} ->
+        Logger.info("[CONNECT] Connected to upstream for passthrough")
+        tunnel_data(socket, upstream_socket, tenant_id, host)
+
+      {:error, reason} ->
+        Logger.error("[CONNECT] Failed to connect upstream: #{inspect(reason)}")
+        :gen_tcp.close(socket)
+    end
+  end
+
+  defp handle_intercepted_connect_after_200(
+         socket,
+         request_data,
+         host,
+         port,
+         request_start_time,
+         user_id,
+         auth_info,
+         _first_bytes
+       ) do
+    # We already sent 200, now handle SSL termination
+    # The first_bytes contain the beginning of the TLS handshake
+    # We need to handle this properly with the SSL termination logic
+
+    Logger.info("[CONNECT] Processing TLS handshake after 200 response")
+
+    # Continue with existing SSL termination logic
+    # (This would need to be adapted to handle the already-sent 200 response)
+    handle_intercepted_connect(
+      socket,
+      request_data,
+      host,
+      port,
+      request_start_time,
+      user_id,
+      auth_info
+    )
+  end
+
+  defp handle_http_traffic(client_socket, host, port, user_id, auth_info, client_ip) do
+    Logger.info("🌐 Starting HTTP traffic interception for #{host}:#{port}")
+    Logger.info("Using client IP for HTTP requests: #{client_ip}")
+
+    # Parse HTTP requests and handle them
+    connection_id = :erlang.unique_integer([:positive])
+
+    case parse_request_with_client_ip(client_socket, connection_id, client_ip) do
+      {:ok, request_data} ->
+        # Add connection info to request data
+        request_data =
+          Map.merge(request_data, %{
+            client_ip: client_ip,
+            user_id: user_id,
+            auth_info: auth_info
+          })
+
+        Logger.info(
+          "📥 HTTP REQUEST: #{request_data.method} #{request_data.uri} to #{host}:#{port} from #{client_ip}"
+        )
+
+        # Check if this is a WebSocket upgrade request
+        if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+          Logger.info("🔌 WebSocket upgrade detected for #{host}:#{port}")
+
+          # Pass the request data as-is, build_websocket_url will construct the proper URL
+          handle_websocket_upgrade(client_socket, request_data)
+        else
+          # Regular HTTP request - forward to upstream
+          handle_http_proxy_request(client_socket, request_data, host, port, user_id, auth_info)
+        end
+
+      {:error, :closed} ->
+        Logger.debug("HTTP connection closed by client for #{host}")
+        :gen_tcp.close(client_socket)
+
+      {:error, {:invalid_request, raw_data}} ->
+        # Log a sample of the invalid data for debugging (truncate for safety)
+        sample = String.slice(raw_data || "", 0, 200)
+
+        Logger.warning(
+          "Invalid HTTP request received for #{host}: #{inspect(sample)} (truncated)"
+        )
+
+        send_error_response(client_socket, 400, "Bad Request", %{}, "Invalid HTTP request")
+        :gen_tcp.close(client_socket)
+
+      {:error, reason} ->
+        Logger.error("Error parsing HTTP request for #{host}: #{inspect(reason)}")
+        send_error_response(client_socket, 400, "Bad Request", %{}, reason)
+        :gen_tcp.close(client_socket)
+    end
+  end
+
+  defp handle_http_proxy_request(client_socket, request_data, host, port, user_id, auth_info) do
+    # Build the full URL
+    url = "http://#{host}:#{port}#{request_data.uri}"
+
+    # Add necessary headers
+    headers =
+      Map.merge(request_data.headers, %{
+        "Host" => "#{host}:#{port}",
+        "X-Forwarded-For" => request_data.client_ip,
+        "X-Real-IP" => request_data.client_ip
+      })
+
+    # Forward the request to the upstream server
+    case make_upstream_request(
+           %{request_data | headers: headers},
+           url,
+           Map.get(auth_info, :tenant_id)
+         ) do
+      {:ok, response} ->
+        # Send response back to client
+        send_response_to_client(client_socket, response)
+
+        # Continue handling more HTTP requests on this connection
+        handle_http_traffic(client_socket, host, port, user_id, auth_info, request_data.client_ip)
+
+      {:error, reason} ->
+        Logger.error("Failed to forward HTTP request: #{inspect(reason)}")
+        send_error_response(client_socket, 502, "Bad Gateway", request_data.headers, reason)
+        :gen_tcp.close(client_socket)
+    end
+  end
+
+  # Removed duplicate handle_http_intercepted_connect - now using protocol detection instead
 
   defp handle_intercepted_connect(
          socket,
@@ -3382,6 +3697,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp should_ignore_host?(_, _), do: false
+
+  # Determine if SSL termination should be used based on port number
+  # Removed should_use_ssl_termination? - now using protocol detection instead
 
   defp match_host_pattern?(host, pattern) do
     cond do

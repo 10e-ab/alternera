@@ -179,7 +179,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # Only save rule executions if record_execution flag is set
         should_record = Map.get(prepared_request, :record_execution, false)
 
-        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        if should_record && prepared_request[:matching_rules] &&
+             prepared_request.matching_rules != [] do
           Logger.info(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
@@ -268,7 +269,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # Only save rule executions if record_execution flag is set
         should_record = Map.get(prepared_request, :record_execution, false)
 
-        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        if should_record && prepared_request[:matching_rules] &&
+             prepared_request.matching_rules != [] do
           Logger.info(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )

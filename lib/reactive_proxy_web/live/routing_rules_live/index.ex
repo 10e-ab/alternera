@@ -457,15 +457,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       new_status = socket.assigns[:compilation_status]
 
       # Check if compilation just completed
-      socket = if prev_status != new_status && new_status == "compiled" do
-        socket
-        |> push_event("notification", %{
-          type: "success",
-          message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
-        })
-      else
-        socket
-      end
+      socket =
+        if prev_status != new_status && new_status == "compiled" do
+          socket
+          |> push_event("notification", %{
+            type: "success",
+            message:
+              "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+          })
+        else
+          socket
+        end
 
       # Schedule another check if still compiling
       if socket.assigns.compiling do
@@ -589,7 +591,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:compiling, false)
       |> push_event("notification", %{
         type: "success",
-        message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+        message:
+          "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
       })
 
     {:noreply, socket}
@@ -607,29 +610,32 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
-
   def handle_info({:compilation_completed, payload}, socket) do
     # Handle the compilation completed broadcast
-    socket = case payload.status do
-      :success ->
-        socket
-        |> assign(:compiling, false)
-        |> load_compilation_status()  # Reload status and versions
-        |> load_rules()  # Reload rules to update hash
-        |> push_event("notification", %{
-          type: "success",
-          message: "✅ Rules compiled successfully! Version #{payload.version} is now ready to be used."
-        })
+    socket =
+      case payload.status do
+        :success ->
+          socket
+          |> assign(:compiling, false)
+          # Reload status and versions
+          |> load_compilation_status()
+          # Reload rules to update hash
+          |> load_rules()
+          |> push_event("notification", %{
+            type: "success",
+            message:
+              "✅ Rules compiled successfully! Version #{payload.version} is now ready to be used."
+          })
 
-      :failed ->
-        socket
-        |> assign(:compiling, false)
-        |> load_compilation_status()
-        |> push_event("notification", %{
-          type: "error",
-          message: "Compilation failed: #{inspect(payload.error)}"
-        })
-    end
+        :failed ->
+          socket
+          |> assign(:compiling, false)
+          |> load_compilation_status()
+          |> push_event("notification", %{
+            type: "error",
+            message: "Compilation failed: #{inspect(payload.error)}"
+          })
+      end
 
     {:noreply, socket}
   end
@@ -949,8 +955,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               </div>
             </div>
           </div>
-
-          <!-- Compilation Progress -->
+          
+    <!-- Compilation Progress -->
           <div
             :if={@compiling}
             class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
@@ -959,9 +965,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             <div class="p-4">
               <div class="flex items-center">
                 <div class="flex-shrink-0">
-                  <svg class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  <svg
+                    class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      class="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      stroke-width="4"
+                    >
+                    </circle>
+                    <path
+                      class="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    >
+                    </path>
                   </svg>
                 </div>
                 <div class="ml-3">
@@ -976,7 +1000,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <!-- Progress bar -->
               <div class="mt-4">
                 <div class="bg-blue-200 dark:bg-blue-700 rounded-full h-2 overflow-hidden progress-bar">
-                  <div class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse" style="width: 100%"></div>
+                  <div
+                    class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse"
+                    style="width: 100%"
+                  >
+                  </div>
                 </div>
               </div>
             </div>

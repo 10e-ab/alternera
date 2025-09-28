@@ -448,26 +448,49 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   end
 
   defp prepare_upgrade_headers(headers, host) do
-    # Ensure required WebSocket upgrade headers are present
-    headers = normalize_headers(headers)
-
-    base_headers = [
-      {"host", host},
-      {"connection", "Upgrade"},
-      {"upgrade", "websocket"},
-      {"sec-websocket-version", "13"}
-    ]
-
-    # Add sec-websocket-key if not present
+    # Convert Map headers to list if needed
     headers =
-      if get_header_value(headers, "sec-websocket-key") do
-        headers
-      else
-        headers ++ [{"sec-websocket-key", generate_websocket_key()}]
+      case headers do
+        headers when is_map(headers) ->
+          Enum.map(headers, fn {k, v} -> {k, v} end)
+
+        headers when is_list(headers) ->
+          headers
       end
 
-    # Merge with base headers, preferring client headers
-    Enum.uniq_by(headers ++ base_headers, fn {name, _} -> String.downcase(name) end)
+    # Normalize all headers to lowercase keys
+    headers = normalize_headers(headers)
+
+    # IMPORTANT: Mint.WebSocket.upgrade automatically adds these headers:
+    # - "upgrade": "websocket"
+    # - "connection": "upgrade"
+    # - "sec-websocket-version": "13"
+    # - "sec-websocket-key": <generated>
+    # - "sec-websocket-extensions": <if provided>
+    #
+    # We must NOT include them or they'll be duplicated!
+
+    # Filter out headers that Mint.WebSocket will add
+    headers_to_skip = [
+      "upgrade",
+      "connection",
+      "sec-websocket-version",
+      "sec-websocket-key",
+      "sec-websocket-extensions"
+    ]
+
+    # Keep only headers that won't be duplicated
+    filtered_headers =
+      Enum.reject(headers, fn {name, _value} ->
+        String.downcase(name) in headers_to_skip
+      end)
+
+    # Always include Host header
+    if not Enum.any?(filtered_headers, fn {name, _} -> String.downcase(name) == "host" end) do
+      [{"host", host} | filtered_headers]
+    else
+      filtered_headers
+    end
   end
 
   defp normalize_headers(headers) do

@@ -38,13 +38,17 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
             metadata: metadata
           }
 
-          result = if include_source do
-            Map.put(result, :source, source_code)
-          else
-            result
-          end
+          result =
+            if include_source do
+              Map.put(result, :source, source_code)
+            else
+              result
+            end
 
-          Logger.info("Compiled optimized routing rules for tenant #{tenant_id} v#{version} in #{compilation_time}ms")
+          Logger.info(
+            "Compiled optimized routing rules for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
+          )
+
           {:ok, result}
 
         [] ->
@@ -67,6 +71,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
         <<_::binary-16>> ->
           # Convert binary UUID to string
           Ecto.UUID.load!(tenant_id)
+
         str when is_binary(str) ->
           str
       end
@@ -76,9 +81,10 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   end
 
   defp generate_optimized_module(module_name, rules) do
-    sorted_rules = rules
-    |> Enum.filter(&(&1["enabled"] != false))
-    |> Enum.sort_by(&(&1["priority"] || 100))
+    sorted_rules =
+      rules
+      |> Enum.filter(&(&1["enabled"] != false))
+      |> Enum.sort_by(&(&1["priority"] || 100))
 
     # Group rules by host pattern for better optimization
     rules_by_host = group_rules_by_host(sorted_rules)
@@ -132,9 +138,10 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     """
 
     # Generate function clauses for each host pattern group
-    clauses = Enum.flat_map(rules_by_host, fn {host_pattern, rules} ->
-      generate_host_pattern_clauses(host_pattern, rules)
-    end)
+    clauses =
+      Enum.flat_map(rules_by_host, fn {host_pattern, rules} ->
+        generate_host_pattern_clauses(host_pattern, rules)
+      end)
 
     # Add the catch-all clause
     catch_all = """
@@ -162,8 +169,10 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       case path_condition do
         %{"operator" => "starts_with", "pattern" => pattern} ->
           {:starts_with, pattern}
+
         %{"operator" => "equals", "pattern" => pattern} ->
           {:equals, pattern}
+
         _ ->
           {:any, nil}
       end
@@ -223,13 +232,15 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     host_guard = build_host_guard(host_pattern)
 
     # Build other guards from conditions
-    other_guards = conditions
-    |> Enum.reject(&(&1["type"] == "path" && &1["operator"] in ["starts_with", "equals"]))
-    |> Enum.map(&build_condition_guard/1)
-    |> Enum.reject(&(&1 == "true"))
+    other_guards =
+      conditions
+      |> Enum.reject(&(&1["type"] == "path" && &1["operator"] in ["starts_with", "equals"]))
+      |> Enum.map(&build_condition_guard/1)
+      |> Enum.reject(&(&1 == "true"))
 
-    all_guards = [host_guard | other_guards]
-    |> Enum.reject(&(&1 == "true"))
+    all_guards =
+      [host_guard | other_guards]
+      |> Enum.reject(&(&1 == "true"))
 
     if Enum.empty?(all_guards) do
       "true"
@@ -240,6 +251,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
   defp build_host_guard("*"), do: "true"
   defp build_host_guard(".*"), do: "true"
+
   defp build_host_guard(pattern) when is_binary(pattern) do
     # For exact host matches, use pattern matching
     "host == #{inspect(pattern)}"

@@ -479,5 +479,4 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   end
 
   defp maybe_load_module(_tenant_id, _version, false), do: :ok
-
 end
