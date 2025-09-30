@@ -1,6 +1,20 @@
 
 This is a web application written using the Phoenix web framework.
 
+# ⚠️ CRITICAL RULES - READ FIRST ⚠️
+
+## 🚫 NEVER COMMIT AUTOMATICALLY 🚫
+**ABSOLUTE RULE: NEVER, EVER commit changes unless EXPLICITLY asked by the user!**
+
+This means:
+- ❌ DO NOT commit after making changes
+- ❌ DO NOT commit after fixing bugs
+- ❌ DO NOT commit after completing tasks
+- ❌ DO NOT commit "to save progress"
+- ✅ ONLY commit when the user says: "commit", "commit this", "git commit", "make a commit", etc.
+
+**If you commit without explicit permission, you are violating a critical rule.**
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
@@ -29,9 +43,10 @@ Before attempting to use any of these packages or to discover if you should use 
 usage rules to understand the correct patterns, conventions, and best practices.
 <!-- usage-rules-header-end -->
 
-# Commit Guidelines
-Use a short commit message
-If there is a bug or an optimization done you can include a little longer description in the body of the commit message.
+# Commit Guidelines (WHEN EXPLICITLY ASKED TO COMMIT)
+**REMINDER: Only follow these guidelines AFTER the user explicitly asks you to commit!**
+
+Use a short commit message. If there is a bug or an optimization done you can include a little longer description in the body of the commit message.
 
 DO NOT:
   - Add emoji 🤖 to commits
@@ -40,12 +55,6 @@ DO NOT:
 
 ## Good commit example:
   git commit -m "Fix SSL certificate handling using file paths"
-
-
-  ## IMPORTANT: Git Commits
-  - NEVER commit changes automatically
-  - ONLY commit when explicitly asked with phrases like "commit this" or "git commit"
-  - Always wait for explicit permission before committing
 
 
 ## Formatting Guidelines
