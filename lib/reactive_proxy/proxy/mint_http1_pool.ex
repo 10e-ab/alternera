@@ -220,9 +220,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
               end
 
             {:error, reason} ->
-              Logger.debug(
-                "Connection failed mode validation: #{inspect(reason)}, removing"
-              )
+              Logger.debug("Connection failed mode validation: #{inspect(reason)}, removing")
 
               Mint.HTTP1.close(conn.mint)
               {:remove, :closed, pool_state}

@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
             |> assign(:page_title, "User: #{user.email}")
             |> assign(:current_scope, :admin)
             |> assign(:current_user, current_user)
+            |> assign(:current_uri, "/admin/users/#{user_id}")
             |> assign(:user, user)
             |> assign(:tenant_memberships, user.tenant_memberships || [])
 

@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.RoutingRules.{RoutingRule, CompilationSupervisor, Storage}
 
   @impl true
-  def mount(_params, session, socket) do
+  def mount(params, session, socket) do
     # Get the current user from socket assigns (set by LiveUserAuth)
     current_user = socket.assigns[:current_user]
     tenant_id = get_tenant_id(session, current_user)
@@ -18,10 +18,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
     end
 
+    # Build current_uri from params to preserve query params from other pages
+    current_uri = build_rules_uri(params)
+
     socket =
       socket
       |> assign(:tenant_id, tenant_id)
       |> assign(:page_title, "Routing Rules")
+      |> assign(:current_scope, current_user)
+      |> assign(:current_uri, current_uri)
       |> assign(:selected_rule, nil)
       |> assign(:show_editor, false)
       |> assign(:show_test, false)
@@ -53,6 +58,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @impl true
   def handle_params(params, _url, socket) do
+    # Update current_uri to preserve query params
+    current_uri = build_rules_uri(params)
+    socket = assign(socket, :current_uri, current_uri)
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
@@ -765,7 +773,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def render(assigns) do
     ~H"""
     <div id="routing-rules-live" phx-hook="Download">
-      <Layouts.app flash={@flash} current_user={assigns[:current_user]}>
+      <Layouts.app
+        flash={@flash}
+        current_scope={@current_scope}
+        current_user={assigns[:current_user]}
+        current_uri={@current_uri}
+      >
         <div :if={@tenant_id == nil} class="text-center py-12">
           <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
           <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
@@ -1336,5 +1349,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       </Layouts.app>
     </div>
     """
+  end
+
+  # Build current URI to preserve query params from other pages
+  defp build_rules_uri(params) do
+    # Filter out params that are used for routing (like "id" for edit action)
+    # and keep other params like filters from other pages
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/routing-rules?" <> URI.encode_query(query_params)
+    else
+      "/routing-rules"
+    end
   end
 end

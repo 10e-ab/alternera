@@ -11,7 +11,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     # Get current user and their tenant
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
@@ -30,24 +30,31 @@ defmodule ReactiveProxyWeb.SearchLive do
     mask_headers = Map.get(tenant_settings, :mask_headers, [])
     mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
 
-    # Initialize filters
+    # Initialize filters - load from URL params if present
     initial_filters = %{
-      "all" => "",
-      "methods" => [],
-      "status" => "",
-      "url" => "",
-      "query_params" => "",
-      "headers" => "",
-      "body" => "",
-      "response_time_min" => "",
-      "response_time_max" => "",
-      "request_body_size" => "",
-      "response_body_size" => "",
-      "row_limit" => "100",
-      "time_range" => "",
-      "date_from" => "",
-      "date_to" => ""
+      "all" => params["all"] || "",
+      "methods" => params["methods"] || [],
+      "status" => params["status"] || "",
+      "url" => params["url"] || "",
+      "query_params" => params["query_params"] || "",
+      "headers" => params["headers"] || "",
+      "body" => params["body"] || "",
+      "response_time_min" => params["response_time_min"] || "",
+      "response_time_max" => params["response_time_max"] || "",
+      "request_body_size" => params["request_body_size"] || "",
+      "response_body_size" => params["response_body_size"] || "",
+      "row_limit" => params["row_limit"] || "100",
+      "time_range" => params["time_range"] || "",
+      "date_from" => params["date_from"] || "",
+      "date_to" => params["date_to"] || ""
     }
+
+    # Build current_uri from params
+    current_uri = build_search_uri(initial_filters)
+
+    # Check if we have active filters from URL params
+    active_count = count_active_filters(initial_filters)
+    has_filters = active_count > 0
 
     # Initialize with empty data
     socket =
@@ -55,12 +62,13 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:page_title, "Search History")
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:current_tenant_id, tenant_id)
+      |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
       |> assign(:timezone, timezone)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:active_filter_count, 0)
+      |> assign(:active_filter_count, active_count)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
       |> assign(:per_page, get_row_limit(initial_filters))
@@ -69,20 +77,52 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> stream(:http_exchanges, [], reset: true)
+      |> then(fn socket ->
+        # If we have filters from URL params, auto-load the data
+        if has_filters do
+          load_and_filter_data(socket)
+        else
+          socket
+        end
+      end)
 
-    # Don't auto-load data, wait for user to click Search
     {:ok, socket}
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    # Handle URL parameter changes from push_patch
+    filters = load_filters_from_params(params, socket.assigns.filters)
+
+    if filters != socket.assigns.filters do
+      active_count = count_active_filters(filters)
+      current_uri = build_search_uri(filters)
+
+      {:noreply,
+       socket
+       |> assign(:filters, filters)
+       |> assign(:filter_form, to_form(filters))
+       |> assign(:active_filter_count, active_count)
+       |> assign(:current_uri, current_uri)}
+    else
+      {:noreply, socket}
+    end
   end
 
   @impl true
   def handle_event("search", _params, socket) do
     try do
+      filters = socket.assigns.filters
+      path = build_search_uri(filters)
+
       socket =
         socket
         # Clear expanded rows and reset to page 1 on new search
         |> assign(:expanded_rows, MapSet.new())
         |> assign(:current_page, 1)
+        |> assign(:current_uri, path)
         |> load_and_filter_data()
+        |> push_patch(to: path, replace: true)
 
       {:noreply, socket}
     rescue
@@ -111,6 +151,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
+      |> assign(:current_uri, build_search_uri(filters))
       |> then(fn s ->
         # Update page size if it changed
         if old_page_size != new_page_size do
@@ -148,6 +189,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
+      |> assign(:current_uri, "/search")
+      |> push_patch(to: "/search", replace: true)
 
     {:noreply, socket}
   end
@@ -1191,6 +1234,53 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       {:error, _} ->
         socket
+    end
+  end
+
+  # Load filters from URL params
+  defp load_filters_from_params(params, default_filters) do
+    %{
+      "all" => params["all"] || default_filters["all"] || "",
+      "methods" => params["methods"] || default_filters["methods"] || [],
+      "status" => params["status"] || default_filters["status"] || "",
+      "url" => params["url"] || default_filters["url"] || "",
+      "query_params" => params["query_params"] || default_filters["query_params"] || "",
+      "headers" => params["headers"] || default_filters["headers"] || "",
+      "body" => params["body"] || default_filters["body"] || "",
+      "response_time_min" =>
+        params["response_time_min"] || default_filters["response_time_min"] || "",
+      "response_time_max" =>
+        params["response_time_max"] || default_filters["response_time_max"] || "",
+      "request_body_size" =>
+        params["request_body_size"] || default_filters["request_body_size"] || "",
+      "response_body_size" =>
+        params["response_body_size"] || default_filters["response_body_size"] || "",
+      "row_limit" => params["row_limit"] || default_filters["row_limit"] || "100",
+      "time_range" => params["time_range"] || default_filters["time_range"] || "",
+      "date_from" => params["date_from"] || default_filters["date_from"] || "",
+      "date_to" => params["date_to"] || default_filters["date_to"] || ""
+    }
+  end
+
+  # Build current URI for navbar link preservation
+  defp build_search_uri(filters) do
+    # Filter out empty values
+    url_params =
+      filters
+      |> Enum.filter(fn
+        # Skip empty lists (methods or any other list fields)
+        {_key, list} when is_list(list) -> length(list) > 0
+        {"row_limit", "100"} -> false
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(url_params) > 0 do
+      "/search?" <> URI.encode_query(url_params)
+    else
+      "/search"
     end
   end
 end

@@ -15,16 +15,17 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(%{"id" => tenant_id}, _session, socket) do
+  def mount(%{"id" => tenant_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
+    current_uri = build_tenant_uri(tenant_id, params)
 
     # Check if user is a super admin or tenant admin for this specific tenant
     cond do
       current_user.is_super_admin ->
-        mount_tenant_page(tenant_id, current_user, socket, true)
+        mount_tenant_page(tenant_id, current_user, socket, true, current_uri)
 
       is_tenant_admin_for?(current_user, tenant_id) ->
-        mount_tenant_page(tenant_id, current_user, socket, false)
+        mount_tenant_page(tenant_id, current_user, socket, false, current_uri)
 
       true ->
         socket =
@@ -36,7 +37,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin) do
+  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin, current_uri) do
     case load_tenant(tenant_id) do
       {:ok, tenant} ->
         socket =
@@ -44,6 +45,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:page_title, "Tenant: #{tenant.name}")
           |> assign(:current_scope, current_user)
           |> assign(:current_user, current_user)
+          |> assign(:current_uri, current_uri)
           |> assign(:tenant, tenant)
           |> assign(:is_super_admin, is_super_admin)
           |> assign(:active_tab, "settings")
@@ -1678,6 +1680,26 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
       error ->
         error
+    end
+  end
+
+  defp build_tenant_uri(tenant_id, params) do
+    # Filter out routing params (like "id") but keep other query params
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/tenants/#{tenant_id}?" <> URI.encode_query(query_params)
+    else
+      "/tenants/#{tenant_id}"
     end
   end
 end

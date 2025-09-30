@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     current_user = socket.assigns[:current_user]
 
     # Get the user's current tenant
@@ -40,11 +40,15 @@ defmodule ReactiveProxyWeb.SettingsLive do
     # Load API keys for the current user in this tenant
     api_keys = if tenant, do: load_user_api_keys(current_user.id, tenant.id), else: []
 
+    # Build current_uri from params to preserve query params from other pages
+    current_uri = build_settings_uri(params)
+
     socket =
       socket
       |> assign(:page_title, "Settings")
       |> assign(:current_scope, current_user)
       |> assign(:current_user, current_user)
+      |> assign(:current_uri, current_uri)
       |> assign(:current_tenant, tenant)
       |> assign(:current_membership, membership)
       |> assign(:user_form, to_form(user_form_data))
@@ -397,6 +401,26 @@ defmodule ReactiveProxyWeb.SettingsLive do
       {"Africa/Algiers", "Africa/Algiers"},
       {"Africa/Tunis", "Africa/Tunis"}
     ]
+  end
+
+  # Build current URI to preserve query params from other pages
+  defp build_settings_uri(params) do
+    # Keep all params as settings page doesn't use any routing params
+    query_params =
+      params
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/settings?" <> URI.encode_query(query_params)
+    else
+      "/settings"
+    end
   end
 
   @impl true

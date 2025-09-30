@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.UsersLive do
         socket
         |> assign(:page_title, "User Management")
         |> assign(:current_scope, current_tenant)
+        |> assign(:current_uri, "/users")
         |> assign(:show_add_modal, false)
         |> assign(:add_email, "")
         |> assign(:add_role, "log_viewer")
