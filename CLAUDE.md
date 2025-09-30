@@ -6,6 +6,7 @@ This is a web application written using the Phoenix web framework.
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use the already included and available `:req` (`Req`) library for HTTP requests, **avoid** `:httpoison`, `:tesla`, and `:httpc`. Req is included by default and is the preferred HTTP client for Phoenix apps
 - IMPORTANT: Dont run `mix compile` or `mix compile --force` unless explicitly asked by the user. The developer will handle compilation
+- **You ARE allowed** to use `mcp__tidewave__project_eval` to run `recompile()` after making code changes. This hot-reloads changed modules in the running IEx session without a full Mix build
 ### Phoenix v1.8 guidelines
 
 - **Always** begin your LiveView templates with `<Layouts.app flash={@flash} ...>` which wraps all inner content

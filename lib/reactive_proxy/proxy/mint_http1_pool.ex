@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   defmodule Connection do
     @moduledoc false
-    defstruct [:mint, :scheme, :host, :port, :last_checkin]
+    defstruct [:mint, :scheme, :host, :port, :last_checkin, :max_idle_time]
   end
 
   @doc """
@@ -36,12 +36,13 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
     pool_size = Keyword.get(opts, :pool_size, 10)
+    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 30_000)
 
     NimblePool.start_link(
       worker: {__MODULE__, opts},
       pool_size: pool_size,
       lazy: true,
-      worker_idle_timeout: 30_000,
+      worker_idle_timeout: conn_max_idle_time,
       name: name
     )
   end
@@ -52,6 +53,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     pool_timeout = Keyword.get(opts, :pool_timeout, 5_000)
     receive_timeout = Keyword.get(opts, :timeout, 30_000)
+    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 30_000)
 
     Logger.debug(
       "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}"
@@ -68,7 +70,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         start_time = System.monotonic_time(:millisecond)
 
         # Connect if needed
-        conn = ensure_connected(conn, scheme, host, port)
+        conn = ensure_connected(conn, scheme, host, port, conn_max_idle_time)
         Logger.debug("Connection ready: #{inspect(conn != nil)}")
 
         # Ensure the connection is owned by the calling process
@@ -83,7 +85,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
                 Logger.error("Failed to transfer connection: #{inspect(reason)}")
                 # Connection is dead, reconnect
                 if conn.mint, do: Mint.HTTP1.close(conn.mint)
-                connect(scheme, host, port)
+                connect(scheme, host, port, conn_max_idle_time)
             end
           else
             conn
@@ -124,10 +126,10 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
             Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
 
             # Transfer connection back if it's still alive
-            if conn && conn.mint do
-              parent = self()
+            conn =
+              if conn && conn.mint do
+                parent = self()
 
-              conn =
                 case Mint.HTTP1.controlling_process(conn.mint, parent) do
                   {:ok, mint} ->
                     %{conn | mint: mint}
@@ -135,7 +137,9 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
                   {:error, _} ->
                     nil
                 end
-            end
+              else
+                conn
+              end
 
             if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
               {{:error, reason}, {:ok, conn}}
@@ -152,10 +156,10 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   @impl NimblePool
   def init_pool(opts) do
-    # Initialize the pool state
+    # Initialize the pool state with max idle time
     state = %State{
       name: Keyword.get(opts, :name),
-      opts: opts
+      opts: Keyword.put_new(opts, :conn_max_idle_time, 30_000)
     }
 
     {:ok, state}
@@ -174,42 +178,83 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     idle_time =
       if conn && conn.last_checkin, do: System.monotonic_time() - conn.last_checkin, else: 0
 
-    # Transfer the connection to the caller if it exists
-    conn =
-      if conn && conn.mint do
-        case Mint.HTTP1.controlling_process(conn.mint, pid) do
-          {:ok, mint} ->
-            %{conn | mint: mint}
+    # Check if connection is still fresh (no mint connection yet)
+    if conn == nil || conn.mint == nil do
+      # Fresh connection, no validation needed
+      {:ok, {:fresh, nil, idle_time}, conn, pool_state}
+    else
+      # Validate connection is still usable before reusing
+      idle_time_ms = System.convert_time_unit(idle_time, :native, :millisecond)
+      max_idle_time_ms = conn.max_idle_time || 30_000
 
-          {:error, _} ->
-            # Connection is dead, will reconnect
-            nil
-        end
-      else
-        conn
+      cond do
+        # Connection exceeded max idle time
+        idle_time_ms > max_idle_time_ms ->
+          Logger.debug(
+            "Connection exceeded max idle time (#{idle_time_ms}ms > #{max_idle_time_ms}ms), removing"
+          )
+
+          Mint.HTTP1.close(conn.mint)
+          {:remove, :closed, pool_state}
+
+        # Connection is not open
+        not Mint.HTTP1.open?(conn.mint) ->
+          Logger.debug("Connection is not open, removing")
+          {:remove, :closed, pool_state}
+
+        # Try to validate by setting mode and transferring
+        true ->
+          # Try to set to passive mode to validate connection
+          case Mint.HTTP1.set_mode(conn.mint, :passive) do
+            {:ok, mint} ->
+              # Connection is valid, try to transfer to caller
+              case Mint.HTTP1.controlling_process(mint, pid) do
+                {:ok, mint} ->
+                  conn = %{conn | mint: mint}
+                  {:ok, {:reuse, conn, idle_time}, conn, pool_state}
+
+                {:error, reason} ->
+                  Logger.debug("Failed to transfer connection: #{inspect(reason)}, removing")
+                  Mint.HTTP1.close(mint)
+                  {:remove, :closed, pool_state}
+              end
+
+            {:error, reason} ->
+              Logger.debug(
+                "Connection failed mode validation: #{inspect(reason)}, removing"
+              )
+
+              Mint.HTTP1.close(conn.mint)
+              {:remove, :closed, pool_state}
+          end
       end
-
-    # Return a tuple like Finch does: {state_type, conn, idle_time}
-    client_state =
-      if conn && conn.mint, do: {:reuse, conn, idle_time}, else: {:fresh, nil, idle_time}
-
-    {:ok, client_state, conn, pool_state}
+    end
   end
 
   @impl NimblePool
   def handle_checkin({:ok, conn}, _from, _old_conn, pool_state) do
-    # Update last checkin time
-    conn = %{conn | last_checkin: System.monotonic_time()}
+    # Validate connection before returning to pool
+    if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
+      # Update last checkin time
+      conn = %{conn | last_checkin: System.monotonic_time()}
 
-    # Transfer back to pool process (stay in passive mode)
-    parent = self()
+      # Transfer back to pool process and set to active mode
+      parent = self()
 
-    case Mint.HTTP1.controlling_process(conn.mint, parent) do
-      {:ok, mint} ->
+      with {:ok, mint} <- Mint.HTTP1.controlling_process(conn.mint, parent),
+           {:ok, mint} <- Mint.HTTP1.set_mode(mint, :active) do
         {:ok, %{conn | mint: mint}, pool_state}
-
-      {:error, _} ->
-        {:remove, :closed, pool_state}
+      else
+        {:error, reason} ->
+          Logger.debug("Failed to checkin connection: #{inspect(reason)}, removing")
+          if conn.mint, do: Mint.HTTP1.close(conn.mint)
+          {:remove, :closed, pool_state}
+      end
+    else
+      # Connection is not valid, remove it
+      Logger.debug("Connection not valid on checkin, removing")
+      if conn && conn.mint, do: Mint.HTTP1.close(conn.mint)
+      {:remove, :closed, pool_state}
     end
   end
 
@@ -234,18 +279,18 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   @impl NimblePool
-  def handle_ping(_conn, pool_state) do
+  def handle_ping(_conn, _pool_state) do
     # Pool has been idle too long, stop it
     {:stop, :idle_timeout}
   end
 
   # Private functions
 
-  defp ensure_connected(nil, scheme, host, port) do
-    connect(scheme, host, port)
+  defp ensure_connected(nil, scheme, host, port, max_idle_time) do
+    connect(scheme, host, port, max_idle_time)
   end
 
-  defp ensure_connected(conn, scheme, host, port) do
+  defp ensure_connected(conn, scheme, host, port, max_idle_time) do
     # Check if connection matches and is open
     if conn.scheme == scheme and conn.host == host and conn.port == port and
          conn.mint != nil and Mint.HTTP1.open?(conn.mint) do
@@ -253,11 +298,11 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     else
       # Need a new connection
       if conn.mint, do: Mint.HTTP1.close(conn.mint)
-      connect(scheme, host, port)
+      connect(scheme, host, port, max_idle_time)
     end
   end
 
-  defp connect(scheme, host, port) do
+  defp connect(scheme, host, port, max_idle_time) do
     Logger.debug("Establishing new HTTP/1.1 connection to #{scheme}://#{host}:#{port}")
 
     conn_opts = [
@@ -281,7 +326,8 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           scheme: scheme,
           host: host,
           port: port,
-          last_checkin: System.monotonic_time()
+          last_checkin: System.monotonic_time(),
+          max_idle_time: max_idle_time
         }
 
       {:error, reason} ->

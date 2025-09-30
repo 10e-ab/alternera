@@ -15,7 +15,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
   @default_pool_size 25
-  @default_pool_count 4
 
   @doc """
   Start the supervision tree for tenant pools.
@@ -172,17 +171,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:ok, response} ->
         {:ok, response}
 
-      {:error, %Mint.HTTPError{reason: {:protocol_error, _}}} ->
-        # Protocol error - blacklist and fallback
-        Logger.warning(
-          "HTTP/2 protocol error for #{host}:#{port}, blacklisting and using HTTP/1.1"
-        )
-
-        ReactiveProxy.Proxy.ProtocolCache.blacklist_http2(host, port)
-        make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
-
       {:error, reason} ->
-        # Other errors - try fallback without blacklisting
+        # HTTP/2 request failed - try fallback to HTTP/1.1
+        # Note: Mint.HTTPError protocol errors are already handled in make_http2_request
         Logger.debug(
           "HTTP/2 request failed for #{host}:#{port}: #{inspect(reason)}, trying HTTP/1.1"
         )
@@ -307,7 +298,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             pool_opts = [
               name: pool_name,
               pool_size: Keyword.get(opts, :pool_size, @default_pool_size),
-              pool_count: Keyword.get(opts, :pool_count, @default_pool_count)
+              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, 30_000)
             ]
 
             child_spec = ReactiveProxy.Proxy.MintHttp1Pool.child_spec(pool_opts)
