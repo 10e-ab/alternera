@@ -84,9 +84,6 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
             {:close, code, reason} ->
               {:halt, {:close, code, reason}}
-
-            {:error, _} = error ->
-              {:halt, error}
           end
         end)
 
@@ -111,9 +108,6 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
             {:close, code, reason} ->
               {:halt, {:close, code, reason}}
-
-            {:error, _} = error ->
-              {:halt, error}
           end
         end)
 
@@ -188,9 +182,6 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     case parse_frame_simple(data) do
       {:ok, frame, rest} ->
         {:ok, frame_to_message(frame), rest}
-
-      {:incomplete, bytes_needed} ->
-        {:incomplete, bytes_needed}
 
       error ->
         error
@@ -349,10 +340,6 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
             Logger.error("Expected Sec-WebSocket-Accept: #{expected_accept}")
             Logger.error("Actual Sec-WebSocket-Accept: #{actual_accept}")
-            {:halt, {:error, reason}}
-
-          {:error, reason} ->
-            Logger.error("Failed to create WebSocket: #{inspect(reason)}")
             {:halt, {:error, reason}}
         end
 
@@ -517,10 +504,6 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
   defp generate_session_id do
     :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
-  end
-
-  defp generate_websocket_key do
-    :crypto.strong_rand_bytes(16) |> Base.encode64()
   end
 
   defp parse_frame_simple(data) do

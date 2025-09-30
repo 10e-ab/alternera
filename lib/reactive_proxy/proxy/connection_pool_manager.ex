@@ -216,11 +216,6 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManager do
     {tenant_id, scheme, host, port}
   end
 
-  defp build_pool_id(scheme, host, port) do
-    # Legacy support - uses default tenant
-    {"default", scheme, host, port}
-  end
-
   @doc false
   def get_pool_id(tenant_id, scheme, host, port) do
     # Public function for tests

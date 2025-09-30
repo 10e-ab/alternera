@@ -7,8 +7,6 @@ defmodule ReactiveProxy.Proxy.HttpClientV2Enhanced do
   require Logger
   alias ReactiveProxy.Proxy.ProtocolUpgrader
 
-  # Connection registry for direct Mint connections
-  @registry ReactiveProxy.ConnectionRegistry
   @finch_name ReactiveProxy.Finch
 
   @type connection :: {:finch, term()} | {:mint, Mint.HTTP.t()}
@@ -34,7 +32,6 @@ defmodule ReactiveProxy.Proxy.HttpClientV2Enhanced do
 
   def connect(url, opts \\ []) do
     uri = URI.parse(url)
-    protocols = Keyword.get(opts, :protocols, [:http2, :http1])
 
     case ProtocolUpgrader.negotiate_protocol(url, opts) do
       {:ok, :http2, metadata} ->
@@ -42,9 +39,6 @@ defmodule ReactiveProxy.Proxy.HttpClientV2Enhanced do
 
       {:ok, :http1, _metadata} ->
         establish_http1_connection(uri, opts)
-
-      {:error, reason} ->
-        handle_fallback(uri, opts, reason)
     end
   end
 
@@ -202,7 +196,7 @@ defmodule ReactiveProxy.Proxy.HttpClientV2Enhanced do
     end
   end
 
-  defp establish_http1_connection(uri, opts) do
+  defp establish_http1_connection(uri, _opts) do
     # For HTTP/1.1, we'll use Finch which handles pooling
     conn_info = %ConnectionInfo{
       conn: {:finch, @finch_name},
@@ -215,16 +209,6 @@ defmodule ReactiveProxy.Proxy.HttpClientV2Enhanced do
     }
 
     {:ok, conn_info}
-  end
-
-  defp handle_fallback(uri, opts, reason) do
-    Logger.debug("Falling back to HTTP/1.1 due to: #{inspect(reason)}")
-
-    if Keyword.get(opts, :fallback_enabled, true) do
-      establish_http1_connection(uri, opts)
-    else
-      {:error, reason}
-    end
   end
 
   defp start_http2_stream(conn_info, method, path, headers, body) do
@@ -348,12 +332,6 @@ defmodule ReactiveProxy.Proxy.HttpClientV2Enhanced do
   defp send_initial_settings(conn) do
     # Settings are handled automatically by Mint
     {:ok, conn}
-  end
-
-  defp build_settings_frame(settings) do
-    # Build SETTINGS frame
-    # This is simplified - actual implementation would use Mint's frame building
-    <<>>
   end
 
   defp build_transport_opts(opts, metadata) do
