@@ -2381,7 +2381,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp make_upstream_request(request_data, url, tenant_id) do
-    headers = Map.to_list(request_data.headers)
+    # Headers can be either a map (HTTP/1) or list of tuples (HTTP/2)
+    headers =
+      if is_map(request_data.headers),
+        do: Map.to_list(request_data.headers),
+        else: request_data.headers
 
     # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
     headers =

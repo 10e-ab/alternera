@@ -35,6 +35,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       "all" => params["all"] || "",
       "methods" => params["methods"] || [],
       "status" => params["status"] || "",
+      "protocol" => params["protocol"] || "",
+      "client_protocol" => params["client_protocol"] || "",
       "url" => params["url"] || "",
       "query_params" => params["query_params"] || "",
       "headers" => params["headers"] || "",
@@ -173,6 +175,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       "all" => "",
       "methods" => [],
       "status" => "",
+      "protocol" => "",
+      "client_protocol" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -620,6 +624,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       :rules_applied,
       :applied_rule_ids,
       :protocol_version,
+      :client_protocol,
       :protocol_negotiated,
       :alpn_protocol,
       :http2_stream_id,
@@ -679,6 +684,50 @@ defmodule ReactiveProxyWeb.SearchLive do
 
             _ ->
               # Skip non-integer status filters
+              query
+          end
+
+        _ ->
+          query
+      end
+
+    # Apply protocol (server) filter
+    query =
+      case filters["protocol"] do
+        protocol when is_binary(protocol) and protocol != "" ->
+          case protocol do
+            "http1" ->
+              filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
+
+            "http2" ->
+              filter(query, protocol_version == "HTTP/2")
+
+            "none" ->
+              filter(query, is_nil(protocol_version) or protocol_version == "")
+
+            _ ->
+              query
+          end
+
+        _ ->
+          query
+      end
+
+    # Apply client protocol filter
+    query =
+      case filters["client_protocol"] do
+        client_protocol when is_binary(client_protocol) and client_protocol != "" ->
+          case client_protocol do
+            "http1" ->
+              filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
+
+            "http2" ->
+              filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
+
+            "none" ->
+              filter(query, is_nil(client_protocol) or client_protocol == "")
+
+            _ ->
               query
           end
 
@@ -1246,6 +1295,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       "all" => params["all"] || default_filters["all"] || "",
       "methods" => params["methods"] || default_filters["methods"] || [],
       "status" => params["status"] || default_filters["status"] || "",
+      "protocol" => params["protocol"] || default_filters["protocol"] || "",
+      "client_protocol" => params["client_protocol"] || default_filters["client_protocol"] || "",
       "url" => params["url"] || default_filters["url"] || "",
       "query_params" => params["query_params"] || default_filters["query_params"] || "",
       "headers" => params["headers"] || default_filters["headers"] || "",

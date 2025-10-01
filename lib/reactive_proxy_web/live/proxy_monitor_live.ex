@@ -61,6 +61,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "methods" => [],
       "status" => "",
       "protocol" => "",
+      "client_protocol" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -257,6 +258,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         "all" => "",
         "methods" => [],
         "status" => "",
+        "protocol" => "",
+        "client_protocol" => "",
         "url" => "",
         "query_params" => "",
         "headers" => "",
@@ -972,6 +975,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "methods" => [],
       "status" => "",
       "protocol" => "",
+      "client_protocol" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1865,6 +1869,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :rules_applied,
       :applied_rule_ids,
       :protocol_version,
+      :client_protocol,
       :protocol_negotiated,
       :alpn_protocol,
       :http2_stream_id,
@@ -1972,6 +1977,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> filter_by_methods(filters["methods"])
       |> filter_by_status(filters["status"])
       |> filter_by_protocol(filters["protocol"])
+      |> filter_by_client_protocol(filters["client_protocol"])
       |> filter_by_url(filters["url"])
       |> filter_by_query_params(filters["query_params"])
       |> filter_by_headers(filters["headers"])
@@ -2127,6 +2133,30 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end)
 
     Logger.debug("After protocol filter: #{length(result)} exchanges")
+    result
+  end
+
+  defp filter_by_client_protocol(exchanges, nil), do: exchanges
+  defp filter_by_client_protocol(exchanges, ""), do: exchanges
+
+  defp filter_by_client_protocol(exchanges, client_protocol_filter) do
+    Logger.debug(
+      "Filtering by client protocol: #{client_protocol_filter}, exchanges count: #{length(exchanges)}"
+    )
+
+    result =
+      Enum.filter(exchanges, fn exchange ->
+        client_protocol = Map.get(exchange, :client_protocol, "")
+
+        case client_protocol_filter do
+          "http1" -> client_protocol in ["HTTP/1.0", "HTTP/1.1"]
+          "http2" -> client_protocol in ["HTTP/2", "HTTP/2.0"]
+          "none" -> client_protocol == "" or is_nil(client_protocol)
+          _ -> true
+        end
+      end)
+
+    Logger.debug("After client protocol filter: #{length(result)} exchanges")
     result
   end
 
@@ -2738,6 +2768,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "methods" => params["methods"] || [],
       "status" => params["status"] || "",
       "protocol" => params["protocol"] || "",
+      "client_protocol" => params["client_protocol"] || "",
       "url" => params["url"] || "",
       "query_params" => params["query_params"] || "",
       "headers" => params["headers"] || "",
@@ -2906,6 +2937,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
     |> filter_by_protocol(filters["protocol"])
+    |> filter_by_client_protocol(filters["client_protocol"])
     |> filter_by_url(filters["url"])
     |> filter_by_query_params(filters["query_params"])
     |> filter_by_headers(filters["headers"])

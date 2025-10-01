@@ -323,6 +323,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Filter out HTTP/1.1-only headers that are forbidden in HTTP/2
     filtered_headers = filter_http2_headers(headers)
 
+    Logger.debug("[HTTP/2 Pool] Making request: method=#{method}, path=#{path}")
+    Logger.debug("[HTTP/2 Pool] Headers being sent to Mint: #{inspect(filtered_headers)}")
+
     case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
       {:ok, conn, ref} ->
         {:ok, conn, ref}

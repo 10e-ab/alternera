@@ -7,6 +7,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   require Logger
   import Bitwise
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.HttpClientAdapter
 
   # HTTP/2 Frame Types (RFC 7540)
   @frame_type_data 0x00
@@ -141,6 +143,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp process_frames(state) do
+    # First, check for any async stream response messages
+    receive do
+      {:stream_response, stream_id, result} ->
+        # Handle async stream response
+        updated_state = handle_stream_response(state, stream_id, result)
+        process_frames(updated_state)
+    after
+      0 ->
+        # No pending messages, continue with frame processing
+        :ok
+    end
+
+    # Process frames from socket
     case read_frame(state) do
       {:ok, frame, new_state} ->
         case handle_frame(frame, new_state) do
@@ -157,10 +172,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         end
 
       {:need_more_data, new_state} ->
-        # Read more data from socket
-        case :gen_tcp.recv(state.socket, 0, 30_000) do
+        # Read more data from socket, but with a shorter timeout so we can check for messages
+        case :gen_tcp.recv(state.socket, 0, 100) do
           {:ok, data} ->
             process_frames(%{new_state | buffer: new_state.buffer <> data})
+
+          {:error, :timeout} ->
+            # Timeout - check for messages and try again
+            process_frames(new_state)
 
           {:error, :closed} ->
             Logger.debug("[HTTP/2] Connection closed by client")
@@ -328,10 +347,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # If we have a complete request (END_STREAM), process it
         final_state =
           if end_stream do
-            # TODO: Process HTTP/2 request and send response
-            updated_hpack_state = send_simple_error_response(new_state, stream_id, 501, "Request processing not yet implemented")
-            %{new_state | send_hpack_state: updated_hpack_state}
+            # Process HTTP/2 request asynchronously through existing proxy logic
+            process_http2_request_async(new_state, stream)
           else
+            # More DATA frames expected, keep the stream open
             new_state
           end
 
@@ -367,9 +386,42 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp handle_data_frame(frame, state) do
-    Logger.debug("[HTTP/2] Received DATA frame on stream #{frame.stream_id}")
-    {:continue, state}
+  defp handle_data_frame(%{stream_id: stream_id, payload: data, flags: flags} = _frame, state) do
+    Logger.debug("[HTTP/2] Received DATA frame on stream #{stream_id}, size: #{byte_size(data)}")
+
+    case Map.get(state.streams, stream_id) do
+      nil ->
+        Logger.warning("[HTTP/2] Received DATA for unknown stream #{stream_id}")
+        {:continue, state}
+
+      stream ->
+        # Append data to stream's request body
+        updated_stream = %{stream | request_body: stream.request_body <> data}
+
+        # Check if END_STREAM flag is set (0x01)
+        end_stream = (flags &&& 0x01) == 0x01
+
+        new_state = %{state | streams: Map.put(state.streams, stream_id, updated_stream)}
+
+        # If we have a complete request (END_STREAM), process it
+        final_state =
+          if end_stream do
+            # Update stream state to half_closed_remote
+            stream_with_state = %{updated_stream | state: :half_closed_remote}
+
+            state_with_stream = %{
+              new_state
+              | streams: Map.put(new_state.streams, stream_id, stream_with_state)
+            }
+
+            # Process the request asynchronously
+            process_http2_request_async(state_with_stream, stream_with_state)
+          else
+            new_state
+          end
+
+        {:continue, final_state}
+    end
   end
 
   defp handle_window_update_frame(_frame, state) do
@@ -410,6 +462,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     <<length::24, type::8, flags::8, stream_id::32, payload::binary>>
   end
 
+  # Handle async stream responses from spawned tasks
+  defp handle_stream_response(state, stream_id, result) do
+    case result do
+      {:ok, %Req.Response{} = response} ->
+        # Success - encode and send HTTP/2 response
+        send_http2_response(state, stream_id, response)
+
+      {:error, {status_code, message}} ->
+        # Error - send simple error response
+        updated_hpack_state = send_simple_error_response(state, stream_id, status_code, message)
+        %{state | send_hpack_state: updated_hpack_state}
+    end
+  end
+
   defp send_goaway(state, error_code, debug_data) when is_binary(debug_data) do
     # We haven't processed any streams successfully yet
     last_stream_id = 0
@@ -417,6 +483,263 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     frame = build_frame(@frame_type_goaway, 0x00, 0, payload)
     :gen_tcp.send(state.socket, frame)
     Logger.info("[HTTP/2] Sent GOAWAY with error #{error_code}: #{debug_data}")
+  end
+
+  # Spawn an async task to process the HTTP/2 request
+  # This allows multiple streams to be processed concurrently
+  defp process_http2_request_async(state, stream) do
+    # Spawn a task to handle this stream's request
+    parent_pid = self()
+    client_ip = state.client_ip
+
+    Task.start(fn ->
+      result = process_http2_request_sync(client_ip, stream)
+
+      # Send result back to main process for HPACK encoding and sending
+      # HPACK state must be managed by the main process to avoid race conditions
+      send(parent_pid, {:stream_response, stream.id, result})
+    end)
+
+    # Return state immediately - response will be sent when we receive the message
+    state
+  end
+
+  # Synchronous version for processing within a task
+  # Returns {:ok, response} or {:error, reason}
+  defp process_http2_request_sync(client_ip, stream) do
+    # For HTTP/2 proxy requests, the :path pseudo-header may contain either:
+    # 1. A full URL: "http://example.com/path" (common for proxies)
+    # 2. Just a path: "/path" (direct HTTP/2 connections)
+    url =
+      if String.starts_with?(stream.path, "http://") or
+           String.starts_with?(stream.path, "https://") do
+        # Full URL in :path - use it directly
+        stream.path
+      else
+        # Relative path - construct full URL from pseudo-headers
+        "#{stream.scheme}://#{stream.authority}#{stream.path}"
+      end
+
+    # Extract just the path component for request_data.uri
+    # When making upstream HTTP/2 requests, we need to send only the path in the :path pseudo-header
+    uri_path =
+      if String.starts_with?(stream.path, "http://") or
+           String.starts_with?(stream.path, "https://") do
+        # stream.path contains full URL - extract just the path
+        case URI.parse(stream.path) do
+          %URI{path: path, query: query} when is_binary(path) ->
+            if query do
+              "#{path}?#{query}"
+            else
+              path
+            end
+
+          _ ->
+            "/"
+        end
+      else
+        # stream.path already contains just the path
+        stream.path
+      end
+
+    # Convert HTTP/2 request to standard request_data format
+    request_data = %{
+      method: stream.method,
+      uri: uri_path,
+      headers: convert_headers_to_map(stream.headers),
+      body: stream.request_body,
+      client_ip: client_ip,
+      client_protocol: "HTTP/2"
+    }
+
+    Logger.debug("[HTTP/2] Processing request: #{inspect(request_data, pretty: true)}")
+
+    # Authenticate request (pass client IP for IP-based auth)
+    case Authenticator.authenticate(request_data.headers, client_ip) do
+      {:ok, user_id, auth_info} ->
+        auth_method = Map.get(auth_info, :method, "unknown")
+        auth_ip = Map.get(auth_info, :ip) || client_ip
+
+        Logger.info(
+          "[HTTP/2] Stream #{stream.id} ✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
+        )
+
+        # Get tenant_id from auth_info
+        tenant_id = Map.get(auth_info, :tenant_id)
+
+        # Broadcast request and prepare for recording
+        prepared_request =
+          HttpExchangeRecorder.broadcast_request(
+            request_data,
+            url,
+            user_id,
+            auth_info
+          )
+
+        # Start timing the upstream request
+        request_start_time = System.monotonic_time(:millisecond)
+
+        # Make upstream request using existing proxy logic
+        case make_upstream_request(request_data, url, tenant_id) do
+          {:ok, response} ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
+
+            Logger.info(
+              "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
+            )
+
+            # Record the successful exchange
+            HttpExchangeRecorder.record_exchange_async(
+              prepared_request,
+              response,
+              response_time,
+              # retry_count
+              0
+            )
+
+            {:ok, response}
+
+          {:error, reason} ->
+            response_time = System.monotonic_time(:millisecond) - request_start_time
+
+            Logger.error(
+              "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
+            )
+
+            # Record the failed exchange
+            HttpExchangeRecorder.record_failed_exchange_async(
+              prepared_request,
+              reason,
+              response_time,
+              # status_code
+              502,
+              "Bad Gateway: #{inspect(reason)}",
+              "text/plain"
+            )
+
+            {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
+        end
+
+      {:error, reason} ->
+        Logger.warning(
+          "[HTTP/2] Stream #{stream.id} authentication failed for IP #{client_ip}: #{inspect(reason)}"
+        )
+
+        {:error, {407, "Proxy Authentication Required"}}
+    end
+  end
+
+  defp convert_headers_to_map(headers) do
+    headers
+    |> Enum.into(%{})
+  end
+
+  defp make_upstream_request(request_data, url, tenant_id) do
+    headers = Map.to_list(request_data.headers)
+
+    # Remove hop-by-hop headers
+    headers =
+      Enum.reject(headers, fn {key, _value} ->
+        String.downcase(key) in [
+          "connection",
+          "proxy-connection",
+          "upgrade",
+          "te",
+          "transfer-encoding",
+          "content-length"
+        ]
+      end)
+
+    # Add Content-Length header if we have a body
+    headers =
+      if request_data.body && request_data.body != "" do
+        body_size = byte_size(request_data.body)
+        [{"content-length", Integer.to_string(body_size)} | headers]
+      else
+        headers
+      end
+
+    method = String.downcase(request_data.method)
+
+    # Use HttpClientAdapter to make the request
+    case HttpClientAdapter.request(
+           String.to_atom(method),
+           url,
+           headers,
+           request_data.body,
+           tenant_id: tenant_id || "default",
+           timeout: 60_000,
+           follow_redirects: false,
+           decode_body: false
+         ) do
+      {:ok, %Req.Response{} = response} ->
+        {:ok, response}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp send_http2_response(state, stream_id, %Req.Response{} = response) do
+    # Prepare response body
+    body_binary =
+      if response.body do
+        case response.body do
+          binary when is_binary(binary) -> binary
+          other -> Jason.encode!(other)
+        end
+      else
+        ""
+      end
+
+    # Build response headers (including pseudo-headers)
+    response_headers = [
+      {:store, ":status", to_string(response.status)}
+    ]
+
+    # Filter and add regular headers
+    filtered_headers =
+      response.headers
+      |> Enum.reject(fn {key, _values} ->
+        String.downcase(key) in [
+          "transfer-encoding",
+          "connection",
+          "keep-alive",
+          "proxy-authenticate",
+          "proxy-authorization",
+          "trailer",
+          "upgrade",
+          "proxy-connection"
+        ]
+      end)
+      |> Enum.flat_map(fn {key, values} when is_list(values) ->
+        Enum.map(values, fn value -> {:store, String.downcase(key), value} end)
+      end)
+
+    # Add content-length
+    response_headers =
+      response_headers ++
+        filtered_headers ++
+        [{:store, "content-length", to_string(byte_size(body_binary))}]
+
+    # Encode headers using HPACK
+    {encoded_headers, new_send_hpack_state} =
+      HPAX.encode(response_headers, state.send_hpack_state)
+
+    # Send HEADERS frame with END_HEADERS flag only (0x04)
+    headers_frame =
+      build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
+
+    :gen_tcp.send(state.socket, headers_frame)
+
+    # Send DATA frame with the message body and END_STREAM flag
+    data_frame = build_frame(@frame_type_data, 0x01, stream_id, body_binary)
+    :gen_tcp.send(state.socket, data_frame)
+
+    Logger.debug("[HTTP/2] Sent response #{response.status} on stream #{stream_id}")
+
+    # Return updated state with new HPACK state
+    %{state | send_hpack_state: new_send_hpack_state}
   end
 
   defp send_simple_error_response(state, stream_id, status_code, message) do
@@ -428,11 +751,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     ]
 
     # HPAX.encode returns {encoded_headers, new_state} tuple
-    {encoded_headers, new_send_hpack_state} = HPAX.encode(response_headers, state.send_hpack_state)
+    {encoded_headers, new_send_hpack_state} =
+      HPAX.encode(response_headers, state.send_hpack_state)
 
     # Send HEADERS frame with END_HEADERS flag only (0x04)
     # Do NOT set END_STREAM here since we're sending a DATA frame after
-    headers_frame = build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
+    headers_frame =
+      build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
+
     :gen_tcp.send(state.socket, headers_frame)
 
     # Send DATA frame with the message body and END_STREAM flag
