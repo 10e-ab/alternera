@@ -56,11 +56,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     active_count = count_active_filters(initial_filters)
     has_filters = active_count > 0
 
-    # Initialize with empty data
+    # Initialize assigns
     socket =
       socket
       |> assign(:page_title, "Search History")
       |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_user, current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
@@ -77,14 +78,11 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> stream(:http_exchanges, [], reset: true)
-      |> then(fn socket ->
-        # If we have filters from URL params, auto-load the data
-        if has_filters do
-          load_and_filter_data(socket)
-        else
-          socket
-        end
-      end)
+
+    # Defer data loading to after mount completes
+    if connected?(socket) and has_filters do
+      send(self(), :load_data)
+    end
 
     {:ok, socket}
   end
@@ -107,6 +105,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     else
       {:noreply, socket}
     end
+  end
+
+  @impl true
+  def handle_info(:load_data, socket) do
+    {:noreply, load_and_filter_data(socket)}
   end
 
   @impl true
