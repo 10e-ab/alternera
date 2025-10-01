@@ -66,7 +66,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       },
       peer_settings: %{},
       buffer: <<>>,
-      goaway_sent: false
+      goaway_sent: false,
+      # HPACK compression/decompression tables (RFC 7541)
+      send_hpack_state: nil,
+      recv_hpack_state: nil
     ]
   end
 
@@ -96,13 +99,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   def handle_connection(socket, remaining_data, connection_id, client_ip, user_id, auth_info) do
     Logger.info("[HTTP/2] Starting HTTP/2 handler for connection #{connection_id}")
 
+    # Initialize HPACK compression/decompression tables (4096 bytes as per RFC 7540)
+    initial_table_size = 4096
+
     state = %State{
       socket: socket,
       connection_id: connection_id,
       client_ip: client_ip,
       user_id: user_id,
       auth_info: auth_info,
-      buffer: remaining_data
+      buffer: remaining_data,
+      send_hpack_state: HPAX.new(initial_table_size),
+      recv_hpack_state: HPAX.new(initial_table_size)
     }
 
     # Send our SETTINGS frame
@@ -244,7 +252,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       ack_frame = build_frame(@frame_type_settings, 0x01, 0, <<>>)
       :gen_tcp.send(state.socket, ack_frame)
 
-      {:continue, %{state | peer_settings: Map.merge(state.peer_settings, settings)}}
+      # Update HPACK table size if header_table_size setting changed
+      new_state =
+        case Map.get(settings, :header_table_size) do
+          nil ->
+            %{state | peer_settings: Map.merge(state.peer_settings, settings)}
+
+          new_table_size ->
+            Logger.debug(
+              "[HTTP/2] Resizing HPACK send table from #{state.settings.header_table_size} to #{new_table_size}"
+            )
+
+            send_hpack_state = HPAX.resize(state.send_hpack_state, new_table_size)
+
+            %{
+              state
+              | peer_settings: Map.merge(state.peer_settings, settings),
+                send_hpack_state: send_hpack_state
+            }
+        end
+
+      {:continue, new_state}
     end
   end
 
@@ -254,17 +282,76 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp handle_headers_frame(
-         %{stream_id: stream_id, payload: _payload, flags: _flags} = _frame,
+         %{stream_id: stream_id, payload: fragment, flags: flags} = _frame,
          state
        ) do
-    # For now, we'll just log and send a simple error response
-    # In a real implementation, we'd need HPACK decompression
     Logger.info("[HTTP/2] Received HEADERS frame on stream #{stream_id}")
 
-    # This is a simplified response - real implementation needs HPACK
-    send_simple_error_response(state, stream_id, 501, "HTTP/2 not fully implemented yet")
+    # Decode HPACK-compressed headers
+    case HPAX.decode(fragment, state.recv_hpack_state) do
+      {:ok, headers, new_recv_hpack_state} ->
+        Logger.debug("[HTTP/2] Decoded headers: #{inspect(headers)}")
 
-    {:continue, state}
+        # Parse pseudo-headers and regular headers
+        {pseudo_headers, regular_headers} = parse_http2_headers(headers)
+
+        # Extract pseudo-headers
+        method = Map.get(pseudo_headers, ":method")
+        path = Map.get(pseudo_headers, ":path")
+        authority = Map.get(pseudo_headers, ":authority")
+        scheme = Map.get(pseudo_headers, ":scheme")
+
+        # Check if END_STREAM flag is set (0x01)
+        end_stream = (flags &&& 0x01) == 0x01
+
+        # Create or update stream
+        stream = %Stream{
+          id: stream_id,
+          state: if(end_stream, do: :half_closed_remote, else: :open),
+          method: method,
+          path: path,
+          authority: authority,
+          scheme: scheme,
+          headers: regular_headers
+        }
+
+        new_state = %{
+          state
+          | streams: Map.put(state.streams, stream_id, stream),
+            recv_hpack_state: new_recv_hpack_state
+        }
+
+        Logger.info(
+          "[HTTP/2] Stream #{stream_id}: #{method} #{scheme}://#{authority}#{path} (end_stream: #{end_stream})"
+        )
+
+        # If we have a complete request (END_STREAM), process it
+        final_state =
+          if end_stream do
+            # TODO: Process HTTP/2 request and send response
+            updated_hpack_state = send_simple_error_response(new_state, stream_id, 501, "Request processing not yet implemented")
+            %{new_state | send_hpack_state: updated_hpack_state}
+          else
+            new_state
+          end
+
+        {:continue, final_state}
+
+      {:error, reason} ->
+        Logger.error("[HTTP/2] HPACK decode error: #{inspect(reason)}")
+        {:error, @compression_error, "HPACK decompression failed"}
+    end
+  end
+
+  # Parse HTTP/2 headers into pseudo-headers and regular headers
+  defp parse_http2_headers(headers) do
+    Enum.reduce(headers, {%{}, []}, fn {name, value}, {pseudo, regular} ->
+      if String.starts_with?(name, ":") do
+        {Map.put(pseudo, name, value), regular}
+      else
+        {pseudo, [{name, value} | regular]}
+      end
+    end)
   end
 
   defp handle_ping_frame(%{flags: flags, payload: payload}, state) do
@@ -333,19 +420,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_simple_error_response(state, stream_id, status_code, message) do
-    # Send a simplified error response
-    # In real implementation, this would use HPACK encoding
+    # Encode response headers using HPACK
+    response_headers = [
+      {:store, ":status", to_string(status_code)},
+      {:store, "content-type", "text/plain"},
+      {:store, "content-length", to_string(byte_size(message))}
+    ]
 
-    # Send HEADERS frame with END_HEADERS flag
-    # Would contain HPACK-encoded headers
-    headers_payload = <<>>
-    headers_frame = build_frame(@frame_type_headers, 0x04, stream_id, headers_payload)
+    # HPAX.encode returns {encoded_headers, new_state} tuple
+    {encoded_headers, new_send_hpack_state} = HPAX.encode(response_headers, state.send_hpack_state)
+
+    # Send HEADERS frame with END_HEADERS and END_STREAM flags (0x04 | 0x01 = 0x05)
+    headers_frame = build_frame(@frame_type_headers, 0x05, stream_id, IO.iodata_to_binary(encoded_headers))
     :gen_tcp.send(state.socket, headers_frame)
 
-    # Send DATA frame with END_STREAM flag
+    # Send DATA frame with the message body and END_STREAM flag
     data_frame = build_frame(@frame_type_data, 0x01, stream_id, message)
     :gen_tcp.send(state.socket, data_frame)
 
-    Logger.debug("[HTTP/2] Sent error response #{status_code} on stream #{stream_id}")
+    Logger.debug("[HTTP/2] Sent HPACK-encoded response #{status_code} on stream #{stream_id}")
+
+    # Return updated HPACK state
+    new_send_hpack_state
   end
 end
