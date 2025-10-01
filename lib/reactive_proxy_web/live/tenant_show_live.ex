@@ -89,7 +89,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         {:ok, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
         redirect_path = if is_super_admin, do: ~p"/admin", else: ~p"/"
 
         socket =
@@ -144,7 +145,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         {:noreply, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
         socket = notify_error(socket, "Failed to update role")
         {:noreply, socket}
     end
@@ -169,7 +171,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to remove member")
           {:noreply, socket}
       end
@@ -249,6 +252,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               {:noreply, socket}
 
             {:error, error} ->
+              Logger.error("Failed to add member to tenant #{tenant.id}: #{inspect(error)}")
+
               error_message =
                 cond do
                   String.contains?(
@@ -270,6 +275,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         end
 
       {:error, reason} ->
+        Logger.error("Failed to find or create user for email #{email}: #{inspect(reason)}")
         socket = assign(socket, :add_member_error, reason)
         {:noreply, socket}
     end
@@ -318,7 +324,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update member status")
           {:noreply, socket}
       end
@@ -402,7 +409,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to toggle proxy user #{proxy_user_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update proxy user status")
           {:noreply, socket}
       end
@@ -436,7 +444,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           socket = notify_error(socket, error_msg)
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete proxy user #{proxy_user_id}: #{inspect(error)}")
+
           socket =
             notify_warning(
               socket,
@@ -470,7 +480,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error(
+            "Failed to regenerate password for proxy user #{proxy_user_id}: #{inspect(error)}"
+          )
+
           socket = notify_error(socket, "Failed to regenerate password")
           {:noreply, socket}
       end
@@ -653,7 +667,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:managing_ip_addresses, ip_addresses)
          |> notify_success("IP address status updated")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to toggle IP address #{ip_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to update IP address")}
     end
   end
@@ -676,7 +691,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:managing_ip_addresses, ip_addresses)
          |> notify_success("IP address deleted successfully")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to delete IP address #{ip_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to delete IP address")}
     end
   end
@@ -920,7 +936,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
               {:noreply, socket}
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error("Failed to delete tenant #{tenant.id}: #{inspect(error)}")
               {:noreply, notify_error(socket, "Failed to delete tenant")}
           end
 
@@ -994,7 +1011,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:exchanges_count, count)
          |> assign(:show_delete_exchanges_modal, true)}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to count exchanges for tenant #{tenant.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to count exchanges")}
     end
   end
@@ -1079,7 +1097,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
               {:noreply, socket}
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error("Failed to reload tenant #{updated_tenant.id}: #{inspect(error)}")
               {:noreply, notify_error(socket, "Failed to reload tenant data")}
           end
 
@@ -1156,6 +1175,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:noreply, socket}
 
       {:error, reason} ->
+        Logger.error("Failed to upload certificate for tenant #{tenant.id}: #{inspect(reason)}")
         socket = notify_error(socket, "Failed to upload certificate: #{reason}")
         {:noreply, socket}
     end
@@ -1186,7 +1206,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to activate certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to activate certificate")
           {:noreply, socket}
       end
@@ -1213,7 +1234,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to deactivate certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to deactivate certificate")
           {:noreply, socket}
       end
@@ -1241,7 +1263,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to delete certificate")
           {:noreply, socket}
       end

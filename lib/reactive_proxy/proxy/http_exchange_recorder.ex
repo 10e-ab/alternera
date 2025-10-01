@@ -319,8 +319,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                prepared_request.url,
                tenant
              ) do
-          {:ok, result} -> result
-          {:error, _} -> create_empty_storage_result()
+          {:ok, result} ->
+            result
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to store request body for record #{record_id}: #{inspect(error)}"
+            )
+
+            create_empty_storage_result()
         end
 
       _ ->
@@ -353,8 +360,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                url,
                tenant
              ) do
-          {:ok, result} -> result
-          {:error, _} -> create_empty_storage_result()
+          {:ok, result} ->
+            result
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to store response body for record #{record_id}: #{inspect(error)}"
+            )
+
+            create_empty_storage_result()
         end
 
       _ ->
@@ -368,7 +382,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         Logger.debug("Error body storage result: #{inspect(result)}")
         result
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to store error body for record #{record_id}: #{inspect(error)}")
         create_empty_storage_result()
     end
   end

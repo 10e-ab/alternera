@@ -137,6 +137,8 @@ defmodule ReactiveProxyWeb.AdminLive do
           {:noreply, socket}
 
         {:error, error} ->
+          Logger.error("Failed to create tenant: #{inspect(error)}")
+
           error_message =
             case error do
               %Ash.Error.Invalid{errors: errors} ->

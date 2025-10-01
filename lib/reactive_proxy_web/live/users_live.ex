@@ -121,7 +121,11 @@ defmodule ReactiveProxyWeb.UsersLive do
 
                 {:noreply, socket}
 
-              {:error, _} ->
+              {:error, error} ->
+                Logger.error(
+                  "Failed to add user #{user.id} to tenant #{tenant_id}: #{inspect(error)}"
+                )
+
                 socket =
                   socket
                   |> assign(:add_error, "Failed to add user to tenant")

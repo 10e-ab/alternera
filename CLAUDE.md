@@ -66,16 +66,60 @@ DO NOT:
 
 # Development Guidelines
 * **CRITICAL: NEVER run `mix compile` or `mix compile --force` unless EXPLICITLY asked by the user. The developer will handle compilation.**
-* **CRITICAL: ALWAYS log errors from Ash and Ecto. NEVER use `{:error, error} ->` without logging. Every error MUST be logged with Logger.error or Logger.warning. This includes:**
-  - All Ash operation errors (create, update, delete, etc.)
-  - All Ecto changeset errors
-  - All database connection errors
-  - Example: `{:error, error} -> Logger.error("Failed to update record: #{inspect(error)}")`
-* The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
-* You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Error Info)
-* Do not run `mix compile`, `mix compile --force`, or `mix deps.get` unless explicitly asked
 
-**IMPORTATNT:** Always check the error.log and making changes and when troubleshot. Do this before asking for help.
+## ⚠️ CRITICAL: Error Logging Requirements ⚠️
+
+**ABSOLUTE RULE: EVERY error MUST be logged. NEVER silently swallow errors.**
+
+### Required Error Logging
+**ALWAYS log errors with `Logger.error/1` or `Logger.warning/1` before handling them.** This includes:
+
+1. **Ash Framework Operations:**
+   - All Ash.create, Ash.update, Ash.destroy, Ash.read, Ash.get errors
+   - All Ash bulk operations (bulk_create, bulk_update, bulk_destroy)
+   - All Ash query errors
+
+2. **Ecto Operations:**
+   - All Repo.insert, Repo.update, Repo.delete errors
+   - All changeset validation errors
+   - All database connection errors
+
+3. **File I/O Operations:**
+   - File.read, File.write, File.rm, File.mkdir_p errors
+   - Any file system operation that can fail
+
+4. **LiveView Event Handlers:**
+   - All `handle_event` functions that match on `{:error, error}`
+   - User-facing operations that fail
+
+5. **External API Calls:**
+   - HTTP client errors
+   - Third-party service failures
+
+### Error Logging Pattern
+```elixir
+# ✅ CORRECT - Always log before handling
+{:error, error} ->
+  Logger.error("Failed to update record #{id}: #{inspect(error)}")
+  notify_error(socket, "Failed to update record")
+  {:noreply, socket}
+
+# ❌ WRONG - Never swallow errors silently
+{:error, _} ->
+  notify_error(socket, "Failed to update record")
+  {:noreply, socket}
+```
+
+### Why This Matters
+- Silent failures make debugging nearly impossible
+- Production issues require error logs for root cause analysis
+- Error logs help identify patterns and recurring issues
+- Without logs, we're flying blind when things go wrong
+
+**IMPORTANT:** Always check `logs/error.log` when making changes and when troubleshooting. Do this before asking for help.
+
+* The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
+* You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Level Error)
 
 ## Ash Framework Guidelines
 * **IMPORTANT:** When working with Ash resources, queries, changesets, or any Ash-related functionality, **always** use the specialized Ash agent via the Task tool
