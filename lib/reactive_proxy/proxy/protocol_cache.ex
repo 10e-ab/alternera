@@ -129,7 +129,7 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
     now = System.monotonic_time(:millisecond)
 
     case :ets.lookup(@protocol_cache_table, {host, port}) do
-      [{{^host, ^port}, {protocol, detected_at, expires_at, source}}] ->
+      [{{^host, ^port}, {protocol, _detected_at, expires_at, source}}] ->
         cond do
           # Check if entry has expired
           expires_at && now >= expires_at ->

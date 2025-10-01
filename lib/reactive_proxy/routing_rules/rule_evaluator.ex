@@ -85,12 +85,13 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           log_evaluation(:compiled, tenant_id, start_time, 0)
 
           # Always add tracking data for exchanges
-          tracked_request = Map.merge(request, %{
-            compiled_rules_version: version,
-            rule_evaluation_time_us: evaluation_time,
-            rule_evaluation_mode: :compiled,
-            record_execution: record_execution
-          })
+          tracked_request =
+            Map.merge(request, %{
+              compiled_rules_version: version,
+              rule_evaluation_time_us: evaluation_time,
+              rule_evaluation_mode: :compiled,
+              record_execution: record_execution
+            })
 
           {:ok, tracked_request, []}
 
@@ -101,12 +102,13 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           log_evaluation(:compiled, tenant_id, start_time, 1)
 
           # Always add tracking data for exchanges
-          tracked_request = Map.merge(transformed_request, %{
-            compiled_rules_version: version,
-            rule_evaluation_time_us: evaluation_time,
-            rule_evaluation_mode: :compiled,
-            record_execution: record_execution
-          })
+          tracked_request =
+            Map.merge(transformed_request, %{
+              compiled_rules_version: version,
+              rule_evaluation_time_us: evaluation_time,
+              rule_evaluation_mode: :compiled,
+              record_execution: record_execution
+            })
 
           {:ok, tracked_request, [applied_rule]}
 
@@ -118,12 +120,13 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           log_evaluation(:compiled, tenant_id, start_time, length(rule_ids))
 
           # Always add tracking data for exchanges
-          tracked_request = Map.merge(transformed_request, %{
-            compiled_rules_version: version,
-            rule_evaluation_time_us: evaluation_time,
-            rule_evaluation_mode: :compiled,
-            record_execution: record_execution
-          })
+          tracked_request =
+            Map.merge(transformed_request, %{
+              compiled_rules_version: version,
+              rule_evaluation_time_us: evaluation_time,
+              rule_evaluation_mode: :compiled,
+              record_execution: record_execution
+            })
 
           {:ok, tracked_request, applied_rules}
       end
@@ -153,7 +156,8 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
         compiled_rules_version: nil,
         rule_evaluation_time_us: evaluation_time,
         rule_evaluation_mode: :interpreted,
-        record_execution: true  # Always record for interpreted mode
+        # Always record for interpreted mode
+        record_execution: true
       })
 
     {:ok, tracked_request, applied_rules}

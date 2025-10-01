@@ -88,9 +88,16 @@ defmodule ReactiveProxy.BodyStorage do
 
   def retrieve_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
     case File.read(file_path) do
-      {:ok, content} -> {:ok, content}
-      {:error, :enoent} -> {:error, :file_not_found}
-      {:error, reason} -> {:error, reason}
+      {:ok, content} ->
+        {:ok, content}
+
+      {:error, :enoent} ->
+        Logger.warning("Body file not found: #{file_path}")
+        {:error, :file_not_found}
+
+      {:error, reason} ->
+        Logger.error("Failed to read body file #{file_path}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
@@ -102,10 +109,16 @@ defmodule ReactiveProxy.BodyStorage do
   @spec delete_body(storage_result()) :: :ok | {:error, term()}
   def delete_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
     case File.rm(file_path) do
-      :ok -> :ok
+      :ok ->
+        :ok
+
       # File already gone
-      {:error, :enoent} -> :ok
-      {:error, reason} -> {:error, reason}
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to delete body file #{file_path}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 

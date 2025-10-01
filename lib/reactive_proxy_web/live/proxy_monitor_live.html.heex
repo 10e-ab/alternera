@@ -1,9 +1,13 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  current_uri={@current_uri}
+>
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <div phx-hook="Notification" id="notification-handler"></div>
   <div
     class="min-h-screen bg-gray-50 dark:bg-gray-900"
-    phx-hook="FilterPersistence"
     id="monitor-container"
   >
     <div class="w-full px-4 py-2">

@@ -87,11 +87,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     stream_limit = get_stream_limit(filters)
     limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
 
+    # Build current_uri from filters for navbar link preservation
+    current_uri = build_current_uri(filters)
+
     socket =
       socket
       |> assign(:page_title, "Proxy Monitor")
       |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
+      |> assign(:current_uri, current_uri)
       |> assign(:last_request_id, get_last_request_id(all_exchanges))
       |> assign(:expanded_rows, MapSet.new())
       |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
@@ -275,10 +279,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       filtered_exchanges = apply_filters(all_exchanges, filters)
       active_count = count_active_filters(filters)
 
+      # Build current_uri from filters for navbar link preservation
+      current_uri = build_current_uri(filters)
+
       socket =
         socket
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
+        |> assign(:current_uri, current_uri)
         |> assign(:expanded_rows, MapSet.new())
         |> stream(:http_exchanges, filtered_exchanges,
           reset: true,
@@ -983,6 +991,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:current_uri, "/monitor")
       |> stream(:http_exchanges, all_exchanges,
         reset: true,
         limit: get_stream_limit(initial_filters)
@@ -991,7 +1000,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:total_count, length(all_exchanges))
       |> assign(:active_filter_count, 0)
       |> assign(:filter_errors, %{})
-      |> push_patch(to: ~p"/monitor")
+      |> push_event("clear_filters_storage", %{})
+      |> push_patch(to: ~p"/monitor", replace: true)
 
     {:noreply, socket}
   end
@@ -1801,9 +1811,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     socket =
       if should_update_url do
-        # Update URL with current filters
+        # Update URL with current filters (replace history to avoid cluttering back button)
         query_params = filters_to_url_params(filters)
-        push_patch(socket, to: ~p"/monitor?#{query_params}")
+        push_patch(socket, to: ~p"/monitor?#{query_params}", replace: true)
       else
         socket
       end
@@ -2744,8 +2754,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp filters_to_url_params(filters) do
     filters
     |> Enum.filter(fn
-      # Skip empty values except for methods array
-      {"methods", methods} when is_list(methods) -> length(methods) > 0
+      # Skip empty lists (methods or any other list fields)
+      {_key, list} when is_list(list) -> length(list) > 0
       # Skip default row limit
       {"row_limit", "10"} -> false
       {_key, ""} -> false
@@ -2753,6 +2763,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       {_key, _value} -> true
     end)
     |> Enum.into(%{})
+  end
+
+  # Build current URI for navbar link preservation
+  defp build_current_uri(filters) do
+    url_params = filters_to_url_params(filters)
+
+    if map_size(url_params) > 0 do
+      "/monitor?" <> URI.encode_query(url_params)
+    else
+      "/monitor"
+    end
   end
 
   # Helper to get settings

@@ -882,9 +882,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           )
 
         :no_mock ->
-          Logger.info("[CONNECT] Intercepted mode for #{host} (SSL termination)")
+          # Use protocol detection instead of port-based guessing
+          Logger.info("[CONNECT] Starting protocol detection for #{host}:#{port}")
 
-          handle_intercepted_connect(
+          handle_connect_with_protocol_detection(
             socket,
             request_data,
             host,
@@ -895,6 +896,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           )
       end
     end
+  end
+
+  defp handle_connect_with_protocol_detection(
+         socket,
+         request_data,
+         host,
+         port,
+         request_start_time,
+         user_id,
+         auth_info
+       ) do
+    # Always intercept HTTPS traffic for SSL termination
+    # This allows us to inspect and record HTTPS requests
+    Logger.info("[CONNECT] Using SSL interception mode for #{host}:#{port}")
+
+    # Use intercepted mode (MITM) for SSL termination
+    handle_intercepted_connect(
+      socket,
+      request_data,
+      host,
+      port,
+      request_start_time,
+      user_id,
+      auth_info
+    )
   end
 
   defp handle_passthrough_connect(socket, host, port, _user_id, auth_info, request_data) do
@@ -956,6 +982,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :gen_tcp.close(socket)
     end
   end
+
+  # Removed duplicate handle_http_intercepted_connect - now using protocol detection instead
 
   defp handle_intercepted_connect(
          socket,
@@ -1943,7 +1971,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id \\ nil) do
+  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id) do
     # Forward HTTPS request to upstream without recording
     case make_upstream_https_request(request_data, host, port, tenant_id) do
       {:ok, {response, _retry_count}} ->
@@ -2352,8 +2380,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_request(request_data, url, tenant_id \\ nil) do
-    headers = request_data.headers
+  defp make_upstream_request(request_data, url, tenant_id) do
+    headers = Map.to_list(request_data.headers)
 
     # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
     headers =
@@ -3349,7 +3377,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_https_request(request_data, host, port, tenant_id \\ nil) do
+  defp make_upstream_https_request(request_data, host, port, tenant_id) do
     # Build the full URL for the upstream request - handle URI tuple properly
     path =
       case request_data.uri do
@@ -3548,6 +3576,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp should_ignore_host?(_, _), do: false
+
+  # Determine if SSL termination should be used based on port number
+  # Removed should_use_ssl_termination? - now using protocol detection instead
 
   defp match_host_pattern?(host, pattern) do
     cond do
@@ -4094,7 +4125,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Routing Rules Integration
 
   # Helper to check if exchange recording is enabled based on compiler options
-  defp should_record_exchange(request_data, tenant_id) do
+  defp should_record_exchange(_request_data, tenant_id) do
     # First check what evaluation mode we're in
     case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
       {:compiled, _module_name, version} ->

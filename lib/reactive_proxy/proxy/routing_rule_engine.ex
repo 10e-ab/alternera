@@ -158,7 +158,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           if applied_rules != [], do: update_in(state.stats.rules_applied, &(&1 + 1)), else: state
 
         {:reply, {:ok, transformed_request, applied_rules}, state}
-
     end
   end
 
@@ -429,7 +428,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         {:ok, request, []}
     end
   end
-
 
   defp build_url(request) do
     HttpUtils.build_url(request)

@@ -13,15 +13,19 @@ defmodule ReactiveProxyWeb.AdminLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     current_user = socket.assigns.current_user
 
     if current_user.is_super_admin do
+      # Build current_uri from params to preserve query params from other pages
+      current_uri = build_admin_uri(params)
+
       socket =
         socket
         |> assign(:page_title, "Admin")
         |> assign(:active_tab, "users")
         |> assign(:current_scope, :admin)
+        |> assign(:current_uri, current_uri)
         |> assign(:show_add_user_modal, false)
         |> assign(:show_add_tenant_modal, false)
         |> assign(:editing_tenant, nil)
@@ -51,12 +55,16 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   @impl true
-  def handle_params(%{"tab" => tab}, _uri, socket) when tab in ["users", "tenants"] do
-    {:noreply, assign(socket, :active_tab, tab)}
+  def handle_params(%{"tab" => tab} = params, _uri, socket) when tab in ["users", "tenants"] do
+    # Update current_uri to preserve query params
+    current_uri = build_admin_uri(params)
+    {:noreply, socket |> assign(:active_tab, tab) |> assign(:current_uri, current_uri)}
   end
 
-  def handle_params(_params, _uri, socket) do
-    {:noreply, socket}
+  def handle_params(params, _uri, socket) do
+    # Update current_uri to preserve query params
+    current_uri = build_admin_uri(params)
+    {:noreply, assign(socket, :current_uri, current_uri)}
   end
 
   @impl true
@@ -129,6 +137,8 @@ defmodule ReactiveProxyWeb.AdminLive do
           {:noreply, socket}
 
         {:error, error} ->
+          Logger.error("Failed to create tenant: #{inspect(error)}")
+
           error_message =
             case error do
               %Ash.Error.Invalid{errors: errors} ->
@@ -349,5 +359,27 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp maybe_filter_tenants(query, search) do
     search_pattern = "%#{search}%"
     Ash.Query.filter(query, ilike(name, ^search_pattern))
+  end
+
+  # Build current URI to preserve query params from other pages
+  defp build_admin_uri(params) do
+    # Filter out params that are used for admin routing (like "tab")
+    # and keep other params like filters from other pages
+    query_params =
+      params
+      |> Map.drop(["tab"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/admin?" <> URI.encode_query(query_params)
+    else
+      "/admin"
+    end
   end
 end

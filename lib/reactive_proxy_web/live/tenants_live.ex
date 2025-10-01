@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.TenantsLive do
         socket
         |> assign(:page_title, "Tenant Management")
         |> assign(:current_scope, current_user)
+        |> assign(:current_uri, "/tenants")
         |> assign(:show_create_modal, false)
         |> assign(:create_form, %{"name" => ""})
         |> assign(:create_error, nil)

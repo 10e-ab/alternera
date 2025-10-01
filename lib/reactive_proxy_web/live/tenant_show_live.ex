@@ -15,16 +15,17 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(%{"id" => tenant_id}, _session, socket) do
+  def mount(%{"id" => tenant_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
+    current_uri = build_tenant_uri(tenant_id, params)
 
     # Check if user is a super admin or tenant admin for this specific tenant
     cond do
       current_user.is_super_admin ->
-        mount_tenant_page(tenant_id, current_user, socket, true)
+        mount_tenant_page(tenant_id, current_user, socket, true, current_uri)
 
       is_tenant_admin_for?(current_user, tenant_id) ->
-        mount_tenant_page(tenant_id, current_user, socket, false)
+        mount_tenant_page(tenant_id, current_user, socket, false, current_uri)
 
       true ->
         socket =
@@ -36,7 +37,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin) do
+  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin, current_uri) do
     case load_tenant(tenant_id) do
       {:ok, tenant} ->
         socket =
@@ -44,6 +45,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:page_title, "Tenant: #{tenant.name}")
           |> assign(:current_scope, current_user)
           |> assign(:current_user, current_user)
+          |> assign(:current_uri, current_uri)
           |> assign(:tenant, tenant)
           |> assign(:is_super_admin, is_super_admin)
           |> assign(:active_tab, "settings")
@@ -87,7 +89,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         {:ok, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
         redirect_path = if is_super_admin, do: ~p"/admin", else: ~p"/"
 
         socket =
@@ -142,7 +145,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         {:noreply, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
         socket = notify_error(socket, "Failed to update role")
         {:noreply, socket}
     end
@@ -167,7 +171,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to remove member")
           {:noreply, socket}
       end
@@ -247,6 +252,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               {:noreply, socket}
 
             {:error, error} ->
+              Logger.error("Failed to add member to tenant #{tenant.id}: #{inspect(error)}")
+
               error_message =
                 cond do
                   String.contains?(
@@ -268,6 +275,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         end
 
       {:error, reason} ->
+        Logger.error("Failed to find or create user for email #{email}: #{inspect(reason)}")
         socket = assign(socket, :add_member_error, reason)
         {:noreply, socket}
     end
@@ -316,7 +324,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update member status")
           {:noreply, socket}
       end
@@ -400,7 +409,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to toggle proxy user #{proxy_user_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update proxy user status")
           {:noreply, socket}
       end
@@ -434,7 +444,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           socket = notify_error(socket, error_msg)
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete proxy user #{proxy_user_id}: #{inspect(error)}")
+
           socket =
             notify_warning(
               socket,
@@ -468,7 +480,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error(
+            "Failed to regenerate password for proxy user #{proxy_user_id}: #{inspect(error)}"
+          )
+
           socket = notify_error(socket, "Failed to regenerate password")
           {:noreply, socket}
       end
@@ -651,7 +667,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:managing_ip_addresses, ip_addresses)
          |> notify_success("IP address status updated")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to toggle IP address #{ip_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to update IP address")}
     end
   end
@@ -674,7 +691,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:managing_ip_addresses, ip_addresses)
          |> notify_success("IP address deleted successfully")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to delete IP address #{ip_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to delete IP address")}
     end
   end
@@ -918,7 +936,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
               {:noreply, socket}
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error("Failed to delete tenant #{tenant.id}: #{inspect(error)}")
               {:noreply, notify_error(socket, "Failed to delete tenant")}
           end
 
@@ -992,7 +1011,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:exchanges_count, count)
          |> assign(:show_delete_exchanges_modal, true)}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to count exchanges for tenant #{tenant.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to count exchanges")}
     end
   end
@@ -1077,7 +1097,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
               {:noreply, socket}
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error("Failed to reload tenant #{updated_tenant.id}: #{inspect(error)}")
               {:noreply, notify_error(socket, "Failed to reload tenant data")}
           end
 
@@ -1154,6 +1175,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:noreply, socket}
 
       {:error, reason} ->
+        Logger.error("Failed to upload certificate for tenant #{tenant.id}: #{inspect(reason)}")
         socket = notify_error(socket, "Failed to upload certificate: #{reason}")
         {:noreply, socket}
     end
@@ -1184,7 +1206,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to activate certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to activate certificate")
           {:noreply, socket}
       end
@@ -1211,7 +1234,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to deactivate certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to deactivate certificate")
           {:noreply, socket}
       end
@@ -1239,7 +1263,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to delete certificate")
           {:noreply, socket}
       end
@@ -1678,6 +1703,26 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
       error ->
         error
+    end
+  end
+
+  defp build_tenant_uri(tenant_id, params) do
+    # Filter out routing params (like "id") but keep other query params
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/tenants/#{tenant_id}?" <> URI.encode_query(query_params)
+    else
+      "/tenants/#{tenant_id}"
     end
   end
 end

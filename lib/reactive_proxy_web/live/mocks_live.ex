@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.MocksLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     Logger.info("[Mocks] Mounting MocksLive")
 
     # Load settings for timezone and masking
@@ -21,26 +21,33 @@ defmodule ReactiveProxyWeb.MocksLive do
     mask_headers = Map.get(settings, :mask_headers, [])
     mask_query_params = Map.get(settings, :mask_query_params, [])
 
-    # Initialize filters
+    # Initialize filters - load from URL params if present
     initial_filters = %{
-      "all" => "",
-      "methods" => [],
-      "url" => "",
-      "enabled" => "all",
-      "name" => "",
-      "row_limit" => "100"
+      "all" => params["all"] || "",
+      "methods" => params["methods"] || [],
+      "url" => params["url"] || "",
+      "enabled" => params["enabled"] || "all",
+      "name" => params["name"] || "",
+      "row_limit" => params["row_limit"] || "100"
     }
+
+    # Build current_uri from params
+    current_uri = build_mocks_uri(initial_filters)
+
+    # Check if we have active filters from URL params
+    active_count = count_active_filters(initial_filters)
 
     socket =
       socket
       |> assign(:page_title, "Mock Management")
       |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
       |> assign(:timezone, timezone)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:active_filter_count, 0)
+      |> assign(:active_filter_count, active_count)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
       |> assign(:per_page, get_row_limit(initial_filters))
@@ -55,13 +62,38 @@ defmodule ReactiveProxyWeb.MocksLive do
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    # Handle URL parameter changes from push_patch
+    filters = load_filters_from_params(params, socket.assigns.filters)
+
+    if filters != socket.assigns.filters do
+      active_count = count_active_filters(filters)
+      current_uri = build_mocks_uri(filters)
+
+      {:noreply,
+       socket
+       |> assign(:filters, filters)
+       |> assign(:filter_form, to_form(filters))
+       |> assign(:active_filter_count, active_count)
+       |> assign(:current_uri, current_uri)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
   def handle_event("search", _params, socket) do
     Logger.info("[Mocks] Performing search with filters: #{inspect(socket.assigns.filters)}")
+
+    filters = socket.assigns.filters
+    path = build_mocks_uri(filters)
 
     socket =
       socket
       |> assign(:current_page, 1)
+      |> assign(:current_uri, path)
       |> load_mocks()
+      |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
   end
@@ -81,6 +113,7 @@ defmodule ReactiveProxyWeb.MocksLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
+      |> assign(:current_uri, build_mocks_uri(filters))
       |> then(fn s ->
         # Update page size if it changed
         if old_page_size != new_page_size do
@@ -108,6 +141,8 @@ defmodule ReactiveProxyWeb.MocksLive do
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
+      |> assign(:current_uri, "/mocks")
+      |> push_patch(to: "/mocks", replace: true)
 
     {:noreply, socket}
   end
@@ -698,5 +733,40 @@ defmodule ReactiveProxyWeb.MocksLive do
 
     # Format: mock_<type>_<endpoint>_<timestamp>.<extension>
     "mock_#{type}_#{endpoint}_#{timestamp}#{extension}"
+  end
+
+  # Load filters from URL params
+  defp load_filters_from_params(params, default_filters) do
+    %{
+      "all" => params["all"] || default_filters["all"] || "",
+      "methods" => params["methods"] || default_filters["methods"] || [],
+      "url" => params["url"] || default_filters["url"] || "",
+      "enabled" => params["enabled"] || default_filters["enabled"] || "all",
+      "name" => params["name"] || default_filters["name"] || "",
+      "row_limit" => params["row_limit"] || default_filters["row_limit"] || "100"
+    }
+  end
+
+  # Build current URI for navbar link preservation
+  defp build_mocks_uri(filters) do
+    # Filter out empty values and defaults
+    url_params =
+      filters
+      |> Enum.filter(fn
+        # Skip empty lists (methods or any other list fields)
+        {_key, list} when is_list(list) -> length(list) > 0
+        {"enabled", "all"} -> false
+        {"row_limit", "100"} -> false
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(url_params) > 0 do
+      "/mocks?" <> URI.encode_query(url_params)
+    else
+      "/mocks"
+    end
   end
 end

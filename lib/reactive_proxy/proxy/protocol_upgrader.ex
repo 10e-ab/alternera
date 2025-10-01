@@ -154,10 +154,6 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
       {:ok, _socket, negotiated_protocol} ->
         protocol = alpn_to_protocol(negotiated_protocol)
         {:ok, protocol, %{method: :alpn, negotiated: negotiated_protocol}}
-
-      {:error, reason} ->
-        Logger.warning("ALPN negotiation failed: #{inspect(reason)}")
-        {:ok, :http1, %{method: :alpn, error: reason}}
     end
   end
 
@@ -177,10 +173,6 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
       {:ok, status, _headers} ->
         Logger.debug("h2c upgrade not supported, got status: #{status}")
         {:ok, :http1, %{method: :h2c, upgraded: false}}
-
-      {:error, reason} ->
-        Logger.warning("h2c upgrade failed: #{inspect(reason)}")
-        {:ok, :http1, %{method: :h2c, error: reason}}
     end
   end
 
@@ -194,9 +186,6 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
           _ ->
             {:ok, :http1, %{method: :upgrade_header, available: false}}
         end
-
-      {:error, _reason} ->
-        {:ok, :http1, %{method: :upgrade_header, check_failed: true}}
     end
   end
 

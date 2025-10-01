@@ -161,7 +161,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # Clear routing rule cache after deletion
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
     end
-
   end
 
   policies do

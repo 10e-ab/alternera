@@ -14,12 +14,13 @@ defmodule ReactiveProxy.Proxy.HttpWorkerPool do
 
   # Workers = CPU cores * 4
   @pool_size System.schedulers_online() * 4
-  @worker_registry ReactiveProxy.HttpWorkerRegistry
 
   defmodule Worker do
     @moduledoc false
     use GenServer
     require Logger
+
+    @worker_registry ReactiveProxy.HttpWorkerRegistry
 
     def start_link(opts) do
       GenServer.start_link(__MODULE__, opts)

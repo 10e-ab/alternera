@@ -244,7 +244,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Add support to MCP to get/download large payloads/files(if possible)
 - [x] Make app multitenant
 - [X] Support for proxy authentication
-- [ ] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
+- [x] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
 - [x] Rename simple_server to something more descriptive
 - [ ] Use module attributes for the common settings
 - [x] Investigate select queries on receiving requests/responses
@@ -282,14 +282,13 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [X] Change to async for the proxy request/response recordings
 - [x] Can we have different certificates for different tenants?
 - [x] Use different folders for saving data for different tenants
-- [ ] Flip the order so that default is not to record request/response body
+- [x] Flip the order so that default is not to record request/response body
 - [x] Flip the order so that default is not to save large payloads
-- [ ] We need to add passthrough/bypass logging or aggregate stats to the UI
+- [x] We need to add passthrough/bypass logging or aggregate stats to the UI
 - [ ] JsonFormatter is not a component
 - [ ] We have a lot of similar code i search and monitor, can we reuse it somehow
 - [ ] We have client_expanded_row and expand_row event handlers, do we need both
-- [ ] Make sure that we dont silently drop errors
-
+- [x] Make sure that we dont silently drop errors
 
 
 - [ ] Add default values for mask parameters in settings page
