@@ -173,18 +173,6 @@
       "type": "map"
     },
     {
-      "allow_nil?": true,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "compilation_version",
-      "type": "text"
-    },
-    {
       "allow_nil?": false,
       "default": "fragment(\"(now() AT TIME ZONE 'utc')\")",
       "generated?": false,
@@ -214,7 +202,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "78256BC9347442CDE7E647D8F093DC4BFA8FB369B3E71A9BE8119CCF3FDBB264",
+  "hash": "A88EED9A54AC11E7B4DB3D80FAFA81AB49AFC484C0A119B67866A1C721E86BB1",
   "identities": [
     {
       "all_tenants?": false,

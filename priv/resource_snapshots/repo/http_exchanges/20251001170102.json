@@ -213,6 +213,18 @@
       "references": null,
       "scale": null,
       "size": null,
+      "source": "client_protocol",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "\"HTTP/1.1\"",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
       "source": "protocol_version",
       "type": "text"
     },
@@ -436,6 +448,42 @@
       ]
     },
     {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "compiled_rules_version",
+      "type": "bigint"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "rule_evaluation_time_us",
+      "type": "bigint"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "rule_evaluation_mode",
+      "type": "text"
+    },
+    {
       "allow_nil?": false,
       "default": "fragment(\"(now() AT TIME ZONE 'utc')\")",
       "generated?": false,
@@ -546,7 +594,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "1D49B7126665B7541FBFEACFD8CD29D8BE1BCAE3F94143D11E4EAD0A5B742899",
+  "hash": "82788A4782E0148FBDD39ADE0A3E219B7F604714924F8DAB04F849878180ABDA",
   "identities": [],
   "multitenancy": {
     "attribute": "tenant_id",
