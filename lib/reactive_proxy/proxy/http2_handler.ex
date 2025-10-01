@@ -430,8 +430,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # HPAX.encode returns {encoded_headers, new_state} tuple
     {encoded_headers, new_send_hpack_state} = HPAX.encode(response_headers, state.send_hpack_state)
 
-    # Send HEADERS frame with END_HEADERS and END_STREAM flags (0x04 | 0x01 = 0x05)
-    headers_frame = build_frame(@frame_type_headers, 0x05, stream_id, IO.iodata_to_binary(encoded_headers))
+    # Send HEADERS frame with END_HEADERS flag only (0x04)
+    # Do NOT set END_STREAM here since we're sending a DATA frame after
+    headers_frame = build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
     :gen_tcp.send(state.socket, headers_frame)
 
     # Send DATA frame with the message body and END_STREAM flag
