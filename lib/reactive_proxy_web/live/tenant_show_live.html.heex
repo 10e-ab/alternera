@@ -607,7 +607,7 @@
                   <div class="space-y-4">
                     <div>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        HTTP Protocol Preference
+                        HTTP Protocol Preference (Upstream)
                       </label>
                       <select
                         name="form[protocol_preference]"
@@ -630,6 +630,56 @@
                         Controls which HTTP protocol version to use for upstream connections.
                         Auto will negotiate the best available protocol.
                       </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Client Protocol Preference
+                      </label>
+                      <select
+                        name="form[client_protocol_preference]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option
+                          value="auto"
+                          selected={@form_data["client_protocol_preference"] == "auto"}
+                        >
+                          Auto (Allow HTTP/2 and HTTP/1.1)
+                        </option>
+                        <option
+                          value="http1_only"
+                          selected={@form_data["client_protocol_preference"] == "http1_only"}
+                        >
+                          HTTP/1.1 Only
+                        </option>
+                      </select>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Controls which protocols clients can use when connecting to the proxy.
+                        HTTP/1.1 Only will disable HTTP/2 for client connections.
+                      </p>
+                    </div>
+
+                    <div class="p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md">
+                      <div class="flex">
+                        <div class="flex-shrink-0">
+                          <.icon
+                            name="hero-exclamation-triangle"
+                            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+                          />
+                        </div>
+                        <div class="ml-3">
+                          <h3 class="text-sm font-medium text-yellow-900 dark:text-yellow-200">
+                            HTTP/2 Support is Experimental
+                          </h3>
+                          <div class="mt-2 text-sm text-yellow-800 dark:text-yellow-300">
+                            <p>
+                              HTTP/2 protocol support is currently in experimental phase and not fully tested.
+                              While basic functionality works, you may encounter issues with some edge cases.
+                              We recommend testing thoroughly before using in production environments.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     <div>
@@ -674,7 +724,7 @@
                 <dl class="space-y-3">
                   <div>
                     <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      HTTP Protocol Preference
+                      HTTP Protocol Preference (Upstream)
                     </dt>
                     <dd class="mt-1 text-sm">
                       <span class="text-gray-900 dark:text-white">
@@ -683,6 +733,21 @@
                             Auto (Negotiate best available)
                           <% :http1 -> %>
                             Force HTTP/1.1
+                        <% end %>
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                      Client Protocol Preference
+                    </dt>
+                    <dd class="mt-1 text-sm">
+                      <span class="text-gray-900 dark:text-white">
+                        <%= case @tenant.client_protocol_preference || :http1_only do %>
+                          <% :auto -> %>
+                            Auto (Allow HTTP/2 and HTTP/1.1)
+                          <% :http1_only -> %>
+                            HTTP/1.1 Only
                         <% end %>
                       </span>
                     </dd>

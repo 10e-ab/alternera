@@ -306,7 +306,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, :http2_cleartext, initial_data} ->
           handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
 
-        {:ok, :tls, initial_data} ->
+        {:ok, :tls, _initial_data} ->
           # TLS connection - could be HTTPS with ALPN for HTTP/2
           # For now, we don't support direct TLS connections
           Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
@@ -419,33 +419,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Unused function - kept for potential future use
+  # Unused functions - kept for potential future use
   # defp parse_request(socket, connection_id) do
   #   parse_request_with_client_ip(socket, connection_id, get_client_ip(socket))
   # end
 
-  defp parse_request_with_client_ip(socket, connection_id, client_ip) do
-    with {:ok, request_line} <- read_request_line(socket, connection_id),
-         {:ok, headers} <- read_headers(socket, connection_id) do
-      {method, uri, version} = parse_request_line(request_line)
-      {:ok, body} = read_body(socket, headers, method)
-
-      request_data = %{
-        method: method,
-        uri: uri,
-        version: version,
-        headers: headers,
-        body: body,
-        client_ip: client_ip,
-        # Default to HTTP/1.1 for non-detected connections
-        client_protocol: "HTTP/1.1"
-      }
-
-      {:ok, request_data}
-    else
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  # defp parse_request_with_client_ip(socket, connection_id, client_ip) do
+  #   with {:ok, request_line} <- read_request_line(socket, connection_id),
+  #        {:ok, headers} <- read_headers(socket, connection_id) do
+  #     {method, uri, version} = parse_request_line(request_line)
+  #     {:ok, body} = read_body(socket, headers, method)
+  #
+  #     request_data = %{
+  #       method: method,
+  #       uri: uri,
+  #       version: version,
+  #       headers: headers,
+  #       body: body,
+  #       client_ip: client_ip,
+  #       # Default to HTTP/1.1 for non-detected connections
+  #       client_protocol: "HTTP/1.1"
+  #     }
+  #
+  #     {:ok, request_data}
+  #   else
+  #     {:error, reason} -> {:error, reason}
+  #   end
+  # end
 
   # Parse request from already-read data (after protocol detection)
   defp parse_request_from_data(initial_data, socket, connection_id, client_ip) do
@@ -508,14 +508,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp read_headers_with_buffer(socket, buffer, connection_id) do
     # Try to parse headers from buffer first
     case parse_headers_from_buffer(buffer) do
-      {:ok, headers, remaining_buffer} ->
+      {:ok, headers, _remaining_buffer} ->
         # Put remaining data back somehow or handle it
         # For now, we'll assume headers end in buffer
         {:ok, headers}
 
-      {:need_more_data, partial_headers} ->
+      {:need_more_data, _partial_headers} ->
         # Need to read more from socket
-        read_remaining_headers(socket, partial_headers, connection_id)
+        read_remaining_headers(socket, connection_id)
     end
   end
 
@@ -540,32 +540,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> Enum.filter(&(&1 != nil))
   end
 
-  defp read_remaining_headers(socket, partial_buffer, connection_id) do
+  defp read_remaining_headers(socket, connection_id) do
     # Set socket to header reading mode and continue
     :inet.setopts(socket, packet: :httph_bin)
     read_headers(socket, connection_id)
   end
 
-  defp read_request_line(socket, connection_id) do
-    initial_timeout = get_timeout(:initial_request, 30_000)
-
-    case :gen_tcp.recv(socket, 0, initial_timeout) do
-      {:ok, {:http_request, _method, _uri, _version}} = result ->
-        # Set socket to read headers
-        :inet.setopts(socket, packet: :httph_bin)
-        result
-
-      {:error, :timeout} ->
-        Logger.warning(
-          "[Conn #{connection_id}] Request line timeout (#{get_timeout(:initial_request, 30_000)}ms)"
-        )
-
-        {:error, :timeout}
-
-      error ->
-        error
-    end
-  end
+  # Unused function - kept for potential future use
+  # defp read_request_line(socket, connection_id) do
+  #   initial_timeout = get_timeout(:initial_request, 30_000)
+  #
+  #   case :gen_tcp.recv(socket, 0, initial_timeout) do
+  #     {:ok, {:http_request, _method, _uri, _version}} = result ->
+  #       # Set socket to read headers
+  #       :inet.setopts(socket, packet: :httph_bin)
+  #       result
+  #
+  #     {:error, :timeout} ->
+  #       Logger.warning(
+  #         "[Conn #{connection_id}] Request line timeout (#{get_timeout(:initial_request, 30_000)}ms)"
+  #       )
+  #
+  #       {:error, :timeout}
+  #
+  #     error ->
+  #       error
+  #   end
+  # end
 
   defp read_headers(socket, connection_id) do
     read_headers_acc(socket, %{}, connection_id)
@@ -745,9 +746,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp parse_request_line({:http_request, method, uri, version}) do
-    {to_string(method), uri, version}
-  end
+  # Unused function - kept for potential future use
+  # defp parse_request_line({:http_request, method, uri, version}) do
+  #   {to_string(method), uri, version}
+  # end
 
   defp process_request(socket, request_data, connection_id) do
     # Check authentication (pass client IP for IP-based auth)
@@ -1158,6 +1160,94 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  defp handle_http2_over_tls(ssl_socket, host, _port, client_ip, user_id, auth_info) do
+    Logger.info("[SSL/HTTP/2] Starting HTTP/2 handler over TLS for #{host}")
+
+    # Set socket to raw mode for HTTP/2 framing
+    :ssl.setopts(ssl_socket, packet: :raw, active: false, mode: :binary)
+
+    # Generate a unique connection ID
+    connection_id = :erlang.unique_integer([:positive])
+
+    # CRITICAL: In HTTP/2, the server MUST send its connection preface (SETTINGS frame) first
+    # RFC 7540 Section 3.5: "The server connection preface consists of a potentially empty SETTINGS frame"
+    # Build and send our SETTINGS frame before reading client preface
+    settings_payload =
+      [
+        # Disable server push (we're a proxy)
+        <<0x02::16, 0::32>>,
+        # Max concurrent streams (100)
+        <<0x03::16, 100::32>>,
+        # Initial window size (65535)
+        <<0x04::16, 65535::32>>,
+        # Max frame size (16384)
+        <<0x05::16, 16384::32>>
+      ]
+      |> IO.iodata_to_binary()
+
+    # Build SETTINGS frame: type=0x04, flags=0x00, stream_id=0
+    settings_frame_length = byte_size(settings_payload)
+    settings_frame = <<settings_frame_length::24, 0x04::8, 0x00::8, 0::32, settings_payload::binary>>
+
+    case :ssl.send(ssl_socket, settings_frame) do
+      :ok ->
+        Logger.debug("[SSL/HTTP/2] Sent server SETTINGS frame (#{settings_frame_length} bytes)")
+
+        # Now read the client's connection preface
+        # The client must send the 24-byte preface: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+        case :ssl.recv(ssl_socket, 24, 5000) do
+          {:ok, preface} ->
+            expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+            if preface == expected_preface do
+              Logger.debug("[SSL/HTTP/2] Valid connection preface received")
+
+              # Try to read any immediately available data (client's SETTINGS frame)
+              # Use a short timeout since the client typically sends SETTINGS right after preface
+              remaining_data =
+                case :ssl.recv(ssl_socket, 0, 100) do
+                  {:ok, data} ->
+                    Logger.debug("[SSL/HTTP/2] Read #{byte_size(data)} bytes after preface")
+                    data
+
+                  {:error, :timeout} ->
+                    # No immediate data, that's fine
+                    ""
+
+                  {:error, reason} ->
+                    Logger.warning(
+                      "[SSL/HTTP/2] Error reading after preface: #{inspect(reason)}, continuing anyway"
+                    )
+
+                    ""
+                end
+
+              ReactiveProxy.Proxy.Http2Handler.handle_connection(
+                ssl_socket,
+                remaining_data,
+                connection_id,
+                client_ip,
+                user_id,
+                auth_info,
+                :ssl,
+                true
+              )
+            else
+              Logger.error("[SSL/HTTP/2] Invalid connection preface: #{inspect(preface)}")
+              :ssl.close(ssl_socket)
+            end
+
+          {:error, reason} ->
+            Logger.error("[SSL/HTTP/2] Failed to read connection preface: #{inspect(reason)}")
+            :ssl.close(ssl_socket)
+        end
+
+      {:error, reason} ->
+        Logger.error("[SSL/HTTP/2] Failed to send SETTINGS frame: #{inspect(reason)}")
+        :ssl.close(ssl_socket)
+    end
+  end
+
   defp handle_ssl_termination(
          client_socket,
          host,
@@ -1175,7 +1265,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     client_ip = real_client_ip || get_client_ip(client_socket)
     Logger.info("Using client IP for SSL requests: #{client_ip}")
 
+    # Get tenant settings to check client protocol preference
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+
+    alpn_protocols =
+      case Map.get(settings, :client_protocol_preference, :http1_only) do
+        :auto ->
+          Logger.info(
+            "[SSL] Client protocol preference set to auto (HTTP/2 + HTTP/1.1) for tenant #{tenant_id}"
+          )
+
+          ["h2", "http/1.1"]
+
+        _ ->
+          Logger.info(
+            "[SSL] Client protocol preference set to HTTP/1.1 only for tenant #{tenant_id}"
+          )
+
+          ["http/1.1"]
+      end
+
     # REVERTED: Use file paths for SSL options
+    # Add ALPN support to enable HTTP/2 negotiation (or only HTTP/1.1 if configured)
     ssl_opts = [
       certfile: cert_file,
       keyfile: key_file,
@@ -1184,10 +1295,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       mode: :binary,
       active: false,
       packet: :raw,
-      versions: [:"tlsv1.2", :"tlsv1.3"]
+      versions: [:"tlsv1.2", :"tlsv1.3"],
+      alpn_preferred_protocols: alpn_protocols
     ]
 
-    Logger.debug("SSL options configured for #{host}, attempting direct SSL handshake")
+    Logger.debug("SSL options configured for #{host}, attempting direct SSL handshake with ALPN")
 
     # DO NOT spawn a separate process - handle SSL in the current process that owns the socket
     try do
@@ -1199,11 +1311,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
 
-          # Set up for HTTP packet parsing
-          :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+          # Check which protocol was negotiated via ALPN
+          negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
 
-          # Handle SSL requests directly in this process, passing real client IP and auth info
-          handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+          Logger.info(
+            "[SSL] ALPN negotiated protocol for #{host}: #{inspect(negotiated_protocol)}"
+          )
+
+          case negotiated_protocol do
+            {:ok, "h2"} ->
+              # HTTP/2 was negotiated - use HTTP/2 handler
+              Logger.info("[SSL] Using HTTP/2 handler for #{host} (ALPN: h2)")
+              handle_http2_over_tls(ssl_socket, host, port, client_ip, user_id, auth_info)
+
+            _ ->
+              # HTTP/1.1 or no ALPN - use HTTP/1.1 handler
+              Logger.info(
+                "[SSL] Using HTTP/1.1 handler for #{host} (ALPN: #{inspect(negotiated_protocol)})"
+              )
+
+              # Set up for HTTP packet parsing
+              :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
+              # Handle SSL requests directly in this process, passing real client IP and auth info
+              handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+          end
 
         {:error, reason} ->
           Logger.warning("SSL handshake failed for #{host}: #{inspect(reason)}")
@@ -1294,7 +1426,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     client_ip = real_client_ip || get_client_ip(client_socket)
     Logger.info("Using client IP for mocked SSL requests: #{client_ip}")
 
-    # SSL options with certificate files
+    # SSL options with certificate files and ALPN support
     ssl_opts = [
       certfile: cert_file,
       keyfile: key_file,
@@ -1303,10 +1435,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       mode: :binary,
       active: false,
       packet: :raw,
-      versions: [:"tlsv1.2", :"tlsv1.3"]
+      versions: [:"tlsv1.2", :"tlsv1.3"],
+      alpn_preferred_protocols: ["h2", "http/1.1"]
     ]
 
-    Logger.debug("SSL options configured for mocked #{host}, attempting SSL handshake")
+    Logger.debug("SSL options configured for mocked #{host}, attempting SSL handshake with ALPN")
 
     try do
       # Ensure socket is in the right state for SSL
@@ -1317,11 +1450,37 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL handshake SUCCESS for MOCKED #{host}")
 
-          # Set up for HTTP packet parsing
-          :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+          # Check which protocol was negotiated via ALPN
+          negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
 
-          # Handle all SSL requests as mocked - never connect to upstream
-          handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
+          Logger.info(
+            "[SSL MOCK] ALPN negotiated protocol for #{host}: #{inspect(negotiated_protocol)}"
+          )
+
+          case negotiated_protocol do
+            {:ok, "h2"} ->
+              # HTTP/2 was negotiated - mocked responses don't support HTTP/2 yet
+              # Fall back to HTTP/1.1 for mock responses
+              Logger.warning(
+                "[SSL MOCK] HTTP/2 requested but not supported for mocked responses, using HTTP/1.1"
+              )
+
+              # Set up for HTTP packet parsing
+              :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
+              # Handle all SSL requests as mocked - never connect to upstream
+              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
+
+            _ ->
+              # HTTP/1.1 or no ALPN - use HTTP/1.1 handler
+              Logger.info("[SSL MOCK] Using HTTP/1.1 handler for mocked #{host}")
+
+              # Set up for HTTP packet parsing
+              :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
+              # Handle all SSL requests as mocked - never connect to upstream
+              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
+          end
 
         {:error, reason} ->
           Logger.error("SSL handshake failed for mocked #{host}: #{inspect(reason)}")
@@ -1816,7 +1975,55 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
       handle_websocket_upgrade(socket, request_data)
     else
-      handle_regular_http_request(socket, request_data)
+      # Check if this is an HTTP/2 upgrade request (h2c)
+      # and if tenant allows HTTP/2
+      auth_info = Map.get(request_data, :auth_info, %{})
+      tenant_id = Map.get(auth_info, :tenant_id)
+
+      if ReactiveProxy.Proxy.ProtocolDetector.has_h2c_upgrade?(request_data.headers) do
+        handle_h2c_upgrade_request(socket, request_data, tenant_id)
+      else
+        handle_regular_http_request(socket, request_data)
+      end
+    end
+  end
+
+  defp handle_h2c_upgrade_request(socket, request_data, tenant_id) do
+    # Check tenant's client protocol preference
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
+
+    case client_protocol_preference do
+      :auto ->
+        # Allow HTTP/2 upgrade
+        Logger.info("[HTTP/2] Allowing h2c upgrade for tenant #{tenant_id}")
+        # TODO: Implement actual h2c upgrade handling
+        # For now, reject with 501 Not Implemented
+        response = """
+        HTTP/1.1 501 Not Implemented\r
+        Content-Type: text/plain\r
+        Content-Length: 40\r
+        \r
+        HTTP/2 upgrade not yet implemented
+        """
+        :gen_tcp.send(socket, response)
+
+      _ ->
+        # Reject HTTP/2 upgrade, strip headers and process as HTTP/1.1
+        Logger.info("[HTTP/2] Rejecting h2c upgrade for tenant #{tenant_id} (http1_only mode)")
+
+        # Remove HTTP/2 upgrade headers
+        filtered_headers =
+          Enum.reject(request_data.headers, fn {key, _value} ->
+            String.downcase(key) in ["upgrade", "http2-settings", "connection"]
+          end)
+
+        # Add back Connection: keep-alive for HTTP/1.1
+        updated_headers = [{"connection", "keep-alive"} | filtered_headers]
+
+        # Continue processing as regular HTTP/1.1 request
+        updated_request_data = %{request_data | headers: updated_headers}
+        handle_regular_http_request(socket, updated_request_data)
     end
   end
 

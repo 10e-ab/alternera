@@ -339,16 +339,23 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     Enum.reject(headers, fn {name, value} ->
       lower_name = String.downcase(name)
 
-      # Check if it's a forbidden header
-      if lower_name in @forbidden_http2_headers do
-        # Special case: "te: trailers" is allowed
-        if lower_name == "te" do
-          String.downcase(value) != "trailers"
-        else
+      cond do
+        # Check if it's a forbidden header
+        lower_name in @forbidden_http2_headers ->
+          # Special case: "te: trailers" is allowed
+          if lower_name == "te" do
+            String.downcase(value) != "trailers"
+          else
+            true
+          end
+
+        # Also filter out accept-encoding to avoid compressed responses
+        # that Chrome won't decompress
+        lower_name == "accept-encoding" ->
           true
-        end
-      else
-        false
+
+        true ->
+          false
       end
     end)
   end
