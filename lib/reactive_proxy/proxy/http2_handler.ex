@@ -11,16 +11,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpClientAdapter
 
   # HTTP/2 Frame Types (RFC 7540)
+  # Currently used frame types:
   @frame_type_data 0x00
   @frame_type_headers 0x01
-  @frame_type_priority 0x02
   @frame_type_rst_stream 0x03
   @frame_type_settings 0x04
-  @frame_type_push_promise 0x05
   @frame_type_ping 0x06
   @frame_type_goaway 0x07
   @frame_type_window_update 0x08
-  @frame_type_continuation 0x09
+
+  # Additional frame types - defined for future use
+  # @frame_type_priority 0x02
+  # @frame_type_push_promise 0x05
+  # @frame_type_continuation 0x09
 
   # Settings parameters
   @settings_header_table_size 0x01
@@ -30,26 +33,31 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @settings_max_frame_size 0x05
   @settings_max_header_list_size 0x06
 
-  # Error codes
-  @no_error 0x00
+  # Error codes (RFC 7540 Section 7)
+  # Currently used error codes:
   @protocol_error 0x01
-  @internal_error 0x02
-  @flow_control_error 0x03
-  @settings_timeout 0x04
-  @stream_closed 0x05
-  @frame_size_error 0x06
-  @refused_stream 0x07
-  @cancel 0x08
   @compression_error 0x09
-  @connect_error 0x0A
-  @enhance_your_calm 0x0B
-  @inadequate_security 0x0C
-  @http_1_1_required 0x0D
+
+  # Additional HTTP/2 error codes - defined for future use
+  # @no_error 0x00
+  # @internal_error 0x02
+  # @flow_control_error 0x03
+  # @settings_timeout 0x04
+  # @stream_closed 0x05
+  # @frame_size_error 0x06
+  # @refused_stream 0x07
+  # @cancel 0x08
+  # @connect_error 0x0A
+  # @enhance_your_calm 0x0B
+  # @inadequate_security 0x0C
+  # @http_1_1_required 0x0D
 
   defmodule State do
     @moduledoc false
     defstruct [
       :socket,
+      :socket_type,
+      # :gen_tcp or :ssl
       :connection_id,
       :client_ip,
       :user_id,
@@ -97,15 +105,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   Handles an HTTP/2 connection after the preface has been validated.
 
   remaining_data: Any data after the preface that was already read
+  socket_type: :gen_tcp (default) or :ssl
   """
-  def handle_connection(socket, remaining_data, connection_id, client_ip, user_id, auth_info) do
-    Logger.info("[HTTP/2] Starting HTTP/2 handler for connection #{connection_id}")
+  def handle_connection(
+        socket,
+        remaining_data,
+        connection_id,
+        client_ip,
+        user_id,
+        auth_info,
+        socket_type \\ :gen_tcp,
+        settings_sent \\ false
+      ) do
+    Logger.info(
+      "[HTTP/2] Starting HTTP/2 handler for connection #{connection_id} (socket_type: #{socket_type}, settings_sent: #{settings_sent})"
+    )
 
     # Initialize HPACK compression/decompression tables (4096 bytes as per RFC 7540)
     initial_table_size = 4096
 
     state = %State{
       socket: socket,
+      socket_type: socket_type,
       connection_id: connection_id,
       client_ip: client_ip,
       user_id: user_id,
@@ -115,8 +136,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       recv_hpack_state: HPAX.new(initial_table_size)
     }
 
-    # Send our SETTINGS frame
-    send_settings(state)
+    # Send our SETTINGS frame (unless already sent by caller)
+    unless settings_sent do
+      send_settings(state)
+    end
 
     # Start processing frames
     process_frames(state)
@@ -137,7 +160,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       |> IO.iodata_to_binary()
 
     frame = build_frame(@frame_type_settings, 0x00, 0, settings_payload)
-    :gen_tcp.send(state.socket, frame)
+    socket_send(state, frame)
 
     Logger.debug("[HTTP/2] Sent initial SETTINGS frame")
   end
@@ -164,16 +187,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
           {:stop, reason} ->
             Logger.info("[HTTP/2] Connection closed: #{inspect(reason)}")
-            :gen_tcp.close(state.socket)
+            socket_close(state)
 
           {:error, error_code, debug_data} ->
             send_goaway(state, error_code, debug_data)
-            :gen_tcp.close(state.socket)
+            socket_close(state)
         end
 
       {:need_more_data, new_state} ->
         # Read more data from socket, but with a shorter timeout so we can check for messages
-        case :gen_tcp.recv(state.socket, 0, 100) do
+        case socket_recv(state, 0, 100) do
           {:ok, data} ->
             process_frames(%{new_state | buffer: new_state.buffer <> data})
 
@@ -188,10 +211,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             Logger.error("[HTTP/2] Read error: #{inspect(reason)}")
         end
 
-      {:error, reason} ->
-        Logger.error("[HTTP/2] Frame reading error: #{inspect(reason)}")
-        send_goaway(state, @protocol_error, "Frame reading error")
-        :gen_tcp.close(state.socket)
+      # Note: read_frame/1 only returns {:ok, ...} or {:need_more_data, ...}
+      # so we don't need an {:error, ...} clause here
     end
   end
 
@@ -269,7 +290,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       # Send ACK
       ack_frame = build_frame(@frame_type_settings, 0x01, 0, <<>>)
-      :gen_tcp.send(state.socket, ack_frame)
+      socket_send(state, ack_frame)
 
       # Update HPACK table size if header_table_size setting changed
       new_state =
@@ -301,10 +322,44 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp handle_headers_frame(
-         %{stream_id: stream_id, payload: fragment, flags: flags} = _frame,
+         %{stream_id: stream_id, payload: payload, flags: flags} = _frame,
          state
        ) do
-    Logger.info("[HTTP/2] Received HEADERS frame on stream #{stream_id}")
+    Logger.info("[HTTP/2] Received HEADERS frame on stream #{stream_id}, flags: #{flags}")
+
+    # Parse HEADERS frame payload to extract the actual header block fragment
+    # HEADERS frame format (RFC 7540 Section 6.2):
+    # - If PADDED (0x08): first byte is pad length
+    # - If PRIORITY (0x20): next 5 bytes are stream dependency + weight
+    # - Then the header block fragment
+    # - Then padding bytes (if PADDED)
+
+    padded = (flags &&& 0x08) == 0x08
+    priority = (flags &&& 0x20) == 0x20
+
+    {fragment, _rest} = case {padded, priority, payload} do
+      {true, true, <<pad_len::8, _e_and_dep::32, _weight::8, rest::binary>>} ->
+        # Both PADDED and PRIORITY flags set
+        fragment_len = byte_size(rest) - pad_len
+        <<frag::binary-size(fragment_len), padding::binary>> = rest
+        {frag, padding}
+
+      {true, false, <<pad_len::8, rest::binary>>} ->
+        # Only PADDED flag set
+        fragment_len = byte_size(rest) - pad_len
+        <<frag::binary-size(fragment_len), padding::binary>> = rest
+        {frag, padding}
+
+      {false, true, <<_e_and_dep::32, _weight::8, rest::binary>>} ->
+        # Only PRIORITY flag set
+        {rest, <<>>}
+
+      {false, false, data} ->
+        # No flags, entire payload is the header block fragment
+        {data, <<>>}
+    end
+
+    Logger.debug("[HTTP/2] Extracted header fragment: #{byte_size(fragment)} bytes (from #{byte_size(payload)} total)")
 
     # Decode HPACK-compressed headers
     case HPAX.decode(fragment, state.recv_hpack_state) do
@@ -368,6 +423,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       if String.starts_with?(name, ":") do
         {Map.put(pseudo, name, value), regular}
       else
+        # Keep as list of tuples for compatibility with rest of proxy code
         {pseudo, [{name, value} | regular]}
       end
     end)
@@ -381,7 +437,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     else
       # Send PING response with ACK flag
       pong_frame = build_frame(@frame_type_ping, 0x01, 0, payload)
-      :gen_tcp.send(state.socket, pong_frame)
+      socket_send(state, pong_frame)
       {:continue, state}
     end
   end
@@ -467,6 +523,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case result do
       {:ok, %Req.Response{} = response} ->
         # Success - encode and send HTTP/2 response
+        # Return the updated state with new HPACK state
         send_http2_response(state, stream_id, response)
 
       {:error, {status_code, message}} ->
@@ -481,7 +538,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     last_stream_id = 0
     payload = <<last_stream_id::32, error_code::32, debug_data::binary>>
     frame = build_frame(@frame_type_goaway, 0x00, 0, payload)
-    :gen_tcp.send(state.socket, frame)
+    socket_send(state, frame)
     Logger.info("[HTTP/2] Sent GOAWAY with error #{error_code}: #{debug_data}")
   end
 
@@ -543,10 +600,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end
 
     # Convert HTTP/2 request to standard request_data format
+    # Note: Convert headers list to map for database storage
+    # IMPORTANT: Add Host header from :authority pseudo-header for HTTP/1.1 upstream compatibility
+    # IMPORTANT: In HTTP/2, multiple cookie headers must be merged with "; " separator
+    headers_with_host =
+      stream.headers
+      |> Enum.reduce(%{}, fn {key, value}, acc ->
+        case String.downcase(key) do
+          "cookie" ->
+            # Merge cookie values with semicolon separator per HTTP/1.1 spec
+            Map.update(acc, key, value, fn existing -> "#{existing}; #{value}" end)
+
+          _ ->
+            Map.put(acc, key, value)
+        end
+      end)
+      |> Map.put("Host", stream.authority)
+
     request_data = %{
       method: stream.method,
       uri: uri_path,
-      headers: convert_headers_to_map(stream.headers),
+      headers: headers_with_host,
       body: stream.request_body,
       client_ip: client_ip,
       client_protocol: "HTTP/2"
@@ -629,15 +703,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp convert_headers_to_map(headers) do
-    headers
-    |> Enum.into(%{})
-  end
+  # Unused function - kept for potential future use
+  # defp convert_headers_to_map(headers) do
+  #   headers
+  #   |> Enum.into(%{})
+  # end
 
   defp make_upstream_request(request_data, url, tenant_id) do
     headers = Map.to_list(request_data.headers)
 
-    # Remove hop-by-hop headers
+    # Remove hop-by-hop headers and accept-encoding to prevent compressed responses
     headers =
       Enum.reject(headers, fn {key, _value} ->
         String.downcase(key) in [
@@ -646,7 +721,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "upgrade",
           "te",
           "transfer-encoding",
-          "content-length"
+          "content-length",
+          "accept-encoding"
         ]
       end)
 
@@ -662,6 +738,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     method = String.downcase(request_data.method)
 
     # Use HttpClientAdapter to make the request
+    # decode_body: true (default) - automatically decompress gzip/br responses
     case HttpClientAdapter.request(
            String.to_atom(method),
            url,
@@ -670,7 +747,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            tenant_id: tenant_id || "default",
            timeout: 60_000,
            follow_redirects: false,
-           decode_body: false
+           decode_body: true
          ) do
       {:ok, %Req.Response{} = response} ->
         {:ok, response}
@@ -698,6 +775,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     ]
 
     # Filter and add regular headers
+    # Note: content-encoding is removed because we decompress the body before forwarding
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
@@ -709,18 +787,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "proxy-authorization",
           "trailer",
           "upgrade",
-          "proxy-connection"
+          "proxy-connection",
+          "content-encoding"
         ]
       end)
-      |> Enum.flat_map(fn {key, values} when is_list(values) ->
-        Enum.map(values, fn value -> {:store, String.downcase(key), value} end)
+      |> Enum.flat_map(fn
+        {key, values} when is_list(values) ->
+          Enum.map(values, fn value -> {:store, String.downcase(key), value} end)
+
+        {key, value} when is_binary(value) ->
+          [{:store, String.downcase(key), value}]
       end)
 
-    # Add content-length
-    response_headers =
-      response_headers ++
-        filtered_headers ++
-        [{:store, "content-length", to_string(byte_size(body_binary))}]
+    # In HTTP/2, content-length is optional and length is determined by DATA frames
+    # Don't add it as it can cause issues with some clients
+    response_headers = response_headers ++ filtered_headers
 
     # Encode headers using HPACK
     {encoded_headers, new_send_hpack_state} =
@@ -730,16 +811,57 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     headers_frame =
       build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
 
-    :gen_tcp.send(state.socket, headers_frame)
+    socket_send(state, headers_frame)
 
-    # Send DATA frame with the message body and END_STREAM flag
-    data_frame = build_frame(@frame_type_data, 0x01, stream_id, body_binary)
-    :gen_tcp.send(state.socket, data_frame)
+    # Send DATA frames, respecting peer's max_frame_size
+    # Split body into chunks if needed
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16384)
+    send_data_frames(state, stream_id, body_binary, max_frame_size)
 
-    Logger.debug("[HTTP/2] Sent response #{response.status} on stream #{stream_id}")
+    Logger.debug(
+      "[HTTP/2] Sent response #{response.status} on stream #{stream_id} with body size: #{byte_size(body_binary)} bytes, content-encoding: #{inspect(response.headers["content-encoding"])}"
+    )
 
     # Return updated state with new HPACK state
     %{state | send_hpack_state: new_send_hpack_state}
+  end
+
+  # Send DATA frames, chunking body if it exceeds max_frame_size
+  # Only the last frame gets END_STREAM flag
+  defp send_data_frames(state, stream_id, body, max_frame_size) when byte_size(body) <= max_frame_size do
+    # Body fits in a single frame, send with END_STREAM
+    data_frame = build_frame(@frame_type_data, 0x01, stream_id, body)
+    socket_send(state, data_frame)
+  end
+
+  defp send_data_frames(state, stream_id, body, max_frame_size) do
+    # Body is too large, need to chunk it
+    body_size = byte_size(body)
+
+    # Send all chunks except the last without END_STREAM flag
+    send_data_chunks(state, stream_id, body, max_frame_size, 0, body_size)
+  end
+
+  defp send_data_chunks(state, stream_id, body, max_frame_size, offset, total_size) when offset + max_frame_size >= total_size do
+    # Last chunk, send with END_STREAM flag
+    remaining = total_size - offset
+    chunk = binary_part(body, offset, remaining)
+    data_frame = build_frame(@frame_type_data, 0x01, stream_id, chunk)
+    socket_send(state, data_frame)
+
+    Logger.debug("[HTTP/2] Sent final DATA chunk: #{remaining} bytes (END_STREAM)")
+  end
+
+  defp send_data_chunks(state, stream_id, body, max_frame_size, offset, total_size) do
+    # Not the last chunk, send without END_STREAM flag
+    chunk = binary_part(body, offset, max_frame_size)
+    data_frame = build_frame(@frame_type_data, 0x00, stream_id, chunk)
+    socket_send(state, data_frame)
+
+    Logger.debug("[HTTP/2] Sent DATA chunk: #{max_frame_size} bytes")
+
+    # Continue with next chunk
+    send_data_chunks(state, stream_id, body, max_frame_size, offset + max_frame_size, total_size)
   end
 
   defp send_simple_error_response(state, stream_id, status_code, message) do
@@ -759,15 +881,41 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     headers_frame =
       build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
 
-    :gen_tcp.send(state.socket, headers_frame)
+    socket_send(state, headers_frame)
 
-    # Send DATA frame with the message body and END_STREAM flag
-    data_frame = build_frame(@frame_type_data, 0x01, stream_id, message)
-    :gen_tcp.send(state.socket, data_frame)
+    # Send DATA frames, respecting peer's max_frame_size
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16384)
+    send_data_frames(state, stream_id, message, max_frame_size)
 
     Logger.debug("[HTTP/2] Sent HPACK-encoded response #{status_code} on stream #{stream_id}")
 
     # Return updated HPACK state
     new_send_hpack_state
+  end
+
+  # Socket abstraction helpers to support both TCP and SSL sockets
+
+  defp socket_send(%State{socket: socket, socket_type: :ssl}, data) do
+    :ssl.send(socket, data)
+  end
+
+  defp socket_send(%State{socket: socket, socket_type: :gen_tcp}, data) do
+    :gen_tcp.send(socket, data)
+  end
+
+  defp socket_recv(%State{socket: socket, socket_type: :ssl}, length, timeout) do
+    :ssl.recv(socket, length, timeout)
+  end
+
+  defp socket_recv(%State{socket: socket, socket_type: :gen_tcp}, length, timeout) do
+    :gen_tcp.recv(socket, length, timeout)
+  end
+
+  defp socket_close(%State{socket: socket, socket_type: :ssl}) do
+    :ssl.close(socket)
+  end
+
+  defp socket_close(%State{socket: socket, socket_type: :gen_tcp}) do
+    :gen_tcp.close(socket)
   end
 end

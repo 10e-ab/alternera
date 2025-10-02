@@ -53,7 +53,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redact_query_params,
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
-        :protocol_preference
+        :protocol_preference,
+        :client_protocol_preference
       ]
     end
 
@@ -73,7 +74,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redact_query_params,
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
-        :protocol_preference
+        :protocol_preference,
+        :client_protocol_preference
       ]
     end
 
@@ -198,6 +200,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default :auto
       public? true
       constraints one_of: [:auto, :http1]
+    end
+
+    attribute :client_protocol_preference, :atom do
+      description "HTTP protocol preference for client connections to proxy (auto, http1_only)"
+      default :http1_only
+      public? true
+      constraints one_of: [:auto, :http1_only]
     end
 
     create_timestamp :inserted_at

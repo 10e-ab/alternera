@@ -386,7 +386,15 @@ defmodule ReactiveProxy.DataMasker do
           true -> :storage_type
         end
 
-      case Map.get(record, storage_type_field) do
+      # Normalize storage type to atom (handle both string and atom from database)
+      storage_type =
+        case Map.get(record, storage_type_field) do
+          value when is_binary(value) -> String.to_existing_atom(value)
+          value when is_atom(value) -> value
+          _ -> nil
+        end
+
+      case storage_type do
         :inline_text ->
           # Determine which text body field to use based on body_type
           text_body =

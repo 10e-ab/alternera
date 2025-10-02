@@ -747,7 +747,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         "proxy" ->
           %{
             "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
-            "protocol_preference" => to_string(tenant.protocol_preference || :auto)
+            "protocol_preference" => to_string(tenant.protocol_preference || :auto),
+            "client_protocol_preference" =>
+              to_string(tenant.client_protocol_preference || :http1_only)
           }
 
         "file_storage" ->
@@ -811,7 +813,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         "proxy" ->
           %{
             ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
-            protocol_preference: String.to_existing_atom(form_params["protocol_preference"])
+            protocol_preference: String.to_existing_atom(form_params["protocol_preference"]),
+            client_protocol_preference:
+              String.to_existing_atom(form_params["client_protocol_preference"])
           }
 
         "file_storage" ->
@@ -830,16 +834,33 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
 
         # Clear tenant's connection pools if protocol preference was changed
-        if section == "proxy" && Map.has_key?(update_params, :protocol_preference) &&
-             update_params.protocol_preference != tenant.protocol_preference do
+        protocol_changed =
+          Map.has_key?(update_params, :protocol_preference) &&
+            update_params.protocol_preference != tenant.protocol_preference
+
+        client_protocol_changed =
+          Map.has_key?(update_params, :client_protocol_preference) &&
+            update_params.client_protocol_preference != tenant.client_protocol_preference
+
+        if section == "proxy" && (protocol_changed || client_protocol_changed) do
           # Remove all connection pools for this tenant to force recreation with new preference
           # Note: Protocol detection cache remains global since server capabilities don't change per tenant
           # What changes is how each tenant chooses to connect based on their preference
           ReactiveProxy.Proxy.MintPoolHttpClient.remove_pools(tenant.id)
 
-          Logger.info(
-            "Cleared connection pools for tenant #{tenant.id} due to protocol preference change"
-          )
+          reason =
+            cond do
+              protocol_changed && client_protocol_changed ->
+                "protocol preference and client protocol preference changes"
+
+              protocol_changed ->
+                "protocol preference change"
+
+              client_protocol_changed ->
+                "client protocol preference change"
+            end
+
+          Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
         end
 
         socket =
