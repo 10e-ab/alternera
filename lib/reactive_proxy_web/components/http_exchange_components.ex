@@ -579,7 +579,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               id={"request-body-container-#{@request.id}"}
             >
               <div class="flex items-start justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Body:
+                  <span
+                    :if={Map.get(@full_exchange, :request_body_decompressed, false) == true}
+                    class="ml-1 text-xs text-blue-600 dark:text-blue-400"
+                    title="Body was decompressed before storage"
+                  >
+                    🗜️ Decompressed
+                  </span>
+                </span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
@@ -726,7 +735,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               id={"response-body-container-#{@response.id || @request.id}"}
             >
               <div class="flex items-start justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Body:
+                  <span
+                    :if={Map.get(@full_exchange, :response_body_decompressed, false) == true}
+                    class="ml-1 text-xs text-blue-600 dark:text-blue-400"
+                    title="Body was decompressed before storage"
+                  >
+                    🗜️ Decompressed
+                  </span>
+                </span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
@@ -1032,11 +1050,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             true -> :is_truncated
           end
 
+        body_decompressed_field =
+          cond do
+            actual_body_type == "request" -> :request_body_decompressed
+            actual_body_type == "response" -> :response_body_decompressed
+            true -> :body_decompressed
+          end
+
         assigns = assign(assigns, :storage_type, Map.get(assigns.record, storage_type_field))
         assigns = assign(assigns, :body_size, Map.get(assigns.record, body_size_field))
 
         assigns =
           assign(assigns, :is_truncated, Map.get(assigns.record, is_truncated_field, false))
+
+        assigns =
+          assign(
+            assigns,
+            :body_decompressed,
+            Map.get(assigns.record, body_decompressed_field, false)
+          )
 
         assigns = assign(assigns, :content_type_attr, content_type)
         # Track if content is already prettified
@@ -1328,14 +1360,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     # Use flat fields directly from HttpExchange struct
     request_body_size = Map.get(exchange, :request_body_size, 0)
     request_is_truncated = Map.get(exchange, :request_is_truncated, false)
+    request_body_decompressed = Map.get(exchange, :request_body_decompressed, false)
     response_body_size = Map.get(exchange, :response_body_size, 0)
     response_is_truncated = Map.get(exchange, :response_is_truncated, false)
+    response_body_decompressed = Map.get(exchange, :response_body_decompressed, false)
     status_code = Map.get(exchange, :status_code)
 
     request_display =
       if request_body_size > 0 do
         truncated = if request_is_truncated, do: "✂️", else: ""
-        "⬆️ #{format_file_size(request_body_size)}#{truncated}"
+        decompressed = if request_body_decompressed == true, do: "🗜️", else: ""
+        "⬆️ #{format_file_size(request_body_size)}#{decompressed}#{truncated}"
       else
         nil
       end
@@ -1343,7 +1378,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     response_display =
       if status_code && response_body_size > 0 do
         truncated = if response_is_truncated, do: "✂️", else: ""
-        "⬇️ #{format_file_size(response_body_size)}#{truncated}"
+        decompressed = if response_body_decompressed == true, do: "🗜️", else: ""
+        "⬇️ #{format_file_size(response_body_size)}#{decompressed}#{truncated}"
       else
         nil
       end

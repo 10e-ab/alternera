@@ -505,7 +505,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       request_content_type: storage_result[:content_type],
       request_body_size: storage_result[:size] || 0,
       request_storage_type: storage_result[:storage_type],
-      request_is_truncated: storage_result[:is_truncated] || false
+      request_is_truncated: storage_result[:is_truncated] || false,
+      request_body_decompressed: storage_result[:was_decompressed] || false
     }
   end
 
@@ -526,7 +527,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       response_content_type: storage_result[:content_type],
       response_body_size: storage_result[:size] || 0,
       response_storage_type: storage_result[:storage_type],
-      response_is_truncated: storage_result[:is_truncated] || false
+      response_is_truncated: storage_result[:is_truncated] || false,
+      response_body_decompressed: storage_result[:was_decompressed] || false
     }
   end
 

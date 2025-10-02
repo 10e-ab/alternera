@@ -26,7 +26,8 @@ defmodule ReactiveProxy.BodyStorage do
           file_path: String.t() | nil,
           content_type: String.t(),
           size: non_neg_integer(),
-          is_truncated: boolean()
+          is_truncated: boolean(),
+          was_decompressed: boolean()
         }
 
   @doc """
@@ -52,7 +53,11 @@ defmodule ReactiveProxy.BodyStorage do
           {:ok, storage_result()} | {:error, term()}
   def store_body(body, content_type, record_id, tenant_id, headers, url, tenant \\ nil)
       when is_binary(body) and is_binary(url) do
-    size = byte_size(body)
+    # Decompress body if it's compressed (for searchability in database)
+    # Returns {decompressed_body, was_decompressed}
+    {body_to_store, was_decompressed} = maybe_decompress_body(body, headers)
+
+    size = byte_size(body_to_store)
 
     cond do
       size > @max_body_size ->
@@ -60,17 +65,17 @@ defmodule ReactiveProxy.BodyStorage do
 
       size <= @inline_threshold ->
         # Small payloads always stored inline
-        store_inline(body, content_type, size, headers, false)
+        store_inline(body_to_store, content_type, size, headers, false, was_decompressed)
 
       # Large payload - check if domain is allowed to store to file
       should_store_to_file?(url, tenant) ->
-        store_to_file(body, content_type, record_id, tenant_id, size, url)
+        store_to_file(body_to_store, content_type, record_id, tenant_id, size, url, was_decompressed)
 
       true ->
         # Large payload from non-listed domain - truncate to 64KB and store inline
-        truncated_body = binary_part(body, 0, @inline_threshold)
+        truncated_body = binary_part(body_to_store, 0, @inline_threshold)
         # Pass original size and mark as truncated
-        store_inline(truncated_body, content_type, size, headers, true)
+        store_inline(truncated_body, content_type, size, headers, true, was_decompressed)
     end
   end
 
@@ -285,16 +290,12 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, original_size, headers, was_truncated_from_large) do
-    # Check if content is compressed (gzip, deflate, br, etc.)
-    is_compressed = is_compressed_content?(headers)
+  defp store_inline(body, content_type, original_size, _headers, was_truncated_from_large, was_decompressed) do
+    # Note: We no longer need to check headers for compression
+    # because we've already decompressed the body before storing
 
     storage_type =
       cond do
-        # Always treat compressed content as binary
-        is_compressed ->
-          :inline_binary
-
         # Check if it's binary content by type or content inspection
         is_binary_content?(body, content_type) ->
           :inline_binary
@@ -321,13 +322,14 @@ defmodule ReactiveProxy.BodyStorage do
       file_path: nil,
       content_type: content_type,
       size: original_size,
-      is_truncated: is_truncated
+      is_truncated: is_truncated,
+      was_decompressed: was_decompressed
     }
 
     {:ok, result}
   end
 
-  defp store_to_file(body, content_type, record_id, tenant_id, size, url) do
+  defp store_to_file(body, content_type, record_id, tenant_id, size, url, was_decompressed) do
     with :ok <- ensure_storage_dir(),
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
@@ -340,7 +342,8 @@ defmodule ReactiveProxy.BodyStorage do
         content_type: content_type,
         size: size,
         # UI will show truncated content (first 64KB from file)
-        is_truncated: true
+        is_truncated: true,
+        was_decompressed: was_decompressed
       }
 
       {:ok, result}
@@ -477,29 +480,6 @@ defmodule ReactiveProxy.BodyStorage do
     end)
     |> Enum.join("\n")
   end
-
-  defp is_compressed_content?(headers) when is_map(headers) do
-    # Check for Content-Encoding header indicating compression
-    encoding =
-      Enum.find_value(
-        ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
-        fn key ->
-          case Map.get(headers, key) do
-            value when is_binary(value) and value != "" -> String.downcase(value)
-            _ -> nil
-          end
-        end
-      )
-
-    case encoding do
-      nil -> false
-      "identity" -> false
-      # gzip, deflate, br, compress, etc.
-      _ -> true
-    end
-  end
-
-  defp is_compressed_content?(_), do: false
 
   @doc """
   Maps content type to file extension.
@@ -640,4 +620,68 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   defp match_domain_pattern?(_host, _pattern), do: false
+
+  # Decompresses body content if it has content-encoding header.
+  # Returns {decompressed_body, was_decompressed} tuple.
+  #
+  # This is used to decompress responses before storing them in the database,
+  # allowing full-text search while still forwarding compressed responses to clients.
+  defp maybe_decompress_body(body, headers) when is_binary(body) and is_map(headers) do
+    encoding = get_content_encoding(headers)
+
+    case encoding do
+      nil ->
+        {body, false}
+
+      "identity" ->
+        {body, false}
+
+      "gzip" ->
+        try do
+          decompressed = :zlib.gunzip(body)
+          {decompressed, true}
+        rescue
+          error ->
+            Logger.warning("Failed to gunzip body: #{inspect(error)}")
+            {body, false}
+        end
+
+      "deflate" ->
+        try do
+          decompressed = :zlib.uncompress(body)
+          {decompressed, true}
+        rescue
+          error ->
+            Logger.warning("Failed to decompress (deflate) body: #{inspect(error)}")
+            {body, false}
+        end
+
+      "br" ->
+        # Brotli decompression not supported by Erlang stdlib
+        Logger.debug("Brotli compression detected but not decompressed (not supported)")
+        {body, false}
+
+      other ->
+        Logger.debug("Unknown content-encoding '#{other}' - storing as-is")
+        {body, false}
+    end
+  end
+
+  defp maybe_decompress_body(body, _headers) when is_binary(body) do
+    {body, false}
+  end
+
+  defp get_content_encoding(headers) when is_map(headers) do
+    Enum.find_value(
+      ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
+      fn key ->
+        case Map.get(headers, key) do
+          value when is_binary(value) and value != "" -> String.downcase(value)
+          _ -> nil
+        end
+      end
+    )
+  end
+
+  defp get_content_encoding(_), do: nil
 end

@@ -1859,12 +1859,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :request_body_size,
       :request_storage_type,
       :request_is_truncated,
+      :request_body_decompressed,
       :status_code,
       :response_time_ms,
       :responded_at,
       :response_body_size,
       :response_storage_type,
       :response_is_truncated,
+      :response_body_decompressed,
       :proxy_user_id,
       :rules_applied,
       :applied_rule_ids,
@@ -3026,7 +3028,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  :query_params,
                  :compiled_rules_version,
                  :rule_evaluation_time_us,
-                 :rule_evaluation_mode
+                 :rule_evaluation_mode,
+                 :request_body_decompressed,
+                 :response_body_decompressed
                ],
                load_opts
              ) do
@@ -3050,8 +3054,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             [ProxyMonitor] Loaded exchange #{loaded_exchange.id}:
               request_text_body: #{req_body_preview}
               request_storage_type: #{inspect(loaded_exchange.request_storage_type)}
+              request_body_decompressed: #{inspect(Map.get(loaded_exchange, :request_body_decompressed))}
               response_text_body: #{resp_body_preview}
               response_storage_type: #{inspect(loaded_exchange.response_storage_type)}
+              response_body_decompressed: #{inspect(Map.get(loaded_exchange, :response_body_decompressed))}
             """)
 
             # Pass the exchange directly, just add expanded state
