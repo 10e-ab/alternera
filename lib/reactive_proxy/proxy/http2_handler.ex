@@ -738,8 +738,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     method = String.downcase(request_data.method)
 
     # Use HttpClientAdapter to make the request
-    # decode_body: false - keep response compressed to forward as-is to client
-    # Decompression will happen in the storage layer for database storage
+    # decode_body: true (default) - automatically decompress gzip/br responses
     case HttpClientAdapter.request(
            String.to_atom(method),
            url,
@@ -748,7 +747,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            tenant_id: tenant_id || "default",
            timeout: 60_000,
            follow_redirects: false,
-           decode_body: false
+           decode_body: true
          ) do
       {:ok, %Req.Response{} = response} ->
         {:ok, response}
@@ -775,8 +774,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:store, ":status", to_string(response.status)}
     ]
 
-    # Filter hop-by-hop headers but KEEP content-encoding
-    # (we no longer decompress for HTTP/2, so content-encoding should be preserved)
+    # Filter and add regular headers
+    # Note: content-encoding is removed because we decompress the body before forwarding
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
@@ -788,7 +787,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "proxy-authorization",
           "trailer",
           "upgrade",
-          "proxy-connection"
+          "proxy-connection",
+          "content-encoding"
         ]
       end)
       |> Enum.flat_map(fn
@@ -819,7 +819,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     send_data_frames(state, stream_id, body_binary, max_frame_size)
 
     Logger.debug(
-      "[HTTP/2] Sent response #{response.status} on stream #{stream_id} with body size: #{byte_size(body_binary)} bytes"
+      "[HTTP/2] Sent response #{response.status} on stream #{stream_id} with body size: #{byte_size(body_binary)} bytes, content-encoding: #{inspect(response.headers["content-encoding"])}"
     )
 
     # Return updated state with new HPACK state
