@@ -749,7 +749,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
             "protocol_preference" => to_string(tenant.protocol_preference || :auto),
             "client_protocol_preference" =>
-              to_string(tenant.client_protocol_preference || :http1_only)
+              to_string(tenant.client_protocol_preference || :http1_only),
+            "websocket_enabled" => tenant.websocket_enabled || false
           }
 
         "file_storage" ->
@@ -815,7 +816,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
             protocol_preference: String.to_existing_atom(form_params["protocol_preference"]),
             client_protocol_preference:
-              String.to_existing_atom(form_params["client_protocol_preference"])
+              String.to_existing_atom(form_params["client_protocol_preference"]),
+            websocket_enabled: form_params["websocket_enabled"] == "true"
           }
 
         "file_storage" ->

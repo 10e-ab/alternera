@@ -54,7 +54,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
         :protocol_preference,
-        :client_protocol_preference
+        :client_protocol_preference,
+        :websocket_enabled
       ]
     end
 
@@ -75,7 +76,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
         :protocol_preference,
-        :client_protocol_preference
+        :client_protocol_preference,
+        :websocket_enabled
       ]
     end
 
@@ -207,6 +209,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default :http1_only
       public? true
       constraints one_of: [:auto, :http1_only]
+    end
+
+    attribute :websocket_enabled, :boolean do
+      description "Enable WebSocket support for this tenant"
+      default false
+      public? true
     end
 
     create_timestamp :inserted_at
