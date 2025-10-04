@@ -178,12 +178,12 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
             # This is the database ID
             session_id: session.id,
             direction: to_string(direction),
-            message_type: to_string(message_type),
-            opcode: message_type_to_opcode(message_type),
+            # message_type is used to select the action, then removed before passing to Ash
+            _message_type: to_string(message_type),
             payload_size: payload_size,
             payload_preview: generate_preview(payload),
-            timestamp: DateTime.utc_now(),
             sequence_number: new_counter
+            # opcode and timestamp are set automatically by the Ash action
           },
           session.tenant_id
         )
@@ -316,7 +316,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp create_message(attrs, tenant_id) do
     # Determine the message type and use the appropriate create action
-    message_type = Map.get(attrs, :message_type, "text")
+    message_type = Map.get(attrs, :_message_type, "text")
+
+    # Remove _message_type from attrs as it's not accepted by the action
+    attrs = Map.delete(attrs, :_message_type)
 
     # Use the appropriate create action based on message type
     action =
@@ -339,17 +342,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       {:error, reason} ->
         Logger.error("Failed to record WebSocket message: #{inspect(reason)}")
         nil
-    end
-  end
-
-  defp message_type_to_opcode(type) do
-    case type do
-      :text -> 1
-      :binary -> 2
-      :close -> 8
-      :ping -> 9
-      :pong -> 10
-      _ -> 0
     end
   end
 

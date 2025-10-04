@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.WebSocketHandler
+  alias ReactiveProxy.Proxy.WebSocketRecorder
 
   @default_port 8888
   @default_backlog 1024
@@ -367,7 +368,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # We need to handle the initial_data that was already read
 
     # First, set to http_bin for HTTP parsing
-    :ok = :inet.setopts(socket, packet: :http_bin, active: false)
+    # Increase packet size limit for long URIs (WebSocket requests with many query params)
+    :ok = :inet.setopts(socket, packet: :http_bin, packet_size: 65536, active: false)
 
     Logger.debug("[Conn #{connection_id}] New HTTP/1.1 connection from #{real_client_ip}")
 
@@ -454,29 +456,67 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Since Erlang's packet parsing works on socket reads, we'll need to
     # parse manually or use a different approach
 
-    # For now, let's try to parse the request line from the data
-    case parse_http_request_from_binary(initial_data) do
-      {:ok, method, uri, version, remaining} ->
-        # Now read headers from socket (they might be in remaining data)
-        with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id),
-             {:ok, body} <- read_body(socket, headers, method) do
-          request_data = %{
-            method: method,
-            uri: uri,
-            version: version,
-            headers: headers,
-            body: body,
-            client_ip: client_ip
-          }
+    # If initial_data is empty, read from socket in :http_bin packet mode
+    if byte_size(initial_data) == 0 do
+      Logger.debug("[Conn #{connection_id}] Initial data empty, reading HTTP request from socket")
+      read_http_request_from_socket(socket, connection_id, client_ip)
+    else
+      # For now, let's try to parse the request line from the data
+      case parse_http_request_from_binary(initial_data) do
+        {:ok, method, uri, version, remaining} ->
+          # Now read headers from socket (they might be in remaining data)
+          with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id),
+               {:ok, body} <- read_body(socket, headers, method) do
+            request_data = %{
+              method: method,
+              uri: uri,
+              version: version,
+              headers: headers,
+              body: body,
+              client_ip: client_ip
+            }
 
-          {:ok, request_data}
-        else
-          {:error, reason} ->
-            Logger.debug("[Conn #{connection_id}] Failed to read request: #{inspect(reason)}")
-            {:error, reason}
-        end
+            {:ok, request_data}
+          else
+            {:error, reason} ->
+              Logger.debug("[Conn #{connection_id}] Failed to read request: #{inspect(reason)}")
+              {:error, reason}
+          end
 
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  # Read HTTP request from socket when in :http_bin packet mode
+  defp read_http_request_from_socket(socket, connection_id, client_ip) do
+    timeout = get_timeout(:initial_request, 30_000)
+
+    # Increase packet size limit for long URIs (WebSocket requests with many query params)
+    :inet.setopts(socket, packet_size: 65536)
+
+    with {:ok, {:http_request, method, uri, version}} <-
+           :gen_tcp.recv(socket, 0, timeout),
+         {:ok, headers} <- read_headers(socket, connection_id),
+         method_str = Atom.to_string(method),
+         {:ok, body} <- read_body(socket, headers, method_str) do
+      request_data = %{
+        method: method_str,
+        uri: uri,
+        version: version,
+        headers: headers,
+        body: body,
+        client_ip: client_ip
+      }
+
+      {:ok, request_data}
+    else
       {:error, reason} ->
+        Logger.debug(
+          "[Conn #{connection_id}] Failed to read HTTP request from socket: #{inspect(reason)}"
+        )
+
         {:error, reason}
     end
   end
@@ -492,10 +532,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             {:ok, method, uri, version, rest}
 
           _ ->
+            Logger.debug(
+              "Invalid request line, got #{length(String.split(request_line, " "))} parts: #{inspect(request_line)}"
+            )
+
             {:error, :invalid_request_line}
         end
 
       _ ->
+        Logger.debug(
+          "Incomplete request - data size: #{byte_size(data)} bytes, data: #{inspect(String.slice(data, 0, 100))}"
+        )
+
         {:error, :incomplete_request}
     end
   end
@@ -545,7 +593,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp read_remaining_headers(socket, connection_id) do
     # Set socket to header reading mode and continue
-    :inet.setopts(socket, packet: :httph_bin)
+    # Increase packet size limit for long header values (cookies, auth tokens, etc.)
+    :inet.setopts(socket, packet: :httph_bin, packet_size: 65536)
     read_headers(socket, connection_id)
   end
 
@@ -1087,7 +1136,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                         # Switch socket to HTTP binary mode to parse requests
                         # The first byte is already back in the buffer thanks to unrecv
-                        :inet.setopts(socket, packet: :http_bin, active: false)
+                        # Increase packet size limit for long URIs (WebSocket requests with many query params)
+                        :inet.setopts(socket,
+                          packet: :http_bin,
+                          packet_size: 65536,
+                          active: false
+                        )
 
                         # Process plain HTTP requests through the normal pipeline
                         # Use the same connection loop as regular HTTP connections
@@ -1239,7 +1293,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                         # Switch socket to HTTP binary mode to parse requests
                         # The first byte is already back in the buffer thanks to unrecv
-                        :inet.setopts(socket, packet: :http_bin, active: false)
+                        # Increase packet size limit for long URIs (WebSocket requests with many query params)
+                        :inet.setopts(socket,
+                          packet: :http_bin,
+                          packet_size: 65536,
+                          active: false
+                        )
 
                         # Process plain HTTP requests through the normal pipeline
                         # Use the same connection loop as regular HTTP connections
@@ -2397,15 +2456,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               send_websocket_upgrade_response(socket, response_headers)
 
               # Update session status to connected
+              # Convert headers list to map for Ash
+              headers_map = Map.new(request_data.headers)
+
               ReactiveProxy.Proxy.WebSocketRecorder.record_connection(
                 session.session_id,
-                request_data.headers
+                headers_map
               )
 
-              # Handle the WebSocket connection in a separate process
-              spawn_link(fn ->
-                handle_websocket_connection(socket, ws_session, session)
-              end)
+              # Handle the WebSocket connection in the current process
+              # (avoids socket ownership transfer issues)
+              handle_websocket_connection(socket, ws_session, session)
 
             {:error, reason} ->
               Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
@@ -2444,70 +2505,130 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_websocket_connection(client_socket, ws_session, db_session) do
     Logger.info("Managing WebSocket connection for session #{db_session.session_id}")
 
-    # Set socket to raw mode for WebSocket frames
-    :inet.setopts(client_socket, packet: :raw, active: true)
-
-    # Main WebSocket loop
-    websocket_loop(client_socket, ws_session, db_session.session_id)
-  end
-
-  defp websocket_loop(client_socket, ws_session, session_id) do
     # Get the upstream socket from Mint connection
     upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
+    Logger.debug("[WS #{db_session.session_id}] Got upstream socket: #{inspect(upstream_socket)}")
 
-    # Set the upstream socket to active mode to receive messages
-    :inet.setopts(upstream_socket, active: :once)
+    # Set upstream socket to active mode (handle both TCP and SSL)
+    case upstream_socket do
+      {:sslsocket, _, _} ->
+        :ssl.setopts(upstream_socket, active: true, packet: :raw)
+
+      port when is_port(port) ->
+        :inet.setopts(upstream_socket, active: true, packet: :raw)
+    end
+
+    # Set client socket to active mode
+    :inet.setopts(client_socket, packet: :raw, active: true)
+
+    Logger.debug(
+      "WebSocket connection established - parsing and recording frames bidirectionally"
+    )
+
+    # Main WebSocket loop - parse frames and record traffic
+    websocket_loop(client_socket, upstream_socket, ws_session, db_session.session_id)
+  end
+
+  defp websocket_loop(client_socket, upstream_socket, ws_session, session_id) do
+    # WebSocket frame parsing and recording loop
+    # Parse frames in both directions and record traffic
+    Logger.debug(
+      "[WS #{session_id}] Loop waiting for messages... client=#{inspect(client_socket)}, upstream=#{inspect(upstream_socket)}"
+    )
 
     receive do
       {:tcp, ^client_socket, data} ->
-        # Handle data from client
-        case WebSocketHandler.handle_client_message(ws_session, data) do
-          {:ok, updated_session} ->
-            websocket_loop(client_socket, updated_session, session_id)
+        # Received raw bytes from client
+        Logger.debug("[WS #{session_id}] Client -> Upstream: #{byte_size(data)} bytes")
 
-          {:close, code, reason} ->
-            Logger.info("WebSocket closing: code=#{code}, reason=#{reason}")
-            WebSocketHandler.close_connection(ws_session, code, reason)
-            :gen_tcp.close(client_socket)
+        # Decode frames for recording purposes ONLY
+        case Mint.WebSocket.decode(ws_session.websocket, data) do
+          {:ok, websocket, frames} ->
+            # Record the frames
+            Enum.each(frames, fn frame ->
+              case frame do
+                {:text, payload} ->
+                  WebSocketRecorder.record_message(session_id, :client_to_server, :text, payload)
 
-          {:error, reason} ->
-            Logger.error("Error handling client message: #{inspect(reason)}")
+                {:binary, payload} ->
+                  WebSocketRecorder.record_message(
+                    session_id,
+                    :client_to_server,
+                    :binary,
+                    payload
+                  )
+
+                {:close, code, reason} ->
+                  Logger.info("[WS #{session_id}] Client sent close frame: code=#{code}")
+                  WebSocketHandler.close_connection(ws_session, code, reason)
+                  :gen_tcp.close(client_socket)
+
+                _ ->
+                  :ok
+              end
+            end)
+
+            # Forward the RAW bytes unchanged to upstream (client-to-server frames are masked)
+            upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
+            send_to_socket(upstream_socket, data)
+
+            # Continue loop with updated websocket state
+            updated_session = %{ws_session | websocket: websocket}
+            websocket_loop(client_socket, upstream_socket, updated_session, session_id)
+
+          {:error, _websocket, reason} ->
+            Logger.error("[WS #{session_id}] Error decoding client data: #{inspect(reason)}")
             WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
             :gen_tcp.close(client_socket)
         end
 
       {tag, ^upstream_socket, data} when tag in [:tcp, :ssl] ->
-        # Handle data from upstream - need to stream it through Mint.WebSocket
-        case Mint.WebSocket.stream(ws_session.upstream_conn, {tag, upstream_socket, data}) do
-          {:ok, conn, responses} ->
-            # Update the connection in the session
-            updated_session = %{ws_session | upstream_conn: conn}
+        # Received raw bytes from upstream
+        Logger.debug("[WS #{session_id}] Upstream -> Client: #{byte_size(data)} bytes")
 
-            # Process WebSocket frames from responses
-            case process_upstream_responses(updated_session, responses, session_id) do
-              {:ok, final_session} ->
-                websocket_loop(client_socket, final_session, session_id)
+        # Decode frames for recording purposes ONLY
+        case Mint.WebSocket.decode(ws_session.websocket, data) do
+          {:ok, websocket, frames} ->
+            # Record the frames
+            Enum.each(frames, fn frame ->
+              case frame do
+                {:text, payload} ->
+                  WebSocketRecorder.record_message(session_id, :server_to_client, :text, payload)
 
-              {:close, code, reason} ->
-                Logger.info("WebSocket closing from upstream: code=#{code}, reason=#{reason}")
-                WebSocketHandler.close_connection(updated_session, code, reason)
-                :gen_tcp.close(client_socket)
+                {:binary, payload} ->
+                  WebSocketRecorder.record_message(
+                    session_id,
+                    :server_to_client,
+                    :binary,
+                    payload
+                  )
 
-              {:error, reason} ->
-                Logger.error("Error processing upstream: #{inspect(reason)}")
-                WebSocketHandler.close_connection(updated_session, 1002, "Protocol Error")
-                :gen_tcp.close(client_socket)
-            end
+                {:close, code, reason} ->
+                  Logger.info("[WS #{session_id}] Upstream sent close frame: code=#{code}")
+                  WebSocketHandler.close_connection(ws_session, code, reason)
+                  :gen_tcp.close(client_socket)
 
-          {:error, _conn, reason} ->
-            Logger.error("Error streaming upstream WebSocket data: #{inspect(reason)}")
+                _ ->
+                  :ok
+              end
+            end)
+
+            # Forward the RAW bytes unchanged to client (server-to-client frames are unmasked)
+            :gen_tcp.send(client_socket, data)
+
+            # Continue loop with updated websocket state
+            updated_session = %{ws_session | websocket: websocket}
+            websocket_loop(client_socket, upstream_socket, updated_session, session_id)
+
+          {:error, _websocket, reason} ->
+            Logger.error("[WS #{session_id}] Error decoding upstream data: #{inspect(reason)}")
             WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
             :gen_tcp.close(client_socket)
         end
 
       {tag, socket} when tag in [:tcp_closed, :ssl_closed] ->
         Logger.info(
-          "WebSocket connection closed by #{if socket == client_socket, do: "client", else: "upstream"}"
+          "[WS #{session_id}] WebSocket connection closed by #{if socket == client_socket, do: "client", else: "upstream"}"
         )
 
         WebSocketHandler.close_connection(ws_session, 1001, "Connection Closed")
@@ -2515,55 +2636,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {tag, socket, reason} when tag in [:tcp_error, :ssl_error] ->
         Logger.error(
-          "WebSocket TCP error on #{if socket == client_socket, do: "client", else: "upstream"}: #{inspect(reason)}"
+          "[WS #{session_id}] WebSocket error on #{if socket == client_socket, do: "client", else: "upstream"}: #{inspect(reason)}"
         )
 
-        WebSocketHandler.close_connection(ws_session, 1002, "TCP Error")
+        WebSocketHandler.close_connection(ws_session, 1002, "Connection Error")
         :gen_tcp.close(client_socket)
 
       msg ->
-        Logger.warning("Unexpected message in WebSocket loop: #{inspect(msg)}")
-        websocket_loop(client_socket, ws_session, session_id)
+        Logger.warning("[WS #{session_id}] Unexpected message in WebSocket loop: #{inspect(msg)}")
+        websocket_loop(client_socket, upstream_socket, ws_session, session_id)
     after
-      # Ping/pong keepalive every 30 seconds
       30_000 ->
+        # Send ping to keep connection alive
         case WebSocketHandler.send_ping(ws_session) do
           {:ok, updated_session} ->
-            websocket_loop(client_socket, updated_session, session_id)
+            websocket_loop(client_socket, upstream_socket, updated_session, session_id)
 
           _ ->
-            Logger.warning("Failed to send ping, closing connection")
+            Logger.warning("[WS #{session_id}] Failed to send ping, closing connection")
             WebSocketHandler.close_connection(ws_session, 1001, "Ping Failed")
             :gen_tcp.close(client_socket)
         end
     end
-  end
-
-  defp process_upstream_responses(session, responses, _session_id) do
-    Enum.reduce_while(responses, {:ok, session}, fn response, {:ok, acc_session} ->
-      case response do
-        {:data, _ref, data} ->
-          # This is WebSocket frame data
-          case WebSocketHandler.handle_upstream_message(acc_session, data) do
-            {:ok, updated_session} ->
-              {:cont, {:ok, updated_session}}
-
-            {:close, code, reason} ->
-              {:halt, {:close, code, reason}}
-
-            {:error, reason} ->
-              {:halt, {:error, reason}}
-          end
-
-        {:error, _ref, reason} ->
-          Logger.error("WebSocket upstream error: #{inspect(reason)}")
-          {:halt, {:error, reason}}
-
-        _other ->
-          # Ignore other response types
-          {:cont, {:ok, acc_session}}
-      end
-    end)
   end
 
   defp build_websocket_url(request_data) do
@@ -2591,6 +2685,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %URI{scheme: "http"} -> 80
       _ -> 80
     end
+  end
+
+  defp send_to_socket(socket, data) when is_port(socket) do
+    :gen_tcp.send(socket, data)
+  end
+
+  defp send_to_socket({:sslsocket, _, _} = socket, data) do
+    :ssl.send(socket, data)
   end
 
   defp generate_session_id do
