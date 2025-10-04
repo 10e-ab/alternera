@@ -4383,7 +4383,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     base_request = %{
       method: request_data.method,
       url: url,
-      headers: request_data.headers,
+      headers: HttpUtils.normalize_headers(request_data.headers),
       host: HttpUtils.extract_host_from_url(url),
       path: extract_path_from_uri(request_data.uri),
       query_string: extract_query_from_uri(request_data.uri),

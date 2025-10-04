@@ -111,6 +111,12 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> Map.new()
   end
 
+  def normalize_headers(headers) when is_list(headers) do
+    headers
+    |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), v} end)
+    |> Map.new()
+  end
+
   def normalize_headers(_), do: %{}
 
   @doc """
