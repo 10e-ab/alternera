@@ -458,9 +458,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case parse_http_request_from_binary(initial_data) do
       {:ok, method, uri, version, remaining} ->
         # Now read headers from socket (they might be in remaining data)
-        with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id) do
-          {:ok, body} = read_body(socket, headers, method)
-
+        with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id),
+             {:ok, body} <- read_body(socket, headers, method) do
           request_data = %{
             method: method,
             uri: uri,
@@ -471,6 +470,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           }
 
           {:ok, request_data}
+        else
+          {:error, reason} ->
+            Logger.debug("[Conn #{connection_id}] Failed to read request: #{inspect(reason)}")
+            {:error, reason}
         end
 
       {:error, reason} ->
@@ -1053,12 +1056,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
                             :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
-                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                            handle_ssl_requests(
+                              ssl_socket,
+                              host,
+                              port,
+                              request_data.client_ip,
+                              user_id,
+                              auth_info
+                            )
 
                           {:error, reason} ->
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+
+                            fallback_to_tunnel(
+                              socket,
+                              host,
+                              port,
+                              tenant_id,
+                              request_data.client_ip
+                            )
                         end
 
                       # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, CONNECT, TRACE)
@@ -1098,12 +1116,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
                             :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
-                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                            handle_ssl_requests(
+                              ssl_socket,
+                              host,
+                              port,
+                              request_data.client_ip,
+                              user_id,
+                              auth_info
+                            )
 
                           {:error, reason} ->
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+
+                            fallback_to_tunnel(
+                              socket,
+                              host,
+                              port,
+                              tenant_id,
+                              request_data.client_ip
+                            )
                         end
                     end
 
@@ -1175,12 +1208,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
                             :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
-                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                            handle_ssl_requests(
+                              ssl_socket,
+                              host,
+                              port,
+                              request_data.client_ip,
+                              user_id,
+                              auth_info
+                            )
 
                           {:error, reason} ->
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+
+                            fallback_to_tunnel(
+                              socket,
+                              host,
+                              port,
+                              tenant_id,
+                              request_data.client_ip
+                            )
                         end
 
                       # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, CONNECT, TRACE)
@@ -1220,12 +1268,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
                             :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
-                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                            handle_ssl_requests(
+                              ssl_socket,
+                              host,
+                              port,
+                              request_data.client_ip,
+                              user_id,
+                              auth_info
+                            )
 
                           {:error, reason} ->
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+
+                            fallback_to_tunnel(
+                              socket,
+                              host,
+                              port,
+                              tenant_id,
+                              request_data.client_ip
+                            )
                         end
                     end
 
@@ -1665,10 +1728,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                     :ssl.close(ssl_socket)
                 end
+              end
+
+              # End of if should_ignore_host?
             end
 
-            # End of if should_ignore_host?
-            end
             # End of if WebSocketHandler.is_websocket_upgrade?
         end
 
@@ -1951,6 +2015,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         \r
         HTTP/2 upgrade not yet implemented
         """
+
         :gen_tcp.send(socket, response)
 
       _ ->
