@@ -909,11 +909,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          user_id,
          auth_info
        ) do
-    # Always intercept HTTPS traffic for SSL termination
-    # This allows us to inspect and record HTTPS requests
-    Logger.info("[CONNECT] Using SSL interception mode for #{host}:#{port}")
+    # Intercept traffic to detect protocol (TLS, HTTP, etc.)
+    # This allows us to inspect and record both HTTP and HTTPS requests
+    Logger.info("[CONNECT] Intercepting traffic for #{host}:#{port} to detect protocol")
 
-    # Use intercepted mode (MITM) for SSL termination
+    # Use intercepted mode for protocol detection
     handle_intercepted_connect(
       socket,
       request_data,
@@ -997,9 +997,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info
        ) do
     # Don't record CONNECT requests - they're just tunnel setup
-    Logger.info("[CONNECT] 🔐 MITM mode for #{host}:#{port} - will terminate SSL")
+    Logger.info("[CONNECT] 🔍 Preparing interception for #{host}:#{port} - will detect protocol")
 
-    # Generate certificate for this domain
+    # Generate certificate for this domain (used if TLS is detected)
     Logger.info("[CONNECT] Getting certificate for #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
