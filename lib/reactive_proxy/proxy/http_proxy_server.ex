@@ -1014,22 +1014,112 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case :gen_tcp.send(socket, response) do
           :ok ->
-            Logger.info("[CONNECT] Response sent successfully, starting SSL termination")
+            Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
-            # Set socket to raw mode for SSL and ensure we control it
+            # Set socket to raw mode and ensure we control it
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
 
-            handle_ssl_termination(
-              socket,
-              host,
-              port,
-              key_file,
-              cert_file,
-              user_id,
-              auth_info,
-              request_data.client_ip
-            )
+            # Get tenant_id for fallback handling
+            tenant_id = Map.get(auth_info, :tenant_id)
+
+            # Detect what protocol the client is actually sending through the tunnel
+            # Read 1 byte to peek, then push it back with unrecv
+            case :gen_tcp.recv(socket, 1, 1000) do
+              {:ok, <<first_byte>>} ->
+                # Push the byte back to the socket buffer
+                case :gen_tcp.unrecv(socket, <<first_byte>>) do
+                  :ok ->
+                    cond do
+                      # TLS handshake detected (0x16)
+                      first_byte == 0x16 ->
+                        Logger.info("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
+
+                        # Now perform SSL handshake with the full ClientHello intact
+                        case :ssl.handshake(
+                               socket,
+                               [
+                                 certfile: cert_file,
+                                 keyfile: key_file,
+                                 verify: :verify_none,
+                                 fail_if_no_peer_cert: false,
+                                 mode: :binary,
+                                 active: false,
+                                 packet: :raw,
+                                 versions: [:"tlsv1.2", :"tlsv1.3"]
+                               ],
+                               5000
+                             ) do
+                          {:ok, ssl_socket} ->
+                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
+                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                          {:error, reason} ->
+                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
+                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+                        end
+
+                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, CONNECT, TRACE)
+                      first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
+                        Logger.info(
+                          "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
+                        )
+
+                        # Switch socket to HTTP binary mode to parse requests
+                        # The first byte is already back in the buffer thanks to unrecv
+                        :inet.setopts(socket, packet: :http_bin, active: false)
+
+                        # Process plain HTTP requests through the normal pipeline
+                        # Use the same connection loop as regular HTTP connections
+                        handle_http1_connection(socket, request_data.client_ip, user_id, auth_info)
+
+                      # Unknown protocol - default to SSL attempt
+                      true ->
+                        Logger.warning(
+                          "[CONNECT] Unknown protocol (0x#{Integer.to_string(first_byte, 16)}), trying SSL"
+                        )
+
+                        case :ssl.handshake(
+                               socket,
+                               [
+                                 certfile: cert_file,
+                                 keyfile: key_file,
+                                 verify: :verify_none,
+                                 fail_if_no_peer_cert: false,
+                                 mode: :binary,
+                                 active: false,
+                                 packet: :raw,
+                                 versions: [:"tlsv1.2", :"tlsv1.3"]
+                               ],
+                               5000
+                             ) do
+                          {:ok, ssl_socket} ->
+                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
+                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                          {:error, reason} ->
+                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
+                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+                        end
+                    end
+
+                  {:error, unrecv_error} ->
+                    Logger.error("[CONNECT] unrecv failed: #{inspect(unrecv_error)}")
+                    :gen_tcp.close(socket)
+                end
+
+              {:error, :timeout} ->
+                Logger.warning("[CONNECT] Timeout waiting for tunnel data")
+                :gen_tcp.close(socket)
+
+              {:error, reason} ->
+                Logger.error("[CONNECT] Failed to read from tunnel: #{inspect(reason)}")
+                :gen_tcp.close(socket)
+            end
 
           {:error, reason} ->
             Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
@@ -1046,22 +1136,112 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case :gen_tcp.send(socket, response) do
           :ok ->
-            Logger.info("[CONNECT] Response sent successfully, starting SSL termination")
+            Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
-            # Set socket to raw mode for SSL and ensure we control it
+            # Set socket to raw mode and ensure we control it
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
 
-            handle_ssl_termination(
-              socket,
-              host,
-              port,
-              key_file,
-              cert_file,
-              user_id,
-              auth_info,
-              request_data.client_ip
-            )
+            # Get tenant_id for fallback handling
+            tenant_id = Map.get(auth_info, :tenant_id)
+
+            # Detect what protocol the client is actually sending through the tunnel
+            # Read 1 byte to peek, then push it back with unrecv
+            case :gen_tcp.recv(socket, 1, 1000) do
+              {:ok, <<first_byte>>} ->
+                # Push the byte back to the socket buffer
+                case :gen_tcp.unrecv(socket, <<first_byte>>) do
+                  :ok ->
+                    cond do
+                      # TLS handshake detected (0x16)
+                      first_byte == 0x16 ->
+                        Logger.info("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
+
+                        # Now perform SSL handshake with the full ClientHello intact
+                        case :ssl.handshake(
+                               socket,
+                               [
+                                 certfile: cert_file,
+                                 keyfile: key_file,
+                                 verify: :verify_none,
+                                 fail_if_no_peer_cert: false,
+                                 mode: :binary,
+                                 active: false,
+                                 packet: :raw,
+                                 versions: [:"tlsv1.2", :"tlsv1.3"]
+                               ],
+                               5000
+                             ) do
+                          {:ok, ssl_socket} ->
+                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
+                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                          {:error, reason} ->
+                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
+                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+                        end
+
+                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, CONNECT, TRACE)
+                      first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
+                        Logger.info(
+                          "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
+                        )
+
+                        # Switch socket to HTTP binary mode to parse requests
+                        # The first byte is already back in the buffer thanks to unrecv
+                        :inet.setopts(socket, packet: :http_bin, active: false)
+
+                        # Process plain HTTP requests through the normal pipeline
+                        # Use the same connection loop as regular HTTP connections
+                        handle_http1_connection(socket, request_data.client_ip, user_id, auth_info)
+
+                      # Unknown protocol - default to SSL attempt
+                      true ->
+                        Logger.warning(
+                          "[CONNECT] Unknown protocol (0x#{Integer.to_string(first_byte, 16)}), trying SSL"
+                        )
+
+                        case :ssl.handshake(
+                               socket,
+                               [
+                                 certfile: cert_file,
+                                 keyfile: key_file,
+                                 verify: :verify_none,
+                                 fail_if_no_peer_cert: false,
+                                 mode: :binary,
+                                 active: false,
+                                 packet: :raw,
+                                 versions: [:"tlsv1.2", :"tlsv1.3"]
+                               ],
+                               5000
+                             ) do
+                          {:ok, ssl_socket} ->
+                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
+                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+                          {:error, reason} ->
+                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
+                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+                            fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+                        end
+                    end
+
+                  {:error, unrecv_error} ->
+                    Logger.error("[CONNECT] unrecv failed: #{inspect(unrecv_error)}")
+                    :gen_tcp.close(socket)
+                end
+
+              {:error, :timeout} ->
+                Logger.warning("[CONNECT] Timeout waiting for tunnel data")
+                :gen_tcp.close(socket)
+
+              {:error, reason} ->
+                Logger.error("[CONNECT] Failed to read from tunnel: #{inspect(reason)}")
+                :gen_tcp.close(socket)
+            end
 
           {:error, reason} ->
             Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
@@ -1157,253 +1337,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Send error to client with details
         headers = Map.get(request_data, :headers, [])
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
-    end
-  end
-
-  defp handle_http2_over_tls(ssl_socket, host, _port, client_ip, user_id, auth_info) do
-    Logger.info("[SSL/HTTP/2] Starting HTTP/2 handler over TLS for #{host}")
-
-    # Set socket to raw mode for HTTP/2 framing
-    :ssl.setopts(ssl_socket, packet: :raw, active: false, mode: :binary)
-
-    # Generate a unique connection ID
-    connection_id = :erlang.unique_integer([:positive])
-
-    # CRITICAL: In HTTP/2, the server MUST send its connection preface (SETTINGS frame) first
-    # RFC 7540 Section 3.5: "The server connection preface consists of a potentially empty SETTINGS frame"
-    # Build and send our SETTINGS frame before reading client preface
-    settings_payload =
-      [
-        # Disable server push (we're a proxy)
-        <<0x02::16, 0::32>>,
-        # Max concurrent streams (100)
-        <<0x03::16, 100::32>>,
-        # Initial window size (65535)
-        <<0x04::16, 65535::32>>,
-        # Max frame size (16384)
-        <<0x05::16, 16384::32>>
-      ]
-      |> IO.iodata_to_binary()
-
-    # Build SETTINGS frame: type=0x04, flags=0x00, stream_id=0
-    settings_frame_length = byte_size(settings_payload)
-    settings_frame = <<settings_frame_length::24, 0x04::8, 0x00::8, 0::32, settings_payload::binary>>
-
-    case :ssl.send(ssl_socket, settings_frame) do
-      :ok ->
-        Logger.debug("[SSL/HTTP/2] Sent server SETTINGS frame (#{settings_frame_length} bytes)")
-
-        # Now read the client's connection preface
-        # The client must send the 24-byte preface: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-        case :ssl.recv(ssl_socket, 24, 5000) do
-          {:ok, preface} ->
-            expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-
-            if preface == expected_preface do
-              Logger.debug("[SSL/HTTP/2] Valid connection preface received")
-
-              # Try to read any immediately available data (client's SETTINGS frame)
-              # Use a short timeout since the client typically sends SETTINGS right after preface
-              remaining_data =
-                case :ssl.recv(ssl_socket, 0, 100) do
-                  {:ok, data} ->
-                    Logger.debug("[SSL/HTTP/2] Read #{byte_size(data)} bytes after preface")
-                    data
-
-                  {:error, :timeout} ->
-                    # No immediate data, that's fine
-                    ""
-
-                  {:error, reason} ->
-                    Logger.warning(
-                      "[SSL/HTTP/2] Error reading after preface: #{inspect(reason)}, continuing anyway"
-                    )
-
-                    ""
-                end
-
-              ReactiveProxy.Proxy.Http2Handler.handle_connection(
-                ssl_socket,
-                remaining_data,
-                connection_id,
-                client_ip,
-                user_id,
-                auth_info,
-                :ssl,
-                true
-              )
-            else
-              Logger.error("[SSL/HTTP/2] Invalid connection preface: #{inspect(preface)}")
-              :ssl.close(ssl_socket)
-            end
-
-          {:error, reason} ->
-            Logger.error("[SSL/HTTP/2] Failed to read connection preface: #{inspect(reason)}")
-            :ssl.close(ssl_socket)
-        end
-
-      {:error, reason} ->
-        Logger.error("[SSL/HTTP/2] Failed to send SETTINGS frame: #{inspect(reason)}")
-        :ssl.close(ssl_socket)
-    end
-  end
-
-  defp handle_ssl_termination(
-         client_socket,
-         host,
-         port,
-         key_file,
-         cert_file,
-         user_id,
-         auth_info,
-         real_client_ip
-       ) do
-    tenant_id = Map.get(auth_info, :tenant_id)
-    Logger.info("🔧 Starting SSL MITM termination for #{host} - MUST work for HTTPS")
-
-    # Use the real client IP from PROXY protocol if available, otherwise get from socket
-    client_ip = real_client_ip || get_client_ip(client_socket)
-    Logger.info("Using client IP for SSL requests: #{client_ip}")
-
-    # Get tenant settings to check client protocol preference
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-
-    alpn_protocols =
-      case Map.get(settings, :client_protocol_preference, :http1_only) do
-        :auto ->
-          Logger.info(
-            "[SSL] Client protocol preference set to auto (HTTP/2 + HTTP/1.1) for tenant #{tenant_id}"
-          )
-
-          ["h2", "http/1.1"]
-
-        _ ->
-          Logger.info(
-            "[SSL] Client protocol preference set to HTTP/1.1 only for tenant #{tenant_id}"
-          )
-
-          ["http/1.1"]
-      end
-
-    # REVERTED: Use file paths for SSL options
-    # Add ALPN support to enable HTTP/2 negotiation (or only HTTP/1.1 if configured)
-    ssl_opts = [
-      certfile: cert_file,
-      keyfile: key_file,
-      verify: :verify_none,
-      fail_if_no_peer_cert: false,
-      mode: :binary,
-      active: false,
-      packet: :raw,
-      versions: [:"tlsv1.2", :"tlsv1.3"],
-      alpn_preferred_protocols: alpn_protocols
-    ]
-
-    Logger.debug("SSL options configured for #{host}, attempting direct SSL handshake with ALPN")
-
-    # DO NOT spawn a separate process - handle SSL in the current process that owns the socket
-    try do
-      # Step 1: Ensure socket is in the right state for SSL (we already own it)
-      :inet.setopts(client_socket, active: false, mode: :binary, packet: :raw)
-
-      # Step 2: Try SSL handshake directly (no ownership transfer needed)
-      case :ssl.handshake(client_socket, ssl_opts, 10_000) do
-        {:ok, ssl_socket} ->
-          Logger.info("🔓 SSL MITM SUCCESS for #{host} - decryption enabled!")
-
-          # Check which protocol was negotiated via ALPN
-          negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
-
-          Logger.info(
-            "[SSL] ALPN negotiated protocol for #{host}: #{inspect(negotiated_protocol)}"
-          )
-
-          case negotiated_protocol do
-            {:ok, "h2"} ->
-              # HTTP/2 was negotiated - use HTTP/2 handler
-              Logger.info("[SSL] Using HTTP/2 handler for #{host} (ALPN: h2)")
-              handle_http2_over_tls(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-            _ ->
-              # HTTP/1.1 or no ALPN - use HTTP/1.1 handler
-              Logger.info(
-                "[SSL] Using HTTP/1.1 handler for #{host} (ALPN: #{inspect(negotiated_protocol)})"
-              )
-
-              # Set up for HTTP packet parsing
-              :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
-
-              # Handle SSL requests directly in this process, passing real client IP and auth info
-              handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-          end
-
-        {:error, reason} ->
-          Logger.warning("SSL handshake failed for #{host}: #{inspect(reason)}")
-          Logger.info("Falling back to tunnel mode for #{host}")
-
-          # Track fallback due to SSL handshake failure
-          if tenant_id do
-            # Emit telemetry event for fallback
-            :telemetry.execute(
-              [:reactive_proxy, :passthrough, :fallback],
-              %{count: 1},
-              %{
-                tenant_id: tenant_id,
-                host: host,
-                port: port,
-                client_ip: client_ip,
-                timestamp: System.system_time(:millisecond),
-                reason: :ssl_handshake_failed
-              }
-            )
-          end
-
-          # Don't record CONNECT failures - just fall back to tunnel
-          fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip)
-      end
-    rescue
-      error ->
-        Logger.error("RESCUE: Exception in SSL termination for #{host}: #{inspect(error)}")
-        Logger.error("Stack trace: #{inspect(__STACKTRACE__)}")
-
-        # Track fallback due to exception
-        if tenant_id do
-          # Emit telemetry event for fallback
-          :telemetry.execute(
-            [:reactive_proxy, :passthrough, :fallback],
-            %{count: 1},
-            %{
-              tenant_id: tenant_id,
-              host: host,
-              port: port,
-              client_ip: client_ip,
-              timestamp: System.system_time(:millisecond),
-              reason: :ssl_exception
-            }
-          )
-        end
-
-        # Don't record CONNECT failures - just fall back to tunnel
-        fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip)
-    catch
-      :exit, reason ->
-        Logger.error(
-          "CATCH EXIT: Process exit during SSL termination for #{host}: #{inspect(reason)}"
-        )
-
-        :gen_tcp.close(client_socket)
-        :error
-    after
-      # Ensure socket is in a clean state if still open
-      case :inet.peername(client_socket) do
-        {:ok, _} ->
-          # Socket is still open, ensure it's in the right mode
-          :inet.setopts(client_socket, packet: :raw, mode: :binary, active: false)
-
-        {:error, _} ->
-          # Socket is closed, nothing to do
-          :ok
-      end
     end
   end
 
