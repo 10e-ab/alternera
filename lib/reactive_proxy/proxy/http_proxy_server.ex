@@ -1073,7 +1073,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                         # Process plain HTTP requests through the normal pipeline
                         # Use the same connection loop as regular HTTP connections
-                        handle_http1_connection(socket, request_data.client_ip, user_id, auth_info)
+                        handle_http1_connection(socket, <<>>, user_id, request_data.client_ip)
 
                       # Unknown protocol - default to SSL attempt
                       true ->
@@ -1195,7 +1195,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                         # Process plain HTTP requests through the normal pipeline
                         # Use the same connection loop as regular HTTP connections
-                        handle_http1_connection(socket, request_data.client_ip, user_id, auth_info)
+                        handle_http1_connection(socket, <<>>, user_id, request_data.client_ip)
 
                       # Unknown protocol - default to SSL attempt
                       true ->
@@ -1454,210 +1454,222 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
 
           :no_mock ->
-            # Check if host should be ignored
+            # Check if this is a WebSocket upgrade request
             tenant_id = Map.get(auth_info, :tenant_id)
 
-            if should_ignore_host?(host, tenant_id) do
-              Logger.info("[HTTPS] Passthrough mode for #{host} (in ignore list)")
+            if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+              # Add auth_info and user_id to request_data for WebSocket handling
+              request_data_with_auth =
+                request_data
+                |> Map.put(:auth_info, auth_info)
+                |> Map.put(:user_id, user_id)
 
-              # Track intentional passthrough
-              if tenant_id do
-                PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-                  type: :intentional,
-                  host: host,
-                  connection_count: 1
-                })
-              end
-
-              # Forward without recording - just proxy the request
-              handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id)
+              handle_websocket_upgrade(ssl_socket, request_data_with_auth)
             else
-              # Continue with normal HTTPS request processing
-              Logger.info(
-                "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
-              )
+              # Check if host should be ignored
+              if should_ignore_host?(host, tenant_id) do
+                Logger.info("[HTTPS] Passthrough mode for #{host} (in ignore list)")
 
-              # Build URL for the request
-              url = build_url_from_request(request_data, host, port)
-
-              # Apply routing rules if tenant_id is available
-              request_data_with_rules =
+                # Track intentional passthrough
                 if tenant_id do
-                  apply_routing_rules(request_data, url, tenant_id)
-                else
-                  request_data
+                  PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+                    type: :intentional,
+                    host: host,
+                    connection_count: 1
+                  })
                 end
 
-              # Update host/port if routing rules changed the destination
-              {final_host, final_port} =
-                if request_data_with_rules[:transformed_url] do
-                  case URI.parse(request_data_with_rules[:transformed_url]) do
-                    %URI{host: new_host, port: new_port} when is_binary(new_host) ->
-                      {new_host,
-                       new_port ||
-                         if(
-                           String.starts_with?(
-                             request_data_with_rules[:transformed_url],
-                             "https://"
-                           ),
-                           do: 443,
-                           else: 80
-                         )}
-
-                    _ ->
-                      {host, port}
-                  end
-                else
-                  {host, port}
-                end
-
-              # Check if recording is enabled based on compiler options
-              should_record = should_record_exchange(request_data_with_rules, tenant_id)
-
-              # Only broadcast if recording is enabled
-              prepared_request =
-                if should_record do
-                  HttpExchangeRecorder.broadcast_request(
-                    request_data_with_rules,
-                    url,
-                    user_id,
-                    auth_info
-                  )
-                else
-                  # Return a minimal structure for non-recorded requests
-                  %{request_data: request_data_with_rules, url: url, user_id: user_id}
-                end
-
-              # Start timing the upstream request
-              request_start_time = System.monotonic_time(:millisecond)
-
-              # Make upstream HTTPS request with potentially transformed host
-              Logger.debug("About to make upstream HTTPS request for #{final_host}")
-
-              upstream_result =
-                make_upstream_https_request(
-                  request_data_with_rules,
-                  final_host,
-                  final_port,
-                  tenant_id
+                # Forward without recording - just proxy the request
+                handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id)
+              else
+                # Continue with normal HTTPS request processing
+                Logger.info(
+                  "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
                 )
 
-              Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+                # Build URL for the request
+                url = build_url_from_request(request_data, host, port)
 
-              case upstream_result do
-                {:ok, {response, retry_count}} ->
-                  response_time = System.monotonic_time(:millisecond) - request_start_time
-
-                  # Enhanced logging for redirects
-                  if response.status in [301, 302, 303, 307, 308] do
-                    location = get_header_value(response.headers, "location")
-
-                    Logger.info(
-                      "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
-                    )
-
-                    # Check for potential redirect loops
-                    check_redirect_loop(request_data, host, location)
+                # Apply routing rules if tenant_id is available
+                request_data_with_rules =
+                  if tenant_id do
+                    apply_routing_rules(request_data, url, tenant_id)
                   else
-                    Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+                    request_data
                   end
 
-                  # Add Content-Length to response headers for recording
-                  # (we remove Transfer-Encoding and add Content-Length when forwarding)
-                  response_with_content_length =
-                    if response.body do
-                      content_length = byte_size(response.body)
+                # Update host/port if routing rules changed the destination
+                {final_host, final_port} =
+                  if request_data_with_rules[:transformed_url] do
+                    case URI.parse(request_data_with_rules[:transformed_url]) do
+                      %URI{host: new_host, port: new_port} when is_binary(new_host) ->
+                        {new_host,
+                         new_port ||
+                           if(
+                             String.starts_with?(
+                               request_data_with_rules[:transformed_url],
+                               "https://"
+                             ),
+                             do: 443,
+                             else: 80
+                           )}
 
-                      updated_headers =
-                        response.headers
-                        |> Map.delete("transfer-encoding")
-                        |> Map.put("content-length", [Integer.to_string(content_length)])
-
-                      %{response | headers: updated_headers}
-                    else
-                      response
+                      _ ->
+                        {host, port}
                     end
-
-                  # Apply response transformations if rules were applied
-                  final_response =
-                    if tenant_id && request_data_with_rules[:routing_rules_applied] do
-                      request_id = request_data_with_rules[:request_id] || generate_request_id()
-
-                      case RoutingRuleEngine.apply_response_transformations(
-                             response_with_content_length,
-                             request_id,
-                             tenant_id
-                           ) do
-                        {:ok, transformed_response} ->
-                          Logger.debug(
-                            "Applied response transformations for SSL request #{request_id}"
-                          )
-
-                          transformed_response
-
-                        {:error, reason} ->
-                          Logger.error(
-                            "Failed to apply response transformations: #{inspect(reason)}"
-                          )
-
-                          response_with_content_length
-                      end
-                    else
-                      response_with_content_length
-                    end
-
-                  # Only record if recording is enabled
-                  if should_record do
-                    HttpExchangeRecorder.record_exchange_async(
-                      prepared_request,
-                      final_response,
-                      response_time,
-                      retry_count
-                    )
+                  else
+                    {host, port}
                   end
 
-                  # Send the response back to client through SSL
-                  send_ssl_response_to_client(ssl_socket, final_response)
+                # Check if recording is enabled based on compiler options
+                should_record = should_record_exchange(request_data_with_rules, tenant_id)
 
-                  # Continue handling more requests on this SSL connection
-                  handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-                {:error, reason} ->
-                  response_time = System.monotonic_time(:millisecond) - request_start_time
-                  Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
-
-                  # Determine appropriate error code based on the error type
-                  {status_code, status_text} = determine_error_status(reason)
-
-                  # Format error body based on Accept header
-                  {content_type, format} = determine_error_content_type(request_data.headers)
-                  error_body = format_error_body(status_code, status_text, reason, format)
-
-                  # Only record failure if recording is enabled
+                # Only broadcast if recording is enabled
+                prepared_request =
                   if should_record do
-                    HttpExchangeRecorder.record_failed_exchange_async(
-                      prepared_request,
-                      reason,
-                      response_time,
-                      status_code,
-                      error_body,
-                      content_type
+                    HttpExchangeRecorder.broadcast_request(
+                      request_data_with_rules,
+                      url,
+                      user_id,
+                      auth_info
                     )
+                  else
+                    # Return a minimal structure for non-recorded requests
+                    %{request_data: request_data_with_rules, url: url, user_id: user_id}
                   end
 
-                  send_ssl_error_response(
-                    ssl_socket,
-                    status_code,
-                    status_text,
-                    request_data.headers,
-                    reason
+                # Start timing the upstream request
+                request_start_time = System.monotonic_time(:millisecond)
+
+                # Make upstream HTTPS request with potentially transformed host
+                Logger.debug("About to make upstream HTTPS request for #{final_host}")
+
+                upstream_result =
+                  make_upstream_https_request(
+                    request_data_with_rules,
+                    final_host,
+                    final_port,
+                    tenant_id
                   )
 
-                  :ssl.close(ssl_socket)
-              end
+                Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+
+                case upstream_result do
+                  {:ok, {response, retry_count}} ->
+                    response_time = System.monotonic_time(:millisecond) - request_start_time
+
+                    # Enhanced logging for redirects
+                    if response.status in [301, 302, 303, 307, 308] do
+                      location = get_header_value(response.headers, "location")
+
+                      Logger.info(
+                        "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
+                      )
+
+                      # Check for potential redirect loops
+                      check_redirect_loop(request_data, host, location)
+                    else
+                      Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+                    end
+
+                    # Add Content-Length to response headers for recording
+                    # (we remove Transfer-Encoding and add Content-Length when forwarding)
+                    response_with_content_length =
+                      if response.body do
+                        content_length = byte_size(response.body)
+
+                        updated_headers =
+                          response.headers
+                          |> Map.delete("transfer-encoding")
+                          |> Map.put("content-length", [Integer.to_string(content_length)])
+
+                        %{response | headers: updated_headers}
+                      else
+                        response
+                      end
+
+                    # Apply response transformations if rules were applied
+                    final_response =
+                      if tenant_id && request_data_with_rules[:routing_rules_applied] do
+                        request_id = request_data_with_rules[:request_id] || generate_request_id()
+
+                        case RoutingRuleEngine.apply_response_transformations(
+                               response_with_content_length,
+                               request_id,
+                               tenant_id
+                             ) do
+                          {:ok, transformed_response} ->
+                            Logger.debug(
+                              "Applied response transformations for SSL request #{request_id}"
+                            )
+
+                            transformed_response
+
+                          {:error, reason} ->
+                            Logger.error(
+                              "Failed to apply response transformations: #{inspect(reason)}"
+                            )
+
+                            response_with_content_length
+                        end
+                      else
+                        response_with_content_length
+                      end
+
+                    # Only record if recording is enabled
+                    if should_record do
+                      HttpExchangeRecorder.record_exchange_async(
+                        prepared_request,
+                        final_response,
+                        response_time,
+                        retry_count
+                      )
+                    end
+
+                    # Send the response back to client through SSL
+                    send_ssl_response_to_client(ssl_socket, final_response)
+
+                    # Continue handling more requests on this SSL connection
+                    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+
+                  {:error, reason} ->
+                    response_time = System.monotonic_time(:millisecond) - request_start_time
+                    Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+
+                    # Determine appropriate error code based on the error type
+                    {status_code, status_text} = determine_error_status(reason)
+
+                    # Format error body based on Accept header
+                    {content_type, format} = determine_error_content_type(request_data.headers)
+                    error_body = format_error_body(status_code, status_text, reason, format)
+
+                    # Only record failure if recording is enabled
+                    if should_record do
+                      HttpExchangeRecorder.record_failed_exchange_async(
+                        prepared_request,
+                        reason,
+                        response_time,
+                        status_code,
+                        error_body,
+                        content_type
+                      )
+                    end
+
+                    send_ssl_error_response(
+                      ssl_socket,
+                      status_code,
+                      status_text,
+                      request_data.headers,
+                      reason
+                    )
+
+                    :ssl.close(ssl_socket)
+                end
             end
 
             # End of if should_ignore_host?
+            end
+            # End of if WebSocketHandler.is_websocket_upgrade?
         end
 
       {:error, :closed} ->
@@ -2247,74 +2259,105 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("WebSocket auth_info: #{inspect(auth_info)}")
     Logger.debug("WebSocket tenant_id: #{inspect(tenant_id)}, user_id: #{inspect(user_id)}")
 
-    # Build the upstream WebSocket URL
-    url = build_websocket_url(request_data)
+    # Check if WebSocket is enabled for this tenant
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
-    Logger.info("WebSocket upgrade to: #{url}")
+    if not websocket_enabled do
+      Logger.warning(
+        "[WebSocket] WebSocket support is disabled for tenant #{tenant_id}, rejecting upgrade"
+      )
 
-    # Get client port from socket
-    client_port =
-      case :inet.peername(socket) do
-        {:ok, {_ip, port}} -> port
-        # Default if we can't get the port
-        _ -> 8888
-      end
+      response = """
+      HTTP/1.1 403 Forbidden\r
+      Content-Type: text/plain\r
+      Content-Length: 49\r
+      Connection: close\r
+      \r
+      WebSocket support is disabled for this tenant.
+      """
 
-    # Record the WebSocket session
-    session_attrs = %{
-      session_id: generate_session_id(),
-      tenant_id: tenant_id,
-      client_ip: request_data.client_ip,
-      client_port: client_port,
-      upstream_url: url,
-      upstream_host: extract_host_from_url(url),
-      upstream_port: extract_port_from_url(url),
-      protocol: if(String.starts_with?(url, "wss"), do: "wss", else: "ws"),
-      # Remove status - it's set automatically by the create action
-      headers: request_data.headers,
-      metadata: %{
-        user_id: user_id,
-        auth_info: auth_info
-      }
-    }
+      :gen_tcp.send(socket, response)
+      :gen_tcp.close(socket)
+      :ok
+    else
+      # Build the upstream WebSocket URL
+      url = build_websocket_url(request_data)
 
-    case ReactiveProxy.Proxy.WebSocketRecorder.record_session(session_attrs) do
-      {:ok, session} ->
-        # Attempt WebSocket upgrade
-        case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
-          {:ok, ws_session} ->
-            Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
+      Logger.info("WebSocket upgrade to: #{url}")
 
-            # Send 101 Switching Protocols response to client
-            response_headers = Map.get(ws_session, :response_headers, [])
-            send_websocket_upgrade_response(socket, response_headers)
-
-            # Update session status to connected
-            ReactiveProxy.Proxy.WebSocketRecorder.record_connection(
-              session.session_id,
-              request_data.headers
-            )
-
-            # Handle the WebSocket connection in a separate process
-            spawn_link(fn ->
-              handle_websocket_connection(socket, ws_session, session)
-            end)
-
-          {:error, reason} ->
-            Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
-
-            send_error_response(
-              socket,
-              500,
-              "WebSocket Upgrade Failed",
-              request_data.headers,
-              reason
-            )
+      # Get client port from socket
+      client_port =
+        case :inet.peername(socket) do
+          {:ok, {_ip, port}} -> port
+          # Default if we can't get the port
+          _ -> 8888
         end
 
-      {:error, reason} ->
-        Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
-        send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
+      # Record the WebSocket session
+      # Convert headers from list of tuples to map
+      headers_map =
+        if is_list(request_data.headers) do
+          Map.new(request_data.headers)
+        else
+          request_data.headers
+        end
+
+      session_attrs = %{
+        session_id: generate_session_id(),
+        tenant_id: tenant_id,
+        client_ip: request_data.client_ip,
+        client_port: client_port,
+        upstream_url: url,
+        upstream_host: extract_host_from_url(url),
+        upstream_port: extract_port_from_url(url),
+        protocol: if(String.starts_with?(url, "wss"), do: "wss", else: "ws"),
+        # Remove status - it's set automatically by the create action
+        headers: headers_map,
+        metadata: %{
+          user_id: user_id,
+          auth_info: auth_info
+        }
+      }
+
+      case ReactiveProxy.Proxy.WebSocketRecorder.record_session(session_attrs) do
+        {:ok, session} ->
+          # Attempt WebSocket upgrade
+          case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
+            {:ok, ws_session} ->
+              Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
+
+              # Send 101 Switching Protocols response to client
+              response_headers = Map.get(ws_session, :response_headers, [])
+              send_websocket_upgrade_response(socket, response_headers)
+
+              # Update session status to connected
+              ReactiveProxy.Proxy.WebSocketRecorder.record_connection(
+                session.session_id,
+                request_data.headers
+              )
+
+              # Handle the WebSocket connection in a separate process
+              spawn_link(fn ->
+                handle_websocket_connection(socket, ws_session, session)
+              end)
+
+            {:error, reason} ->
+              Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
+
+              send_error_response(
+                socket,
+                500,
+                "WebSocket Upgrade Failed",
+                request_data.headers,
+                reason
+              )
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
+          send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
+      end
     end
   end
 
