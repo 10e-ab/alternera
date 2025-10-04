@@ -31,10 +31,30 @@ defmodule ReactiveProxy.BodyStorage do
         }
 
   @doc """
+  Decompresses a response body based on content-encoding header.
+  Returns {decompressed_body, was_decompressed} tuple.
+
+  This should be called by HttpExchangeRecorder to decompress responses
+  before storing to database and broadcasting, while keeping the original
+  compressed body for forwarding to clients.
+  """
+  @spec decompress_response_body(binary(), map()) :: {binary(), boolean()}
+  def decompress_response_body(body, headers) when is_binary(body) and is_map(headers) do
+    maybe_decompress_body(body, headers)
+  end
+
+  def decompress_response_body(body, _headers) when is_binary(body) do
+    {body, false}
+  end
+
+  @doc """
   Stores body content with headers and URL for better file naming.
   Tenant ID is required for proper folder organization.
   URL is required for meaningful file naming.
   Optionally accepts tenant settings to check for file storage domains.
+
+  NOTE: This function now expects the body to ALREADY be decompressed if needed.
+  Call decompress_response_body/2 first if you need to decompress.
 
   Storage logic:
   - Bodies <64KB: stored inline
@@ -48,14 +68,24 @@ defmodule ReactiveProxy.BodyStorage do
           String.t() | nil,
           map(),
           String.t(),
-          map() | nil
+          map() | nil,
+          boolean()
         ) ::
           {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id, tenant_id, headers, url, tenant \\ nil)
+  def store_body(
+        body,
+        content_type,
+        record_id,
+        tenant_id,
+        headers,
+        url,
+        tenant \\ nil,
+        was_decompressed \\ false
+      )
       when is_binary(body) and is_binary(url) do
-    # Decompress body if it's compressed (for searchability in database)
-    # Returns {decompressed_body, was_decompressed}
-    {body_to_store, was_decompressed} = maybe_decompress_body(body, headers)
+    # Body is already decompressed by caller if needed
+    # was_decompressed flag is passed in to track this
+    body_to_store = body
 
     size = byte_size(body_to_store)
 
@@ -69,7 +99,15 @@ defmodule ReactiveProxy.BodyStorage do
 
       # Large payload - check if domain is allowed to store to file
       should_store_to_file?(url, tenant) ->
-        store_to_file(body_to_store, content_type, record_id, tenant_id, size, url, was_decompressed)
+        store_to_file(
+          body_to_store,
+          content_type,
+          record_id,
+          tenant_id,
+          size,
+          url,
+          was_decompressed
+        )
 
       true ->
         # Large payload from non-listed domain - truncate to 64KB and store inline
@@ -290,7 +328,14 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, original_size, _headers, was_truncated_from_large, was_decompressed) do
+  defp store_inline(
+         body,
+         content_type,
+         original_size,
+         _headers,
+         was_truncated_from_large,
+         was_decompressed
+       ) do
     # Note: We no longer need to check headers for compression
     # because we've already decompressed the body before storing
 
