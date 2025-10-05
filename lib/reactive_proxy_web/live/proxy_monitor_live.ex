@@ -994,6 +994,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "row_limit" => "10"
     }
 
+    # Preserve tab parameters when clearing filters
+    preserved_params =
+      socket.assigns.url_params
+      |> Map.take(["monitor_tab", "admin_tab", "settings_tab"])
+
+    # Build URL with preserved tab parameters
+    url_params = Map.merge(preserved_params, %{"row_limit" => "10"})
+    current_uri = build_current_uri(url_params)
+
     # Reload all data without filters
     limit = get_row_limit(initial_filters)
     all_exchanges = load_http_exchanges(limit, initial_filters, socket.assigns[:current_user])
@@ -1002,7 +1011,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:current_uri, "/monitor")
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
       |> stream(:http_exchanges, all_exchanges,
         reset: true,
         limit: get_stream_limit(initial_filters)
@@ -1012,7 +1022,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:active_filter_count, 0)
       |> assign(:filter_errors, %{})
       |> push_event("clear_filters_storage", %{})
-      |> push_patch(to: ~p"/monitor", replace: true)
+      |> push_patch(to: current_uri, replace: true)
 
     {:noreply, socket}
   end
