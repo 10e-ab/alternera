@@ -453,38 +453,14 @@
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap">
                 Status
               </label>
-              <select
+              <input
+                type="text"
                 name="filters[status]"
                 id="status-filter"
+                value={@filters["status"] || ""}
+                placeholder="e.g., 200, 404, 500"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="" selected={(@filters["status"] || "") == ""}>All</option>
-                <optgroup label="Status Ranges">
-                  <option value="0" selected={@filters["status"] == "0"}>
-                    Failed (No Response)
-                  </option>
-                  <option value="2xx" selected={@filters["status"] == "2xx"}>2xx Success</option>
-                  <option value="3xx" selected={@filters["status"] == "3xx"}>3xx Redirect</option>
-                  <option value="4xx" selected={@filters["status"] == "4xx"}>
-                    4xx Client Error
-                  </option>
-                  <option value="5xx" selected={@filters["status"] == "5xx"}>
-                    5xx Server Error
-                  </option>
-                </optgroup>
-                <optgroup label="Common Codes">
-                  <option value="0" selected={@filters["status"] == "0"}>
-                    0 Connection Failed
-                  </option>
-                  <option value="200" selected={@filters["status"] == "200"}>200 OK</option>
-                  <option value="404" selected={@filters["status"] == "404"}>
-                    404 Not Found
-                  </option>
-                  <option value="500" selected={@filters["status"] == "500"}>
-                    500 Server Error
-                  </option>
-                </optgroup>
-              </select>
+              />
             </div>
 
             <%!-- Protocol Filter (Server) --%>

@@ -2125,33 +2125,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp filter_by_status(exchanges, ""), do: exchanges
 
   defp filter_by_status(exchanges, status_filter) do
-    Enum.filter(exchanges, fn exchange ->
-      case {status_filter, exchange.status_code} do
-        {_, nil} ->
-          false
+    # Support comma-separated status codes (e.g., "200,404,500")
+    status_codes =
+      status_filter
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn s ->
+        case Integer.parse(s) do
+          {code, ""} -> code
+          _ -> nil
+        end
+      end)
+      |> Enum.reject(&is_nil/1)
 
-        {"0", 0} ->
-          true
-
-        {"2xx", code} ->
-          code >= 200 and code < 300
-
-        {"3xx", code} ->
-          code >= 300 and code < 400
-
-        {"4xx", code} ->
-          code >= 400 and code < 500
-
-        {"5xx", code} ->
-          code >= 500 and code < 600
-
-        {filter, code} ->
-          case Integer.parse(filter) do
-            {parsed_code, ""} -> code == parsed_code
-            _ -> false
-          end
-      end
-    end)
+    if Enum.empty?(status_codes) do
+      exchanges
+    else
+      Enum.filter(exchanges, fn exchange ->
+        exchange.status_code in status_codes
+      end)
+    end
   end
 
   defp filter_by_protocol(exchanges, nil), do: exchanges

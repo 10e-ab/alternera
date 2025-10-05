@@ -686,18 +686,29 @@ defmodule ReactiveProxyWeb.SearchLive do
           query
       end
 
-    # Apply status filter directly on the status_code field
+    # Apply status filter - supports comma-separated exact status codes (e.g., "200,404,500")
     query =
       case filters["status"] do
         status when is_binary(status) and status != "" ->
-          case Integer.parse(status) do
-            {status_code, ""} ->
-              # Filter directly on the status_code field
-              filter(query, status_code == ^status_code)
+          # Split by comma, trim, and parse as integers
+          status_codes =
+            status
+            |> String.split(",")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+            |> Enum.map(fn s ->
+              case Integer.parse(s) do
+                {code, ""} -> code
+                _ -> nil
+              end
+            end)
+            |> Enum.reject(&is_nil/1)
 
-            _ ->
-              # Skip non-integer status filters
-              query
+          if Enum.empty?(status_codes) do
+            query
+          else
+            # Filter for status codes in the list
+            filter(query, status_code in ^status_codes)
           end
 
         _ ->
@@ -1375,4 +1386,5 @@ defmodule ReactiveProxyWeb.SearchLive do
       path
     end
   end
+
 end
