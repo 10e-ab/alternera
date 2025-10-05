@@ -20,10 +20,13 @@ defmodule ReactiveProxyWeb.AdminLive do
       # Build current_uri from params to preserve query params from other pages
       current_uri = build_admin_uri(params)
 
+      # Read active tab from URL params, default to "users"
+      active_tab = Map.get(params, "admin_tab", "users")
+
       socket =
         socket
         |> assign(:page_title, "Admin")
-        |> assign(:active_tab, "users")
+        |> assign(:active_tab, active_tab)
         |> assign(:current_scope, :admin)
         |> assign(:current_uri, current_uri)
         |> assign(:show_add_user_modal, false)
@@ -55,7 +58,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   @impl true
-  def handle_params(%{"tab" => tab} = params, _uri, socket) when tab in ["users", "tenants"] do
+  def handle_params(%{"admin_tab" => tab} = params, _uri, socket) when tab in ["users", "tenants"] do
     # Update current_uri to preserve query params
     current_uri = build_admin_uri(params)
     {:noreply, socket |> assign(:active_tab, tab) |> assign(:current_uri, current_uri)}
@@ -69,10 +72,31 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
+    # Get current URI and update just the admin_tab parameter
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    # Parse existing query params
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    # Update admin_tab param
+    updated_params = Map.put(existing_params, "admin_tab", tab)
+
+    # Build new URI
+    new_uri =
+      if map_size(updated_params) > 0 do
+        "/admin?" <> URI.encode_query(updated_params)
+      else
+        "/admin?admin_tab=#{tab}"
+      end
+
     {:noreply,
      socket
      |> assign(:active_tab, tab)
-     |> push_patch(to: ~p"/admin?tab=#{tab}")}
+     |> push_patch(to: new_uri)}
   end
 
   def handle_event("search_users", %{"value" => query}, socket) do
@@ -363,11 +387,10 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   # Build current URI to preserve query params from other pages
   defp build_admin_uri(params) do
-    # Filter out params that are used for admin routing (like "tab")
-    # and keep other params like filters from other pages
+    # Keep ALL params including "tab" - other pages like monitor also use "tab"
+    # Admin only uses tab when it's "users" or "tenants", otherwise it's preserved for other pages
     query_params =
       params
-      |> Map.drop(["tab"])
       |> Enum.filter(fn
         {_key, list} when is_list(list) -> length(list) > 0
         {_key, ""} -> false

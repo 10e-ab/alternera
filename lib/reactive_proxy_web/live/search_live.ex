@@ -51,8 +51,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       "date_to" => params["date_to"] || ""
     }
 
-    # Build current_uri from params
-    current_uri = build_search_uri(initial_filters)
+    # Store all URL params (including non-search ones like tab from monitor)
+    # Build current_uri from all params (preserving non-search params like tab)
+    current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
     # Check if we have active filters from URL params
     active_count = count_active_filters(initial_filters)
@@ -65,6 +66,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:current_user, current_user)
       |> assign(:current_tenant_id, tenant_id)
+      |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
@@ -96,10 +98,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     if filters != socket.assigns.filters do
       active_count = count_active_filters(filters)
-      current_uri = build_search_uri(filters)
+      # Preserve all params including non-search ones like tab
+      current_uri = build_uri_with_all_params("/search", params, filters)
 
       {:noreply,
        socket
+       |> assign(:url_params, params)
        |> assign(:filters, filters)
        |> assign(:filter_form, to_form(filters))
        |> assign(:active_filter_count, active_count)
@@ -118,7 +122,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("search", _params, socket) do
     try do
       filters = socket.assigns.filters
-      path = build_search_uri(filters)
+      # Use url_params to preserve non-search params like tab
+      path = build_uri_with_all_params("/search", socket.assigns.url_params, filters)
 
       socket =
         socket
@@ -156,7 +161,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
-      |> assign(:current_uri, build_search_uri(filters))
+      |> assign(
+        :current_uri,
+        build_uri_with_all_params("/search", socket.assigns.url_params, filters)
+      )
       |> then(fn s ->
         # Update page size if it changed
         if old_page_size != new_page_size do
@@ -191,13 +199,16 @@ defmodule ReactiveProxyWeb.SearchLive do
       "date_to" => ""
     }
 
+    # Preserve non-search params like tab when clearing filters
+    path = build_uri_with_all_params("/search", socket.assigns.url_params, initial_filters)
+
     socket =
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
-      |> assign(:current_uri, "/search")
-      |> push_patch(to: "/search", replace: true)
+      |> assign(:current_uri, path)
+      |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
   end
@@ -1337,6 +1348,31 @@ defmodule ReactiveProxyWeb.SearchLive do
       "/search?" <> URI.encode_query(url_params)
     else
       "/search"
+    end
+  end
+
+  # Build URI preserving all params from URL (including non-search params like tab)
+  defp build_uri_with_all_params(path, all_params, page_filters) do
+    # Start with all params from URL
+    # Then override with page-specific filter values
+    combined_params = Map.merge(all_params, page_filters)
+
+    # Filter out empty values
+    url_params =
+      combined_params
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {"row_limit", "100"} -> false
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(url_params) > 0 do
+      path <> "?" <> URI.encode_query(url_params)
+    else
+      path
     end
   end
 end

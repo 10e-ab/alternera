@@ -40,14 +40,19 @@ defmodule ReactiveProxyWeb.SettingsLive do
     # Load API keys for the current user in this tenant
     api_keys = if tenant, do: load_user_api_keys(current_user.id, tenant.id), else: []
 
+    # Read active tab from URL params, default to "user"
+    active_tab = Map.get(params, "settings_tab", "user")
+
     # Build current_uri from params to preserve query params from other pages
-    current_uri = build_settings_uri(params)
+    url_params = Map.put(params, "settings_tab", active_tab)
+    current_uri = build_settings_uri(url_params)
 
     socket =
       socket
       |> assign(:page_title, "Settings")
       |> assign(:current_scope, current_user)
       |> assign(:current_user, current_user)
+      |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
       |> assign(:current_tenant, tenant)
       |> assign(:current_membership, membership)
@@ -59,16 +64,38 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:show_api_keys, false)
       |> assign(:api_key_name, "")
       |> assign(:timezone_options, timezone_options)
-      # Default to user tab
-      |> assign(:active_tab, "user")
+      |> assign(:active_tab, active_tab)
       |> assign(:is_super_admin, current_user.is_super_admin || false)
 
     {:ok, socket}
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    # Handle URL parameter changes from push_patch
+    new_tab = Map.get(params, "settings_tab", "user")
+
+    if new_tab != socket.assigns.active_tab do
+      url_params = Map.put(params, "settings_tab", new_tab)
+      current_uri = build_settings_uri(url_params)
+
+      {:noreply,
+       socket
+       |> assign(:url_params, url_params)
+       |> assign(:active_tab, new_tab)
+       |> assign(:current_uri, current_uri)}
+    else
+      {:noreply, assign(socket, :url_params, params)}
+    end
+  end
+
+  @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    {:noreply, assign(socket, :active_tab, tab)}
+    # Update settings_tab parameter and push to URL
+    url_params = Map.put(socket.assigns.url_params, "settings_tab", tab)
+    path = build_settings_uri(url_params)
+
+    {:noreply, push_patch(socket, to: path)}
   end
 
   @impl true

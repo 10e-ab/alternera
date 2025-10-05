@@ -88,8 +88,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     stream_limit = get_stream_limit(filters)
     limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
 
-    # Build current_uri from filters for navbar link preservation
-    current_uri = build_current_uri(filters)
+    # Read active tab from URL params, default to "recorded"
+    active_tab = Map.get(params, "monitor_tab", "recorded")
+
+    # Store all URL params for building current_uri
+    url_params = Map.put(params, "monitor_tab", active_tab)
+
+    # Build current_uri from params for navbar link preservation
+    current_uri = build_current_uri(url_params)
 
     socket =
       socket
@@ -97,6 +103,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:current_uri, current_uri)
+      |> assign(:url_params, url_params)
       |> assign(:last_request_id, get_last_request_id(all_exchanges))
       |> assign(:expanded_rows, MapSet.new())
       |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
@@ -125,7 +132,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:message_queue_len, 0)
       |> assign(:memory_usage, "0 KB")
       |> assign(:expanded_rows, MapSet.new())
-      |> assign(:active_tab, "recorded")
+      |> assign(:active_tab, active_tab)
       |> assign(:passthrough_stats, %{
         intentional: %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}},
         fallback: %{count: 0, fallback_rate: 0.0, reasons: %{}, hosts: %{}},
@@ -167,6 +174,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         messages_received: 0
       })
       |> assign(:selected_ws_session, nil)
+      |> assign(:ws_sessions_empty, true)
       |> stream(:websocket_sessions, [], reset: true)
       |> stream(:websocket_messages, [], reset: true)
       # Initialize WebSocket message filters and state
@@ -261,6 +269,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket
         |> assign(:mount_count, (socket.assigns[:mount_count] || 0) + 1)
         |> assign(:is_reconnect, reconnect)
+        # Load initial tab data if a specific tab is requested in URL
+        |> load_tab_data(active_tab)
       else
         socket
       end
@@ -290,24 +300,34 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         "row_limit" => "10"
       })
 
+    # Check for tab parameter change
+    new_tab = Map.get(params, "monitor_tab", "recorded")
+    tab_changed = new_tab != socket.assigns.active_tab
+
     # Check if filters actually changed to avoid infinite loops
-    if filters != socket.assigns.filters do
-      # Validate size filters
-      filter_errors = validate_size_filters(filters)
+    filters_changed = filters != socket.assigns.filters
 
-      # Apply the new filters - reload and restream
-      limit = get_row_limit(filters)
-      all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
-      filtered_exchanges = apply_filters(all_exchanges, filters)
-      active_count = count_active_filters(filters)
+    # Update URL params with current params
+    url_params = Map.put(params, "monitor_tab", new_tab)
 
-      # Build current_uri from filters for navbar link preservation
-      current_uri = build_current_uri(filters)
+    socket =
+      if filters_changed do
+        # Validate size filters
+        filter_errors = validate_size_filters(filters)
 
-      socket =
+        # Apply the new filters - reload and restream
+        limit = get_row_limit(filters)
+        all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
+        filtered_exchanges = apply_filters(all_exchanges, filters)
+        active_count = count_active_filters(filters)
+
+        # Build current_uri from params for navbar link preservation
+        current_uri = build_current_uri(url_params)
+
         socket
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
+        |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
         |> assign(:expanded_rows, MapSet.new())
         |> stream(:http_exchanges, filtered_exchanges,
@@ -318,11 +338,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:total_count, length(all_exchanges))
         |> assign(:active_filter_count, active_count)
         |> assign(:filter_errors, filter_errors)
+      else
+        socket
+      end
 
-      {:noreply, socket}
-    else
-      {:noreply, socket}
-    end
+    socket =
+      if tab_changed do
+        # Update active tab, url_params, current_uri, and load data for the tab
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:active_tab, new_tab)
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> load_tab_data(new_tab)
+      else
+        socket
+      end
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -823,70 +857,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
     Logger.info("[Tab Switch] Switching to tab: #{tab}")
-    socket = assign(socket, :active_tab, tab)
 
-    # Load initial passthrough stats and hosts when switching to that tab
-    socket =
-      if tab == "passthrough" and socket.assigns.current_tenant_id do
-        stats =
-          PassthroughStatsCollector.get_stats_for_time_range(
-            socket.assigns.current_tenant_id,
-            socket.assigns.time_range
-          )
-
-        # Load hosts data asynchronously
-        socket =
-          socket
-          |> assign(:passthrough_stats, stats)
-          |> assign(:hosts_loading, true)
-          # Clear the map and reset the stream with fresh data when switching tabs
-          |> assign(:passthrough_hosts_map, %{})
-          |> stream(:passthrough_hosts, [], reset: true)
-
-        # Send a message to self to load hosts data
-        send(self(), :load_hosts_data)
-
-        socket
-      else
-        socket
-      end
-
-    # Load initial rule executions when switching to applied_rules tab
-    socket =
-      if tab == "applied_rules" and socket.assigns.current_tenant_id do
-        load_rule_executions(socket)
-      else
-        socket
-      end
-
-    # Load WebSocket data when switching to websocket tab
-    socket =
-      if tab == "websocket" and socket.assigns.current_tenant_id do
-        Logger.info("[Tab Switch] Loading WebSocket data for websocket tab")
-        socket = load_websocket_data(socket)
-        Logger.info("[Tab Switch] WebSocket data loaded successfully")
-
-        # Schedule a debug check to see if data is still there after 1 second
-        Process.send_after(self(), :check_websocket_stream, 1000)
-        socket
-      else
-        socket
-      end
-
-    # Load WebSocket messages when switching to websocket_messages tab
-    socket =
-      if tab == "websocket_messages" and socket.assigns.current_tenant_id do
-        Logger.info("[Tab Switch] Loading WebSocket messages for websocket_messages tab")
-        filters = socket.assigns.ws_message_filters
-        current_user = socket.assigns.current_user
-        socket = load_websocket_messages(socket, filters, current_user)
-        Logger.info("[Tab Switch] WebSocket messages loaded successfully")
-        socket
-      else
-        socket
-      end
-
-    {:noreply, socket}
+    # Update URL with tab parameter - this will trigger handle_params which will:
+    # 1. Update the active_tab assign
+    # 2. Load data for the tab via load_tab_data
+    {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
   end
 
   def handle_event("toggle_pause", _params, socket) do
@@ -2877,14 +2852,80 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Build current URI for navbar link preservation
-  defp build_current_uri(filters) do
-    url_params = filters_to_url_params(filters)
-
-    if map_size(url_params) > 0 do
-      "/monitor?" <> URI.encode_query(url_params)
+  defp build_current_uri(params) when is_map(params) do
+    if map_size(params) > 0 do
+      "/monitor?" <> URI.encode_query(params)
     else
       "/monitor"
     end
+  end
+
+  defp build_monitor_path_with_tab(socket, tab) do
+    # Get existing URL params and update monitor_tab
+    url_params = Map.put(socket.assigns.url_params, "monitor_tab", tab)
+
+    build_current_uri(url_params)
+  end
+
+  # Load data for a specific tab
+  defp load_tab_data(socket, "passthrough") do
+    if socket.assigns.current_tenant_id do
+      stats =
+        PassthroughStatsCollector.get_stats_for_time_range(
+          socket.assigns.current_tenant_id,
+          socket.assigns.time_range
+        )
+
+      socket =
+        socket
+        |> assign(:passthrough_stats, stats)
+        |> assign(:hosts_loading, true)
+        |> assign(:passthrough_hosts_map, %{})
+        |> stream(:passthrough_hosts, [], reset: true)
+
+      send(self(), :load_hosts_data)
+      socket
+    else
+      socket
+    end
+  end
+
+  defp load_tab_data(socket, "applied_rules") do
+    if socket.assigns.current_tenant_id do
+      load_rule_executions(socket)
+    else
+      socket
+    end
+  end
+
+  defp load_tab_data(socket, "websocket") do
+    if socket.assigns.current_tenant_id do
+      Logger.info("[Tab Switch] Loading WebSocket data for websocket tab")
+      socket = load_websocket_data(socket)
+      Logger.info("[Tab Switch] WebSocket data loaded successfully")
+      Process.send_after(self(), :check_websocket_stream, 1000)
+      socket
+    else
+      socket
+    end
+  end
+
+  defp load_tab_data(socket, "websocket_messages") do
+    if socket.assigns.current_tenant_id do
+      Logger.info("[Tab Switch] Loading WebSocket messages for websocket_messages tab")
+      filters = socket.assigns.ws_message_filters
+      current_user = socket.assigns.current_user
+      socket = load_websocket_messages(socket, filters, current_user)
+      Logger.info("[Tab Switch] WebSocket messages loaded successfully")
+      socket
+    else
+      socket
+    end
+  end
+
+  defp load_tab_data(socket, _tab) do
+    # No special data loading needed for other tabs
+    socket
   end
 
   # Helper to get settings

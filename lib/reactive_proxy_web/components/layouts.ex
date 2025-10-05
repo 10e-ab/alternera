@@ -43,15 +43,16 @@ defmodule ReactiveProxyWeb.Layouts do
   slot :inner_block, required: true
 
   def app(assigns) do
-    # Extract query params from current_uri and apply to ALL navigation links
-    # This allows filters to be shared across pages
+    # Extract query params from current_uri and preserve them across navigation
+    # Each page is responsible for maintaining its own current_uri with all relevant params
     assigns =
       if assigns[:current_uri] do
         uri = URI.parse(assigns.current_uri)
         query_string = if uri.query, do: "?" <> uri.query, else: ""
         current_path = uri.path || "/"
 
-        # Apply the same query params to all pages
+        # Apply the same query params to all pages - each LiveView will maintain
+        # its own current_uri with the params it wants to preserve
         assigns
         |> assign(:monitor_query, query_string)
         |> assign(:search_query, query_string)
