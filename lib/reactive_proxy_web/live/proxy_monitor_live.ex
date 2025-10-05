@@ -70,29 +70,34 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
-      "row_limit" => "10"
+      "row_limit" => "500"
     }
 
     # Load filters from URL params
     filters = load_filters_from_params(params, initial_filters)
 
-    # Load initial data with filter-based limit
-    limit = get_row_limit(filters)
-    all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
+    # Read time_range from URL, default to 5 minutes
+    time_range = parse_time_range(Map.get(params, "time_range"), 5)
+
+    # Get total count for pagination
+    total_count = count_http_exchanges_with_time(time_range, socket.assigns.current_user)
+
+    # Load first page of data with pagination
+    per_page = 20
+    exchanges = load_http_exchanges_with_time(
+      time_range,
+      filters,
+      socket.assigns.current_user,
+      page: 1,
+      per_page: per_page
+    )
 
     # Apply filters to initial data
-    filtered_exchanges = apply_filters(all_exchanges, filters)
+    filtered_exchanges = apply_filters(exchanges, filters)
     active_count = count_active_filters(filters)
-
-    # Limit initial load to prevent memory issues
-    stream_limit = get_stream_limit(filters)
-    limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
 
     # Read active tab from URL params, default to "recorded"
     active_tab = Map.get(params, "monitor_tab", "recorded")
-
-    # Read time_range from URL, default to 5 minutes
-    time_range = parse_time_range(Map.get(params, "time_range"), 5)
 
     # Store all URL params for building current_uri
     url_params =
@@ -110,11 +115,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:current_uri, current_uri)
       |> assign(:url_params, url_params)
-      |> assign(:last_request_id, get_last_request_id(all_exchanges))
+      |> assign(:last_request_id, get_last_request_id(exchanges))
       |> assign(:expanded_rows, MapSet.new())
-      |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
-      |> assign(:displayed_count, length(limited_exchanges))
-      |> assign(:total_count, length(all_exchanges))
+      |> stream(:http_exchanges, filtered_exchanges, reset: true)
+      |> assign(:displayed_count, length(filtered_exchanges))
+      |> assign(:total_count, total_count)
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
@@ -128,6 +133,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
+      # Pagination for recorded traffic
+      |> assign(:recorded_page, 1)
+      |> assign(:recorded_per_page, per_page)
+      |> assign(:recorded_total_count, total_count)
+      |> assign(:recorded_time_range, time_range)
       |> assign(:message_buffer, {[], []})
       |> assign(:circuit_breaker_open, false)
       |> assign(:message_count, 0)
@@ -166,6 +176,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:rules_per_page, 20)
       |> assign(:rules_total_count, 0)
       |> assign(:expanded_rules, MapSet.new())
+      # Initialize Applied Rules filters
+      |> assign(:rules_filters, %{
+        "rule_name" => "",
+        "host" => "",
+        "method" => "",
+        "status" => "all",
+        "path" => ""
+      })
+      |> then(fn socket ->
+        assign(socket, :filter_form, to_form(socket.assigns.rules_filters))
+      end)
+      |> assign(:rules_active_filter_count, 0)
       # Initialize map for tracking hosts to prevent duplicates
       |> assign(:passthrough_hosts_map, %{})
       # Initialize stream for passthrough hosts
@@ -183,6 +205,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:ws_page, 1)
       |> assign(:ws_per_page, 20)
       |> assign(:ws_total_count, 0)
+      # Initialize WebSocket session filters
+      |> assign(:ws_session_filters, %{
+        "url" => "",
+        "status" => "all",
+        "upstream_host" => ""
+      })
+      |> then(fn socket ->
+        assign(socket, :ws_session_filter_form, to_form(socket.assigns.ws_session_filters))
+      end)
+      |> assign(:ws_session_active_filter_count, 0)
       |> stream(:websocket_sessions, [], reset: true)
       |> stream(:websocket_messages, [], reset: true)
       # Initialize WebSocket message filters and state
@@ -318,7 +350,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         "response_time_max" => "",
         "request_body_size" => "",
         "response_body_size" => "",
-        "row_limit" => "10"
+        "row_limit" => "500"
       })
 
     # Check for tab parameter change
@@ -343,10 +375,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # Validate size filters
         filter_errors = validate_size_filters(filters)
 
-        # Apply the new filters - reload and restream
-        limit = get_row_limit(filters)
-        all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
-        filtered_exchanges = apply_filters(all_exchanges, filters)
+        # Get total count
+        total_count = count_http_exchanges_with_time(socket.assigns.recorded_time_range, socket.assigns.current_user)
+
+        # Load first page with pagination
+        exchanges = load_http_exchanges_with_time(
+          socket.assigns.recorded_time_range,
+          filters,
+          socket.assigns.current_user,
+          page: 1,
+          per_page: socket.assigns.recorded_per_page
+        )
+        filtered_exchanges = apply_filters(exchanges, filters)
         active_count = count_active_filters(filters)
 
         # Build current_uri from params for navbar link preservation
@@ -358,12 +398,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
         |> assign(:expanded_rows, MapSet.new())
-        |> stream(:http_exchanges, filtered_exchanges,
-          reset: true,
-          limit: get_stream_limit(socket.assigns.filters)
-        )
+        |> assign(:recorded_page, 1)
+        |> assign(:recorded_total_count, total_count)
+        |> stream(:http_exchanges, filtered_exchanges, reset: true)
         |> assign(:displayed_count, length(filtered_exchanges))
-        |> assign(:total_count, length(all_exchanges))
+        |> assign(:total_count, total_count)
         |> assign(:active_filter_count, active_count)
         |> assign(:filter_errors, filter_errors)
       else
@@ -566,15 +605,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({:passthrough_stats_update, %{current: _stats, timestamp: _timestamp}}, socket) do
     # Update passthrough stats cards if we're on the passthrough tab
     if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
-      # Fetch stats for the selected time range (not just current minute)
-      stats =
-        PassthroughStatsCollector.get_stats_for_time_range(
-          socket.assigns.current_tenant_id,
-          socket.assigns.time_range
-        )
+      # Don't update if paused
+      if socket.assigns.paused do
+        {:noreply, update(socket, :pending_updates, &(&1 + 1))}
+      else
+        # Fetch stats for the selected time range (not just current minute)
+        stats =
+          PassthroughStatsCollector.get_stats_for_time_range(
+            socket.assigns.current_tenant_id,
+            socket.assigns.time_range
+          )
 
-      socket = assign(socket, :passthrough_stats, stats)
-      {:noreply, socket}
+        socket = assign(socket, :passthrough_stats, stats)
+        {:noreply, socket}
+      end
     else
       {:noreply, socket}
     end
@@ -719,26 +763,31 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({:rule_execution, execution}, socket) do
     # Stream rule execution updates if we're on the applied_rules tab
     if socket.assigns.active_tab == "applied_rules" and socket.assigns.current_tenant_id do
-      # Load the routing_rule relationship for proper display
-      execution_with_rule =
-        case ReactiveProxy.RoutingRules.get_execution(execution.id,
-               actor: %{admin: true},
-               tenant: socket.assigns.current_tenant_id,
-               load: [:routing_rule]
-             ) do
-          {:ok, loaded_execution} ->
-            loaded_execution
+      # Don't update if paused
+      if socket.assigns.paused do
+        {:noreply, update(socket, :pending_updates, &(&1 + 1))}
+      else
+        # Load the routing_rule relationship for proper display
+        execution_with_rule =
+          case ReactiveProxy.RoutingRules.get_execution(execution.id,
+                 actor: %{admin: true},
+                 tenant: socket.assigns.current_tenant_id,
+                 load: [:routing_rule]
+               ) do
+            {:ok, loaded_execution} ->
+              loaded_execution
 
-          _ ->
-            # Fall back to the original execution if loading fails
-            execution
-        end
+            _ ->
+              # Fall back to the original execution if loading fails
+              execution
+          end
 
-      socket =
-        socket
-        |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
+        socket =
+          socket
+          |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
 
-      {:noreply, socket}
+        {:noreply, socket}
+      end
     else
       {:noreply, socket}
     end
@@ -747,18 +796,23 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({:websocket_session_created, session}, socket) do
     # Stream WebSocket session updates if we're on the websocket tab
     if socket.assigns.active_tab == "websocket" and socket.assigns.current_tenant_id do
-      # Check if session is within current time range
-      time_range_minutes = socket.assigns[:ws_time_range] || 5
-      start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
-
-      if DateTime.compare(session.connected_at, start_time) != :lt do
-        socket =
-          socket
-          |> stream_insert(:websocket_sessions, session, at: 0)
-
-        {:noreply, socket}
+      # Don't update if paused
+      if socket.assigns.paused do
+        {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        {:noreply, socket}
+        # Check if session is within current time range
+        time_range_minutes = socket.assigns[:ws_time_range] || 5
+        start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
+
+        if DateTime.compare(session.connected_at, start_time) != :lt do
+          socket =
+            socket
+            |> stream_insert(:websocket_sessions, session, at: 0)
+
+          {:noreply, socket}
+        else
+          {:noreply, socket}
+        end
       end
     else
       {:noreply, socket}
@@ -768,11 +822,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({:websocket_session_updated, session}, socket) do
     # Update WebSocket session if we're on the websocket tab
     if socket.assigns.active_tab == "websocket" and socket.assigns.current_tenant_id do
-      socket =
-        socket
-        |> stream_insert(:websocket_sessions, session)
+      # Don't update if paused
+      if socket.assigns.paused do
+        {:noreply, update(socket, :pending_updates, &(&1 + 1))}
+      else
+        socket =
+          socket
+          |> stream_insert(:websocket_sessions, session)
 
-      {:noreply, socket}
+        {:noreply, socket}
+      end
     else
       {:noreply, socket}
     end
@@ -781,38 +840,43 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({:websocket_message_created, message}, socket) do
     # Stream WebSocket message updates if we're on the websocket_messages tab
     if socket.assigns.active_tab == "websocket_messages" and socket.assigns.current_tenant_id do
-      # Check if message matches current filters
-      filters = socket.assigns.ws_message_filters
-
-      # Simple check - if filters are active, skip real-time updates
-      # User can refresh to see new messages with filters applied
-      if filters["direction"] == "all" and filters["message_type"] == "all" and
-           (!filters["session_id"] or filters["session_id"] == "") and
-           (!filters["payload_search"] or filters["payload_search"] == "") do
-        # Load the session relationship for proper display
-        message_with_session =
-          case ReactiveProxy.Proxy.WebSocketMessage
-               |> Ash.get(message.id,
-                 tenant: socket.assigns.current_tenant_id,
-                 authorize?: false,
-                 load: [:session]
-               ) do
-            {:ok, loaded_message} ->
-              loaded_message
-
-            _ ->
-              # Fall back to the original message if loading fails
-              message
-          end
-
-        socket =
-          socket
-          |> stream_insert(:ws_messages_stream, message_with_session, at: 0)
-
-        {:noreply, socket}
+      # Don't update if paused
+      if socket.assigns.paused do
+        {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        # Filters are active, don't auto-update
-        {:noreply, socket}
+        # Check if message matches current filters
+        filters = socket.assigns.ws_message_filters
+
+        # Simple check - if filters are active, skip real-time updates
+        # User can refresh to see new messages with filters applied
+        if filters["direction"] == "all" and filters["message_type"] == "all" and
+             (!filters["session_id"] or filters["session_id"] == "") and
+             (!filters["payload_search"] or filters["payload_search"] == "") do
+          # Load the session relationship for proper display
+          message_with_session =
+            case ReactiveProxy.Proxy.WebSocketMessage
+                 |> Ash.get(message.id,
+                   tenant: socket.assigns.current_tenant_id,
+                   authorize?: false,
+                   load: [:session]
+                 ) do
+              {:ok, loaded_message} ->
+                loaded_message
+
+              _ ->
+                # Fall back to the original message if loading fails
+                message
+            end
+
+          socket =
+            socket
+            |> stream_insert(:ws_messages_stream, message_with_session, at: 0)
+
+          {:noreply, socket}
+        else
+          # Filters are active, don't auto-update
+          {:noreply, socket}
+        end
       end
     else
       {:noreply, socket}
@@ -951,24 +1015,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # Auto-resume if no expanded rows and currently paused (but not manually paused)
         !has_expanded_rows && currently_paused ->
           # Refresh data when resuming
-          limit = get_row_limit(socket.assigns.filters)
+          total_count = count_http_exchanges_with_time(socket.assigns.recorded_time_range, socket.assigns.current_user)
 
-          all_exchanges =
-            load_http_exchanges(limit, socket.assigns.filters, socket.assigns[:current_user])
+          exchanges = load_http_exchanges_with_time(
+            socket.assigns.recorded_time_range,
+            socket.assigns.filters,
+            socket.assigns.current_user,
+            page: socket.assigns.recorded_page,
+            per_page: socket.assigns.recorded_per_page
+          )
 
-          filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
+          filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
 
           socket
           |> assign(:paused, false)
           |> assign(:pending_updates, 0)
           |> assign(:dropped_messages, 0)
-          |> stream(:http_exchanges, filtered_exchanges,
-            reset: true,
-            limit: get_stream_limit(socket.assigns.filters)
-          )
+          |> assign(:recorded_total_count, total_count)
+          |> stream(:http_exchanges, filtered_exchanges, reset: true)
           |> assign(:displayed_count, length(filtered_exchanges))
-          |> assign(:total_count, length(all_exchanges))
-          |> assign(:last_request_id, get_last_request_id(all_exchanges))
+          |> assign(:total_count, total_count)
+          |> assign(:last_request_id, get_last_request_id(exchanges))
 
         # No change needed
         true ->
@@ -999,27 +1066,66 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           |> assign(:manually_paused, true)
           |> assign(:pending_updates, 0)
         else
-          # Manual resuming - refresh data since messages were ignored
+          # Manual resuming - refresh data based on active tab
+          base_socket =
+            socket
+            |> assign(:paused, false)
+            |> assign(:manually_paused, false)
+            |> assign(:pending_updates, 0)
+            |> assign(:dropped_messages, 0)
 
-          limit = get_row_limit(socket.assigns.filters)
+          case socket.assigns.active_tab do
+            "recorded" ->
+              # Reload recorded HTTP exchanges
+              total_count = count_http_exchanges_with_time(socket.assigns.recorded_time_range, socket.assigns.current_user)
 
-          all_exchanges =
-            load_http_exchanges(limit, socket.assigns.filters, socket.assigns[:current_user])
+              exchanges = load_http_exchanges_with_time(
+                socket.assigns.recorded_time_range,
+                socket.assigns.filters,
+                socket.assigns.current_user,
+                page: socket.assigns.recorded_page,
+                per_page: socket.assigns.recorded_per_page
+              )
 
-          filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
+              filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
 
-          socket
-          |> assign(:paused, false)
-          |> assign(:manually_paused, false)
-          |> assign(:pending_updates, 0)
-          |> assign(:dropped_messages, 0)
-          |> stream(:http_exchanges, filtered_exchanges,
-            reset: true,
-            limit: get_stream_limit(socket.assigns.filters)
-          )
-          |> assign(:displayed_count, length(filtered_exchanges))
-          |> assign(:total_count, length(all_exchanges))
-          |> assign(:last_request_id, get_last_request_id(all_exchanges))
+              base_socket
+              |> assign(:recorded_total_count, total_count)
+              |> stream(:http_exchanges, filtered_exchanges, reset: true)
+              |> assign(:displayed_count, length(filtered_exchanges))
+              |> assign(:total_count, total_count)
+              |> assign(:last_request_id, get_last_request_id(exchanges))
+
+            "passthrough" ->
+              # Reload passthrough stats
+              stats =
+                PassthroughStatsCollector.get_stats_for_time_range(
+                  socket.assigns.current_tenant_id,
+                  socket.assigns.time_range
+                )
+
+              base_socket |> assign(:passthrough_stats, stats)
+
+            "applied_rules" ->
+              # Reload rule executions (loaded via load_tab_data)
+              load_tab_data(base_socket, "applied_rules")
+
+            "websocket" ->
+              # Reload WebSocket sessions
+              load_websocket_data(base_socket)
+
+            "websocket_messages" ->
+              # Reload WebSocket messages
+              load_websocket_messages(
+                base_socket,
+                socket.assigns.ws_message_filters,
+                socket.assigns.current_user
+              )
+
+            _ ->
+              # Unknown tab, just return base socket
+              base_socket
+          end
         end
       rescue
         error ->
@@ -1036,24 +1142,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("refresh", _params, socket) do
-    # Reload all data with current row limit
-    limit = get_row_limit(socket.assigns.filters)
+    # Reload data with pagination
+    total_count = count_http_exchanges_with_time(socket.assigns.recorded_time_range, socket.assigns.current_user)
 
-    all_exchanges =
-      load_http_exchanges(limit, socket.assigns.filters, socket.assigns[:current_user])
+    exchanges = load_http_exchanges_with_time(
+      socket.assigns.recorded_time_range,
+      socket.assigns.filters,
+      socket.assigns.current_user,
+      page: socket.assigns.recorded_page,
+      per_page: socket.assigns.recorded_per_page
+    )
 
-    filtered_exchanges = apply_filters(all_exchanges, socket.assigns.filters)
-
-    # Limit to prevent memory issues
-    stream_limit = get_stream_limit(socket.assigns.filters)
-    limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
+    filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
 
     socket =
       socket
-      |> assign(:last_request_id, get_last_request_id(all_exchanges))
-      |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
-      |> assign(:displayed_count, length(limited_exchanges))
-      |> assign(:total_count, length(all_exchanges))
+      |> assign(:last_request_id, get_last_request_id(exchanges))
+      |> assign(:recorded_total_count, total_count)
+      |> stream(:http_exchanges, filtered_exchanges, reset: true)
+      |> assign(:displayed_count, length(filtered_exchanges))
+      |> assign(:total_count, total_count)
 
     {:noreply, socket}
   end
@@ -1114,7 +1222,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
-      "row_limit" => "10"
+      "row_limit" => "500"
     }
 
     # Preserve tab parameters when clearing filters
@@ -1125,9 +1233,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Build URL with only preserved tab parameters (no filters or defaults)
     current_uri = build_current_uri(preserved_params)
 
-    # Reload all data without filters
-    limit = get_row_limit(initial_filters)
-    all_exchanges = load_http_exchanges(limit, initial_filters, socket.assigns[:current_user])
+    # Reload data without filters, reset to page 1
+    total_count = count_http_exchanges_with_time(socket.assigns.recorded_time_range, socket.assigns.current_user)
+
+    exchanges = load_http_exchanges_with_time(
+      socket.assigns.recorded_time_range,
+      initial_filters,
+      socket.assigns.current_user,
+      page: 1,
+      per_page: socket.assigns.recorded_per_page
+    )
 
     socket =
       socket
@@ -1135,16 +1250,89 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:url_params, preserved_params)
       |> assign(:current_uri, current_uri)
-      |> stream(:http_exchanges, all_exchanges,
-        reset: true,
-        limit: get_stream_limit(initial_filters)
-      )
-      |> assign(:displayed_count, length(all_exchanges))
-      |> assign(:total_count, length(all_exchanges))
+      |> assign(:recorded_page, 1)
+      |> assign(:recorded_total_count, total_count)
+      |> stream(:http_exchanges, exchanges, reset: true)
+      |> assign(:displayed_count, length(exchanges))
+      |> assign(:total_count, total_count)
       |> assign(:active_filter_count, 0)
       |> assign(:filter_errors, %{})
       |> push_event("clear_filters_storage", %{})
       |> push_patch(to: current_uri, replace: true)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_rules_filters", params, socket) do
+    filters = Map.get(params, "rules_filters", %{})
+
+    # Calculate active filter count
+    active_count = count_active_rules_filters(filters)
+
+    # Update assigns and reload data
+    socket =
+      socket
+      |> assign(:rules_filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:rules_active_filter_count, active_count)
+      |> assign(:rules_page, 1)
+      |> load_rule_executions()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_rules_filters", _params, socket) do
+    initial_filters = %{
+      "rule_name" => "",
+      "host" => "",
+      "method" => "",
+      "status" => "all",
+      "path" => ""
+    }
+
+    socket =
+      socket
+      |> assign(:rules_filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:rules_active_filter_count, 0)
+      |> assign(:rules_page, 1)
+      |> load_rule_executions()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_ws_session_filters", params, socket) do
+    filters = Map.get(params, "filters", %{})
+
+    # Calculate active filter count
+    active_count = count_active_ws_session_filters(filters)
+
+    # Update assigns and reload data
+    socket =
+      socket
+      |> assign(:ws_session_filters, filters)
+      |> assign(:ws_session_filter_form, to_form(filters))
+      |> assign(:ws_session_active_filter_count, active_count)
+      |> assign(:ws_page, 1)
+      |> load_websocket_data()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_ws_session_filters", _params, socket) do
+    initial_filters = %{
+      "url" => "",
+      "status" => "all",
+      "upstream_host" => ""
+    }
+
+    socket =
+      socket
+      |> assign(:ws_session_filters, initial_filters)
+      |> assign(:ws_session_filter_form, to_form(initial_filters))
+      |> assign(:ws_session_active_filter_count, 0)
+      |> assign(:ws_page, 1)
+      |> load_websocket_data()
 
     {:noreply, socket}
   end
@@ -1472,6 +1660,78 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket.assigns.current_user
       )
 
+    {:noreply, socket}
+  end
+
+  def handle_event("recorded_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    # Load the requested page of data
+    exchanges = load_http_exchanges_with_time(
+      socket.assigns.recorded_time_range,
+      socket.assigns.filters,
+      socket.assigns.current_user,
+      page: page,
+      per_page: socket.assigns.recorded_per_page
+    )
+
+    # Apply client-side filters if any
+    filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
+
+    socket =
+      socket
+      |> assign(:recorded_page, page)
+      |> stream(:http_exchanges, filtered_exchanges, reset: true)
+      |> assign(:displayed_count, length(filtered_exchanges))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_recorded_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    # Get total count for the new time range
+    total_count = count_http_exchanges_with_time(time_range, socket.assigns.current_user)
+
+    # Load first page of data with new time range
+    exchanges = load_http_exchanges_with_time(
+      time_range,
+      socket.assigns.filters,
+      socket.assigns.current_user,
+      page: 1,
+      per_page: socket.assigns.recorded_per_page
+    )
+
+    # Apply client-side filters if any
+    filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
+
+    # Update URL params with new time_range
+    updated_params = Map.put(socket.assigns.url_params, "time_range", time_range_str)
+    current_uri = build_current_uri(updated_params)
+
+    socket =
+      socket
+      |> assign(:recorded_time_range, time_range)
+      |> assign(:recorded_page, 1)
+      |> assign(:recorded_total_count, total_count)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      |> stream(:http_exchanges, filtered_exchanges, reset: true)
+      |> assign(:displayed_count, length(filtered_exchanges))
+      |> push_patch(to: current_uri)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_passthrough_filters", _params, socket) do
+    socket =
+      socket
+      |> assign(:hosts_filter, "")
+      |> assign(:hosts_page, 1)
+      |> assign(:hosts_loading, true)
+      |> stream(:passthrough_hosts, [], reset: true)
+
+    send(self(), :load_hosts_data)
     {:noreply, socket}
   end
 
@@ -2092,15 +2352,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Validate size filters
     filter_errors = validate_size_filters(filters)
 
-    # Reload data and apply filters
-    limit = get_row_limit(filters)
-    all_exchanges = load_http_exchanges(limit, filters, socket.assigns.current_user)
-    filtered_exchanges = apply_filters(all_exchanges, filters)
-    active_count = count_active_filters(filters)
+    # Get total count and load first page
+    total_count = count_http_exchanges_with_time(socket.assigns.recorded_time_range, socket.assigns.current_user)
 
-    # Limit to prevent memory issues
-    stream_limit = get_stream_limit(filters)
-    limited_exchanges = Enum.take(filtered_exchanges, stream_limit)
+    exchanges = load_http_exchanges_with_time(
+      socket.assigns.recorded_time_range,
+      filters,
+      socket.assigns.current_user,
+      page: 1,
+      per_page: socket.assigns.recorded_per_page
+    )
+
+    filtered_exchanges = apply_filters(exchanges, filters)
+    active_count = count_active_filters(filters)
 
     # Clear expanded rows when filters change to avoid confusion
     socket =
@@ -2108,9 +2372,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:expanded_rows, MapSet.new())
-      |> stream(:http_exchanges, limited_exchanges, reset: true, limit: stream_limit)
-      |> assign(:displayed_count, length(limited_exchanges))
-      |> assign(:total_count, length(all_exchanges))
+      |> assign(:recorded_page, 1)
+      |> assign(:recorded_total_count, total_count)
+      |> stream(:http_exchanges, filtered_exchanges, reset: true)
+      |> assign(:displayed_count, length(filtered_exchanges))
+      |> assign(:total_count, total_count)
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_timer, nil)
       |> assign(:filter_errors, filter_errors)
@@ -2148,9 +2414,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Define default arguments once
-  defp load_http_exchanges(limit, filters, current_user) do
-    # Load recent HTTP exchanges from the new combined table
-    # Dynamically load fields based on active filters
+  defp load_http_exchanges_with_time(time_range_minutes, filters, current_user, opts \\ []) do
+    page = Keyword.get(opts, :page, 1)
+    per_page = Keyword.get(opts, :per_page, 20)
+    offset = (page - 1) * per_page
+
+    # Calculate cutoff time based on time range
+    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
 
     # Base fields always needed for table display
     base_fields = [
@@ -2201,8 +2471,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     query =
       HttpExchange
+      |> Ash.Query.filter(requested_at >= ^cutoff_time)
       |> Ash.Query.sort(requested_at: :desc)
-      |> Ash.Query.limit(limit)
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.limit(per_page)
       |> Ash.Query.select(fields)
 
     # Set tenant context if user has current_tenant_id
@@ -2218,7 +2490,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     case Ash.read(query, actor: actor, authorize?: current_user != nil) do
       {:ok, exchanges} ->
-        Logger.info("Loaded #{length(exchanges)} exchanges from http_exchanges table")
+        Logger.info("Loaded #{length(exchanges)} exchanges (page #{page}, offset #{offset}) from last #{time_range_minutes} minutes")
 
         # Load proxy_user relationship to show display names
         case Ash.load(exchanges, [:proxy_user],
@@ -2237,6 +2509,32 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         require Logger
         Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
         []
+    end
+  end
+
+  defp count_http_exchanges_with_time(time_range_minutes, current_user) do
+    # Calculate cutoff time based on time range
+    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+
+    query =
+      HttpExchange
+      |> Ash.Query.filter(requested_at >= ^cutoff_time)
+
+    # Set tenant context if user has current_tenant_id
+    query =
+      if current_user && current_user.current_tenant_id do
+        Ash.Query.set_tenant(query, current_user.current_tenant_id)
+      else
+        query
+      end
+
+    actor = current_user || :system
+
+    case Ash.count(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, count} -> count
+      {:error, reason} ->
+        Logger.error("Failed to count HTTP exchanges: #{inspect(reason)}")
+        0
     end
   end
 
@@ -3020,6 +3318,107 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
   end
 
+  defp count_active_rules_filters(filters) do
+    filters
+    |> Enum.count(fn
+      # "all" is default for status
+      {"status", "all"} -> false
+      {_key, value} -> value != nil and value != ""
+    end)
+  end
+
+  defp count_active_ws_session_filters(filters) do
+    filters
+    |> Enum.count(fn
+      # "all" is default for status
+      {"status", "all"} -> false
+      {_key, value} -> value != nil and value != ""
+    end)
+  end
+
+  defp apply_rules_filters(query, filters) do
+    query
+    |> apply_rule_name_filter(filters["rule_name"])
+    |> apply_host_filter(filters["host"])
+    |> apply_method_filter(filters["method"])
+    |> apply_status_filter(filters["status"])
+    |> apply_path_filter(filters["path"])
+  end
+
+  defp apply_rule_name_filter(query, nil), do: query
+  defp apply_rule_name_filter(query, ""), do: query
+
+  defp apply_rule_name_filter(query, rule_name) do
+    # Use exists() to filter on relationship field
+    Ash.Query.filter(query, exists(routing_rule, contains(name, ^rule_name)))
+  end
+
+  defp apply_host_filter(query, nil), do: query
+  defp apply_host_filter(query, ""), do: query
+
+  defp apply_host_filter(query, host) do
+    Ash.Query.filter(query, contains(original_url, ^host))
+  end
+
+  defp apply_method_filter(query, nil), do: query
+  defp apply_method_filter(query, ""), do: query
+
+  defp apply_method_filter(query, method) do
+    Ash.Query.filter(query, method == ^method)
+  end
+
+  defp apply_status_filter(query, nil), do: query
+  defp apply_status_filter(query, ""), do: query
+  defp apply_status_filter(query, "all"), do: query
+
+  defp apply_status_filter(query, "success") do
+    Ash.Query.filter(query, success == true)
+  end
+
+  defp apply_status_filter(query, "error") do
+    Ash.Query.filter(query, success == false)
+  end
+
+  defp apply_path_filter(query, nil), do: query
+  defp apply_path_filter(query, ""), do: query
+
+  defp apply_path_filter(query, path) do
+    Ash.Query.filter(query, contains(original_url, ^path))
+  end
+
+  defp apply_ws_session_filters(query, filters) do
+    query
+    |> apply_ws_url_filter(filters["url"])
+    |> apply_ws_status_filter(filters["status"])
+    |> apply_ws_upstream_host_filter(filters["upstream_host"])
+  end
+
+  defp apply_ws_url_filter(query, nil), do: query
+  defp apply_ws_url_filter(query, ""), do: query
+
+  defp apply_ws_url_filter(query, url) do
+    Ash.Query.filter(query, contains(upstream_url, ^url))
+  end
+
+  defp apply_ws_status_filter(query, nil), do: query
+  defp apply_ws_status_filter(query, ""), do: query
+  defp apply_ws_status_filter(query, "all"), do: query
+
+  defp apply_ws_status_filter(query, "active") do
+    Ash.Query.filter(query, status in ["connecting", "connected"])
+  end
+
+  defp apply_ws_status_filter(query, "disconnected") do
+    Ash.Query.filter(query, status == "closed")
+  end
+
+  defp apply_ws_upstream_host_filter(query, nil), do: query
+  defp apply_ws_upstream_host_filter(query, ""), do: query
+
+  defp apply_ws_upstream_host_filter(query, upstream_host) do
+    Ash.Query.filter(query, contains(upstream_host, ^upstream_host))
+  end
+
   defp get_row_limit(filters) do
     case filters["row_limit"] do
       nil ->
@@ -3065,8 +3464,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp validate_row_limit(""), do: {:ok, 10}
-  defp validate_row_limit(nil), do: {:ok, 10}
+  defp validate_row_limit(""), do: {:ok, 500}
+  defp validate_row_limit(nil), do: {:ok, 500}
 
   # Masking functions for sensitive data
 
@@ -3503,6 +3902,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_user = socket.assigns[:current_user]
     page = socket.assigns[:rules_page] || 1
     per_page = socket.assigns[:rules_per_page] || 20
+    filters = socket.assigns[:rules_filters] || %{}
 
     if tenant_id && current_user do
       try do
@@ -3514,6 +3914,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             minutes: time_range_minutes
           })
           |> Ash.Query.load(:routing_rule)
+          |> apply_rules_filters(filters)
 
         # First get total count
         count_query = query
@@ -3567,6 +3968,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     time_range_minutes = socket.assigns[:ws_time_range] || 5
     page = socket.assigns[:ws_page] || 1
     per_page = socket.assigns[:ws_per_page] || 20
+    filters = socket.assigns[:ws_session_filters] || %{}
 
     # Calculate start time from time range
     start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
@@ -3577,6 +3979,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> Ash.Query.new()
       |> Ash.Query.filter(connected_at > ^start_time)
       |> Ash.Query.sort(connected_at: :desc)
+      |> apply_ws_session_filters(filters)
 
     # Get total count for pagination
     total_count =
