@@ -169,6 +169,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:selected_ws_session, nil)
       |> stream(:websocket_sessions, [], reset: true)
       |> stream(:websocket_messages, [], reset: true)
+      # Initialize WebSocket message filters and state
+      |> assign(:ws_message_filters, %{
+        "session_id" => "",
+        "direction" => "all",
+        "message_type" => "all",
+        "time_range" => "1440",
+        "payload_search" => "",
+        "size_min" => "",
+        "size_max" => "",
+        "row_limit" => "50"
+      })
+      |> then(fn socket ->
+        assign(socket, :ws_message_filter_form, to_form(socket.assigns.ws_message_filters))
+      end)
+      |> assign(:ws_messages_displayed_count, 0)
+      |> assign(:ws_messages_total_count, 0)
+      |> assign(:ws_active_filter_count, 0)
+      |> assign(:expanded_ws_messages, MapSet.new())
+      |> stream(:ws_messages_stream, [], reset: true)
       # Initialize stream for rule executions
       |> stream(:rule_executions, [], reset: true)
 
@@ -854,6 +873,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket
       end
 
+    # Load WebSocket messages when switching to websocket_messages tab
+    socket =
+      if tab == "websocket_messages" and socket.assigns.current_tenant_id do
+        Logger.info("[Tab Switch] Loading WebSocket messages for websocket_messages tab")
+        filters = socket.assigns.ws_message_filters
+        current_user = socket.assigns.current_user
+        socket = load_websocket_messages(socket, filters, current_user)
+        Logger.info("[Tab Switch] WebSocket messages loaded successfully")
+        socket
+      else
+        socket
+      end
+
     {:noreply, socket}
   end
 
@@ -1006,6 +1038,52 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:filter_errors, %{})
       |> push_event("clear_filters_storage", %{})
       |> push_patch(to: ~p"/monitor", replace: true)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_ws_message_filters", params, socket) do
+    filters = Map.get(params, "ws_message_filters", socket.assigns.ws_message_filters)
+
+    # Update the filters and filter form
+    socket =
+      socket
+      |> assign(:ws_message_filters, filters)
+      |> assign(:ws_message_filter_form, to_form(filters))
+
+    # Calculate active filter count
+    active_count = count_active_ws_message_filters(filters)
+
+    socket = assign(socket, :ws_active_filter_count, active_count)
+
+    # Reload messages with new filters
+    current_user = socket.assigns.current_user
+    socket = load_websocket_messages(socket, filters, current_user)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_ws_message_filters", _params, socket) do
+    initial_filters = %{
+      "session_id" => "",
+      "direction" => "all",
+      "message_type" => "all",
+      "time_range" => "1440",
+      "payload_search" => "",
+      "size_min" => "",
+      "size_max" => "",
+      "row_limit" => "50"
+    }
+
+    # Update filters and reload messages
+    current_user = socket.assigns.current_user
+
+    socket =
+      socket
+      |> assign(:ws_message_filters, initial_filters)
+      |> assign(:ws_message_filter_form, to_form(initial_filters))
+      |> assign(:ws_active_filter_count, 0)
+      |> load_websocket_messages(initial_filters, current_user)
 
     {:noreply, socket}
   end
@@ -1750,34 +1828,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("view_ws_messages", %{"session-id" => session_id}, socket) do
-    tenant_id = socket.assigns.current_tenant_id
-    session = Ash.get(WebSocketSession, session_id, tenant: tenant_id, authorize?: false)
+    # Instead of opening a modal, navigate to the websocket_messages tab with session filter
+    Logger.info("[View Messages] Navigating to websocket_messages tab for session: #{session_id}")
 
-    if session do
-      # Load messages for this session using the session's database ID
-      messages =
-        WebSocketMessage
-        |> Ash.Query.filter(session_id == ^session.id)
-        |> Ash.Query.sort(sequence_number: :asc)
-        |> Ash.Query.limit(100)
-        |> Ash.read!(tenant: tenant_id, authorize?: false)
+    # Update filters to show only this session's messages
+    filters = Map.put(socket.assigns.ws_message_filters, "session_id", session_id)
 
-      socket =
-        socket
-        |> assign(:selected_ws_session, session)
-        |> stream(:websocket_messages, messages, reset: true)
+    # Load messages with the session filter
+    current_user = socket.assigns.current_user
 
-      {:noreply, socket}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("close_ws_messages", _params, socket) do
     socket =
       socket
-      |> assign(:selected_ws_session, nil)
-      |> stream(:websocket_messages, [], reset: true)
+      |> assign(:active_tab, "websocket_messages")
+      |> assign(:ws_message_filters, filters)
+      |> assign(:ws_message_filter_form, to_form(filters))
+      |> load_websocket_messages(filters, current_user)
 
     {:noreply, socket}
   end
@@ -2697,6 +2762,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
   end
 
+  defp count_active_ws_message_filters(filters) do
+    filters
+    |> Enum.count(fn
+      # Don't count row_limit or time_range as active filters
+      {"row_limit", _} -> false
+      {"time_range", _} -> false
+      # "all" is default for direction and message_type
+      {"direction", "all"} -> false
+      {"message_type", "all"} -> false
+      {_key, value} -> value != nil and value != ""
+    end)
+  end
+
   defp get_row_limit(filters) do
     case filters["row_limit"] do
       nil ->
@@ -3188,6 +3266,164 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       messages_received: total_messages_received
     }
   end
+
+  # Load WebSocket messages with filters
+  defp load_websocket_messages(socket, filters, current_user) do
+    tenant_id = socket.assigns.current_tenant_id
+
+    if !tenant_id do
+      Logger.warning("No tenant_id available for loading WebSocket messages")
+      socket
+    else
+      do_load_websocket_messages(socket, filters, current_user, tenant_id)
+    end
+  end
+
+  defp do_load_websocket_messages(socket, filters, current_user, tenant_id) do
+    try do
+      # Get row limit from filters
+      limit = String.to_integer(filters["row_limit"] || "50")
+
+      # First, get all session IDs for this tenant
+      session_ids =
+        ReactiveProxy.Proxy.WebSocketSession
+        |> Ash.Query.select([:id])
+        |> Ash.read!(tenant: tenant_id, authorize?: false)
+        |> Enum.map(& &1.id)
+
+      Logger.info("[WS Messages] Found #{length(session_ids)} sessions for tenant #{tenant_id}")
+
+      # If no sessions, return empty result
+      if Enum.empty?(session_ids) do
+        Logger.warning("[WS Messages] No sessions found for tenant, returning empty")
+
+        socket
+        |> assign(:ws_messages_total_count, 0)
+        |> assign(:ws_messages_displayed_count, 0)
+        |> stream(:ws_messages_stream, [], reset: true)
+      else
+        # Build base query filtering messages by session IDs (which are tenant-scoped)
+        # Create a session query with tenant context
+        session_query =
+          ReactiveProxy.Proxy.WebSocketSession
+          |> Ash.Query.set_tenant(tenant_id)
+
+        query =
+          ReactiveProxy.Proxy.WebSocketMessage
+          |> Ash.Query.sort(timestamp: :desc)
+          |> Ash.Query.limit(limit)
+          |> Ash.Query.filter(session_id in ^session_ids)
+          |> Ash.Query.load(session: session_query)
+
+        # Apply additional filters
+        query = apply_ws_message_filters(query, filters)
+
+        Logger.info("[WS Messages] Executing query with filters: #{inspect(filters)}")
+
+        # Execute query
+        case Ash.read(query, actor: current_user, authorize?: false, tenant: tenant_id) do
+          {:ok, messages} ->
+            # Calculate stats
+            total_count = length(messages)
+            Logger.info("[WS Messages] Loaded #{total_count} messages")
+
+            # Add expanded flag to each message
+            messages_with_state =
+              Enum.map(messages, fn msg ->
+                Map.put(msg, :expanded, false)
+              end)
+
+            socket
+            |> assign(:ws_messages_total_count, total_count)
+            |> assign(:ws_messages_displayed_count, total_count)
+            |> stream(:ws_messages_stream, messages_with_state, reset: true)
+
+          {:error, error} ->
+            Logger.error("Failed to load WebSocket messages: #{inspect(error)}")
+            socket
+        end
+      end
+    rescue
+      e ->
+        Logger.error("Failed to load WebSocket messages: #{inspect(e)}")
+        socket
+    end
+  end
+
+  # Apply filters to WebSocket message query
+  defp apply_ws_message_filters(query, filters) do
+    query
+    |> filter_ws_by_session_id(filters["session_id"])
+    |> filter_ws_by_direction(filters["direction"])
+    |> filter_ws_by_message_type(filters["message_type"])
+    |> filter_ws_by_time_range(filters["time_range"])
+    |> filter_ws_by_payload(filters["payload_search"])
+    |> filter_ws_by_size(filters["size_min"], filters["size_max"])
+  end
+
+  defp filter_ws_by_session_id(query, search_id) when is_binary(search_id) and search_id != "" do
+    # Support partial match on session_id (cast UUID to text for LIKE operation)
+    Ash.Query.filter(query, fragment("?::text LIKE ?", session_id, ^"%#{search_id}%"))
+  end
+
+  defp filter_ws_by_session_id(query, _), do: query
+
+  defp filter_ws_by_direction(query, direction)
+       when direction in ["client_to_server", "server_to_client"] do
+    Ash.Query.filter(query, direction == ^direction)
+  end
+
+  defp filter_ws_by_direction(query, _), do: query
+
+  defp filter_ws_by_message_type(query, "all"), do: query
+
+  defp filter_ws_by_message_type(query, message_type)
+       when is_binary(message_type) and message_type != "" do
+    Ash.Query.filter(query, message_type == ^message_type)
+  end
+
+  defp filter_ws_by_message_type(query, _), do: query
+
+  defp filter_ws_by_time_range(query, time_range_str)
+       when is_binary(time_range_str) and time_range_str != "" do
+    minutes = String.to_integer(time_range_str)
+    cutoff = DateTime.utc_now() |> DateTime.add(-minutes * 60, :second)
+    Ash.Query.filter(query, timestamp > ^cutoff)
+  rescue
+    _ -> query
+  end
+
+  defp filter_ws_by_time_range(query, _), do: query
+
+  defp filter_ws_by_payload(query, search) when is_binary(search) and search != "" do
+    Ash.Query.filter(query, contains(payload_preview, ^search))
+  end
+
+  defp filter_ws_by_payload(query, _), do: query
+
+  defp filter_ws_by_size(query, min_str, max_str) do
+    query
+    |> filter_ws_by_min_size(min_str)
+    |> filter_ws_by_max_size(max_str)
+  end
+
+  defp filter_ws_by_min_size(query, min_str) when is_binary(min_str) and min_str != "" do
+    min = String.to_integer(min_str)
+    Ash.Query.filter(query, payload_size >= ^min)
+  rescue
+    _ -> query
+  end
+
+  defp filter_ws_by_min_size(query, _), do: query
+
+  defp filter_ws_by_max_size(query, max_str) when is_binary(max_str) and max_str != "" do
+    max = String.to_integer(max_str)
+    Ash.Query.filter(query, payload_size <= ^max)
+  rescue
+    _ -> query
+  end
+
+  defp filter_ws_by_max_size(query, _), do: query
 
   defp format_duration(%{connected_at: connected_at, disconnected_at: nil} = _session)
        when not is_nil(connected_at) do

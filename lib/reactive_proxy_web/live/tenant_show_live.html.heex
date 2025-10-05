@@ -665,7 +665,10 @@
                           type="checkbox"
                           name="form[websocket_enabled]"
                           value="true"
-                          checked={@form_data["websocket_enabled"] == true || @form_data["websocket_enabled"] == "true"}
+                          checked={
+                            @form_data["websocket_enabled"] == true ||
+                              @form_data["websocket_enabled"] == "true"
+                          }
                           class="mr-2 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
                         />
                         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">

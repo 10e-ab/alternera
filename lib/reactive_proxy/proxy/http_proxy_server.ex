@@ -2427,12 +2427,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           request_data.headers
         end
 
+      # Parse query parameters from URL
+      query_params =
+        case URI.parse(url) do
+          %URI{query: query} when is_binary(query) ->
+            URI.decode_query(query)
+
+          _ ->
+            %{}
+        end
+
       session_attrs = %{
         session_id: generate_session_id(),
         tenant_id: tenant_id,
         client_ip: request_data.client_ip,
         client_port: client_port,
         upstream_url: url,
+        query_params: query_params,
         upstream_host: extract_host_from_url(url),
         upstream_port: extract_port_from_url(url),
         protocol: if(String.starts_with?(url, "wss"), do: "wss", else: "ws"),
@@ -2502,12 +2513,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :gen_tcp.send(socket, full_response)
   end
 
-  defp handle_websocket_connection(client_socket, ws_session, db_session) do
-    Logger.info("Managing WebSocket connection for session #{db_session.session_id}")
+  defp handle_websocket_connection(client_socket, ws_session, session) do
+    Logger.info("Managing WebSocket connection for session #{session.session_id}")
 
     # Get the upstream socket from Mint connection
     upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
-    Logger.debug("[WS #{db_session.session_id}] Got upstream socket: #{inspect(upstream_socket)}")
+    Logger.debug("[WS #{session.session_id}] Got upstream socket: #{inspect(upstream_socket)}")
 
     # Set upstream socket to active mode (handle both TCP and SSL)
     case upstream_socket do
@@ -2526,7 +2537,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Main WebSocket loop - parse frames and record traffic
-    websocket_loop(client_socket, upstream_socket, ws_session, db_session.session_id)
+    websocket_loop(client_socket, upstream_socket, ws_session, session.session_id)
   end
 
   defp websocket_loop(client_socket, upstream_socket, ws_session, session_id) do
