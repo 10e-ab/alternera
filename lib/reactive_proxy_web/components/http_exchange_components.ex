@@ -1899,51 +1899,227 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :page, :integer, default: 1
   attr :per_page, :integer, default: 20
   attr :total_count, :integer, default: 0
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
+  attr :rules_filters, :map, default: %{}
+  attr :filter_form, :any, default: nil
+  attr :rules_active_filter_count, :integer, default: 0
 
   def applied_rules_table(assigns) do
     ~H"""
     <div class="space-y-6">
-      <%!-- Time Range Controls --%>
+      <%!-- Filter Panel --%>
       <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center">
-            <svg
-              class="w-5 h-5 text-blue-600 dark:text-blue-400 mr-2"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+        <.form
+          for={Map.get(assigns, :filter_form, %{})}
+          phx-change="update_rules_filters"
+          id="rules-filter-form"
+        >
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+            <%!-- Rule Name Search --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Rule Name
+              </label>
+              <input
+                type="text"
+                name="rules_filters[rule_name]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("rule_name", "")}
+                placeholder="Search rule..."
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
-            </svg>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Showing rule executions for the last {format_time_range(@time_range)}
-            </span>
+            </div>
+
+            <%!-- Host Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Host
+              </label>
+              <input
+                type="text"
+                name="rules_filters[host]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("host", "")}
+                placeholder="example.com"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Method Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Method
+              </label>
+              <select
+                name="rules_filters[method]"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value=""
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == ""}
+                >
+                  All
+                </option>
+                <option
+                  value="GET"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "GET"}
+                >
+                  GET
+                </option>
+                <option
+                  value="POST"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "POST"}
+                >
+                  POST
+                </option>
+                <option
+                  value="PUT"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PUT"}
+                >
+                  PUT
+                </option>
+                <option
+                  value="PATCH"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PATCH"}
+                >
+                  PATCH
+                </option>
+                <option
+                  value="DELETE"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "DELETE"
+                  }
+                >
+                  DELETE
+                </option>
+                <option
+                  value="HEAD"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "HEAD"}
+                >
+                  HEAD
+                </option>
+                <option
+                  value="OPTIONS"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "OPTIONS"
+                  }
+                >
+                  OPTIONS
+                </option>
+              </select>
+            </div>
+
+            <%!-- Status Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Status
+              </label>
+              <select
+                name="rules_filters[status]"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value="all"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "all"
+                  }
+                >
+                  All
+                </option>
+                <option
+                  value="success"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "success"
+                  }
+                >
+                  Success
+                </option>
+                <option
+                  value="error"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "error"
+                  }
+                >
+                  Error
+                </option>
+              </select>
+            </div>
+
+            <%!-- Path Search --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Path
+              </label>
+              <input
+                type="text"
+                name="rules_filters[path]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
+                placeholder="/api/..."
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Time Range --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Time Range
+              </label>
+              <select
+                name="time_range"
+                phx-change="change_rules_time_range"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
+                <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
+                <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
+                <option value="60" selected={@time_range == 60}>Last hour</option>
+                <option value="360" selected={@time_range == 360}>Last 6 hours</option>
+                <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
+                <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
+              </select>
+            </div>
           </div>
 
-          <form phx-change="change_rules_time_range" class="flex items-center gap-2">
-            <label for="rules-time-range" class="text-sm text-gray-600 dark:text-gray-400">
-              Time range:
-            </label>
-            <select
-              id="rules-time-range"
-              name="time_range"
-              class="text-sm border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+          <%!-- Filter Actions --%>
+          <div class="flex items-center justify-end gap-2 mt-4">
+            <span
+              :if={Map.get(assigns, :rules_active_filter_count, 0) > 0}
+              class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
             >
-              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
-              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
-              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
-              <option value="60" selected={@time_range == 60}>Last hour</option>
-              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
-              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
-              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
-            </select>
-          </form>
-        </div>
+              {Map.get(assigns, :rules_active_filter_count, 0)} active {if Map.get(
+                                                                             assigns,
+                                                                             :rules_active_filter_count,
+                                                                             0
+                                                                           ) == 1,
+                                                                           do: "filter",
+                                                                           else: "filters"}
+            </span>
+            <.button
+              type="button"
+              phx-click="clear_rules_filters"
+              class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap text-sm"
+            >
+              Clear Filters
+            </.button>
+            <span
+              :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
+              class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+            >
+              {Map.get(assigns, :pending_updates, 0)} pending
+            </span>
+            <.button
+              type="button"
+              phx-click="toggle_pause"
+              phx-disable-with="Processing..."
+              class={"whitespace-nowrap text-sm " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+            >
+              <%= if Map.get(assigns, :paused, false) do %>
+                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+              <% else %>
+                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+              <% end %>
+            </.button>
+          </div>
+        </.form>
       </div>
 
       <%!-- Rules Table --%>
