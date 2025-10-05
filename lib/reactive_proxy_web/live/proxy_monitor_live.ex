@@ -2061,7 +2061,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  def handle_event("view_ws_messages", %{"session-id" => session_id}, socket) do
+  # Handle both param formats (hyphen and underscore) for compatibility
+  def handle_event("view_ws_messages", params, socket) do
+    session_id = params["session-id"] || params["session_id"]
+
     # Instead of opening a modal, navigate to the websocket_messages tab with session filter
     Logger.info("[View Messages] Navigating to websocket_messages tab for session: #{session_id}")
 
