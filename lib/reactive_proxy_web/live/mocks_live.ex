@@ -115,7 +115,10 @@ defmodule ReactiveProxyWeb.MocksLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
-      |> assign(:current_uri, build_uri_with_all_params("/mocks", socket.assigns.url_params, filters))
+      |> assign(
+        :current_uri,
+        build_uri_with_all_params("/mocks", socket.assigns.url_params, filters)
+      )
       |> then(fn s ->
         # Update page size if it changed
         if old_page_size != new_page_size do
@@ -749,29 +752,6 @@ defmodule ReactiveProxyWeb.MocksLive do
       "name" => params["name"] || default_filters["name"] || "",
       "row_limit" => params["row_limit"] || default_filters["row_limit"] || "100"
     }
-  end
-
-  # Build current URI for navbar link preservation
-  defp build_mocks_uri(filters) do
-    # Filter out empty values and defaults
-    url_params =
-      filters
-      |> Enum.filter(fn
-        # Skip empty lists (methods or any other list fields)
-        {_key, list} when is_list(list) -> length(list) > 0
-        {"enabled", "all"} -> false
-        {"row_limit", "100"} -> false
-        {_key, ""} -> false
-        {_key, nil} -> false
-        {_key, _value} -> true
-      end)
-      |> Enum.into(%{})
-
-    if map_size(url_params) > 0 do
-      "/mocks?" <> URI.encode_query(url_params)
-    else
-      "/mocks"
-    end
   end
 
   # Build URI with all params preserved (including non-mocks params like "tab" from monitor)

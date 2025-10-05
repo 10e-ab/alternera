@@ -260,26 +260,34 @@
                 phx-change="time_range_changed"
               >
                 <option value="">All Time</option>
-                <option value="5m" selected={@filters["time_range"] == "5m"}>
+                <option value="5" selected={@filters["time_range"] == "5"}>
                   Last 5 minutes
                 </option>
-                <option value="15m" selected={@filters["time_range"] == "15m"}>
+                <option value="15" selected={@filters["time_range"] == "15"}>
                   Last 15 minutes
                 </option>
-                <option value="30m" selected={@filters["time_range"] == "30m"}>
+                <option value="30" selected={@filters["time_range"] == "30"}>
                   Last 30 minutes
                 </option>
-                <option value="1h" selected={@filters["time_range"] == "1h"}>Last 1 hour</option>
-                <option value="3h" selected={@filters["time_range"] == "3h"}>Last 3 hours</option>
-                <option value="6h" selected={@filters["time_range"] == "6h"}>Last 6 hours</option>
-                <option value="12h" selected={@filters["time_range"] == "12h"}>
+                <option value="60" selected={@filters["time_range"] == "60"}>Last 1 hour</option>
+                <option value="180" selected={@filters["time_range"] == "180"}>
+                  Last 3 hours
+                </option>
+                <option value="360" selected={@filters["time_range"] == "360"}>
+                  Last 6 hours
+                </option>
+                <option value="720" selected={@filters["time_range"] == "720"}>
                   Last 12 hours
                 </option>
-                <option value="24h" selected={@filters["time_range"] == "24h"}>
+                <option value="1440" selected={@filters["time_range"] == "1440"}>
                   Last 24 hours
                 </option>
-                <option value="3d" selected={@filters["time_range"] == "3d"}>Last 3 days</option>
-                <option value="7d" selected={@filters["time_range"] == "7d"}>Last 7 days</option>
+                <option value="4320" selected={@filters["time_range"] == "4320"}>
+                  Last 3 days
+                </option>
+                <option value="10080" selected={@filters["time_range"] == "10080"}>
+                  Last 7 days
+                </option>
                 <option value="custom" selected={@filters["time_range"] == "custom"}>
                   Custom Range
                 </option>

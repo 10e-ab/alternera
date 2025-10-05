@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxyWeb.Components.JsonFormatter
-  alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
+  alias ReactiveProxy.Proxy.WebSocketSession
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
 
@@ -91,8 +91,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Read active tab from URL params, default to "recorded"
     active_tab = Map.get(params, "monitor_tab", "recorded")
 
+    # Read time_range from URL, default to 5 minutes
+    time_range = parse_time_range(Map.get(params, "time_range"), 5)
+
     # Store all URL params for building current_uri
-    url_params = Map.put(params, "monitor_tab", active_tab)
+    url_params =
+      params
+      |> Map.put("monitor_tab", active_tab)
+      |> Map.put("time_range", to_string(time_range))
 
     # Build current_uri from params for navbar link preservation
     current_uri = build_current_uri(url_params)
@@ -150,13 +156,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_per_page, 20)
       |> assign(:hosts_sort_by, :last_accessed)
       |> assign(:hosts_sort_order, :desc)
-      |> assign(:hosts_search, "")
-      # Default to last 5 minutes for passthrough traffic
-      |> assign(:time_range, 5)
-      # Default to last 5 minutes for applied rules
-      |> assign(:rules_time_range, 5)
-      # Default to last 5 minutes for WebSocket sessions
-      |> assign(:ws_time_range, 5)
+      |> assign(:hosts_filter, "")
+      # Single time_range from URL params used across all features
+      |> assign(:time_range, time_range)
+      |> assign(:rules_time_range, time_range)
+      |> assign(:ws_time_range, time_range)
       # Pagination for applied rules
       |> assign(:rules_page, 1)
       |> assign(:rules_per_page, 20)
@@ -175,6 +179,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       })
       |> assign(:selected_ws_session, nil)
       |> assign(:ws_sessions_empty, true)
+      # Pagination for WebSocket sessions
+      |> assign(:ws_page, 1)
+      |> assign(:ws_per_page, 20)
+      |> assign(:ws_total_count, 0)
       |> stream(:websocket_sessions, [], reset: true)
       |> stream(:websocket_messages, [], reset: true)
       # Initialize WebSocket message filters and state
@@ -182,7 +190,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         "session_id" => "",
         "direction" => "all",
         "message_type" => "all",
-        "time_range" => "1440",
+        "time_range" => to_string(time_range),
         "payload_search" => "",
         "size_min" => "",
         "size_max" => "",
@@ -195,6 +203,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:ws_messages_total_count, 0)
       |> assign(:ws_active_filter_count, 0)
       |> assign(:expanded_ws_messages, MapSet.new())
+      # Pagination for WebSocket messages
+      |> assign(:ws_messages_page, 1)
+      |> assign(:ws_messages_per_page, 20)
       |> stream(:ws_messages_stream, [], reset: true)
       # Initialize stream for rule executions
       |> stream(:rule_executions, [], reset: true)
@@ -222,6 +233,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           Phoenix.PubSub.subscribe(
             ReactiveProxy.PubSub,
             "proxy:#{tenant_id_str}:rule_executions"
+          )
+
+          Phoenix.PubSub.subscribe(
+            ReactiveProxy.PubSub,
+            "proxy:#{tenant_id_str}:websocket_sessions"
+          )
+
+          Phoenix.PubSub.subscribe(
+            ReactiveProxy.PubSub,
+            "proxy:#{tenant_id_str}:websocket_messages"
           )
 
           Logger.info("[ProxyMonitor] Subscribed to topics for tenant #{tenant_id_str}")
@@ -304,11 +325,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     new_tab = Map.get(params, "monitor_tab", "recorded")
     tab_changed = new_tab != socket.assigns.active_tab
 
+    # Check for time_range parameter change
+    new_time_range = parse_time_range(Map.get(params, "time_range"), 5)
+    time_range_changed = new_time_range != socket.assigns.time_range
+
     # Check if filters actually changed to avoid infinite loops
     filters_changed = filters != socket.assigns.filters
 
     # Update URL params with current params
-    url_params = Map.put(params, "monitor_tab", new_tab)
+    url_params =
+      params
+      |> Map.put("monitor_tab", new_tab)
+      |> Map.put("time_range", to_string(new_time_range))
 
     socket =
       if filters_changed do
@@ -352,6 +380,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
         |> load_tab_data(new_tab)
+      else
+        socket
+      end
+
+    socket =
+      if time_range_changed do
+        # Update all time_range related assigns
+        updated_ws_message_filters =
+          Map.put(socket.assigns.ws_message_filters, "time_range", to_string(new_time_range))
+
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:time_range, new_time_range)
+        |> assign(:rules_time_range, new_time_range)
+        |> assign(:ws_time_range, new_time_range)
+        |> assign(:ws_message_filters, updated_ws_message_filters)
+        |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
       else
         socket
       end
@@ -634,18 +682,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         per_page: socket.assigns.hosts_per_page,
         sort_by: socket.assigns.hosts_sort_by,
         sort_order: socket.assigns.hosts_sort_order,
-        search: socket.assigns.hosts_search,
+        filter: socket.assigns.hosts_filter,
         time_range: socket.assigns.time_range
       ]
 
       hosts_data = PassthroughStatsCollector.get_all_hosts(socket.assigns.current_tenant_id, opts)
 
-      # Add sorting and search info to hosts_data for display
+      # Add sorting and filter info to hosts_data for display
       hosts_data =
         Map.merge(hosts_data, %{
           sort_by: socket.assigns.hosts_sort_by,
           sort_order: socket.assigns.hosts_sort_order,
-          search: socket.assigns.hosts_search
+          filter: socket.assigns.hosts_filter
         })
 
       # Build the hosts map for tracking
@@ -691,6 +739,81 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
 
       {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:websocket_session_created, session}, socket) do
+    # Stream WebSocket session updates if we're on the websocket tab
+    if socket.assigns.active_tab == "websocket" and socket.assigns.current_tenant_id do
+      # Check if session is within current time range
+      time_range_minutes = socket.assigns[:ws_time_range] || 5
+      start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
+
+      if DateTime.compare(session.connected_at, start_time) != :lt do
+        socket =
+          socket
+          |> stream_insert(:websocket_sessions, session, at: 0)
+
+        {:noreply, socket}
+      else
+        {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:websocket_session_updated, session}, socket) do
+    # Update WebSocket session if we're on the websocket tab
+    if socket.assigns.active_tab == "websocket" and socket.assigns.current_tenant_id do
+      socket =
+        socket
+        |> stream_insert(:websocket_sessions, session)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:websocket_message_created, message}, socket) do
+    # Stream WebSocket message updates if we're on the websocket_messages tab
+    if socket.assigns.active_tab == "websocket_messages" and socket.assigns.current_tenant_id do
+      # Check if message matches current filters
+      filters = socket.assigns.ws_message_filters
+
+      # Simple check - if filters are active, skip real-time updates
+      # User can refresh to see new messages with filters applied
+      if filters["direction"] == "all" and filters["message_type"] == "all" and
+           (!filters["session_id"] or filters["session_id"] == "") and
+           (!filters["payload_search"] or filters["payload_search"] == "") do
+        # Load the session relationship for proper display
+        message_with_session =
+          case ReactiveProxy.Proxy.WebSocketMessage
+               |> Ash.get(message.id,
+                 tenant: socket.assigns.current_tenant_id,
+                 authorize?: false,
+                 load: [:session]
+               ) do
+            {:ok, loaded_message} ->
+              loaded_message
+
+            _ ->
+              # Fall back to the original message if loading fails
+              message
+          end
+
+        socket =
+          socket
+          |> stream_insert(:ws_messages_stream, message_with_session, at: 0)
+
+        {:noreply, socket}
+      else
+        # Filters are active, don't auto-update
+        {:noreply, socket}
+      end
     else
       {:noreply, socket}
     end
@@ -1029,11 +1152,31 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("update_ws_message_filters", params, socket) do
     filters = Map.get(params, "ws_message_filters", socket.assigns.ws_message_filters)
 
+    # If time_range in filters changed, update global time_range and URL
+    socket =
+      if filters["time_range"] != socket.assigns.ws_message_filters["time_range"] do
+        time_range = String.to_integer(filters["time_range"] || "5")
+        updated_params = Map.put(socket.assigns.url_params, "time_range", to_string(time_range))
+        current_uri = build_current_uri(updated_params)
+
+        socket
+        |> assign(:time_range, time_range)
+        |> assign(:rules_time_range, time_range)
+        |> assign(:ws_time_range, time_range)
+        |> assign(:url_params, updated_params)
+        |> assign(:current_uri, current_uri)
+        |> push_patch(to: current_uri)
+      else
+        socket
+      end
+
     # Update the filters and filter form
     socket =
       socket
       |> assign(:ws_message_filters, filters)
       |> assign(:ws_message_filter_form, to_form(filters))
+      # Reset to first page when filters change
+      |> assign(:ws_messages_page, 1)
 
     # Calculate active filter count
     active_count = count_active_ws_message_filters(filters)
@@ -1048,11 +1191,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("clear_ws_message_filters", _params, socket) do
+    # Use the global time_range instead of resetting it
     initial_filters = %{
       "session_id" => "",
       "direction" => "all",
       "message_type" => "all",
-      "time_range" => "1440",
+      "time_range" => to_string(socket.assigns.time_range),
       "payload_search" => "",
       "size_min" => "",
       "size_max" => "",
@@ -1129,17 +1273,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  def handle_event("search_hosts", params, socket) do
-    Logger.debug("Search hosts called with params: #{inspect(params)}")
-    search = Map.get(params, "search", "")
-    Logger.debug("Search value extracted: #{inspect(search)}")
+  def handle_event("filter_hosts", params, socket) do
+    Logger.debug("Filter hosts called with params: #{inspect(params)}")
+    filter = Map.get(params, "filter", "")
+    Logger.debug("Filter value extracted: #{inspect(filter)}")
 
     socket =
       socket
-      |> assign(:hosts_search, search)
+      |> assign(:hosts_filter, filter)
       |> assign(:hosts_page, 1)
       |> assign(:hosts_loading, true)
-      # Reset stream when searching
+      # Reset stream when filtering
       |> stream(:passthrough_hosts, [], reset: true)
 
     send(self(), :load_hosts_data)
@@ -1183,12 +1327,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("change_rules_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
+    # Update URL params with new time_range
+    updated_params = Map.put(socket.assigns.url_params, "time_range", time_range_str)
+    current_uri = build_current_uri(updated_params)
+
     socket =
       socket
+      |> assign(:time_range, time_range)
       |> assign(:rules_time_range, time_range)
+      |> assign(:ws_time_range, time_range)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
       # Reset to first page when changing time range
       |> assign(:rules_page, 1)
       |> load_rule_executions()
+      |> push_patch(to: current_uri)
 
     {:noreply, socket}
   end
@@ -1221,28 +1374,55 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
+    # Update URL params with new time_range
+    updated_params = Map.put(socket.assigns.url_params, "time_range", time_range_str)
+    current_uri = build_current_uri(updated_params)
+
     updated_socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:rules_time_range, time_range)
+      |> assign(:ws_time_range, time_range)
       |> assign(:hosts_page, 1)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
 
-    # Reload stats and hosts for new time range
+    # Reload data for new time range based on active tab
     final_socket =
-      if updated_socket.assigns.active_tab == "passthrough" and
-           updated_socket.assigns.current_tenant_id do
-        stats =
-          PassthroughStatsCollector.get_stats_for_time_range(
-            updated_socket.assigns.current_tenant_id,
-            time_range
+      cond do
+        updated_socket.assigns.active_tab == "passthrough" and
+            updated_socket.assigns.current_tenant_id ->
+          stats =
+            PassthroughStatsCollector.get_stats_for_time_range(
+              updated_socket.assigns.current_tenant_id,
+              time_range
+            )
+
+          send(self(), :load_hosts_data)
+
+          updated_socket
+          |> assign(:passthrough_stats, stats)
+          |> assign(:hosts_loading, true)
+          |> push_patch(to: current_uri)
+
+        updated_socket.assigns.active_tab == "websocket" ->
+          updated_socket
+          |> assign(:ws_page, 1)
+          |> load_websocket_data()
+          |> push_patch(to: current_uri)
+
+        updated_socket.assigns.active_tab == "websocket_messages" ->
+          updated_socket
+          |> assign(:ws_messages_page, 1)
+          |> load_websocket_messages(
+            updated_socket.assigns.ws_message_filters,
+            updated_socket.assigns.current_user
           )
+          |> push_patch(to: current_uri)
 
-        send(self(), :load_hosts_data)
-
-        updated_socket
-        |> assign(:passthrough_stats, stats)
-        |> assign(:hosts_loading, true)
-      else
-        updated_socket
+        true ->
+          updated_socket
+          |> push_patch(to: current_uri)
       end
 
     {:noreply, final_socket}
@@ -1251,10 +1431,46 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("change_ws_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
+    # Update URL params with new time_range
+    updated_params = Map.put(socket.assigns.url_params, "time_range", time_range_str)
+    current_uri = build_current_uri(updated_params)
+
     socket =
       socket
+      |> assign(:time_range, time_range)
+      |> assign(:rules_time_range, time_range)
       |> assign(:ws_time_range, time_range)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      # Reset to first page when changing time range
+      |> assign(:ws_page, 1)
       |> load_websocket_data()
+      |> push_patch(to: current_uri)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("ws_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    socket =
+      socket
+      |> assign(:ws_page, page)
+      |> load_websocket_data()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("ws_messages_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    socket =
+      socket
+      |> assign(:ws_messages_page, page)
+      |> load_websocket_messages(
+        socket.assigns.ws_message_filters,
+        socket.assigns.current_user
+      )
 
     {:noreply, socket}
   end
@@ -1696,15 +1912,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  def handle_event(
-        "expand_nested_json",
-        params,
-        socket
-      ) do
+  def handle_event("expand_nested_json", params, socket) do
     # Handle both old hyphenated and new underscore formats
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
     record_type = params["record_type"] || params["record-type"]
+
+    # Extract body_type from body_id for HTTP exchanges
+    body_type =
+      cond do
+        String.contains?(body_id || "", "request") -> "request"
+        String.contains?(body_id || "", "response") -> "response"
+        true -> nil
+      end
+
     # Find the record to get the full content
     record =
       find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
@@ -1714,15 +1935,29 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         {:noreply, socket}
 
       _ ->
-        # Get the displayable content
-        case ReactiveProxy.DataMasker.get_displayable_body_content(
-               record,
-               socket.assigns.current_user.current_tenant_id,
-               nil
-             ) do
-          {:ok, :text, content} ->
+        # Get the displayable content - handle WebSocket messages differently
+        content =
+          if record_type == "websocket_message" do
+            payload =
+              cond do
+                record.payload_text -> record.payload_text
+                record.payload_binary -> record.payload_binary
+                true -> record.payload_preview || ""
+              end
+
+            {:ok, :text, payload}
+          else
+            ReactiveProxy.DataMasker.get_displayable_body_content(
+              record,
+              socket.assigns.current_user.current_tenant_id,
+              body_type
+            )
+          end
+
+        case content do
+          {:ok, :text, text_content} ->
             # Try to prettify with nested expansion
-            case JsonFormatter.prettify_json_with_nested(content, true) do
+            case JsonFormatter.prettify_json_with_nested(text_content, true) do
               {:ok, expanded} ->
                 # Push event to update the display client-side
                 socket =
@@ -1773,13 +2008,28 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           nil
 
         record ->
-          case ReactiveProxy.DataMasker.get_displayable_body_content(
-                 record,
-                 socket.assigns.current_user.current_tenant_id,
-                 body_type
-               ) do
-            {:ok, :text, content} ->
-              case Jason.decode(content) do
+          # Handle WebSocket messages differently
+          content =
+            if record_type == "websocket_message" do
+              payload =
+                cond do
+                  record.payload_text -> record.payload_text
+                  record.payload_binary -> record.payload_binary
+                  true -> record.payload_preview || ""
+                end
+
+              {:ok, :text, payload}
+            else
+              ReactiveProxy.DataMasker.get_displayable_body_content(
+                record,
+                socket.assigns.current_user.current_tenant_id,
+                body_type
+              )
+            end
+
+          case content do
+            {:ok, :text, text_content} ->
+              case Jason.decode(text_content) do
                 {:ok, json} -> JsonFormatter.has_nested_json?(json)
                 _ -> false
               end
@@ -2693,6 +2943,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  # Parse time_range from URL params, with default fallback
+  defp parse_time_range(nil, default), do: default
+  defp parse_time_range("", default), do: default
+
+  defp parse_time_range(value, default) when is_binary(value) do
+    case Integer.parse(value) do
+      {num, ""} when num > 0 -> num
+      _ -> default
+    end
+  end
+
+  defp parse_time_range(value, _default) when is_integer(value) and value > 0, do: value
+  defp parse_time_range(_, default), do: default
+
   # Apply size comparison with tolerance for unit-based equality
   defp apply_size_filter(actual_size, operator, target_size, unit) do
     case operator do
@@ -3050,6 +3314,34 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  defp find_record_by_id_and_type_from_db(record_id, "websocket_message", current_user) do
+    # Get WebSocket message
+    tenant_id = current_user && current_user.current_tenant_id
+    actor = current_user || :system
+
+    opts = [
+      actor: actor,
+      authorize?: current_user != nil
+    ]
+
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(ReactiveProxy.Proxy.WebSocketMessage, record_id, opts) do
+      {:ok, message} ->
+        # Return message in a format compatible with body display
+        %{
+          id: message.id,
+          payload_text: message.payload_text,
+          payload_binary: message.payload_binary,
+          payload_preview: message.payload_preview,
+          payload_storage_type: message.payload_storage_type
+        }
+
+      _ ->
+        nil
+    end
+  end
+
   defp find_record_by_id_and_type_from_db(_record_id, _type, _current_user), do: nil
 
   # Helper to find a request by ID for response updates
@@ -3269,25 +3561,52 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # WebSocket helper functions
   defp load_websocket_data(socket, _opts \\ []) do
     tenant_id = socket.assigns.current_tenant_id
-    _time_range_minutes = socket.assigns[:ws_time_range] || 5
+    time_range_minutes = socket.assigns[:ws_time_range] || 5
+    page = socket.assigns[:ws_page] || 1
+    per_page = socket.assigns[:ws_per_page] || 20
 
-    # For now, just load all sessions without time filtering
-    # TODO: Add proper time range filtering once Ash filter syntax is clarified
-    sessions =
+    # Calculate start time from time range
+    start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
+
+    # Build base query with time range filter
+    base_query =
       WebSocketSession
+      |> Ash.Query.new()
+      |> Ash.Query.filter(connected_at > ^start_time)
       |> Ash.Query.sort(connected_at: :desc)
-      |> Ash.Query.limit(100)
+
+    # Get total count for pagination
+    total_count =
+      base_query
+      |> Ash.count!(tenant: tenant_id, authorize?: false)
+
+    # Calculate offset for pagination
+    offset = (page - 1) * per_page
+
+    # Load paginated sessions
+    sessions =
+      base_query
+      |> Ash.Query.limit(per_page)
+      |> Ash.Query.offset(offset)
       |> Ash.read!(tenant: tenant_id, authorize?: false)
 
-    Logger.info("[WebSocket Tab] Loading #{length(sessions)} sessions for tenant #{tenant_id}")
+    Logger.info(
+      "[WebSocket Tab] Loading #{length(sessions)} sessions (page #{page}, #{per_page} per page, time_range: #{time_range_minutes} minutes) for tenant #{tenant_id}"
+    )
+
     Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
 
-    # Calculate statistics
-    stats = calculate_websocket_stats(sessions, tenant_id)
+    # Calculate statistics from all sessions in time range (not just current page)
+    all_sessions =
+      base_query
+      |> Ash.read!(tenant: tenant_id, authorize?: false)
+
+    stats = calculate_websocket_stats(all_sessions, tenant_id)
 
     # ALWAYS reset the stream, just like load_rule_executions does
     socket
     |> assign(:ws_stats, stats)
+    |> assign(:ws_total_count, total_count)
     |> assign(:ws_sessions_empty, Enum.empty?(sessions))
     |> stream(:websocket_sessions, sessions, reset: true)
   end
@@ -3325,8 +3644,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp do_load_websocket_messages(socket, filters, current_user, tenant_id) do
     try do
-      # Get row limit from filters
-      limit = String.to_integer(filters["row_limit"] || "50")
+      # Get pagination parameters
+      page = socket.assigns[:ws_messages_page] || 1
+      per_page = socket.assigns[:ws_messages_per_page] || 20
 
       # First, get all session IDs for this tenant
       session_ids =
@@ -3352,24 +3672,43 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           ReactiveProxy.Proxy.WebSocketSession
           |> Ash.Query.set_tenant(tenant_id)
 
+        # Build count query (without limit/offset)
+        count_query =
+          ReactiveProxy.Proxy.WebSocketMessage
+          |> Ash.Query.filter(session_id in ^session_ids)
+
+        # Apply filters to count query
+        count_query = apply_ws_message_filters(count_query, filters)
+
+        # Get total count
+        total_count =
+          Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
+
+        # Calculate offset for pagination
+        offset = (page - 1) * per_page
+
+        # Build paginated query
         query =
           ReactiveProxy.Proxy.WebSocketMessage
           |> Ash.Query.sort(timestamp: :desc)
-          |> Ash.Query.limit(limit)
+          |> Ash.Query.limit(per_page)
+          |> Ash.Query.offset(offset)
           |> Ash.Query.filter(session_id in ^session_ids)
           |> Ash.Query.load(session: session_query)
 
         # Apply additional filters
         query = apply_ws_message_filters(query, filters)
 
-        Logger.info("[WS Messages] Executing query with filters: #{inspect(filters)}")
+        Logger.info(
+          "[WS Messages] Executing query with filters: #{inspect(filters)}, page: #{page}, per_page: #{per_page}"
+        )
 
         # Execute query
         case Ash.read(query, actor: current_user, authorize?: false, tenant: tenant_id) do
           {:ok, messages} ->
-            # Calculate stats
-            total_count = length(messages)
-            Logger.info("[WS Messages] Loaded #{total_count} messages")
+            Logger.info(
+              "[WS Messages] Loaded #{length(messages)} messages (page #{page} of #{ceil(total_count / per_page)})"
+            )
 
             # Add expanded flag to each message
             messages_with_state =
@@ -3379,7 +3718,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
             socket
             |> assign(:ws_messages_total_count, total_count)
-            |> assign(:ws_messages_displayed_count, total_count)
+            |> assign(:ws_messages_displayed_count, length(messages))
             |> stream(:ws_messages_stream, messages_with_state, reset: true)
 
           {:error, error} ->
@@ -3523,4 +3862,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp format_ws_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
   defp format_ws_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
   defp format_ws_time_range(minutes), do: "#{div(minutes, 1440)} days"
+
+  defp pagination_range(current_page, total_pages) do
+    # Show up to 7 page buttons
+    max_buttons = 7
+    half = div(max_buttons, 2)
+
+    cond do
+      total_pages <= max_buttons ->
+        1..total_pages |> Enum.to_list()
+
+      current_page <= half ->
+        1..min(max_buttons, total_pages) |> Enum.to_list()
+
+      current_page >= total_pages - half ->
+        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
+
+      true ->
+        (current_page - half)..(current_page + half) |> Enum.to_list()
+    end
+  end
 end

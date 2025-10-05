@@ -196,8 +196,11 @@ const BodyDisplay = {
           
         } else if (payload.is_prettified === false) {
           // Show original content (RAW) - explicit check for false
-          
-          this.el.innerHTML = this.originalContent;
+
+          if (this.originalContent) {
+            this.el.innerHTML = this.originalContent;
+          }
+
           this.isPrettified = false;
           this.isExpanded = false;
           

@@ -24,16 +24,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             </span>
           </h3>
 
-          <%!-- Search input --%>
+          <%!-- Filter input --%>
           <div class="relative">
-            <form phx-change="search_hosts">
+            <form phx-change="filter_hosts">
               <input
                 type="text"
-                name="search"
-                value={Map.get(@hosts_data || %{}, :search, "")}
+                name="filter"
+                value={Map.get(@hosts_data || %{}, :filter, "")}
                 phx-debounce="300"
-                placeholder="Search hosts..."
-                class="pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white"
+                placeholder="Filter by host or protocol (http, https, fallback)..."
+                class="pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white w-96"
               />
             </form>
             <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
@@ -42,7 +42,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   stroke-linecap="round"
                   stroke-linejoin="round"
                   stroke-width="2"
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                  d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
                 />
               </svg>
             </div>
@@ -201,72 +201,128 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </table>
       </div>
 
-      <%!-- Pagination --%>
+      <%!-- Pagination Controls --%>
       <div
-        :if={@hosts_data && @hosts_data.total_pages > 1}
-        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700"
+        :if={@hosts_data && @hosts_data.total_count > 0}
+        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
       >
-        <div class="flex items-center justify-between">
-          <div class="text-sm text-gray-700 dark:text-gray-300">
-            Showing
-            <span class="font-medium">{(@hosts_data.page - 1) * @hosts_data.per_page + 1}</span>
-            to
-            <span class="font-medium">
-              {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)}
-            </span>
-            of <span class="font-medium">{@hosts_data.total_count}</span>
-            hosts
+        <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
+          <div>
+            <p class="text-sm text-gray-700 dark:text-gray-300">
+              Showing
+              <span class="font-medium">{(@hosts_data.page - 1) * @hosts_data.per_page + 1}</span>
+              to
+              <span class="font-medium">
+                {min(
+                  @hosts_data.page * @hosts_data.per_page,
+                  @hosts_data.total_count
+                )}
+              </span>
+              of <span class="font-medium">{@hosts_data.total_count}</span>
+              hosts
+            </p>
           </div>
-
-          <div class="flex gap-2">
-            <button
-              phx-click="change_hosts_page"
-              phx-value-page={@hosts_data.page - 1}
-              disabled={@hosts_data.page <= 1}
-              class={[
-                "px-3 py-1 text-sm rounded-md",
-                @hosts_data.page <= 1 &&
-                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
-                @hosts_data.page > 1 &&
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-              ]}
+          <div>
+            <nav
+              class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
+              aria-label="Pagination"
             >
-              Previous
-            </button>
-
-            <%!-- Page numbers --%>
-            <div class="flex gap-1">
-              <%= for page <- pagination_range(@hosts_data.page, @hosts_data.total_pages) do %>
+              <button
+                phx-click="change_hosts_page"
+                phx-value-page={@hosts_data.page - 1}
+                disabled={@hosts_data.page <= 1}
+                class={[
+                  "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
+                  if @hosts_data.page <= 1 do
+                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                  else
+                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
+                  end
+                ]}
+              >
+                <span class="sr-only">Previous</span>
+                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+              <%!-- Page numbers --%>
+              <%= for page_num <- pagination_range(@hosts_data.page, @hosts_data.total_pages) do %>
                 <button
                   phx-click="change_hosts_page"
-                  phx-value-page={page}
+                  phx-value-page={page_num}
                   class={[
-                    "px-3 py-1 text-sm rounded-md",
-                    page == @hosts_data.page && "bg-blue-500 text-white",
-                    page != @hosts_data.page &&
+                    "relative inline-flex items-center px-4 py-2 text-sm font-medium",
+                    if page_num == @hosts_data.page do
+                      "z-10 bg-blue-600 text-white border-blue-600"
+                    else
                       "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+                    end
                   ]}
                 >
-                  {page}
+                  {page_num}
                 </button>
               <% end %>
-            </div>
 
-            <button
-              phx-click="change_hosts_page"
-              phx-value-page={@hosts_data.page + 1}
-              disabled={@hosts_data.page >= @hosts_data.total_pages}
-              class={[
-                "px-3 py-1 text-sm rounded-md",
-                @hosts_data.page >= @hosts_data.total_pages &&
-                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
-                @hosts_data.page < @hosts_data.total_pages &&
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-              ]}
-            >
-              Next
-            </button>
+              <button
+                phx-click="change_hosts_page"
+                phx-value-page={@hosts_data.page + 1}
+                disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
+                class={[
+                  "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
+                  if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
+                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                  else
+                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
+                  end
+                ]}
+              >
+                <span class="sr-only">Next</span>
+                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+            </nav>
           </div>
+        </div>
+        <div class="flex flex-1 justify-between sm:hidden">
+          <button
+            phx-click="change_hosts_page"
+            phx-value-page={@hosts_data.page - 1}
+            disabled={@hosts_data.page <= 1}
+            class={[
+              "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+              if @hosts_data.page <= 1 do
+                "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+              else
+                "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+              end
+            ]}
+          >
+            Previous
+          </button>
+          <button
+            phx-click="change_hosts_page"
+            phx-value-page={@hosts_data.page + 1}
+            disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
+            class={[
+              "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+              if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
+                "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+              else
+                "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+              end
+            ]}
+          >
+            Next
+          </button>
         </div>
       </div>
     </div>
@@ -369,20 +425,23 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
   defp fallback_rate_class(_), do: "text-sm font-medium text-yellow-600 dark:text-yellow-400"
 
-  defp pagination_range(_current_page, total_pages) when total_pages <= 7 do
-    1..total_pages
-  end
-
   defp pagination_range(current_page, total_pages) do
-    cond do
-      current_page <= 3 ->
-        1..5
+    # Show up to 7 page buttons
+    max_buttons = 7
+    half = div(max_buttons, 2)
 
-      current_page >= total_pages - 2 ->
-        (total_pages - 4)..total_pages
+    cond do
+      total_pages <= max_buttons ->
+        1..total_pages |> Enum.to_list()
+
+      current_page <= half ->
+        1..min(max_buttons, total_pages) |> Enum.to_list()
+
+      current_page >= total_pages - half ->
+        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
 
       true ->
-        (current_page - 2)..(current_page + 2)
+        (current_page - half)..(current_page + half) |> Enum.to_list()
     end
   end
 end

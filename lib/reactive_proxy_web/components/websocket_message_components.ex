@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   require Logger
 
   use ReactiveProxyWeb.Components.MishkaComponents
+  alias ReactiveProxyWeb.Components.JsonFormatter
 
   @doc """
   Renders a table of WebSocket messages with expandable rows.
@@ -225,13 +226,40 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     <!-- Right Column: Payload -->
                     <div class="space-y-4">
                       <div>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                          Payload ({format_bytes(message.payload_size)})
-                        </h4>
+                        <div class="flex items-center justify-between mb-2">
+                          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                            Payload ({format_bytes(message.payload_size)})
+                          </h4>
+                          <button
+                            phx-hook="CopyContent"
+                            id={"copy-ws-payload-#{message.id}"}
+                            data-container-id={"ws-payload-container-#{message.id}"}
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy payload to clipboard"
+                          >
+                            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                          </button>
+                        </div>
                         <div class="bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3">
-                          <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-64 overflow-y-auto">{format_full_payload(
-                              message
-                            )}</pre>
+                          <div
+                            :if={message.is_truncated}
+                            class="mb-2 text-xs text-amber-600 dark:text-amber-400"
+                          >
+                            ⚠️ Large payload truncated to 64KB - Original size: {format_bytes(
+                              message.payload_size
+                            )}
+                          </div>
+                          {render_payload_controls(assigns, message)}
+                          <pre
+                            id={"ws-payload-#{message.id}"}
+                            phx-hook="BodyDisplay"
+                            data-original-content={get_raw_payload(message)}
+                            data-is-prettified={to_string(get_payload_info(message, :is_prettified))}
+                            data-has-nested={to_string(get_payload_info(message, :has_nested))}
+                            data-record-id={message.id}
+                            data-record-type="websocket_message"
+                            class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-64 overflow-y-auto"
+                          ><%= format_full_payload(message) %></pre>
                         </div>
                       </div>
                       
@@ -241,9 +269,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                           Metadata
                         </h4>
                         <div class="bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3">
-                          <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono">{format_metadata(
+                          <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(
                               message.metadata
-                            )}</pre>
+                            ) %></pre>
                         </div>
                       </div>
                     </div>
@@ -372,32 +400,48 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp format_full_payload(message) do
-    # Try to get full payload from metadata first
-    case message.metadata do
-      %{"payload" => payload} when is_binary(payload) ->
-        if String.printable?(payload) do
-          # Try to format as JSON if it looks like JSON
-          case Jason.decode(payload) do
-            {:ok, json} -> Jason.encode!(json, pretty: true)
-            {:error, _} -> payload
-          end
-        else
-          "[Binary data: #{byte_size(payload)} bytes]"
+    # Get full payload from proper storage fields
+    payload =
+      cond do
+        message.payload_text -> message.payload_text
+        message.payload_binary -> message.payload_binary
+        true -> message.payload_preview
+      end
+
+    cond do
+      is_nil(payload) ->
+        "-"
+
+      payload == "" ->
+        "(empty)"
+
+      String.printable?(payload) ->
+        # Try to format as JSON with colorization
+        case JsonFormatter.prettify_json_colored(payload) do
+          {:ok, colorized} -> Phoenix.HTML.raw(colorized)
+          :error -> payload
         end
 
-      _ ->
-        # Fall back to payload preview
-        format_payload_preview(message.payload_preview)
+      true ->
+        "[Binary data: #{byte_size(payload)} bytes]"
     end
   end
 
   defp format_metadata(metadata) when is_map(metadata) do
     # Remove payload from metadata display (it's shown separately)
-    metadata
-    |> Map.delete("payload")
-    |> Jason.encode!(pretty: true)
-  rescue
-    _ -> inspect(metadata, pretty: true)
+    metadata_without_payload = Map.delete(metadata, "payload")
+
+    # Try to encode and colorize the metadata as JSON
+    try do
+      json_string = Jason.encode!(metadata_without_payload, pretty: true)
+
+      case JsonFormatter.prettify_json_colored(json_string) do
+        {:ok, colorized} -> Phoenix.HTML.raw(colorized)
+        :error -> json_string
+      end
+    rescue
+      _ -> inspect(metadata_without_payload, pretty: true)
+    end
   end
 
   defp format_opcode_description(opcode) do
@@ -420,5 +464,115 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       _ ->
         session.upstream_url
     end
+  end
+
+  defp render_payload_controls(assigns, message) do
+    payload_info = get_payload_info(message)
+
+    assigns =
+      assigns
+      |> assign(:message, message)
+      |> assign(:is_json, payload_info.is_json)
+      |> assign(:is_prettified, payload_info.is_prettified)
+      |> assign(:has_nested, payload_info.has_nested)
+      |> assign(:body_id, "ws-payload-#{message.id}")
+
+    ~H"""
+    <div :if={@is_json} class="mb-2 flex gap-2">
+      <button
+        :if={!@is_prettified}
+        type="button"
+        phx-click="prettify_body"
+        phx-value-body-id={@body_id}
+        phx-value-record-id={@message.id}
+        phx-value-record-type="websocket_message"
+        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        title="Prettify JSON"
+      >
+        <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
+      </button>
+
+      <button
+        :if={@is_prettified}
+        type="button"
+        phx-click="show_raw_body"
+        phx-value-body-id={@body_id}
+        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        title="Show raw JSON"
+      >
+        <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Raw
+      </button>
+
+      <button
+        :if={@has_nested && @is_prettified}
+        id={"expand-button-#{@body_id}"}
+        type="button"
+        phx-click="expand_nested_json"
+        phx-value-body-id={@body_id}
+        phx-value-record-id={@message.id}
+        phx-value-record-type="websocket_message"
+        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        title="Expand nested JSON strings"
+      >
+        <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
+      </button>
+    </div>
+    """
+  end
+
+  defp get_raw_payload(message) do
+    cond do
+      message.payload_text -> message.payload_text
+      message.payload_binary -> message.payload_binary
+      true -> message.payload_preview || ""
+    end
+  end
+
+  defp get_payload_info(message, key \\ nil) do
+    # Get full payload from proper storage fields
+    payload =
+      cond do
+        message.payload_text -> message.payload_text
+        message.payload_binary -> message.payload_binary
+        true -> message.payload_preview
+      end
+
+    info =
+      cond do
+        is_nil(payload) or payload == "" ->
+          %{is_json: false, is_prettified: false, has_nested: false, raw_payload: payload}
+
+        String.printable?(payload) ->
+          is_json =
+            case Jason.decode(payload) do
+              {:ok, _} -> true
+              {:error, _} -> false
+            end
+
+          has_nested =
+            if is_json do
+              case Jason.decode(payload) do
+                {:ok, json} -> JsonFormatter.has_nested_json?(json)
+                _ -> false
+              end
+            else
+              false
+            end
+
+          # Prettify by default if it's JSON
+          is_prettified = is_json
+
+          %{
+            is_json: is_json,
+            is_prettified: is_prettified,
+            has_nested: has_nested,
+            raw_payload: payload
+          }
+
+        true ->
+          %{is_json: false, is_prettified: false, has_nested: false, raw_payload: payload}
+      end
+
+    if key, do: Map.get(info, key), else: info
   end
 end

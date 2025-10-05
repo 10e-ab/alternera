@@ -236,10 +236,25 @@ defmodule ReactiveProxyWeb.SearchLive do
         filters
       end
 
+    # Update URL params with new time_range
+    time_range = updated_filters["time_range"]
+
+    updated_url_params =
+      if time_range != "" and time_range != "custom" do
+        Map.put(socket.assigns.url_params, "time_range", time_range)
+      else
+        Map.put(socket.assigns.url_params, "time_range", "")
+      end
+
+    current_uri = build_uri_with_all_params("/search", updated_url_params, updated_filters)
+
     socket =
       socket
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
+      |> assign(:url_params, updated_url_params)
+      |> assign(:current_uri, current_uri)
+      |> push_patch(to: current_uri)
 
     {:noreply, socket}
   end
@@ -1115,41 +1130,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Calculate relative time from now
-  defp calculate_relative_time(now, time_range) do
-    case parse_time_range(time_range) do
-      {amount, :minutes} ->
-        DateTime.add(now, -amount * 60, :second)
-
-      {amount, :hours} ->
-        DateTime.add(now, -amount * 3600, :second)
-
-      {amount, :days} ->
-        DateTime.add(now, -amount * 86400, :second)
+  # time_range is in minutes as an integer string
+  defp calculate_relative_time(now, time_range) when is_binary(time_range) do
+    case Integer.parse(time_range) do
+      {minutes, ""} when minutes > 0 ->
+        DateTime.add(now, -minutes * 60, :second)
 
       _ ->
         nil
     end
   end
 
-  # Parse time range string like "5m", "1h", "3d"
-  defp parse_time_range(time_range) do
-    case Regex.run(~r/^(\d+)([mhd])$/, time_range) do
-      [_, amount_str, unit] ->
-        amount = String.to_integer(amount_str)
-
-        unit_atom =
-          case unit do
-            "m" -> :minutes
-            "h" -> :hours
-            "d" -> :days
-          end
-
-        {amount, unit_atom}
-
-      _ ->
-        nil
-    end
-  end
+  defp calculate_relative_time(_now, _time_range), do: nil
 
   # Apply date filter to query
   defp apply_date_filter(query, {nil, nil}), do: query
@@ -1340,28 +1332,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     }
   end
 
-  # Build current URI for navbar link preservation
-  defp build_search_uri(filters) do
-    # Filter out empty values
-    url_params =
-      filters
-      |> Enum.filter(fn
-        # Skip empty lists (methods or any other list fields)
-        {_key, list} when is_list(list) -> length(list) > 0
-        {"row_limit", "100"} -> false
-        {_key, ""} -> false
-        {_key, nil} -> false
-        {_key, _value} -> true
-      end)
-      |> Enum.into(%{})
-
-    if map_size(url_params) > 0 do
-      "/search?" <> URI.encode_query(url_params)
-    else
-      "/search"
-    end
-  end
-
   # Build URI preserving all params from URL (including non-search params like tab)
   defp build_uri_with_all_params(path, all_params, page_filters) do
     # Start with all params from URL
@@ -1386,5 +1356,4 @@ defmodule ReactiveProxyWeb.SearchLive do
       path
     end
   end
-
 end

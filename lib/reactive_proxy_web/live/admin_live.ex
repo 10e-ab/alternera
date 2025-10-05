@@ -58,7 +58,8 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   @impl true
-  def handle_params(%{"admin_tab" => tab} = params, _uri, socket) when tab in ["users", "tenants"] do
+  def handle_params(%{"admin_tab" => tab} = params, _uri, socket)
+      when tab in ["users", "tenants"] do
     # Update current_uri to preserve query params
     current_uri = build_admin_uri(params)
     {:noreply, socket |> assign(:active_tab, tab) |> assign(:current_uri, current_uri)}

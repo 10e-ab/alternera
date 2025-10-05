@@ -9,6 +9,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   use GenServer
 
+  # 64KB inline threshold - same as HTTP exchanges
+  @inline_threshold 64 * 1024
+
   # Client API
 
   @doc """
@@ -173,18 +176,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
       # Record message to database asynchronously
       Task.start(fn ->
+        # Store payload based on size and settings
+        {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
+
         create_message(
-          %{
-            # This is the database ID
-            session_id: session.id,
-            direction: to_string(direction),
-            # message_type is used to select the action, then removed before passing to Ash
-            _message_type: to_string(message_type),
-            payload_size: payload_size,
-            payload_preview: generate_preview(payload),
-            sequence_number: new_counter
-            # opcode and timestamp are set automatically by the Ash action
-          },
+          Map.merge(
+            %{
+              # This is the database ID
+              session_id: session.id,
+              direction: to_string(direction),
+              # message_type is used to select the action, then removed before passing to Ash
+              _message_type: to_string(message_type),
+              payload_size: payload_size,
+              payload_preview: generate_preview(payload),
+              sequence_number: new_counter,
+              is_truncated: is_truncated
+              # opcode and timestamp are set automatically by the Ash action
+            },
+            payload_attrs
+          ),
           session.tenant_id
         )
       end)
@@ -261,6 +271,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case Ash.create(changeset, tenant: tenant_id) do
       {:ok, session} ->
+        # Broadcast the new session to LiveView subscribers
+        broadcast_session_created(session)
         {:ok, session}
 
       {:error, error} ->
@@ -274,6 +286,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case Ash.update(changeset, tenant: session.tenant_id) do
       {:ok, session} ->
+        # Broadcast session update to LiveView subscribers
+        broadcast_session_updated(session)
         {:ok, session}
 
       {:error, error} ->
@@ -337,6 +351,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case result do
       {:ok, message} ->
+        # Broadcast message creation to LiveView subscribers
+        broadcast_message_created(message, tenant_id)
         message
 
       {:error, reason} ->
@@ -354,4 +370,68 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp generate_preview(_), do: nil
+
+  # Store payload based on size, settings, and masking requirements
+  defp store_payload(payload, tenant_id) when is_binary(payload) do
+    payload_size = byte_size(payload)
+
+    # Apply masking first if configured
+    masked_payload =
+      if String.printable?(payload) do
+        ReactiveProxy.DataMasker.mask_body(payload, tenant_id)
+      else
+        payload
+      end
+
+    cond do
+      # Small payloads: store inline
+      payload_size < @inline_threshold ->
+        if String.printable?(masked_payload) do
+          {%{payload_text: masked_payload, payload_storage_type: "inline_text"}, false}
+        else
+          {%{payload_binary: masked_payload, payload_storage_type: "inline_binary"}, false}
+        end
+
+      # Large payloads: check if domain is in save_large_payload_to_file_domains
+      # For now, truncate to 64KB (file storage can be implemented later)
+      true ->
+        # TODO: Implement file storage for allowed domains
+        # For now, truncate to inline threshold
+        truncated = binary_part(masked_payload, 0, @inline_threshold)
+
+        if String.printable?(truncated) do
+          {%{payload_text: truncated, payload_storage_type: "inline_text"}, true}
+        else
+          {%{payload_binary: truncated, payload_storage_type: "inline_binary"}, true}
+        end
+    end
+  end
+
+  defp store_payload(_, _), do: {%{payload_storage_type: "inline_text"}, false}
+
+  # Broadcast helper functions for real-time updates
+
+  defp broadcast_session_created(session) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "proxy:#{session.tenant_id}:websocket_sessions",
+      {:websocket_session_created, session}
+    )
+  end
+
+  defp broadcast_session_updated(session) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "proxy:#{session.tenant_id}:websocket_sessions",
+      {:websocket_session_updated, session}
+    )
+  end
+
+  defp broadcast_message_created(message, tenant_id) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "proxy:#{tenant_id}:websocket_messages",
+      {:websocket_message_created, message}
+    )
+  end
 end
