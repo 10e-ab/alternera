@@ -10,44 +10,126 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :loading, :boolean, default: false
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
+  attr :time_range, :integer, default: 5
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
 
   def passthrough_hosts_table(assigns) do
     ~H"""
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
-      <%!-- Header with title and search --%>
-      <div class="p-6 border-b border-gray-200 dark:border-gray-700">
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-            All Passthrough Hosts
-            <span :if={@hosts_data} class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
-              ({@hosts_data.total_count} total)
-            </span>
-          </h3>
+    <%!-- Filter Panel --%>
+    <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+      <form phx-change="filter_hosts">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <%!-- Host Filter --%>
+          <div>
+            <label for="host-filter" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              Host
+            </label>
+            <input
+              type="text"
+              id="host-filter"
+              name="host_filter"
+              value={Map.get(@hosts_data || %{}, :host_filter, "")}
+              phx-debounce="300"
+              placeholder="Search host..."
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+            />
+          </div>
 
-          <%!-- Filter input --%>
-          <div class="relative">
-            <form phx-change="filter_hosts">
-              <input
-                type="text"
-                name="filter"
-                value={Map.get(@hosts_data || %{}, :filter, "")}
-                phx-debounce="300"
-                placeholder="Filter by host or protocol (http, https, fallback)..."
-                class="pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white w-96"
-              />
-            </form>
-            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
-                />
-              </svg>
-            </div>
+          <%!-- Protocol Filter --%>
+          <div>
+            <label for="protocol-filter" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              Type
+            </label>
+            <select
+              id="protocol-filter"
+              name="protocol_filter"
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="" selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == ""}>
+                All
+              </option>
+              <option
+                value="https"
+                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "https"}
+              >
+                HTTPS
+              </option>
+              <option
+                value="http"
+                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "http"}
+              >
+                HTTP
+              </option>
+              <option
+                value="fallback"
+                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "fallback"}
+              >
+                Fallback
+              </option>
+            </select>
+          </div>
+
+          <%!-- Time Range Filter --%>
+          <div>
+            <label for="time-range" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              Time Range
+            </label>
+            <select
+              id="time-range"
+              name="time_range"
+              phx-change="change_time_range"
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
+              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
+              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
+              <option value="60" selected={@time_range == 60}>Last hour</option>
+              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
+              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
+              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
+              <option value="20160" selected={@time_range == 20160}>Last 14 days</option>
+              <option value="43200" selected={@time_range == 43200}>Last 30 days</option>
+            </select>
           </div>
         </div>
+
+        <%!-- Filter Actions --%>
+        <div class="flex items-center justify-end gap-2 mt-4">
+          <.button type="button" phx-click="clear_passthrough_filters">
+            Clear Filters
+          </.button>
+          <span
+            :if={@paused && @pending_updates > 0}
+            class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+          >
+            {@pending_updates} pending
+          </span>
+          <.button
+            type="button"
+            phx-click="toggle_pause"
+            phx-disable-with="Processing..."
+            class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+          >
+            <%= if @paused do %>
+              <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+            <% end %>
+          </.button>
+        </div>
+      </form>
+    </div>
+
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
+      <%!-- Header with title --%>
+      <div class="p-6 border-b border-gray-200 dark:border-gray-700">
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+          All Passthrough Hosts
+          <span :if={@hosts_data} class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
+            ({@hosts_data.total_count} total)
+          </span>
+        </h3>
       </div>
 
       <%!-- Table --%>

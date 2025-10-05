@@ -14,55 +14,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :time_range, :integer, default: 5
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
 
   def passthrough_stats_component(assigns) do
     ~H"""
     <div class="space-y-6">
-      <%!-- Time Range Controls --%>
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center">
-            <svg
-              class="w-5 h-5 text-blue-600 dark:text-blue-400 mr-2"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            </svg>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Showing statistics for the last {format_time_range(@time_range)}
-            </span>
-          </div>
-
-          <form phx-change="change_time_range" class="flex items-center gap-2">
-            <label for="time-range" class="text-sm text-gray-600 dark:text-gray-400">
-              Time range:
-            </label>
-            <select
-              id="time-range"
-              name="time_range"
-              class="text-sm border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-            >
-              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
-              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
-              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
-              <option value="60" selected={@time_range == 60}>Last hour</option>
-              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
-              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
-              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
-              <option value="20160" selected={@time_range == 20160}>Last 14 days</option>
-              <option value="43200" selected={@time_range == 43200}>Last 30 days</option>
-            </select>
-          </form>
-        </div>
-      </div>
-
       <%!-- Statistics Cards --%>
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <%!-- HTTPS Passthrough (Ignored Hosts) --%>
@@ -223,6 +180,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         loading={@hosts_loading}
         streams={@streams}
         passthrough_hosts_stream={@passthrough_hosts_stream}
+        time_range={@time_range}
+        paused={@paused}
+        pending_updates={@pending_updates}
       />
     </div>
     """
