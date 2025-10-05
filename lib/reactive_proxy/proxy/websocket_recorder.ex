@@ -214,12 +214,22 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   @impl true
   def handle_cast({:record_close, session_id, code, reason}, state) do
-    if session = get_in(state, [:sessions, session_id]) do
-      stats = get_in(state, [:stats, session_id]) || %{}
+    # Try to get session from memory first
+    session = get_in(state, [:sessions, session_id])
+    stats = get_in(state, [:stats, session_id]) || %{}
 
+    # If not in memory, try to load from database
+    session =
+      session ||
+        case WebSocketSession.get_by_session_id(session_id, authorize?: false) do
+          {:ok, db_session} -> db_session
+          _ -> nil
+        end
+
+    if session do
       case close_session(session, code, reason, stats) do
         {:ok, _updated_session} ->
-          # Remove from active sessions
+          # Remove from active sessions (if it was in memory)
           new_state =
             state
             |> update_in([:sessions], &Map.delete(&1, session_id))
@@ -229,10 +239,14 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           {:noreply, new_state}
 
         {:error, reason} ->
-          Logger.error("Failed to close session: #{inspect(reason)}")
+          Logger.error("Failed to close session #{session_id}: #{inspect(reason)}")
           {:noreply, state}
       end
     else
+      Logger.warning(
+        "Attempted to close session #{session_id} but it was not found in memory or database"
+      )
+
       {:noreply, state}
     end
   end
