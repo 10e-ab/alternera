@@ -2574,6 +2574,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   WebSocketHandler.close_connection(ws_session, code, reason)
                   :gen_tcp.close(client_socket)
 
+                {:ping, payload} ->
+                  WebSocketRecorder.record_message(session_id, :client_to_server, :ping, payload)
+
+                {:pong, payload} ->
+                  WebSocketRecorder.record_message(session_id, :client_to_server, :pong, payload)
+
                 _ ->
                   :ok
               end
@@ -2619,6 +2625,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   WebSocketHandler.close_connection(ws_session, code, reason)
                   :gen_tcp.close(client_socket)
 
+                {:ping, payload} ->
+                  WebSocketRecorder.record_message(session_id, :server_to_client, :ping, payload)
+
+                {:pong, payload} ->
+                  WebSocketRecorder.record_message(session_id, :server_to_client, :pong, payload)
+
                 _ ->
                   :ok
               end
@@ -2656,18 +2668,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       msg ->
         Logger.warning("[WS #{session_id}] Unexpected message in WebSocket loop: #{inspect(msg)}")
         websocket_loop(client_socket, upstream_socket, ws_session, session_id)
-    after
-      30_000 ->
-        # Send ping to keep connection alive
-        case WebSocketHandler.send_ping(ws_session) do
-          {:ok, updated_session} ->
-            websocket_loop(client_socket, upstream_socket, updated_session, session_id)
-
-          _ ->
-            Logger.warning("[WS #{session_id}] Failed to send ping, closing connection")
-            WebSocketHandler.close_connection(ws_session, 1001, "Ping Failed")
-            :gen_tcp.close(client_socket)
-        end
     end
   end
 

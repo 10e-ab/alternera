@@ -169,6 +169,15 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
 
                       <div>
                         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Message Type:
+                        </span>
+                        <div class="mt-1">
+                          {render_message_type_badge(assigns, message.message_type)}
+                        </div>
+                      </div>
+
+                      <div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                           Opcode:
                         </span>
                         <div class="mt-1">

@@ -76,7 +76,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
       WebSocketSession
       |> Ash.Query.new()
       |> Ash.Query.filter(status in ["connected", "connecting"])
-      |> Ash.Query.filter(connected_at < ^stale_cutoff)
+      |> Ash.Query.filter(updated_at < ^stale_cutoff)
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
       {:ok, stale_sessions} ->
@@ -99,7 +99,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
                 })
 
               case Ash.update(changeset, tenant: session.tenant_id) do
-                {:ok, _} ->
+                {:ok, updated_session} ->
+                  # Broadcast session update to LiveView subscribers
+                  Phoenix.PubSub.broadcast(
+                    ReactiveProxy.PubSub,
+                    "proxy:#{updated_session.tenant_id}:websocket_sessions",
+                    {:websocket_session_updated, updated_session}
+                  )
+
                   :ok
 
                 {:error, error} ->

@@ -3669,6 +3669,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     Ash.Query.filter(query, status == "closed")
   end
 
+  # Catch-all for invalid status values (e.g., HTTP status codes from other tabs)
+  defp apply_ws_status_filter(query, _invalid), do: query
+
   defp apply_ws_upstream_host_filter(query, nil), do: query
   defp apply_ws_upstream_host_filter(query, ""), do: query
 

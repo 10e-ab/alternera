@@ -334,6 +334,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case Ash.update(changeset, tenant: session.tenant_id) do
       {:ok, session} ->
+        # Broadcast session update to LiveView subscribers
+        broadcast_session_updated(session)
         {:ok, session}
 
       {:error, error} ->
