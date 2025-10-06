@@ -681,10 +681,10 @@
               <div>
                 <p class="text-sm text-gray-700 dark:text-gray-300">
                   Showing
-                  <span class="font-medium">{(@recorded_page - 1) * @recorded_per_page + 1}</span>
+                  <span class="font-medium">{if @displayed_count > 0, do: (@recorded_page - 1) * @recorded_per_page + 1, else: 0}</span>
                   to
                   <span class="font-medium">
-                    {min(@recorded_page * @recorded_per_page, @recorded_total_count)}
+                    {(@recorded_page - 1) * @recorded_per_page + @displayed_count}
                   </span>
                   of <span class="font-medium">{@recorded_total_count}</span>
                   requests
