@@ -1005,17 +1005,17 @@
             <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="bg-gray-50 dark:bg-gray-900">
                 <tr>
-                  <th class="w-96 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    Connected At
+                  </th>
+                  <th class="w-[32rem] px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     URL
                   </th>
-                  <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     Status
                   </th>
-                  <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     Upstream Host
-                  </th>
-                  <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    Connected At
                   </th>
                   <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     Duration
@@ -1043,14 +1043,21 @@
                   <td colspan="7" class="p-0">
                     <!-- Main row content -->
                     <div class="main-row-content table table-fixed w-full cursor-pointer">
-                      <div class="table-cell w-96 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                      <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                        <%= if session.connected_at do %>
+                          {format_timestamp(session.connected_at, @timezone)}
+                        <% else %>
+                          -
+                        <% end %>
+                      </div>
+                      <div class="table-cell w-[32rem] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
                         <div class="truncate">
                           <span class="cursor-help" title={session.upstream_url}>
                             {session.upstream_url}
                           </span>
                         </div>
                       </div>
-                      <div class="table-cell w-48 px-6 py-4 whitespace-nowrap align-middle">
+                      <div class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle">
                         <div class="flex items-center gap-2">
                           <%!-- Pulsing dot indicator for active sessions --%>
                           <span
@@ -1094,15 +1101,8 @@
                           </span>
                         </div>
                       </div>
-                      <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-300 align-middle">
+                      <div class="table-cell w-28 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-300 align-middle">
                         {session.upstream_host}:{session.upstream_port}
-                      </div>
-                      <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
-                        <%= if session.connected_at do %>
-                          {format_timestamp(session.connected_at, @timezone)}
-                        <% else %>
-                          -
-                        <% end %>
                       </div>
                       <div class="table-cell w-28 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                         {format_duration(session)}

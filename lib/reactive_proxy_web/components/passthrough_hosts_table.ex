@@ -140,12 +140,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               <th scope="col" class="px-6 py-3 text-left">
                 <button
                   phx-click="sort_hosts"
-                  phx-value-field="name"
+                  phx-value-field="last_accessed"
                   class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
                 >
-                  Host
+                  Last Accessed
                   <.sort_indicator
-                    field="name"
+                    field="last_accessed"
                     current_sort={@hosts_data[:sort_by]}
                     sort_order={@hosts_data[:sort_order]}
                   />
@@ -154,12 +154,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               <th scope="col" class="px-6 py-3 text-left">
                 <button
                   phx-click="sort_hosts"
-                  phx-value-field="last_accessed"
+                  phx-value-field="name"
                   class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
                 >
-                  Last Accessed
+                  Host
                   <.sort_indicator
-                    field="last_accessed"
+                    field="name"
                     current_sort={@hosts_data[:sort_by]}
                     sort_order={@hosts_data[:sort_order]}
                   />
@@ -226,19 +226,19 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               class="hover:bg-gray-50 dark:hover:bg-gray-700"
             >
               <td class="px-6 py-4 whitespace-nowrap">
-                <div
-                  class="text-sm font-medium text-gray-900 dark:text-white max-w-xs overflow-hidden text-ellipsis"
-                  title={host.host}
-                >
-                  {host.host}
-                </div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
                   {format_datetime(host.last_seen)}
                 </div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">
                   {time_ago(host.last_seen)}
+                </div>
+              </td>
+              <td class="px-6 py-4 whitespace-nowrap">
+                <div
+                  class="text-sm font-medium text-gray-900 dark:text-white max-w-xs overflow-hidden text-ellipsis"
+                  title={host.host}
+                >
+                  {host.host}
                 </div>
               </td>
               <td class="px-6 py-4 whitespace-nowrap">
