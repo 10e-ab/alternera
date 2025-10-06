@@ -596,10 +596,18 @@
                 <option value="30" selected={@recorded_time_range == 30}>Last 30 minutes</option>
                 <option value="60" selected={@recorded_time_range == 60}>Last hour</option>
                 <option value="360" selected={@recorded_time_range == 360}>Last 6 hours</option>
-                <option value="1440" selected={@recorded_time_range == 1440}>Last 24 hours</option>
-                <option value="10080" selected={@recorded_time_range == 10080}>Last 7 days</option>
-                <option value="20160" selected={@recorded_time_range == 20160}>Last 14 days</option>
-                <option value="43200" selected={@recorded_time_range == 43200}>Last 30 days</option>
+                <option value="1440" selected={@recorded_time_range == 1440}>
+                  Last 24 hours
+                </option>
+                <option value="10080" selected={@recorded_time_range == 10080}>
+                  Last 7 days
+                </option>
+                <option value="20160" selected={@recorded_time_range == 20160}>
+                  Last 14 days
+                </option>
+                <option value="43200" selected={@recorded_time_range == 43200}>
+                  Last 30 days
+                </option>
               </select>
             </div>
           </div>
@@ -681,7 +689,11 @@
               <div>
                 <p class="text-sm text-gray-700 dark:text-gray-300">
                   Showing
-                  <span class="font-medium">{if @displayed_count > 0, do: (@recorded_page - 1) * @recorded_per_page + 1, else: 0}</span>
+                  <span class="font-medium">
+                    {if @displayed_count > 0,
+                      do: (@recorded_page - 1) * @recorded_per_page + 1,
+                      else: 0}
+                  </span>
                   to
                   <span class="font-medium">
                     {(@recorded_page - 1) * @recorded_per_page + @displayed_count}
@@ -912,9 +924,33 @@
                   name="filters[status]"
                   class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
-                  <option value="all" selected={Map.get(assigns, :ws_session_filters, %{}) |> Map.get("status", "all") == "all"}>All</option>
-                  <option value="active" selected={Map.get(assigns, :ws_session_filters, %{}) |> Map.get("status", "all") == "active"}>Active</option>
-                  <option value="disconnected" selected={Map.get(assigns, :ws_session_filters, %{}) |> Map.get("status", "all") == "disconnected"}>Disconnected</option>
+                  <option
+                    value="all"
+                    selected={
+                      Map.get(assigns, :ws_session_filters, %{}) |> Map.get("status", "all") ==
+                        "all"
+                    }
+                  >
+                    All
+                  </option>
+                  <option
+                    value="active"
+                    selected={
+                      Map.get(assigns, :ws_session_filters, %{}) |> Map.get("status", "all") ==
+                        "active"
+                    }
+                  >
+                    Active
+                  </option>
+                  <option
+                    value="disconnected"
+                    selected={
+                      Map.get(assigns, :ws_session_filters, %{}) |> Map.get("status", "all") ==
+                        "disconnected"
+                    }
+                  >
+                    Disconnected
+                  </option>
                 </select>
               </div>
               <%!-- Upstream Host Filter --%>
@@ -929,7 +965,9 @@
                   type="text"
                   id="ws-session-upstream-host"
                   name="filters[upstream_host]"
-                  value={Map.get(assigns, :ws_session_filters, %{}) |> Map.get("upstream_host", "")}
+                  value={
+                    Map.get(assigns, :ws_session_filters, %{}) |> Map.get("upstream_host", "")
+                  }
                   placeholder="Search upstream host..."
                   class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
                 />
@@ -1053,7 +1091,7 @@
                       <div class="table-cell w-[32rem] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
                         <div class="truncate">
                           <span class="cursor-help" title={session.upstream_url}>
-                            {session.upstream_url}
+                            {strip_query_params(session.upstream_url)}
                           </span>
                         </div>
                       </div>
@@ -1119,118 +1157,233 @@
                     
 <!-- Expanded details section -->
                     <div
-                      class="row-details px-6 pb-4 border-t border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700"
+                      class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
                       style="display: none;"
                     >
-                      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-4">
+                      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                         <!-- Left Column: Session Details -->
                         <div class="space-y-4">
-                          <div>
-                            <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                              Session Details
-                            </h4>
-                            <dl class="space-y-2">
-                              <div class="flex items-start">
-                                <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                  Session ID:
-                                </dt>
-                                <dd class="text-sm text-gray-900 dark:text-gray-100 font-mono">
-                                  {session.session_id}
-                                </dd>
-                              </div>
-                              <div class="flex items-start">
-                                <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                  Client:
-                                </dt>
-                                <dd class="text-sm text-gray-900 dark:text-gray-100">
-                                  {session.client_ip}:{session.client_port}
-                                </dd>
-                              </div>
-                              <div class="flex items-start">
-                                <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                  Protocol:
-                                </dt>
-                                <dd class="text-sm text-gray-900 dark:text-gray-100">
-                                  {session.protocol}
-                                </dd>
-                              </div>
-                              <div class="flex items-start">
-                                <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                  URL Path:
-                                </dt>
-                                <dd class="text-sm text-gray-900 dark:text-gray-100 font-mono break-all">
-                                  {case URI.parse(session.upstream_url) do
-                                    %URI{scheme: scheme, host: host, port: port, path: path} ->
-                                      "#{scheme}://#{host}:#{port}#{path || "/"}"
+                          <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
+                            Session Details
+                          </h4>
 
-                                    _ ->
-                                      session.upstream_url
-                                  end}
-                                </dd>
-                              </div>
-                              <%= if session.query_params && map_size(session.query_params) > 0 do %>
-                                <div class="flex items-start">
-                                  <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                    Query Params:
-                                  </dt>
-                                  <dd class="text-sm text-gray-900 dark:text-gray-100">
-                                    <dl class="space-y-1">
-                                      <%= for {key, value} <- session.query_params do %>
-                                        <div class="flex items-start gap-2">
-                                          <dt class="font-mono text-xs text-gray-600 dark:text-gray-400">
-                                            {key}:
-                                          </dt>
-                                          <dd class="font-mono text-xs text-gray-900 dark:text-gray-100 break-all">
-                                            {value}
-                                          </dd>
-                                        </div>
-                                      <% end %>
-                                    </dl>
-                                  </dd>
-                                </div>
-                              <% end %>
-                              <%= if session.close_code do %>
-                                <div class="flex items-start">
-                                  <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                    Close Code:
-                                  </dt>
-                                  <dd class="text-sm text-gray-900 dark:text-gray-100">
-                                    {session.close_code}
-                                  </dd>
-                                </div>
-                              <% end %>
-                              <%= if session.close_reason do %>
-                                <div class="flex items-start">
-                                  <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                                    Close Reason:
-                                  </dt>
-                                  <dd class="text-sm text-gray-900 dark:text-gray-100">
-                                    {session.close_reason}
-                                  </dd>
-                                </div>
-                              <% end %>
-                            </dl>
+                          <div>
+                            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Session ID:
+                            </span>
+                            <div class="mt-1 flex items-center gap-2">
+                              <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
+                                {session.session_id}
+                              </p>
+                              <button
+                                type="button"
+                                phx-hook="CopyContent"
+                                id={"copy-session-id-#{session.id}"}
+                                data-copy-text={session.session_id}
+                                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                                title="Copy session ID to clipboard"
+                              >
+                                <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
+
+                          <div>
+                            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Client:
+                            </span>
+                            <div class="mt-1">
+                              <p class="text-sm text-gray-600 dark:text-gray-400">
+                                {session.client_ip}:{session.client_port}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div>
+                            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Protocol:
+                            </span>
+                            <div class="mt-1">
+                              <p class="text-sm text-gray-600 dark:text-gray-400">
+                                {session.protocol}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div>
+                            <div class="flex items-center justify-between mb-1">
+                              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                URL:
+                              </span>
+                            </div>
+                            <div class="mt-1 flex items-center gap-2">
+                              <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
+                                {case URI.parse(session.upstream_url) do
+                                  %URI{scheme: scheme, host: host, port: port, path: path} ->
+                                    "#{scheme}://#{host}:#{port}#{path || "/"}"
+
+                                  _ ->
+                                    session.upstream_url
+                                end}
+                              </p>
+                              <button
+                                type="button"
+                                phx-hook="CopyContent"
+                                id={"copy-session-url-#{session.id}"}
+                                data-copy-text={session.upstream_url}
+                                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                                title="Copy URL to clipboard"
+                              >
+                                <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <%= if session.query_params && map_size(session.query_params) > 0 do %>
+                            <div>
+                              <div class="flex items-center justify-between">
+                                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                  Query Parameters:
+                                </span>
+                                <button
+                                  type="button"
+                                  phx-hook="CopyContent"
+                                  id={"copy-session-query-params-#{session.id}"}
+                                  data-copy-text={
+                                    Enum.map(session.query_params, fn {k, v} -> "#{k}=#{v}" end)
+                                    |> Enum.join("\n")
+                                  }
+                                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                                  title="Copy all query parameters to clipboard"
+                                >
+                                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                                </button>
+                              </div>
+                              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+                                <dl class="text-xs space-y-1">
+                                  <%= for {key, value} <- session.query_params do %>
+                                    <div class="flex items-start">
+                                      <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                                        {key}:
+                                      </dt>
+                                      <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+                                        {value}
+                                      </dd>
+                                    </div>
+                                  <% end %>
+                                </dl>
+                              </div>
+                            </div>
+                          <% end %>
+
+                          <%= if session.close_code do %>
+                            <div>
+                              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                Close Code:
+                              </span>
+                              <div class="mt-1">
+                                <p class="text-sm text-gray-600 dark:text-gray-400">
+                                  {session.close_code}
+                                </p>
+                              </div>
+                            </div>
+                          <% end %>
+
+                          <%= if session.close_reason do %>
+                            <div>
+                              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                Close Reason:
+                              </span>
+                              <div class="mt-1">
+                                <p class="text-sm text-gray-600 dark:text-gray-400">
+                                  {session.close_reason}
+                                </p>
+                              </div>
+                            </div>
+                          <% end %>
                         </div>
                         
 <!-- Right Column: Headers -->
                         <div class="space-y-4">
-                          <div>
-                            <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                              Request Headers
-                            </h4>
-                            <div class="bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3">
-                              <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-64 overflow-y-auto"><%= if session.headers && map_size(session.headers) > 0 do %><%= Jason.encode!(session.headers, pretty: true) %><% else %>No headers<% end %></pre>
+                          <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
+                            Headers & Metadata
+                          </h4>
+
+                          <%= if session.headers && map_size(session.headers) > 0 do %>
+                            <div>
+                              <div class="flex items-center justify-between">
+                                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                  Headers:
+                                </span>
+                                <button
+                                  type="button"
+                                  phx-hook="CopyContent"
+                                  id={"copy-session-headers-#{session.id}"}
+                                  data-copy-text={
+                                    Enum.map(session.headers, fn
+                                      {k, v} when is_list(v) ->
+                                        Enum.map(v, fn val -> "#{k}: #{val}" end)
+                                        |> Enum.join("\n")
+
+                                      {k, v} ->
+                                        "#{k}: #{v}"
+                                    end)
+                                    |> Enum.join("\n")
+                                  }
+                                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                                  title="Copy all headers to clipboard"
+                                >
+                                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                                </button>
+                              </div>
+                              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+                                <dl class="text-xs space-y-1">
+                                  <%= for {key, value} <- session.headers do %>
+                                    <%= if is_list(value) do %>
+                                      <%!-- Handle headers with multiple values --%>
+                                      <%= for single_value <- value do %>
+                                        <div class="flex items-start">
+                                          <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                                            {key}:
+                                          </dt>
+                                          <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+                                            {single_value}
+                                          </dd>
+                                        </div>
+                                      <% end %>
+                                    <% else %>
+                                      <%!-- Handle single value headers --%>
+                                      <div class="flex items-start">
+                                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                                          {key}:
+                                        </dt>
+                                        <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+                                          {value}
+                                        </dd>
+                                      </div>
+                                    <% end %>
+                                  <% end %>
+                                </dl>
+                              </div>
                             </div>
-                          </div>
+                          <% else %>
+                            <div>
+                              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                Headers:
+                              </span>
+                              <div class="mt-1">
+                                <p class="text-sm text-gray-500 dark:text-gray-400">No headers</p>
+                              </div>
+                            </div>
+                          <% end %>
 
                           <%= if session.metadata && map_size(session.metadata) > 0 do %>
                             <div>
-                              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                                Metadata
-                              </h4>
-                              <div class="bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3">
-                                <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-64 overflow-y-auto"><%= Jason.encode!(session.metadata, pretty: true) %></pre>
+                              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                Metadata:
+                              </span>
+                              <div class="mt-1 bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-700 p-3">
+                                <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= Jason.encode!(session.metadata, pretty: true) %></pre>
                               </div>
                             </div>
                           <% end %>
@@ -1238,7 +1391,7 @@
                       </div>
 
                       <%!-- Actions --%>
-                      <div class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-600">
+                      <div class="mt-6 pt-4 border-t border-gray-300 dark:border-gray-600">
                         <button
                           phx-click="view_ws_messages"
                           phx-value-session-id={session.id}
@@ -1491,8 +1644,8 @@
                 </label>
                 <input
                   type="text"
-                  name="ws_message_filters[payload_search]"
-                  value={@ws_message_filters["payload_search"] || ""}
+                  name="ws_message_filters[payload]"
+                  value={@ws_message_filters["payload"] || ""}
                   placeholder="Search payload..."
                   class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
