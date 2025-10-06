@@ -38,7 +38,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
               </th>
-              <th class="w-96 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-[36rem] px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 URL
               </th>
               <th class="w-36 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
@@ -47,8 +47,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
               <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Size
               </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Sequence
+              <th class="w-16 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                Seq
               </th>
               <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Payload Preview
@@ -81,7 +81,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     {format_timestamp(message.timestamp, @timezone)}
                   </div>
-                  <div class="table-cell w-96 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                  <div class="table-cell w-[36rem] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
                     <div class="truncate">
                       <span class="cursor-help" title={get_session_url(message)}>
                         {get_session_url(message)}
@@ -94,7 +94,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     {format_bytes(message.payload_size)}
                   </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                  <div class="table-cell w-16 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     #{message.sequence_number}
                   </div>
                   <div class="table-cell min-w-0 px-6 py-4 text-sm text-gray-600 dark:text-gray-300 truncate align-middle">
@@ -104,130 +104,238 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 
     <!-- Expanded details section (shown when expanded) -->
                 <div
-                  class="row-details px-6 pb-4 border-t border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700"
+                  class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
                   style="display: none;"
                 >
-                  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-4">
+                  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <!-- Left Column: Message Details -->
-                    <div class="space-y-4">
+                    <div class="space-y-4" id={"ws-details-#{message.id}"}>
+                      <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
+                        Message Details
+                      </h4>
+
                       <div>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                          Message Details
-                        </h4>
-                        <dl class="space-y-2">
-                          <div class="flex items-start">
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              Message ID:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100 font-mono">
-                              {message.id}
-                            </dd>
-                          </div>
-                          <div class="flex items-start">
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              Session ID:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100 font-mono">
-                              {message.session_id}
-                            </dd>
-                          </div>
-                          <div class="flex items-start">
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              Sequence:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100">
-                              #{message.sequence_number}
-                            </dd>
-                          </div>
-                          <div class="flex items-start">
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              Opcode:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100">
-                              {message.opcode} ({format_opcode_description(message.opcode)})
-                            </dd>
-                          </div>
-                          <div class="flex items-start">
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              Flags:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100 flex gap-2">
-                              <span
-                                :if={message.is_masked}
-                                class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-                              >
-                                Masked
-                              </span>
-                              <span
-                                :if={message.is_compressed}
-                                class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-                              >
-                                Compressed
-                              </span>
-                              <span
-                                :if={message.is_fragmented}
-                                class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-                              >
-                                Fragmented
-                              </span>
-                              <span
-                                :if={
-                                  !message.is_masked && !message.is_compressed &&
-                                    !message.is_fragmented
-                                }
-                                class="text-gray-500 dark:text-gray-400"
-                              >
-                                None
-                              </span>
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-                      
-    <!-- Session Details -->
-                      <div :if={message.session}>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                          Session Details
-                        </h4>
-                        <dl class="space-y-2">
-                          <div class="flex items-start">
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              URL:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100 font-mono break-all">
-                              {format_session_url(message.session)}
-                            </dd>
-                          </div>
-                          <div
-                            :if={
-                              message.session.query_params &&
-                                map_size(message.session.query_params) > 0
-                            }
-                            class="flex items-start"
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Message ID:
+                        </span>
+                        <div class="mt-1 flex items-center gap-2">
+                          <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
+                            {message.id}
+                          </p>
+                          <button
+                            type="button"
+                            phx-hook="CopyContent"
+                            id={"copy-ws-message-id-#{message.id}"}
+                            data-copy-text={message.id}
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy message ID to clipboard"
                           >
-                            <dt class="text-sm font-medium text-gray-600 dark:text-gray-400 w-32">
-                              Query Params:
-                            </dt>
-                            <dd class="text-sm text-gray-900 dark:text-gray-100">
-                              <div
-                                :for={{key, value} <- message.session.query_params}
-                                class="font-mono"
-                              >
-                                <span class="text-gray-600 dark:text-gray-400">{key}:</span> {value}
-                              </div>
-                            </dd>
-                          </div>
-                        </dl>
+                            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Session ID:
+                        </span>
+                        <div class="mt-1 flex items-center gap-2">
+                          <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
+                            {message.session_id}
+                          </p>
+                          <button
+                            type="button"
+                            phx-hook="CopyContent"
+                            id={"copy-ws-session-id-#{message.id}"}
+                            data-copy-text={message.session_id}
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy session ID to clipboard"
+                          >
+                            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Sequence:
+                        </span>
+                        <div class="mt-1">
+                          <p class="text-sm text-gray-600 dark:text-gray-400">
+                            #{message.sequence_number}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Opcode:
+                        </span>
+                        <div class="mt-1">
+                          <p class="text-sm text-gray-600 dark:text-gray-400">
+                            {message.opcode} ({format_opcode_description(message.opcode)})
+                          </p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Flags:
+                        </span>
+                        <div class="mt-1 flex gap-2">
+                          <span
+                            :if={message.is_masked}
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+                          >
+                            Masked
+                          </span>
+                          <span
+                            :if={message.is_compressed}
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                          >
+                            Compressed
+                          </span>
+                          <span
+                            :if={message.is_fragmented}
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                          >
+                            Fragmented
+                          </span>
+                          <span
+                            :if={
+                              !message.is_masked && !message.is_compressed &&
+                                !message.is_fragmented
+                            }
+                            class="text-sm text-gray-500 dark:text-gray-400"
+                          >
+                            None
+                          </span>
+                        </div>
+                      </div>
+
+                      <div :if={message.session}>
+                        <div class="flex items-center justify-between mb-1">
+                          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                            URL:
+                          </span>
+                        </div>
+                        <div class="mt-1 flex items-center gap-2">
+                          <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
+                            {format_session_url(message.session)}
+                          </p>
+                          <button
+                            type="button"
+                            phx-hook="CopyContent"
+                            id={"copy-ws-url-#{message.id}"}
+                            data-copy-text={format_session_url(message.session)}
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy URL to clipboard"
+                          >
+                            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div :if={
+                        message.session && message.session.query_params &&
+                          map_size(message.session.query_params) > 0
+                      }>
+                        <div class="flex items-center justify-between">
+                          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Query Parameters:
+                          </span>
+                          <button
+                            type="button"
+                            phx-hook="CopyContent"
+                            id={"copy-ws-query-params-#{message.id}"}
+                            data-copy-text={
+                              format_query_params_for_copy(message.session.query_params)
+                            }
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy all query parameters to clipboard"
+                          >
+                            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                          </button>
+                        </div>
+                        <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+                          <dl class="text-xs space-y-1">
+                            <div
+                              :for={{key, value} <- message.session.query_params}
+                              class="flex items-start"
+                            >
+                              <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                                {key}:
+                              </dt>
+                              <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+                                {value}
+                              </dd>
+                            </div>
+                          </dl>
+                        </div>
+                      </div>
+
+                      <div :if={
+                        message.session && message.session.headers &&
+                          map_size(message.session.headers) > 0
+                      }>
+                        <div class="flex items-center justify-between">
+                          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Headers:
+                          </span>
+                          <button
+                            type="button"
+                            phx-hook="CopyContent"
+                            id={"copy-ws-headers-#{message.id}"}
+                            data-copy-text={format_headers_for_copy(message.session.headers)}
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy all headers to clipboard"
+                          >
+                            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                          </button>
+                        </div>
+                        <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
+                          <dl class="text-xs space-y-1">
+                            <%= for {key, value} <- message.session.headers do %>
+                              <%= if is_list(value) do %>
+                                <%!-- Handle headers with multiple values --%>
+                                <%= for single_value <- value do %>
+                                  <div class="flex items-start">
+                                    <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                                      {key}:
+                                    </dt>
+                                    <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+                                      {single_value}
+                                    </dd>
+                                  </div>
+                                <% end %>
+                              <% else %>
+                                <%!-- Handle single value headers --%>
+                                <div class="flex items-start">
+                                  <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
+                                    {key}:
+                                  </dt>
+                                  <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+                                    {value}
+                                  </dd>
+                                </div>
+                              <% end %>
+                            <% end %>
+                          </dl>
+                        </div>
                       </div>
                     </div>
                     
     <!-- Right Column: Payload -->
                     <div class="space-y-4">
+                      <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
+                        Payload
+                      </h4>
+
                       <div>
-                        <div class="flex items-center justify-between mb-2">
-                          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200">
-                            Payload ({format_bytes(message.payload_size)})
-                          </h4>
+                        <div class="flex items-start justify-between mb-2">
+                          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Size: {format_bytes(message.payload_size)}
+                          </span>
                           <button
                             phx-hook="CopyContent"
                             id={"copy-ws-payload-#{message.id}"}
@@ -256,17 +364,17 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                             data-has-nested={to_string(get_payload_info(message, :has_nested))}
                             data-record-id={message.id}
                             data-record-type="websocket_message"
-                            class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-64 overflow-y-auto"
+                            class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-[70vh] overflow-y-auto"
                           ><%= format_full_payload(message) %></pre>
                         </div>
                       </div>
                       
     <!-- Metadata if present -->
                       <div :if={message.metadata && map_size(message.metadata) > 0}>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                          Metadata
-                        </h4>
-                        <div class="bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Metadata:
+                        </span>
+                        <div class="mt-1 bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3">
                           <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(
                               message.metadata
                             ) %></pre>
@@ -332,10 +440,19 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
 
   defp get_session_url(message) do
     case message do
-      %{session: %{upstream_url: url}} when is_binary(url) -> url
+      %{session: %{upstream_url: url}} when is_binary(url) -> strip_query_params(url)
       _ -> "N/A"
     end
   end
+
+  defp strip_query_params(url) when is_binary(url) do
+    case String.split(url, "?", parts: 2) do
+      [base_url, _query] -> base_url
+      [base_url] -> base_url
+    end
+  end
+
+  defp strip_query_params(_), do: ""
 
   defp render_direction_badge(assigns, direction) do
     case direction do
@@ -580,4 +697,28 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
 
     if key, do: Map.get(info, key), else: info
   end
+
+  defp format_query_params_for_copy(params) when is_map(params) do
+    params
+    |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
+    |> Enum.join("\n")
+  end
+
+  defp format_query_params_for_copy(_), do: ""
+
+  defp format_headers_for_copy(headers) when is_map(headers) do
+    headers
+    |> Enum.map(fn
+      {key, value} when is_list(value) ->
+        # For headers with multiple values, format each on its own line
+        Enum.map(value, fn v -> "#{key}: #{v}" end)
+        |> Enum.join("\n")
+
+      {key, value} ->
+        "#{key}: #{value}"
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp format_headers_for_copy(_), do: ""
 end
