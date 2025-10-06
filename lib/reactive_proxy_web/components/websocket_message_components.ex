@@ -38,16 +38,13 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
               </th>
-              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-96 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 URL
               </th>
-              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-36 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Direction
               </th>
-              <th class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Type
-              </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Size
               </th>
               <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
@@ -78,26 +75,23 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 )
               ]}
             >
-              <td colspan="7" class="p-0">
+              <td colspan="6" class="p-0">
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
                   <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     {format_timestamp(message.timestamp, @timezone)}
                   </div>
-                  <div class="table-cell w-32 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
-                    <div class="truncate max-w-xs">
+                  <div class="table-cell w-96 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="truncate">
                       <span class="cursor-help" title={get_session_url(message)}>
                         {get_session_url(message)}
                       </span>
                     </div>
                   </div>
-                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm align-middle">
+                  <div class="table-cell w-36 px-6 py-4 whitespace-nowrap text-sm align-middle">
                     {render_direction_badge(assigns, message.direction)}
                   </div>
-                  <div class="table-cell w-28 px-6 py-4 whitespace-nowrap text-sm align-middle">
-                    {render_message_type_badge(assigns, message.message_type)}
-                  </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     {format_bytes(message.payload_size)}
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
@@ -338,7 +332,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
 
   defp get_session_url(message) do
     case message do
-      %{session: %{url: url}} when is_binary(url) -> url
+      %{session: %{upstream_url: url}} when is_binary(url) -> url
       _ -> "N/A"
     end
   end

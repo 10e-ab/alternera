@@ -220,13 +220,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       # Initialize WebSocket message filters and state
       |> assign(:ws_message_filters, %{
         "session_id" => "",
+        "url" => "",
         "direction" => "all",
         "message_type" => "all",
         "time_range" => to_string(time_range),
         "payload_search" => "",
         "size_min" => "",
         "size_max" => "",
-        "row_limit" => "50"
+        "row_limit" => "20"
       })
       |> then(fn socket ->
         assign(socket, :ws_message_filter_form, to_form(socket.assigns.ws_message_filters))
@@ -851,6 +852,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # User can refresh to see new messages with filters applied
         if filters["direction"] == "all" and filters["message_type"] == "all" and
              (!filters["session_id"] or filters["session_id"] == "") and
+             (!filters["url"] or filters["url"] == "") and
              (!filters["payload_search"] or filters["payload_search"] == "") do
           # Load the session relationship for proper display
           message_with_session =
@@ -1382,13 +1384,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Use the global time_range instead of resetting it
     initial_filters = %{
       "session_id" => "",
+      "url" => "",
       "direction" => "all",
       "message_type" => "all",
       "time_range" => to_string(socket.assigns.time_range),
       "payload_search" => "",
       "size_min" => "",
       "size_max" => "",
-      "row_limit" => "50"
+      "row_limit" => "20"
     }
 
     # Update filters and reload messages
@@ -4143,6 +4146,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp apply_ws_message_filters(query, filters) do
     query
     |> filter_ws_by_session_id(filters["session_id"])
+    |> filter_ws_by_url(filters["url"])
     |> filter_ws_by_direction(filters["direction"])
     |> filter_ws_by_message_type(filters["message_type"])
     |> filter_ws_by_time_range(filters["time_range"])
@@ -4156,6 +4160,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp filter_ws_by_session_id(query, _), do: query
+
+  defp filter_ws_by_url(query, url_search) when is_binary(url_search) and url_search != "" do
+    # Filter by session's upstream_url using ILIKE for case-insensitive partial match
+    Ash.Query.filter(query, contains(session.upstream_url, ^url_search))
+  end
+
+  defp filter_ws_by_url(query, _), do: query
 
   defp filter_ws_by_direction(query, direction)
        when direction in ["client_to_server", "server_to_client"] do
