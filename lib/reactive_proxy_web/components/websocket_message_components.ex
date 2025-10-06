@@ -109,7 +109,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 >
                   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <!-- Left Column: Message Details -->
-                    <div class="space-y-4" id={"ws-details-#{message.id}"}>
+                    <div class="space-y-4 w-full" id={"ws-details-#{message.id}"}>
                       <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
                         Message Details
                       </h4>
@@ -324,9 +324,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                         </div>
                       </div>
                     </div>
-                    
+
     <!-- Right Column: Payload -->
-                    <div class="space-y-4">
+                    <div class="space-y-4 w-full min-w-0">
                       <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
                         Payload
                       </h4>
