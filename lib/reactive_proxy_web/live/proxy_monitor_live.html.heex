@@ -534,7 +534,7 @@
                 value={@filters["request_body_size"] || ""}
                 placeholder=">100KB, <1MB, 500KB"
                 class={[
-                  "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2",
+                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
                   if Map.get(@filter_errors, :request_body_size) do
                     "border-red-500 dark:border-red-500 focus:ring-red-500"
                   else
@@ -563,7 +563,7 @@
                 value={@filters["response_body_size"] || ""}
                 placeholder=">100KB, <1MB, 500KB"
                 class={[
-                  "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2",
+                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
                   if Map.get(@filter_errors, :response_body_size) do
                     "border-red-500 dark:border-red-500 focus:ring-red-500"
                   else

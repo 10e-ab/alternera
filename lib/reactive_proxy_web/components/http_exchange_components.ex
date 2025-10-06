@@ -1368,8 +1368,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     request_display =
       if request_body_size > 0 do
-        truncated = if request_is_truncated, do: "✂️", else: ""
-        decompressed = if request_body_decompressed == true, do: "🗜️", else: ""
+        truncated = if request_is_truncated, do: " ✂️", else: ""
+        decompressed = if request_body_decompressed == true, do: " 🗜️", else: ""
         "⬆️ #{format_file_size(request_body_size)}#{decompressed}#{truncated}"
       else
         nil
@@ -1377,8 +1377,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     response_display =
       if status_code && response_body_size > 0 do
-        truncated = if response_is_truncated, do: "✂️", else: ""
-        decompressed = if response_body_decompressed == true, do: "🗜️", else: ""
+        truncated = if response_is_truncated, do: " ✂️", else: ""
+        decompressed = if response_body_decompressed == true, do: " 🗜️", else: ""
         "⬇️ #{format_file_size(response_body_size)}#{decompressed}#{truncated}"
       else
         nil
