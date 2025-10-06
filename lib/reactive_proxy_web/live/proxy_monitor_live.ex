@@ -1274,12 +1274,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "row_limit" => "500"
     }
 
-    # Preserve tab parameters when clearing filters
+    # Preserve tab and time_range parameters when clearing filters
     preserved_params =
       socket.assigns.url_params
-      |> Map.take(["monitor_tab", "admin_tab", "settings_tab"])
+      |> Map.take(["monitor_tab", "admin_tab", "settings_tab", "time_range"])
 
-    # Build URL with only preserved tab parameters (no filters or defaults)
+    # Build URL with only preserved parameters (no filters or defaults)
     current_uri = build_current_uri(preserved_params)
 
     # Reload data without filters, reset to page 1
@@ -2506,8 +2506,36 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       if should_update_url do
         # Update URL with current filters (replace history to avoid cluttering back button)
-        query_params = filters_to_url_params(filters)
-        push_patch(socket, to: ~p"/monitor?#{query_params}", replace: true)
+        # First remove all HTTP filter keys, then merge the active ones
+        http_filter_keys = [
+          "all",
+          "methods",
+          "status",
+          "protocol",
+          "client_protocol",
+          "url",
+          "query_params",
+          "headers",
+          "body",
+          "response_time_min",
+          "response_time_max",
+          "request_body_size",
+          "response_body_size",
+          "row_limit"
+        ]
+
+        url_params =
+          socket.assigns.url_params
+          |> Enum.reject(fn {key, _value} -> key in http_filter_keys end)
+          |> Enum.into(%{})
+          |> Map.merge(filters_to_url_params(filters))
+
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> push_patch(to: current_uri, replace: true)
       else
         socket
       end
