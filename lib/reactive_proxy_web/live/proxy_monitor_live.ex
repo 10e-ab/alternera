@@ -2520,8 +2520,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     active_count = count_active_ws_session_filters(filters)
 
     # Build URL params with WebSocket session filters
+    # First remove all WebSocket session filter keys, then merge the active ones
+    ws_session_filter_keys = ["url", "status", "upstream_host"]
+
     url_params =
       socket.assigns.url_params
+      |> Enum.reject(fn {key, _value} -> key in ws_session_filter_keys end)
+      |> Enum.into(%{})
       |> Map.merge(ws_session_filters_to_url_params(filters))
 
     current_uri = build_current_uri(url_params)
@@ -2547,8 +2552,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     active_count = count_active_ws_message_filters(filters)
 
     # Build URL params with WebSocket message filters
+    # First remove all WebSocket message filter keys, then merge the active ones
+    ws_message_filter_keys = [
+      "session_id",
+      "url",
+      "direction",
+      "message_type",
+      "payload",
+      "size_min",
+      "size_max",
+      "row_limit"
+    ]
+
     url_params =
       socket.assigns.url_params
+      |> Enum.reject(fn {key, _value} -> key in ws_message_filter_keys end)
+      |> Enum.into(%{})
       |> Map.merge(ws_message_filters_to_url_params(filters))
 
     current_uri = build_current_uri(url_params)
