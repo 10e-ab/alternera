@@ -39,7 +39,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 </span>
               </th>
               <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Session ID
+                URL
               </th>
               <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Direction
@@ -84,8 +84,12 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                     {format_timestamp(message.timestamp, @timezone)}
                   </div>
-                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-600 dark:text-gray-300 align-middle">
-                    {format_session_id(message.session_id)}
+                  <div class="table-cell w-32 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="truncate max-w-xs">
+                      <span class="cursor-help" title={get_session_url(message)}>
+                        {get_session_url(message)}
+                      </span>
+                    </div>
                   </div>
                   <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm align-middle">
                     {render_direction_badge(assigns, message.direction)}
@@ -331,6 +335,13 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp format_session_id(_), do: "N/A"
+
+  defp get_session_url(message) do
+    case message do
+      %{session: %{url: url}} when is_binary(url) -> url
+      _ -> "N/A"
+    end
+  end
 
   defp render_direction_badge(assigns, direction) do
     case direction do
