@@ -182,13 +182,12 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_path_pattern_clauses(host_pattern, {:starts_with, prefix}, rules) do
     # Generate optimized clauses for path prefix matching
     Enum.map(rules, fn rule ->
-      guards = build_guards(rule, host_pattern)
+      {patterns, guards} = build_patterns_and_guards(rule, host_pattern)
       body = generate_rule_return(rule)
 
       # Use binary pattern matching for prefix - very fast!
       """
-      def match_rule(method, <<#{inspect(prefix)}::binary, _rest::binary>> = path, host, headers, scheme)
-        when #{guards} do
+      def match_rule(#{patterns.method}, <<#{inspect(prefix)}::binary, _rest::binary>> = _path, #{patterns.host}, _headers, #{patterns.scheme})#{guards} do
         #{body}
       end
       """
@@ -198,12 +197,11 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_path_pattern_clauses(host_pattern, {:equals, exact_path}, rules) do
     # Generate clauses for exact path matching
     Enum.map(rules, fn rule ->
-      guards = build_guards(rule, host_pattern)
+      {patterns, guards} = build_patterns_and_guards(rule, host_pattern)
       body = generate_rule_return(rule)
 
       """
-      def match_rule(method, #{inspect(exact_path)} = path, host, headers, scheme)
-        when #{guards} do
+      def match_rule(#{patterns.method}, #{inspect(exact_path)} = _path, #{patterns.host}, _headers, #{patterns.scheme})#{guards} do
         #{body}
       end
       """
@@ -213,48 +211,70 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_path_pattern_clauses(host_pattern, {:any, _}, rules) do
     # Generate clauses for rules without specific path patterns
     Enum.map(rules, fn rule ->
-      guards = build_guards(rule, host_pattern)
+      {patterns, guards} = build_patterns_and_guards(rule, host_pattern)
       body = generate_rule_return(rule)
 
       """
-      def match_rule(method, path, host, headers, scheme)
-        when #{guards} do
+      def match_rule(#{patterns.method}, _path, #{patterns.host}, _headers, #{patterns.scheme})#{guards} do
         #{body}
       end
       """
     end)
   end
 
-  defp build_guards(rule, host_pattern) do
+  defp build_patterns_and_guards(rule, host_pattern) do
     conditions = rule["conditions"] || []
 
-    # Build host guard
-    host_guard = build_host_guard(host_pattern)
+    # Extract method pattern - use exact value if specified, otherwise variable
+    method_pattern =
+      case Enum.find(conditions, &(&1["type"] == "method")) do
+        %{"value" => method} -> inspect(method)
+        _ -> "_method"
+      end
 
-    # Build other guards from conditions
-    other_guards =
+    # Extract host pattern - use exact value if not wildcard, otherwise variable
+    host_pattern_str =
+      case host_pattern do
+        "*" -> "_host"
+        ".*" -> "_host"
+        pattern when is_binary(pattern) -> inspect(pattern)
+      end
+
+    # Extract scheme pattern - use exact value if specified, otherwise variable
+    scheme_pattern =
+      case Enum.find(conditions, &(&1["type"] == "protocol")) do
+        %{"value" => protocol} -> inspect(protocol)
+        _ -> "_scheme"
+      end
+
+    # Build guards for remaining conditions that cannot be pattern matched
+    # Exclude conditions we've already pattern matched
+    remaining_conditions =
       conditions
+      |> Enum.reject(&(&1["type"] == "method"))
+      |> Enum.reject(&(&1["type"] == "protocol"))
       |> Enum.reject(&(&1["type"] == "path" && &1["operator"] in ["starts_with", "equals"]))
+
+    guards =
+      remaining_conditions
       |> Enum.map(&build_condition_guard/1)
       |> Enum.reject(&(&1 == "true"))
 
-    all_guards =
-      [host_guard | other_guards]
-      |> Enum.reject(&(&1 == "true"))
+    # Format guard string - empty if no guards, otherwise "\n    when ..."
+    guard_string =
+      if Enum.empty?(guards) do
+        ""
+      else
+        "\n    when " <> Enum.join(guards, " and ")
+      end
 
-    if Enum.empty?(all_guards) do
-      "true"
-    else
-      Enum.join(all_guards, " and ")
-    end
-  end
+    patterns = %{
+      method: method_pattern,
+      host: host_pattern_str,
+      scheme: scheme_pattern
+    }
 
-  defp build_host_guard("*"), do: "true"
-  defp build_host_guard(".*"), do: "true"
-
-  defp build_host_guard(pattern) when is_binary(pattern) do
-    # For exact host matches, use pattern matching
-    "host == #{inspect(pattern)}"
+    {patterns, guard_string}
   end
 
   defp build_condition_guard(%{"type" => "method", "value" => method}) do
@@ -309,7 +329,8 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
         host_pattern: rule["host_pattern"],
         priority: rule["priority"] || 100,
         enabled: rule["enabled"] != false,
-        continue: rule["continue"] == true
+        continue: rule["continue"] == true,
+        metadata: rule["metadata"] || %{}
       }
     end)
   end
