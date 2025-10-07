@@ -3833,7 +3833,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Build current URI for navbar link preservation
   defp build_current_uri(params) when is_map(params) do
     if map_size(params) > 0 do
-      "/monitor?" <> URI.encode_query(params)
+      # Convert list values to comma-separated strings for URI encoding
+      normalized_params =
+        params
+        |> Enum.map(fn
+          {key, value} when is_list(value) -> {key, Enum.join(value, ",")}
+          {key, value} -> {key, value}
+        end)
+        |> Enum.into(%{})
+
+      "/monitor?" <> URI.encode_query(normalized_params)
     else
       "/monitor"
     end
