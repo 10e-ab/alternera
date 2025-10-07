@@ -55,7 +55,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :save_large_payload_to_file_domains,
         :protocol_preference,
         :client_protocol_preference,
-        :websocket_enabled
+        :websocket_enabled,
+        :retry_policy
       ]
     end
 
@@ -77,7 +78,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :save_large_payload_to_file_domains,
         :protocol_preference,
         :client_protocol_preference,
-        :websocket_enabled
+        :websocket_enabled,
+        :retry_policy
       ]
     end
 
@@ -215,6 +217,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Enable WebSocket support for this tenant"
       default false
       public? true
+    end
+
+    attribute :retry_policy, :atom do
+      description "HTTP retry policy for connection errors (disabled, safe, idempotent, all_methods)"
+      default :safe
+      public? true
+      constraints one_of: [:disabled, :safe, :idempotent, :all_methods]
     end
 
     create_timestamp :inserted_at

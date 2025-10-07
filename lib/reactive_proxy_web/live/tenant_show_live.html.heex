@@ -680,6 +680,42 @@
                       </p>
                     </div>
 
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        HTTP Retry Policy
+                      </label>
+                      <select
+                        name="form[retry_policy]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option
+                          value="disabled"
+                          selected={@form_data["retry_policy"] == "disabled"}
+                        >
+                          Disabled - No retry (maximum caution)
+                        </option>
+                        <option value="safe" selected={@form_data["retry_policy"] == "safe"}>
+                          Safe - GET/HEAD only (default, minimal risk)
+                        </option>
+                        <option
+                          value="idempotent"
+                          selected={@form_data["retry_policy"] == "idempotent"}
+                        >
+                          Idempotent - Standard methods (industry standard)
+                        </option>
+                        <option
+                          value="all_methods"
+                          selected={@form_data["retry_policy"] == "all_methods"}
+                        >
+                          All Methods - Including POST/PATCH
+                        </option>
+                      </select>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Controls automatic retry behavior when connection is closed by server.
+                        Safe mode only retries read-only requests (GET/HEAD).
+                      </p>
+                    </div>
+
                     <div class="p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md">
                       <div class="flex">
                         <div class="flex-shrink-0">
@@ -787,6 +823,33 @@
                           <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
                             Disabled
                           </span>
+                        <% end %>
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                      HTTP Retry Policy
+                    </dt>
+                    <dd class="mt-1 text-sm">
+                      <span class="text-gray-900 dark:text-white">
+                        <%= case @tenant.retry_policy || :safe do %>
+                          <% :disabled -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                              Disabled
+                            </span>
+                          <% :safe -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200">
+                              Safe (GET/HEAD only)
+                            </span>
+                          <% :idempotent -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                              Idempotent (Standard methods)
+                            </span>
+                          <% :all_methods -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200">
+                              All Methods (Including POST)
+                            </span>
                         <% end %>
                       </span>
                     </dd>

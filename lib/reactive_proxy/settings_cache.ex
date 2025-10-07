@@ -218,6 +218,7 @@ defmodule ReactiveProxy.SettingsCache do
       protocol_preference: tenant.protocol_preference || :auto,
       client_protocol_preference: tenant.client_protocol_preference || :http1_only,
       websocket_enabled: tenant.websocket_enabled || false,
+      retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,

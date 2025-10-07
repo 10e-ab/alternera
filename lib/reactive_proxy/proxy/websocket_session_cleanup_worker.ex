@@ -37,9 +37,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanupWorker do
   def handle_info(:cleanup, state) do
     Logger.debug("Running periodic WebSocket session cleanup")
 
-    case WebSocketSessionCleanup.cleanup_stale_sessions(
-           stale_after_minutes: state.stale_minutes
-         ) do
+    case WebSocketSessionCleanup.cleanup_stale_sessions(stale_after_minutes: state.stale_minutes) do
       {:ok, count} when count > 0 ->
         Logger.info("Periodic cleanup removed #{count} stale WebSocket sessions")
 

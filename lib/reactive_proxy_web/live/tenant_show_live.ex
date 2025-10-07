@@ -750,7 +750,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             "protocol_preference" => to_string(tenant.protocol_preference || :auto),
             "client_protocol_preference" =>
               to_string(tenant.client_protocol_preference || :http1_only),
-            "websocket_enabled" => tenant.websocket_enabled || false
+            "websocket_enabled" => tenant.websocket_enabled || false,
+            "retry_policy" => to_string(tenant.retry_policy || :safe)
           }
 
         "file_storage" ->
@@ -817,7 +818,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
             protocol_preference: String.to_existing_atom(form_params["protocol_preference"]),
             client_protocol_preference:
               String.to_existing_atom(form_params["client_protocol_preference"]),
-            websocket_enabled: form_params["websocket_enabled"] == "true"
+            websocket_enabled: form_params["websocket_enabled"] == "true",
+            retry_policy: String.to_existing_atom(form_params["retry_policy"])
           }
 
         "file_storage" ->

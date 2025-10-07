@@ -2811,8 +2811,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            decode_body: false
          ) do
       {:ok, %Req.Response{} = response} ->
-        # For now, set retry_count to 0
-        {:ok, {response, 0}}
+        # Extract retry_count from response private metadata
+        retry_count = get_in(response.private, [:retry_count]) || 0
+        {:ok, {response, retry_count}}
 
       {:error, reason} ->
         {:error, reason}

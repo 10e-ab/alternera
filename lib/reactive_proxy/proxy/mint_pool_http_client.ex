@@ -126,6 +126,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts) do
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
+    retry_policy = Keyword.get(opts, :retry_policy, :safe)
 
     try do
       case ReactiveProxy.Proxy.MintHttp1Pool.request(
@@ -140,7 +141,41 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
              opts
            ) do
         {:ok, response} ->
-          {:ok, response}
+          # Add retry_count to response metadata
+          {:ok, add_retry_count_to_response(response, 0)}
+
+        {:error, %Mint.TransportError{reason: :closed} = reason} ->
+          # Check if we should retry this request
+          if should_retry?(method, :closed, retry_policy) do
+            Logger.info("Retrying #{method} request to #{host}:#{port} after connection closed")
+
+            # Retry once with a fresh connection
+            case ReactiveProxy.Proxy.MintHttp1Pool.request(
+                   pool_name,
+                   scheme,
+                   host,
+                   port,
+                   path,
+                   method,
+                   headers,
+                   body,
+                   opts
+                 ) do
+              {:ok, response} ->
+                Logger.debug("Retry successful for #{method} #{host}:#{port}")
+                {:ok, add_retry_count_to_response(response, 1)}
+
+              {:error, retry_reason} ->
+                Logger.error("HTTP/1.1 request failed after retry: #{inspect(retry_reason)}")
+                {:error, convert_error(retry_reason)}
+            end
+          else
+            Logger.debug(
+              "Not retrying #{method} request to #{host}:#{port} (policy: #{retry_policy})"
+            )
+
+            {:error, convert_error(reason)}
+          end
 
         {:error, reason} ->
           Logger.error("HTTP/1.1 request failed: #{inspect(reason)}")
@@ -171,7 +206,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
                opts
              ) do
           {:ok, response} ->
-            {:ok, response}
+            # Pool crash recovery counts as a retry
+            {:ok, add_retry_count_to_response(response, 1)}
 
           {:error, reason} ->
             Logger.error("HTTP/1.1 request failed after retry: #{inspect(reason)}")
@@ -497,4 +533,27 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         end)
     }
   end
+
+  # Determine if a request should be retried based on method and retry policy
+  defp should_retry?(method, :closed, retry_policy) do
+    method_atom =
+      if is_binary(method), do: String.downcase(method) |> String.to_atom(), else: method
+
+    case retry_policy do
+      :disabled -> false
+      :safe -> method_atom in [:get, :head]
+      :idempotent -> method_atom in [:get, :head, :put, :delete, :options, :trace]
+      :all_methods -> true
+      _ -> false
+    end
+  end
+
+  defp should_retry?(_method, _reason, _retry_policy), do: false
+
+  # Add retry_count to response private metadata
+  defp add_retry_count_to_response(%Req.Response{} = response, retry_count) do
+    %{response | private: Map.put(response.private, :retry_count, retry_count)}
+  end
+
+  defp add_retry_count_to_response(response, _retry_count), do: response
 end

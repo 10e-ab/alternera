@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
 
   # Make request using Mint-based pools with protocol detection
   defp make_mint_pool_request(method, url, headers, body, opts) do
-    # Get tenant's protocol preference from settings cache
+    # Get tenant's protocol preference and retry policy from settings cache
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
 
@@ -95,12 +95,26 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         Keyword.put(opts, :protocol_preference, protocol_pref)
       end
 
+    # Add retry policy to options if not already specified
+    opts_with_retry =
+      if Keyword.has_key?(opts_with_protocol, :retry_policy) do
+        opts_with_protocol
+      else
+        retry_policy = Map.get(settings, :retry_policy, :safe)
+
+        Logger.debug(
+          "HttpClientAdapter: Tenant #{tenant_id} has retry_policy: #{inspect(retry_policy)}"
+        )
+
+        Keyword.put(opts_with_protocol, :retry_policy, retry_policy)
+      end
+
     case ReactiveProxy.Proxy.MintPoolHttpClient.request(
            method,
            url,
            headers,
            body,
-           opts_with_protocol
+           opts_with_retry
          ) do
       {:ok, response} ->
         {:ok, response}

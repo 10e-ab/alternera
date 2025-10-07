@@ -333,7 +333,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                         </div>
                       </div>
                     </div>
-
+                    
     <!-- Right Column: Payload -->
                     <div class="space-y-4 w-full min-w-0">
                       <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
