@@ -520,7 +520,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           continue: params["continue"],
           conditions: params["conditions"] || [],
           request_transformations: params["request_transformations"] || [],
-          response_transformations: params["response_transformations"] || []
+          response_transformations: params["response_transformations"] || [],
+          metadata: params["metadata"] || %{}
         },
         actor: socket.assigns.current_user
       )
@@ -555,7 +556,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       continue: params["continue"],
       conditions: params["conditions"] || [],
       request_transformations: params["request_transformations"] || [],
-      response_transformations: params["response_transformations"] || []
+      response_transformations: params["response_transformations"] || [],
+      metadata: params["metadata"] || %{}
     }
 
     changeset =
@@ -617,7 +619,29 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     |> Map.update("conditions", %{}, &convert_map_to_list/1)
     |> Map.update("request_transformations", %{}, &convert_map_to_list/1)
     |> Map.update("response_transformations", %{}, &convert_map_to_list/1)
+    |> Map.update("metadata", %{}, &prepare_metadata/1)
   end
+
+  defp prepare_metadata(metadata) when is_map(metadata) do
+    # Filter out empty values and convert timeout to integer
+    metadata
+    |> Enum.reject(fn {_key, value} -> value == "" or is_nil(value) end)
+    |> Enum.map(fn {key, value} ->
+      case key do
+        "timeout_ms" ->
+          case Integer.parse(value) do
+            {int_value, ""} -> {key, int_value}
+            _ -> {key, value}
+          end
+
+        _ ->
+          {key, value}
+      end
+    end)
+    |> Map.new()
+  end
+
+  defp prepare_metadata(_), do: %{}
 
   defp convert_map_to_list(value) when is_map(value) do
     # Convert map to list of values for Ash
@@ -777,6 +801,123 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
             When enabled, matching rules with lower priority will also be evaluated and applied
           </p>
+        </div>
+
+        <%!-- Configuration Overrides Section --%>
+        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+            Configuration Overrides (Optional)
+          </h4>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
+            Override tenant-level settings for requests matching this rule
+          </p>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Retry Policy
+              </label>
+              <select
+                name="routing_rule[metadata][retry_policy]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="">Use Tenant Default</option>
+                <option
+                  value="disabled"
+                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "disabled"}
+                >
+                  Disabled - No retry
+                </option>
+                <option
+                  value="safe"
+                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "safe"}
+                >
+                  Safe - GET/HEAD only
+                </option>
+                <option
+                  value="idempotent"
+                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "idempotent"}
+                >
+                  Idempotent - Standard methods
+                </option>
+                <option
+                  value="all_methods"
+                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "all_methods"}
+                >
+                  All Methods - Including POST/PATCH
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Timeout (milliseconds)
+              </label>
+              <input
+                type="number"
+                name="routing_rule[metadata][timeout_ms]"
+                value={Map.get(@rule.metadata || %{}, "timeout_ms") || ""}
+                min="1000"
+                max="600000"
+                placeholder="Leave empty for tenant default"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Protocol Preference
+              </label>
+              <select
+                name="routing_rule[metadata][protocol_preference]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="">Use Tenant Default</option>
+                <option
+                  value="http1_only"
+                  selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "http1_only"}
+                >
+                  HTTP/1.1 Only
+                </option>
+                <option
+                  value="prefer_http2"
+                  selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "prefer_http2"}
+                >
+                  Prefer HTTP/2
+                </option>
+                <option
+                  value="auto"
+                  selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "auto"}
+                >
+                  Auto
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                WebSocket Support
+              </label>
+              <select
+                name="routing_rule[metadata][websocket_enabled]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="">Use Tenant Default</option>
+                <option
+                  value="true"
+                  selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "true"}
+                >
+                  Enabled
+                </option>
+                <option
+                  value="false"
+                  selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "false"}
+                >
+                  Disabled
+                </option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <%!-- Conditions Section --%>

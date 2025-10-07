@@ -2799,16 +2799,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     method = String.downcase(request_data.method)
 
+    # Extract rule overrides if available
+    rule_overrides = Map.get(request_data, :rule_overrides, %{})
+
+    # Build options with rule overrides taking precedence
+    opts = [
+      tenant_id: tenant_id || "default",
+      timeout: rule_overrides[:timeout_ms] || get_timeout(:upstream_response, 600_000),
+      follow_redirects: false,
+      decode_body: false
+    ]
+
+    # Add optional overrides only if present
+    opts =
+      opts
+      |> maybe_add_override(:retry_policy, rule_overrides[:retry_policy])
+      |> maybe_add_override(:protocol_preference, rule_overrides[:protocol_preference])
+
     # Use the adapter to switch between Req and Mint with tenant isolation
     case ReactiveProxy.Proxy.HttpClientAdapter.request(
            String.to_atom(method),
            url,
            headers,
            request_data.body,
-           tenant_id: tenant_id || "default",
-           timeout: get_timeout(:upstream_response, 600_000),
-           follow_redirects: false,
-           decode_body: false
+           opts
          ) do
       {:ok, %Req.Response{} = response} ->
         # Extract retry_count from response private metadata
@@ -4484,6 +4498,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp extract_path_from_uri({:absoluteURI, _, _, _, path}), do: path
+
+  defp extract_path_from_uri(uri) when is_binary(uri) do
+    # Handle string URIs (from HTTP proxy requests)
+    case URI.parse(uri) do
+      %URI{path: path} when is_binary(path) and path != "" -> path
+      _ -> "/"
+    end
+  end
+
   defp extract_path_from_uri(_), do: "/"
 
   defp detect_loop_in_chain(chain) when length(chain) < 2, do: false
@@ -4562,6 +4585,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Apply routing rules through the engine
     case ReactiveProxy.Proxy.RoutingRuleEngine.apply_rules(request, tenant_id) do
       {:ok, transformed, matching_rules} ->
+        # Extract configuration overrides from first matching rule
+        rule_overrides = extract_rule_overrides(matching_rules)
+
         # Update request_data with transformations
         request_data
         |> Map.merge(%{
@@ -4572,6 +4598,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           routing_rules_applied: length(matching_rules) > 0,
           matching_rules: matching_rules,
           request_id: request.request_id,
+          # Configuration overrides from rule metadata
+          rule_overrides: rule_overrides,
           # Pass through compiled rules tracking fields
           compiled_rules_version: transformed[:compiled_rules_version],
           rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
@@ -4643,4 +4671,68 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp generate_request_id do
     HttpUtils.generate_request_id()
   end
+
+  # Rule override extraction and parsing helpers
+
+  defp extract_rule_overrides([]), do: %{}
+
+  defp extract_rule_overrides(matching_rules) do
+    # First matching rule wins for configuration overrides
+    case List.first(matching_rules) do
+      nil ->
+        %{}
+
+      rule ->
+        require Logger
+        Logger.debug("Extracting overrides from rule: #{inspect(rule)}")
+        metadata = Map.get(rule, :metadata, %{})
+        Logger.debug("Metadata extracted: #{inspect(metadata)}")
+
+        %{}
+        |> maybe_put(:retry_policy, parse_retry_policy(metadata["retry_policy"]))
+        |> maybe_put(:timeout_ms, parse_timeout(metadata["timeout_ms"]))
+        |> maybe_put(:protocol_preference, parse_protocol(metadata["protocol_preference"]))
+        |> maybe_put(:websocket_enabled, parse_boolean(metadata["websocket_enabled"]))
+    end
+  end
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  defp maybe_add_override(opts, _key, nil), do: opts
+  defp maybe_add_override(opts, key, value), do: Keyword.put(opts, key, value)
+
+  defp parse_retry_policy(nil), do: nil
+  defp parse_retry_policy("disabled"), do: :disabled
+  defp parse_retry_policy("safe"), do: :safe
+  defp parse_retry_policy("idempotent"), do: :idempotent
+  defp parse_retry_policy("all_methods"), do: :all_methods
+  defp parse_retry_policy(_), do: nil
+
+  defp parse_timeout(nil), do: nil
+
+  defp parse_timeout(value) when is_integer(value) and value > 0 and value <= 600_000,
+    do: value
+
+  defp parse_timeout(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {timeout, ""} when timeout > 0 and timeout <= 600_000 -> timeout
+      _ -> nil
+    end
+  end
+
+  defp parse_timeout(_), do: nil
+
+  defp parse_protocol(nil), do: nil
+  defp parse_protocol("http1_only"), do: :http1_only
+  defp parse_protocol("prefer_http2"), do: :prefer_http2
+  defp parse_protocol("auto"), do: :auto
+  defp parse_protocol(_), do: nil
+
+  defp parse_boolean(nil), do: nil
+  defp parse_boolean(true), do: true
+  defp parse_boolean(false), do: false
+  defp parse_boolean("true"), do: true
+  defp parse_boolean("false"), do: false
+  defp parse_boolean(_), do: nil
 end

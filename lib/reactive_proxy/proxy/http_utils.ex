@@ -53,12 +53,10 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   """
   def extract_host_from_url(url) when is_binary(url) do
     case URI.parse(url) do
-      %URI{host: host, port: port} when not is_nil(host) ->
-        if port && port not in [80, 443] do
-          "#{host}:#{port}"
-        else
-          host
-        end
+      %URI{host: host} when not is_nil(host) ->
+        # Return only the hostname without port
+        # Port is handled separately in the request map
+        host
 
       _ ->
         "unknown"
