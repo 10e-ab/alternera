@@ -356,7 +356,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             pool_opts = [
               name: pool_name,
               pool_size: Keyword.get(opts, :pool_size, @default_pool_size),
-              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, 30_000)
+              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, 10_000)
             ]
 
             child_spec = ReactiveProxy.Proxy.MintHttp1Pool.child_spec(pool_opts)

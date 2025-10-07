@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
     pool_size = Keyword.get(opts, :pool_size, 10)
-    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 30_000)
+    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 10_000)
 
     NimblePool.start_link(
       worker: {__MODULE__, opts},
@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     pool_timeout = Keyword.get(opts, :pool_timeout, 5_000)
     receive_timeout = Keyword.get(opts, :timeout, 30_000)
-    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 30_000)
+    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 10_000)
 
     Logger.debug(
       "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}"
@@ -159,7 +159,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     # Initialize the pool state with max idle time
     state = %State{
       name: Keyword.get(opts, :name),
-      opts: Keyword.put_new(opts, :conn_max_idle_time, 30_000)
+      opts: Keyword.put_new(opts, :conn_max_idle_time, 10_000)
     }
 
     {:ok, state}
@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     else
       # Validate connection is still usable before reusing
       idle_time_ms = System.convert_time_unit(idle_time, :native, :millisecond)
-      max_idle_time_ms = conn.max_idle_time || 30_000
+      max_idle_time_ms = conn.max_idle_time || 10_000
 
       cond do
         # Connection exceeded max idle time
@@ -261,9 +261,28 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   @impl NimblePool
-  def handle_info(_message, conn) do
-    # Since we're using passive mode, we don't expect Mint messages
-    {:ok, conn}
+  def handle_info(message, conn) do
+    # Connections are in :active mode while idle in pool
+    # We need to handle TCP close messages from the server
+    case Mint.HTTP1.stream(conn.mint, message) do
+      {:ok, _mint, responses} ->
+        # Check if connection closed or errored
+        if Enum.any?(responses, &match?({:done, _}, &1)) or
+             Enum.any?(responses, &match?({:error, _, _}, &1)) do
+          Logger.debug("Connection closed by server while idle, removing from pool")
+          {:remove, :closed}
+        else
+          {:ok, conn}
+        end
+
+      {:error, _mint, _reason, _responses} ->
+        Logger.debug("Connection error while idle, removing from pool")
+        {:remove, :closed}
+
+      :unknown ->
+        # Not a Mint message, ignore
+        {:ok, conn}
+    end
   end
 
   @impl NimblePool
