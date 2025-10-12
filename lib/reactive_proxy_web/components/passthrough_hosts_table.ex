@@ -5,6 +5,60 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   """
 
   use ReactiveProxyWeb, :html
+  alias Phoenix.LiveView.JS
+
+  attr :host, :string, required: true
+  attr :recording_mode, :atom, default: :record_all
+  attr :id_prefix, :string, default: "passthrough"
+
+  defp passthrough_actions_dropdown(assigns) do
+    ~H"""
+    <div class="relative" phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}>
+      <button
+        type="button"
+        phx-click={JS.toggle(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}
+        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        id={"passthrough_button_#{@id_prefix}_#{@host}"}
+      >
+        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+        <span class="ml-1">Actions</span>
+      </button>
+
+      <div
+        id={"passthrough_menu_#{@id_prefix}_#{@host}"}
+        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+      >
+        <div :if={@recording_mode == :record_selected} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("record_passthrough_host", value: %{host: @host})
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            title="Add exact host to recorded list"
+          >
+            <.icon name="hero-check-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Record Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("record_passthrough_domain", value: %{host: @host})
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            title="Add entire domain to recorded list (includes all subdomains)"
+          >
+            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+            <span>Record Domain</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 
   attr :hosts_data, :map, required: true
   attr :loading, :boolean, default: false
@@ -13,6 +67,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :time_range, :integer, default: 5
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
+  attr :recording_mode, :atom, default: :record_all
 
   def passthrough_hosts_table(assigns) do
     ~H"""
@@ -199,6 +254,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   Fallback Rate
                 </span>
               </th>
+              <th
+                :if={@recording_mode == :record_selected}
+                scope="col"
+                class="px-6 py-3 text-right"
+              >
+                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Actions
+                </span>
+              </th>
             </tr>
           </thead>
           <tbody
@@ -286,6 +350,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                 >
                   -
                 </div>
+              </td>
+              <td
+                :if={@recording_mode == :record_selected}
+                class="px-6 py-4 whitespace-nowrap text-right"
+              >
+                <.passthrough_actions_dropdown
+                  host={host.host}
+                  recording_mode={@recording_mode}
+                  id_prefix={"passthrough_#{host.host |> String.replace(".", "_")}"}
+                />
               </td>
             </tr>
           </tbody>

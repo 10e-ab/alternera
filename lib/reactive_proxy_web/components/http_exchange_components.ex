@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   require Logger
 
+  alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxyWeb.Components.JsonFormatter
   # Import all Mishka components including icon and badge
@@ -17,6 +18,82 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp is_loaded?(%Ash.NotLoaded{}), do: false
   defp is_loaded?(nil), do: false
   defp is_loaded?(_), do: true
+
+  @doc """
+  Actions dropdown menu for HTTP exchanges.
+  Shows available actions based on context (recording mode, response availability).
+  """
+  attr :exchange, :map, required: true
+  attr :show_ignore_buttons, :boolean, default: false
+  attr :recording_mode, :atom, default: :record_all
+  attr :id_prefix, :string, default: "actions"
+
+  def actions_dropdown(assigns) do
+    ~H"""
+    <div
+      class="relative"
+      phx-click-away={JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+    >
+      <button
+        type="button"
+        phx-click={JS.toggle(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        id={"actions_button_#{@id_prefix}_#{@exchange.id}"}
+      >
+        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+        <span class="ml-1">Actions</span>
+      </button>
+
+      <div
+        id={"actions_menu_#{@id_prefix}_#{@exchange.id}"}
+        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+      >
+        <div class="py-1">
+          <button
+            :if={Map.get(@exchange, :status_code)}
+            type="button"
+            phx-click={
+              JS.push("add_to_mocks", value: %{request_id: @exchange.id})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon name="hero-plus-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Add to Mocks</span>
+          </button>
+        </div>
+
+        <div :if={@show_ignore_buttons && @recording_mode == :record_all} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("add_host_to_ignore", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
+          >
+            <.icon name="hero-eye-slash" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+            <span>Ignore Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("ignore_domain", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
+          >
+            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
+            <span>Ignore Domain</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 
   @doc """
   Renders a table of proxy requests and responses with expandable rows.
@@ -32,6 +109,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
+  attr :recording_mode, :atom, default: :record_all
   attr :id, :string, default: "http-exchanges-stream"
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
@@ -202,6 +280,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :exchange, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
+  attr :recording_mode, :atom, default: :record_all
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
@@ -241,48 +320,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div class="space-y-4">
           <div class="flex items-center justify-between">
             <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
-            <div :if={@response} class="flex gap-2 pb-2">
-              <button
-                type="button"
-                phx-click="add_to_mocks"
-                phx-value-request-id={@request.id}
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                title="Add this request/response to mocks"
-              >
-                <.icon name="hero-plus-circle" class="w-3.5 h-3.5 mr-1.5" />
-                <span>Add to Mocks</span>
-              </button>
+            <div class="pb-2">
+              <.actions_dropdown
+                exchange={@full_exchange}
+                show_ignore_buttons={@show_ignore_buttons}
+                recording_mode={@recording_mode}
+                id_prefix="detail"
+              />
             </div>
           </div>
 
           <div class="space-y-3">
             <div>
-              <div class="flex items-center justify-between mb-1">
+              <div class="flex items-center mb-1">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
-                <div :if={@show_ignore_buttons} class="flex gap-2">
-                  <button
-                    type="button"
-                    phx-click="add_host_to_ignore"
-                    phx-value-url={@request.url}
-                    class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                    title="Add exact host to ignore list"
-                    data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
-                  >
-                    <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1.5" />
-                    <span>Ignore Host</span>
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="ignore_domain"
-                    phx-value-url={@request.url}
-                    class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                    title="Add entire domain to ignore list (includes all subdomains)"
-                    data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
-                  >
-                    <.icon name="hero-globe-alt" class="w-3.5 h-3.5 mr-1.5" />
-                    <span>Ignore Domain</span>
-                  </button>
-                </div>
               </div>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
