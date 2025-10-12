@@ -60,7 +60,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            # 256KB receive buffer
            recbuf: 256 * 1024,
            # Disable Nagle's algorithm
-           nodelay: true
+           nodelay: true,
+           # Enable TCP keepalive for client connections
+           keepalive: true
          ]) do
       {:ok, listen_socket} ->
         Logger.info("🚀 HTTP Proxy server started on port #{port}")
@@ -3009,7 +3011,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key) do
-    tunnel_timeout = get_timeout(:tunnel_idle, 30_000)
+    # Use upstream timeout for tunnel idle to match long-running requests
+    # Previously 30s caused failures for long HTTPS requests through CONNECT
+    tunnel_timeout = get_timeout(:tunnel_idle, 600_000)
 
     case :gen_tcp.recv(from_socket, 0, tunnel_timeout) do
       {:ok, data} ->

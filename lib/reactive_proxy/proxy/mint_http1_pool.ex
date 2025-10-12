@@ -324,7 +324,9 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
     conn_opts = [
       mode: :passive,
-      transport_opts: transport_opts(scheme)
+      transport_opts: transport_opts(scheme),
+      # Add connection timeout to prevent hanging on unreachable hosts
+      timeout: 30_000
     ]
 
     Logger.debug("Connection options: #{inspect(conn_opts)}")
@@ -355,11 +357,28 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   defp transport_opts(:https) do
     [
-      verify: :verify_none
+      verify: :verify_none,
+      # Enable TCP keepalive to prevent server from closing idle connections
+      keepalive: true,
+      # Disable Nagle's algorithm for lower latency
+      nodelay: true,
+      # Match client-side buffer sizes for consistency
+      sndbuf: 256 * 1024,
+      recbuf: 256 * 1024
     ]
   end
 
-  defp transport_opts(_), do: []
+  defp transport_opts(_) do
+    [
+      # Enable TCP keepalive for HTTP connections too
+      keepalive: true,
+      # Disable Nagle's algorithm for lower latency
+      nodelay: true,
+      # Match client-side buffer sizes for consistency
+      sndbuf: 256 * 1024,
+      recbuf: 256 * 1024
+    ]
+  end
 
   defp make_request(conn, path, method, headers, body, timeout) do
     mint = conn.mint
