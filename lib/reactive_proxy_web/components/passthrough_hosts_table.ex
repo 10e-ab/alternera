@@ -13,10 +13,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
   defp passthrough_actions_dropdown(assigns) do
     ~H"""
-    <div class="relative" phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}>
+    <div
+      class="relative"
+      phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}
+      onclick="event.stopPropagation()"
+    >
       <button
         type="button"
         phx-click={JS.toggle(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}
+        onclick="event.stopPropagation()"
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
         id={"passthrough_button_#{@id_prefix}_#{@host}"}
       >

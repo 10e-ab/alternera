@@ -38,6 +38,28 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
+  Get the recording mode for a specific tenant from cached settings.
+  Returns :record_all (default) or :record_selected.
+  Handles both binary and string UUID formats.
+  """
+  def get_recording_mode(tenant_id \\ nil) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_recording_mode, normalized_id})
+  end
+
+  @doc """
+  Get the recorded hosts list from cached settings for a specific tenant.
+  Only relevant when recording_mode is :record_selected.
+  Handles both binary and string UUID formats.
+  """
+  def get_recorded_hosts(tenant_id \\ nil) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_recorded_hosts, normalized_id})
+  end
+
+  @doc """
   Get the active certificate ID for a specific tenant from cached settings.
   Returns nil if no active certificate, or :no_active_cert as a sentinel value
   to avoid repeated database queries.
@@ -125,6 +147,32 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
+  def handle_call({:get_recording_mode, tenant_id}, _from, state) do
+    settings =
+      if tenant_id do
+        Map.get(state.tenant_settings, tenant_id, %{})
+      else
+        %{}
+      end
+
+    recording_mode = Map.get(settings, :recording_mode, :record_all) || :record_all
+    {:reply, recording_mode, state}
+  end
+
+  @impl true
+  def handle_call({:get_recorded_hosts, tenant_id}, _from, state) do
+    settings =
+      if tenant_id do
+        Map.get(state.tenant_settings, tenant_id, %{})
+      else
+        %{}
+      end
+
+    recorded_hosts = Map.get(settings, :recorded_hosts, []) || []
+    {:reply, recorded_hosts, state}
+  end
+
+  @impl true
   def handle_call({:get_active_certificate_id, tenant_id}, _from, state) do
     active_cert_id =
       if tenant_id do
@@ -206,6 +254,8 @@ defmodule ReactiveProxy.SettingsCache do
 
     %{
       ignored_hosts: tenant.ignored_hosts || [],
+      recording_mode: tenant.recording_mode || :record_all,
+      recorded_hosts: tenant.recorded_hosts || [],
       mask_headers: tenant.mask_headers || [],
       mask_query_params: tenant.mask_query_params || [],
       mask_body_patterns: tenant.mask_body_patterns || [],

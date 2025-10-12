@@ -3950,20 +3950,39 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         [hostname] -> hostname
       end
 
-    # Get ignored hosts from cache for the specific tenant (no database query!)
-    ignored_hosts = ReactiveProxy.SettingsCache.get_ignored_hosts(tenant_id)
+    # Get recording mode and host lists from cache for the specific tenant (no database query!)
+    recording_mode = ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
 
-    Logger.debug(
-      "Checking if #{clean_host} should be ignored for tenant #{inspect(tenant_id)}. Ignored hosts: #{inspect(ignored_hosts)}"
-    )
-
-    # Check if the host matches any of the ignored patterns
     result =
-      Enum.any?(ignored_hosts, fn pattern ->
-        match_host_pattern?(clean_host, pattern)
-      end)
+      case recording_mode do
+        :record_selected ->
+          # In record_selected mode: ignore (passthrough) everything EXCEPT recorded_hosts
+          recorded_hosts = ReactiveProxy.SettingsCache.get_recorded_hosts(tenant_id)
 
-    Logger.debug("Host #{clean_host} ignored: #{result}")
+          Logger.debug(
+            "Checking if #{clean_host} should be recorded for tenant #{inspect(tenant_id)} (record_selected mode). Recorded hosts: #{inspect(recorded_hosts)}"
+          )
+
+          # Return true (ignore/passthrough) if host is NOT in recorded_hosts
+          not Enum.any?(recorded_hosts, fn pattern ->
+            match_host_pattern?(clean_host, pattern)
+          end)
+
+        _ ->
+          # Default :record_all mode: record everything EXCEPT ignored_hosts (current behavior)
+          ignored_hosts = ReactiveProxy.SettingsCache.get_ignored_hosts(tenant_id)
+
+          Logger.debug(
+            "Checking if #{clean_host} should be ignored for tenant #{inspect(tenant_id)} (record_all mode). Ignored hosts: #{inspect(ignored_hosts)}"
+          )
+
+          # Return true (ignore/passthrough) if host is in ignored_hosts
+          Enum.any?(ignored_hosts, fn pattern ->
+            match_host_pattern?(clean_host, pattern)
+          end)
+      end
+
+    Logger.debug("Host #{clean_host} should be ignored (passthrough): #{result}")
     result
   end
 

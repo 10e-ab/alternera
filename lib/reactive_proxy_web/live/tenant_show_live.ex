@@ -746,7 +746,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         "proxy" ->
           %{
+            "recording_mode" => to_string(tenant.recording_mode || :record_all),
             "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
+            "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
             "protocol_preference" => to_string(tenant.protocol_preference || :auto),
             "client_protocol_preference" =>
               to_string(tenant.client_protocol_preference || :http1_only),
@@ -814,7 +816,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         "proxy" ->
           %{
+            recording_mode: String.to_existing_atom(form_params["recording_mode"]),
             ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
+            recorded_hosts: parse_list_field(form_params["recorded_hosts"]),
             protocol_preference: String.to_existing_atom(form_params["protocol_preference"]),
             client_protocol_preference:
               String.to_existing_atom(form_params["client_protocol_preference"]),

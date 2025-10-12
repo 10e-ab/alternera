@@ -740,6 +740,40 @@
                     </div>
 
                     <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Recording Mode
+                      </label>
+                      <div class="space-y-2">
+                        <label class="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="form[recording_mode]"
+                            value="record_all"
+                            checked={@form_data["recording_mode"] == "record_all"}
+                            class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                          />
+                          <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Record All</span>
+                            - Record everything except ignored hosts
+                          </span>
+                        </label>
+                        <label class="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="form[recording_mode]"
+                            value="record_selected"
+                            checked={@form_data["recording_mode"] == "record_selected"}
+                            class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                          />
+                          <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Record Selected</span>
+                            - Only record specified hosts (ignore all others)
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div :if={@form_data["recording_mode"] == "record_all"}>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                         Ignored Hosts
                       </label>
@@ -752,6 +786,33 @@
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One hostname per line. These hosts will bypass proxy interception.
                       </p>
+                      <%!-- Hidden field to preserve recorded_hosts when in record_all mode --%>
+                      <input
+                        type="hidden"
+                        name="form[recorded_hosts]"
+                        value={@form_data["recorded_hosts"]}
+                      />
+                    </div>
+
+                    <div :if={@form_data["recording_mode"] == "record_selected"}>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Recorded Hosts
+                      </label>
+                      <textarea
+                        name="form[recorded_hosts]"
+                        rows="3"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="api.example.com\napp.mysite.com"
+                      >{@form_data["recorded_hosts"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        One hostname per line. Only these hosts will be recorded. All others will be passed through.
+                      </p>
+                      <%!-- Hidden field to preserve ignored_hosts when in record_selected mode --%>
+                      <input
+                        type="hidden"
+                        name="form[ignored_hosts]"
+                        value={@form_data["ignored_hosts"]}
+                      />
                     </div>
 
                     <%= if @error do %>
@@ -856,24 +917,69 @@
                   </div>
                   <div>
                     <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Ignored Hosts
+                      Recording Mode
                     </dt>
                     <dd class="mt-1 text-sm">
-                      <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
-                        <div class="space-y-1">
-                          <%= for host <- @tenant.ignored_hosts do %>
-                            <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
-                              {host}
-                            </div>
-                          <% end %>
-                        </div>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
+                      <span class={[
+                        "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium",
+                        if(@tenant.recording_mode == :record_selected,
+                          do:
+                            "bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200",
+                          else: "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200"
+                        )
+                      ]}>
+                        <%= if @tenant.recording_mode == :record_selected do %>
+                          Record Selected
+                        <% else %>
+                          Record All
+                        <% end %>
+                      </span>
                     </dd>
                   </div>
+
+                  <%= if @tenant.recording_mode == :record_selected do %>
+                    <div>
+                      <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Recorded Hosts
+                      </dt>
+                      <dd class="mt-1 text-sm">
+                        <%= if @tenant.recorded_hosts && @tenant.recorded_hosts != [] do %>
+                          <div class="space-y-1">
+                            <%= for host <- @tenant.recorded_hosts do %>
+                              <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                                {host}
+                              </div>
+                            <% end %>
+                          </div>
+                        <% else %>
+                          <span class="text-gray-400 dark:text-gray-500 italic">
+                            None configured (all traffic will be passed through)
+                          </span>
+                        <% end %>
+                      </dd>
+                    </div>
+                  <% else %>
+                    <div>
+                      <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Ignored Hosts
+                      </dt>
+                      <dd class="mt-1 text-sm">
+                        <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
+                          <div class="space-y-1">
+                            <%= for host <- @tenant.ignored_hosts do %>
+                              <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                                {host}
+                              </div>
+                            <% end %>
+                          </div>
+                        <% else %>
+                          <span class="text-gray-400 dark:text-gray-500 italic">
+                            None configured
+                          </span>
+                        <% end %>
+                      </dd>
+                    </div>
+                  <% end %>
                 </dl>
               <% end %>
             </div>

@@ -48,6 +48,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :ignored_hosts,
+        :recording_mode,
+        :recorded_hosts,
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
@@ -71,6 +73,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :ignored_hosts,
+        :recording_mode,
+        :recorded_hosts,
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
@@ -164,6 +168,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     attribute :ignored_hosts, {:array, :string} do
       description "List of hostnames that should be passed through without SSL interception or recording"
+      default []
+      public? true
+    end
+
+    attribute :recording_mode, :atom do
+      description "Recording mode: :record_all (default, record everything except ignored_hosts) or :record_selected (record only recorded_hosts)"
+      default :record_all
+      public? true
+      constraints one_of: [:record_all, :record_selected]
+    end
+
+    attribute :recorded_hosts, {:array, :string} do
+      description "List of hostnames that should be recorded (only used when recording_mode is :record_selected)"
       default []
       public? true
     end

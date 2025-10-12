@@ -52,6 +52,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         ReactiveProxy.SettingsCache.get_settings()
       end
 
+    # Get recording mode for passthrough traffic UI
+    recording_mode =
+      if tenant_id do
+        ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
+      else
+        :record_all
+      end
+
     mask_headers = Map.get(tenant_settings, :mask_headers, [])
     mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
 
@@ -115,6 +123,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:page_title, "Proxy Monitor")
       |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
+      |> assign(:recording_mode, recording_mode)
       |> assign(:current_uri, current_uri)
       |> assign(:url_params, url_params)
       |> assign(:last_request_id, get_last_request_id(exchanges))
@@ -2144,6 +2153,186 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> push_event("notification", %{
           type: "error",
           message: "Could not extract domain from URL"
+        })
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("record_passthrough_host", %{"host" => host}, socket) do
+    if host do
+      current_user = socket.assigns[:current_user]
+
+      if current_user && current_user.current_tenant_id do
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.recorded_hosts || []
+
+            if host in current_hosts do
+              socket =
+                socket
+                |> notify_info("Host #{host} is already in the recorded list")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Host #{host} is already in the recorded list"
+                })
+
+              {:noreply, socket}
+            else
+              updated_hosts = [host | current_hosts]
+
+              case ReactiveProxy.Accounts.Tenant.update(tenant, %{recorded_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket =
+                    socket
+                    |> notify_success("Added #{host} to recorded hosts")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{host} to recorded hosts. This host will now be recorded."
+                    })
+
+                  {:noreply, socket}
+
+                {:error, _error} ->
+                  socket =
+                    socket
+                    |> notify_error("Failed to update recorded hosts")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update recorded hosts. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, _} ->
+            socket =
+              socket
+              |> notify_error("Failed to load tenant settings")
+              |> push_event("notification", %{
+                type: "error",
+                message: "Failed to load tenant settings. Please try again."
+              })
+
+            {:noreply, socket}
+        end
+      else
+        socket =
+          socket
+          |> notify_error("No tenant found")
+          |> push_event("notification", %{
+            type: "error",
+            message: "No tenant found. Please contact support."
+          })
+
+        {:noreply, socket}
+      end
+    else
+      socket =
+        socket
+        |> notify_error("Invalid host")
+        |> push_event("notification", %{
+          type: "error",
+          message: "Invalid host"
+        })
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("record_passthrough_domain", %{"host" => host}, socket) do
+    domain = if host, do: extract_top_domain(host), else: nil
+
+    if domain do
+      current_user = socket.assigns[:current_user]
+
+      if current_user && current_user.current_tenant_id do
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.recorded_hosts || []
+
+            if domain in current_hosts do
+              socket =
+                socket
+                |> notify_info("Domain #{domain} is already in the recorded list")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Domain #{domain} is already in the recorded list"
+                })
+
+              {:noreply, socket}
+            else
+              updated_hosts = [domain | current_hosts]
+
+              case ReactiveProxy.Accounts.Tenant.update(tenant, %{recorded_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket =
+                    socket
+                    |> notify_success("Added domain #{domain} to recorded hosts")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{domain} to recorded hosts. All subdomains will now be recorded."
+                    })
+
+                  {:noreply, socket}
+
+                {:error, _error} ->
+                  socket =
+                    socket
+                    |> notify_error("Failed to update recorded hosts")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update recorded hosts. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, _} ->
+            socket =
+              socket
+              |> notify_error("Failed to load tenant settings")
+              |> push_event("notification", %{
+                type: "error",
+                message: "Failed to load tenant settings. Please try again."
+              })
+
+            {:noreply, socket}
+        end
+      else
+        socket =
+          socket
+          |> notify_error("No tenant found")
+          |> push_event("notification", %{
+            type: "error",
+            message: "No tenant found. Please contact support."
+          })
+
+        {:noreply, socket}
+      end
+    else
+      socket =
+        socket
+        |> notify_error("Could not extract domain from host")
+        |> push_event("notification", %{
+          type: "error",
+          message: "Could not extract domain from host"
         })
 
       {:noreply, socket}
