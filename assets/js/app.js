@@ -290,6 +290,11 @@ const RuleRowExpander = {
   mounted() {
     // Handle click events on rows
     this.el.addEventListener("click", (e) => {
+      // Ignore clicks on elements with data-no-expand attribute
+      if (e.target.closest("[data-no-expand]")) {
+        return;
+      }
+
       // Check if we clicked on the collapse button
       const collapseBtn = e.target.closest(".collapse-btn");
 
@@ -348,24 +353,29 @@ const RowExpander = {
   mounted() {
     // Handle click events on rows
     this.el.addEventListener("click", (e) => {
+      // Ignore clicks on elements with data-no-expand attribute
+      if (e.target.closest("[data-no-expand]")) {
+        return;
+      }
+
       // Check if we clicked on the collapse button
       const collapseBtn = e.target.closest(".collapse-btn");
-      
+
       if (collapseBtn) {
         // Handle collapse button click
         const tr = collapseBtn.closest("tr");
         const detailsDiv = tr.querySelector(".row-details");
         const rowId = tr.getAttribute("data-row-id");
-        
+
         detailsDiv.style.display = "none";
         tr.classList.remove("bg-white", "dark:bg-gray-800");
         tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
-        
+
         // Notify server
         this.pushEvent("client_collapsed_row", {id: rowId});
         return;
       }
-      
+
       // Check if we clicked on the main row content
       const mainRowContent = e.target.closest(".main-row-content");
       if (!mainRowContent) return;

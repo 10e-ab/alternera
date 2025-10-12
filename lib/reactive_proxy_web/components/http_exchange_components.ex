@@ -31,16 +31,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def actions_dropdown(assigns) do
     ~H"""
     <div
-      class="relative"
+      class="relative actions-dropdown"
       phx-click-away={JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
-      onclick="event.stopPropagation()"
+      data-no-expand="true"
     >
       <button
         type="button"
         phx-click={JS.toggle(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
-        onclick="event.stopPropagation()"
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
         id={"actions_button_#{@id_prefix}_#{@exchange.id}"}
+        data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
         <span class="ml-1">Actions</span>

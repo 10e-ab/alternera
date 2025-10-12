@@ -14,31 +14,32 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp passthrough_actions_dropdown(assigns) do
     ~H"""
     <div
-      class="relative"
-      phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}
-      onclick="event.stopPropagation()"
+      class="relative actions-dropdown"
+      phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}")}
+      data-no-expand="true"
     >
       <button
         type="button"
-        phx-click={JS.toggle(to: "#passthrough_menu_#{@id_prefix}_#{@host}")}
-        onclick="event.stopPropagation()"
+        phx-click={JS.toggle(to: "#passthrough_menu_#{@id_prefix}")}
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-        id={"passthrough_button_#{@id_prefix}_#{@host}"}
+        id={"passthrough_button_#{@id_prefix}"}
+        data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
         <span class="ml-1">Actions</span>
       </button>
 
       <div
-        id={"passthrough_menu_#{@id_prefix}_#{@host}"}
-        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+        id={"passthrough_menu_#{@id_prefix}"}
+        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
+        style="z-index: 9999;"
       >
         <div :if={@recording_mode == :record_selected} class="py-1">
           <button
             type="button"
             phx-click={
               JS.push("record_passthrough_host", value: %{host: @host})
-              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
             title="Add exact host to recorded list"
@@ -51,7 +52,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             type="button"
             phx-click={
               JS.push("record_passthrough_domain", value: %{host: @host})
-              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}_#{@host}")
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
             title="Add entire domain to recorded list (includes all subdomains)"
