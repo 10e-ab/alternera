@@ -673,7 +673,8 @@
             stream={@streams.http_exchanges}
             timezone={@timezone}
             displayed_count={@displayed_count}
-            show_ignore_buttons={true}
+            show_ignore_buttons={@recording_mode == :record_all}
+            recording_mode={@recording_mode}
             masking_enabled={@masking_enabled}
             mask_headers={@mask_headers}
             mask_query_params={@mask_query_params}
@@ -814,6 +815,7 @@
         <.passthrough_stats_component
           stats={@passthrough_stats}
           tenant_id={@current_tenant_id}
+          recording_mode={@recording_mode}
           hosts_data={@hosts_data}
           hosts_loading={@hosts_loading}
           time_range={@time_range}

@@ -369,7 +369,8 @@
         stream={@streams.http_exchanges}
         timezone={@timezone}
         displayed_count={@displayed_count}
-        show_ignore_buttons={false}
+        show_ignore_buttons={@recording_mode == :record_all}
+        recording_mode={@recording_mode}
         masking_enabled={@masking_enabled}
         mask_headers={@mask_headers}
         mask_query_params={@mask_query_params}

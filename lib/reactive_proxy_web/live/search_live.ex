@@ -30,6 +30,14 @@ defmodule ReactiveProxyWeb.SearchLive do
     mask_headers = Map.get(tenant_settings, :mask_headers, [])
     mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
 
+    # Load recording mode
+    recording_mode =
+      if tenant_id do
+        ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
+      else
+        :record_all
+      end
+
     # Initialize filters - load from URL params if present
     initial_filters = %{
       "all" => params["all"] || "",
@@ -66,6 +74,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:current_user, current_user)
       |> assign(:current_tenant_id, tenant_id)
+      |> assign(:current_tenant, current_tenant)
       |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
@@ -81,6 +90,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
+      |> assign(:recording_mode, recording_mode)
       |> stream(:http_exchanges, [], reset: true)
 
     # Defer data loading to after mount completes
@@ -551,6 +561,126 @@ defmodule ReactiveProxyWeb.SearchLive do
       _ ->
         socket = notify_error(socket, "Cannot download body content")
         {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
+    # Extract host from URL
+    host =
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> host
+      end
+
+    if host do
+      current_user = socket.assigns[:current_user]
+      current_tenant = socket.assigns[:current_tenant]
+
+      if current_tenant do
+        # Get tenant
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_tenant.id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.ignored_hosts || []
+
+            # Check if host is already in the list
+            if host in current_hosts do
+              socket = notify_info(socket, "Host #{host} is already in the ignore list")
+              {:noreply, socket}
+            else
+              # Add the new host to the ignore list
+              updated_hosts = [host | current_hosts]
+
+              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  # Update the cache with the new tenant settings
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket = notify_success(socket, "Added #{host} to ignore list")
+                  {:noreply, socket}
+
+                {:error, error} ->
+                  Logger.error("Failed to update ignore list: #{inspect(error)}")
+                  socket = notify_error(socket, "Failed to update ignore list")
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, error} ->
+            Logger.error("Failed to load tenant: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to load tenant settings")
+            {:noreply, socket}
+        end
+      else
+        socket = notify_error(socket, "No tenant associated with current user")
+        {:noreply, socket}
+      end
+    else
+      socket = notify_error(socket, "Unable to extract host from URL")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("ignore_domain", %{"url" => url}, socket) do
+    # Extract the top-level domain from the URL
+    domain =
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> extract_top_domain(host)
+      end
+
+    if domain do
+      current_user = socket.assigns[:current_user]
+      current_tenant = socket.assigns[:current_tenant]
+
+      if current_tenant do
+        # Get tenant
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_tenant.id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.ignored_hosts || []
+
+            # Check if domain is already in the list
+            if domain in current_hosts do
+              socket = notify_info(socket, "Domain #{domain} is already in the ignore list")
+              {:noreply, socket}
+            else
+              # Add the new domain to the ignore list
+              updated_hosts = [domain | current_hosts]
+
+              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  # Update the cache with the new tenant settings
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket = notify_success(socket, "Added domain #{domain} to ignore list")
+                  {:noreply, socket}
+
+                {:error, error} ->
+                  Logger.error("Failed to update ignore list: #{inspect(error)}")
+                  socket = notify_error(socket, "Failed to update ignore list")
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, error} ->
+            Logger.error("Failed to load tenant: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to load tenant settings")
+            {:noreply, socket}
+        end
+      else
+        socket = notify_error(socket, "No tenant associated with current user")
+        {:noreply, socket}
+      end
+    else
+      socket = notify_error(socket, "Unable to extract domain from URL")
+      {:noreply, socket}
     end
   end
 
@@ -1354,6 +1484,33 @@ defmodule ReactiveProxyWeb.SearchLive do
       path <> "?" <> URI.encode_query(url_params)
     else
       path
+    end
+  end
+
+  # Extract top-level domain from host
+  defp extract_top_domain(host) when is_binary(host) do
+    parts = String.split(host, ".")
+
+    case length(parts) do
+      # Single part (e.g., "localhost")
+      1 ->
+        host
+
+      # Two parts (e.g., "example.com")
+      2 ->
+        host
+
+      # Three or more parts - take last two for most cases
+      _ ->
+        # Handle special cases like co.uk, com.au, etc.
+        if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
+             Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
+          # Special second-level domain (e.g., "example.co.uk")
+          Enum.slice(parts, -3, 3) |> Enum.join(".")
+        else
+          # Standard domain (e.g., "subdomain.example.com" -> "example.com")
+          Enum.slice(parts, -2, 2) |> Enum.join(".")
+        end
     end
   end
 end
