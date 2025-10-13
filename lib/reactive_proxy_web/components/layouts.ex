@@ -89,26 +89,6 @@ defmodule ReactiveProxyWeb.Layouts do
               <.tenant_switcher current_user={@current_user} />
             </li>
           <% end %>
-          <li class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              nh
-            </kbd>
-            <span>nav left</span>
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              nl
-            </kbd>
-            <span>nav right</span>
-          </li>
-          <li class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              th
-            </kbd>
-            <span>tab left</span>
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              tl
-            </kbd>
-            <span>tab right</span>
-          </li>
           <li>
             <.link
               navigate={"/monitor" <> @monitor_query}
