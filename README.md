@@ -234,7 +234,7 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] Add some sort of rate limiting to the UI
 - [ ] Add some sort of rate limiting to the Proxy.
 - [ ] Add fallback to pass through mode if the proxy is receiving to many requests
-- [ ] Add support for http2
+- [x] Add support for http2
 - [ ] Investigate search performance and posibly redesign the table structure.
 - [x] Should we save the query params and headers as text or json?
 - [ ] The logic for searching should be shared between the Search and the MCP tool
@@ -257,19 +257,19 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 - [ ] The proxy authentication it not showing up in the UI if there is proxy authentication created
 - [ ] Add support for showing ssl error messages in the UI
 - [ ] Show then bypass/proxy mode gets triggerg in the UI
-- [ ] Maybe even log all the bypass requests/reponses?
+- [x] Maybe even log all the bypass requests/reponses?
 - [ ] Add support for mlts authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
 - [x] The flash need to be more visible in the UI
 - [ ] Why do we have authorize?: false all over the place?
 - [ ] When a user enable Enable permanent data redaction we should show the input fields for the redaction parameters immediately, not after save settings and reload
-- [ ] Add action menu on the details view for "Add to mock" "Ignore host" ...
+- [x] Add action menu on the details view for "Add to mock" "Ignore host" ...
 - [X] There should be a visual difference between the header and the hover state of the table
-- [ ] Rename "Monitor" to "Live Monitor" or "Live Traffic" or "Live"
+- [x] Rename "Monitor" to "Live Monitor" or "Live Traffic" or "Live"
 - [ ] Add more stats to the monitor page
 - [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
 - [ ] Add an admin dashboard with stats and graphs
-- [ ] Review how we log errors, a lot of the error arent logged at all
+- [x] Review how we log errors, a lot of the error arent logged at all
 - [ ] Not sure that the resend invite link is working
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
 - [ ] Show the username/email and its role in the top right corner when logged in
