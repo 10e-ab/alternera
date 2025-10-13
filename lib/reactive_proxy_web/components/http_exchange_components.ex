@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   attr :exchange, :map, required: true
   attr :show_ignore_buttons, :boolean, default: false
+  attr :show_ssl_skip_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "actions"
 
@@ -92,6 +93,37 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <span>Ignore Domain</span>
           </button>
         </div>
+
+        <div :if={@show_ssl_skip_buttons} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("skip_ssl_verification_host", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to skip SSL verification for this host? SSL certificates will no longer be validated."
+          >
+            <.icon
+              name="hero-shield-exclamation"
+              class="w-4 h-4 mr-2 text-amber-600 dark:text-amber-400"
+            />
+            <span>Skip SSL for Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("skip_ssl_verification_domain", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to skip SSL verification for the entire domain? All subdomains will skip SSL verification."
+          >
+            <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
+            <span>Skip SSL for Domain</span>
+          </button>
+        </div>
       </div>
     </div>
     """
@@ -111,6 +143,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
+  attr :show_ssl_skip_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id, :string, default: "http-exchanges-stream"
   attr :masking_enabled, :boolean, default: true
@@ -257,6 +290,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     exchange={exchange}
                     timezone={@timezone}
                     show_ignore_buttons={@show_ignore_buttons}
+                    show_ssl_skip_buttons={@show_ssl_skip_buttons}
                     masking_enabled={@masking_enabled}
                     mask_headers={@mask_headers}
                     mask_query_params={@mask_query_params}
@@ -282,6 +316,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :exchange, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
+  attr :show_ssl_skip_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
@@ -326,6 +361,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <.actions_dropdown
                 exchange={@full_exchange}
                 show_ignore_buttons={@show_ignore_buttons}
+                show_ssl_skip_buttons={@show_ssl_skip_buttons}
                 recording_mode={@recording_mode}
                 id_prefix="detail"
               />
@@ -1606,16 +1642,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     []
   end
 
-  defp format_time_range(5), do: "5 minutes"
-  defp format_time_range(15), do: "15 minutes"
-  defp format_time_range(30), do: "30 minutes"
-  defp format_time_range(60), do: "hour"
-  defp format_time_range(360), do: "6 hours"
-  defp format_time_range(1440), do: "24 hours"
-  defp format_time_range(10080), do: "7 days"
-  defp format_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
-  defp format_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
-  defp format_time_range(minutes), do: "#{div(minutes, 1440)} days"
+  defp _format_time_range(5), do: "5 minutes"
+  defp _format_time_range(15), do: "15 minutes"
+  defp _format_time_range(30), do: "30 minutes"
+  defp _format_time_range(60), do: "hour"
+  defp _format_time_range(360), do: "6 hours"
+  defp _format_time_range(1440), do: "24 hours"
+  defp _format_time_range(10080), do: "7 days"
+  defp _format_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
+  defp _format_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
+  defp _format_time_range(minutes), do: "#{div(minutes, 1440)} days"
 
   defp pagination_range(current_page, total_pages) do
     # Show up to 7 page buttons

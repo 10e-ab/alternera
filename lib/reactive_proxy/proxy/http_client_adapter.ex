@@ -208,6 +208,17 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
     timeout = Keyword.get(opts, :timeout, 600_000)
     follow_redirects = Keyword.get(opts, :follow_redirects, false)
     decode_body = Keyword.get(opts, :decode_body, false)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+
+    # Extract hostname from URL for SSL verification
+    hostname = extract_hostname(url)
+
+    # Get SSL options from CertificateVerifier
+    ssl_opts =
+      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+        {:ok, opts} -> opts ++ [versions: [:"tlsv1.2", :"tlsv1.3"]]
+        {:error, _reason} -> [verify: :verify_none, versions: [:"tlsv1.2", :"tlsv1.3"]]
+      end
 
     req_opts = [
       body: body,
@@ -220,10 +231,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
       decode_body: decode_body,
       redirect: follow_redirects,
       connect_options: [
-        transport_opts: [
-          verify: :verify_none,
-          versions: [:"tlsv1.2", :"tlsv1.3"]
-        ]
+        transport_opts: ssl_opts
       ]
     ]
 
@@ -265,4 +273,14 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         nil
     end
   end
+
+  # Extract hostname from URL for SSL verification
+  defp extract_hostname(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host} when is_binary(host) -> host
+      _ -> "unknown"
+    end
+  end
+
+  defp extract_hostname(_), do: "unknown"
 end

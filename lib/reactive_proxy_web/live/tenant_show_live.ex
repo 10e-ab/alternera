@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateHelper}
+  alias ReactiveProxy.SSL.{TenantCertificate, CertificateHelper, CaCertificate}
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
 
@@ -80,12 +80,16 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:show_generate_cert_form, false)
           |> assign(:show_upload_cert_form, false)
           |> assign(:selected_certificate, nil)
+          |> assign(:ca_certificates, [])
+          |> assign(:show_ca_cert_modal, false)
+          |> assign(:selected_ca_cert, nil)
           |> load_tenant_stats(tenant)
           |> load_tenant_users(tenant)
           |> load_proxy_users(tenant)
           |> load_api_keys(tenant)
           |> load_certificates(tenant)
           |> load_storage_stats(tenant)
+          |> load_ca_certificates(tenant)
 
         {:ok, socket}
 
@@ -1324,6 +1328,130 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  # SSL Verification Management Events
+  def handle_event("update_verification_mode", %{"mode" => mode}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    update_params = %{
+      ssl_verification_mode: String.to_existing_atom(mode)
+    }
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        # Update SettingsCache with new tenant settings
+        ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:tenant, updated_tenant)
+          |> notify_success("SSL verification mode updated successfully")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update SSL verification mode: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to update verification mode")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_hostname_skip_list", %{"hostnames" => hostnames}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    hostname_list =
+      hostnames
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    case Tenant.update(tenant, %{ssl_skip_verification_hostnames: hostname_list},
+           actor: current_user
+         ) do
+      {:ok, updated_tenant} ->
+        # Update SettingsCache with new tenant settings
+        ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:tenant, updated_tenant)
+          |> notify_success("Hostname skip list updated successfully")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update hostname skip list: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to update hostname skip list")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("upload_ca_certificate", %{"ca_certificate" => params}, socket) do
+    tenant = socket.assigns.tenant
+
+    case upload_ca_certificate(params, tenant.id) do
+      {:error, reason} ->
+        Logger.error("Failed to upload CA certificate: #{inspect(reason)}")
+        socket = notify_error(socket, "Failed to upload CA certificate: #{reason}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    {:noreply, assign(socket, :selected_ca_cert, cert)}
+  end
+
+  def handle_event("close_ca_cert_modal", _params, socket) do
+    {:noreply, assign(socket, :selected_ca_cert, nil)}
+  end
+
+  def handle_event("download_ca_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+
+    if cert && cert.cert_pem do
+      content_base64 = Base.encode64(cert.cert_pem)
+
+      socket =
+        socket
+        |> push_event("download", %{
+          content: content_base64,
+          filename: "#{cert.name |> String.replace(" ", "_") |> String.downcase()}_ca.crt",
+          content_type: "application/x-x509-ca-cert"
+        })
+
+      {:noreply, socket}
+    else
+      socket = notify_error(socket, "CA certificate not found")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_ca_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    tenant = socket.assigns.tenant
+
+    if cert do
+      case CaCertificate.destroy(cert, authorize?: false) do
+        :ok ->
+          socket =
+            socket
+            |> load_ca_certificates(tenant)
+            |> notify_success("CA certificate deleted successfully")
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete CA certificate #{cert.id}: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to delete CA certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, notify_error(socket, "CA certificate not found")}
+    end
+  end
+
   defp load_tenant(tenant_id) do
     Ash.get(Tenant, tenant_id, actor: :system, authorize?: false)
   end
@@ -1648,6 +1776,33 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     socket
     |> assign(:certificates, certificates)
     |> assign(:has_certificates, length(certificates) > 0)
+  end
+
+  defp load_ca_certificates(socket, tenant) do
+    query =
+      CaCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    ca_certificates =
+      case Ash.read(query, authorize?: false) do
+        {:ok, certs} ->
+          certs
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to load CA certificates for tenant #{tenant.id}: #{inspect(error)}"
+          )
+
+          []
+      end
+
+    assign(socket, :ca_certificates, ca_certificates)
+  end
+
+  defp upload_ca_certificate(_params, _tenant_id) do
+    # TODO: This function needs to be implemented once the CA certificate upload UI is ready
+    {:error, "CA certificate upload not yet implemented"}
   end
 
   defp generate_and_save_certificate(params, tenant_id) do

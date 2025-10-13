@@ -50,10 +50,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   """
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
 
     case :gen_statem.call(
            pool,
-           {:request, scheme, host, port, path, method, headers, body},
+           {:request, scheme, host, port, path, method, headers, body, tenant_id},
            timeout + 1000
          ) do
       {:ok, response} -> {:ok, response}
@@ -88,13 +89,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   def disconnected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id},
         state
       ) do
     # Need to establish connection
     Logger.debug("HTTP/2 pool connecting to #{scheme}://#{host}:#{port}")
 
-    case establish_connection(scheme, host, port) do
+    case establish_connection(scheme, host, port, tenant_id) do
       {:ok, conn, "HTTP/1.1"} ->
         # Got HTTP/1.1 connection when we wanted HTTP/2
         # Close the connection and return error to trigger fallback
@@ -148,7 +149,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # State: connected - connection established and active
 
-  def connected({:call, from}, {:request, scheme, host, port, path, method, headers, body}, state) do
+  def connected(
+        {:call, from},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id},
+        state
+      ) do
     # Verify we're connected to the right host
     if state.scheme == scheme and state.host == host and state.port == port do
       # Check if connection is still open
@@ -183,7 +188,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               Mint.HTTP.close(conn)
 
               # Try to reconnect and retry
-              case establish_connection(scheme, host, port) do
+              case establish_connection(scheme, host, port, tenant_id) do
                 {:ok, new_conn, protocol} ->
                   case make_request(new_conn, path, method, headers, body) do
                     {:ok, new_conn2, ref} ->
@@ -219,7 +224,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         disconnected(
           {:call, from},
-          {:request, scheme, host, port, path, method, headers, body},
+          {:request, scheme, host, port, path, method, headers, body, tenant_id},
           new_state
         )
       end
@@ -231,7 +236,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       disconnected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id},
         new_state
       )
     end
@@ -268,12 +273,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # Private functions
 
-  defp establish_connection(scheme, host, port) do
+  defp establish_connection(scheme, host, port, tenant_id) do
     conn_opts = [
       mode: :active,
       # Try HTTP/2 with fallback to HTTP/1.1
       protocols: [:http2, :http1],
-      transport_opts: transport_opts(scheme)
+      transport_opts: transport_opts(scheme, tenant_id, host)
     ]
 
     case Mint.HTTP.connect(scheme, host, port, conn_opts) do
@@ -294,7 +299,33 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
-  defp transport_opts(:https) do
+  defp transport_opts(:https, tenant_id, hostname)
+       when is_binary(tenant_id) and is_binary(hostname) do
+    # Get SSL options from CertificateVerifier
+    ssl_opts =
+      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+        {:ok, opts} ->
+          opts
+
+        {:error, reason} ->
+          Logger.warning(
+            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none."
+          )
+
+          [verify: :verify_none]
+      end
+
+    # Merge with HTTP/2-specific options
+    ssl_opts ++
+      [
+        versions: [:"tlsv1.2", :"tlsv1.3"],
+        reuse_sessions: true,
+        alpn_advertised_protocols: ["h2", "http/1.1"]
+      ]
+  end
+
+  defp transport_opts(:https, _tenant_id, _hostname) do
+    # Fallback when tenant_id or hostname not available
     [
       verify: :verify_none,
       versions: [:"tlsv1.2", :"tlsv1.3"],
@@ -303,7 +334,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     ]
   end
 
-  defp transport_opts(_), do: []
+  defp transport_opts(_scheme, _tenant_id, _hostname), do: []
 
   # List of headers that are forbidden in HTTP/2
   @forbidden_http2_headers [

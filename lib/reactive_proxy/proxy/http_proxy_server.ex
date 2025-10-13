@@ -4272,11 +4272,108 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp format_error_reason({:timeout, _}),
     do: "Request timeout - The upstream server took too long to respond"
 
+  # Handle connection_failed with detailed error from Mint
+  defp format_error_reason({:connection_failed, %Mint.TransportError{reason: reason}}) do
+    format_connection_failed_reason(reason)
+  end
+
+  defp format_error_reason({:connection_failed, reason}) do
+    """
+    Connection Failed - Could not establish connection to the upstream server.
+
+    #{format_connection_failed_reason(reason)}
+    """
+  end
+
+  defp format_error_reason(:connection_failed) do
+    """
+    Connection Failed - Could not establish connection to the upstream server.
+
+    This may be due to:
+    - SSL/TLS certificate verification failure
+    - Network connectivity issues
+    - Firewall blocking the connection
+    - Invalid proxy configuration
+
+    Check the proxy logs for more details.
+    """
+  end
+
   defp format_error_reason(reason) when is_atom(reason), do: "Network error - #{reason}"
   defp format_error_reason(reason) when is_binary(reason), do: "Error - #{reason}"
 
   defp format_error_reason(_reason),
     do: "An unexpected error occurred while connecting to the upstream server"
+
+  # Helper to format specific connection failure reasons
+  defp format_connection_failed_reason({:tls_alert, {:bad_certificate, message}})
+       when is_list(message) do
+    msg_str = List.to_string(message)
+
+    cond do
+      String.contains?(msg_str, "selfsigned_peer") ->
+        """
+        SSL Certificate Error - Self-signed certificate rejected
+
+        The server presented a self-signed certificate that could not be verified.
+
+        To resolve this:
+        1. Add the server's CA certificate to your tenant's trusted certificates
+        2. Or configure the tenant to skip verification for this hostname
+        3. Or use a certificate signed by a trusted Certificate Authority
+
+        Server certificate details are logged in the proxy error log.
+        """
+
+      String.contains?(msg_str, "unknown_ca") ->
+        """
+        SSL Certificate Error - Unknown Certificate Authority
+
+        The server's certificate was signed by an unknown or untrusted CA.
+
+        To resolve this:
+        1. Add the signing CA certificate to your tenant's trusted certificates
+        2. Or configure the tenant to skip verification for this hostname
+        3. Verify the server is using the correct certificate
+
+        Server certificate details are logged in the proxy error log.
+        """
+
+      true ->
+        """
+        SSL Certificate Error - #{msg_str}
+
+        The server's SSL/TLS certificate could not be verified.
+
+        To resolve this:
+        1. Check the certificate is valid and not expired
+        2. Add required CA certificates to your tenant's trusted certificates
+        3. Or configure the tenant to skip verification for this hostname
+
+        Server certificate details are logged in the proxy error log.
+        """
+    end
+  end
+
+  defp format_connection_failed_reason({:tls_alert, alert}) do
+    """
+    SSL/TLS Handshake Failed - #{inspect(alert)}
+
+    The SSL/TLS connection could not be established due to a handshake error.
+
+    Common causes:
+    - Protocol version mismatch
+    - Cipher suite incompatibility
+    - Certificate verification failure
+    - Invalid server configuration
+
+    Check the proxy logs for more details.
+    """
+  end
+
+  defp format_connection_failed_reason(reason) do
+    "Underlying error: #{inspect(reason)}"
+  end
 
   defp determine_error_content_type(headers) when is_map(headers) do
     accept_header = Map.get(headers, "Accept") || Map.get(headers, "accept") || "text/plain"

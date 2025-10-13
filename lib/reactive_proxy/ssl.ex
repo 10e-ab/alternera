@@ -7,5 +7,6 @@ defmodule ReactiveProxy.SSL do
 
   resources do
     resource ReactiveProxy.SSL.TenantCertificate
+    resource ReactiveProxy.SSL.CaCertificate
   end
 end

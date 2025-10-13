@@ -441,11 +441,11 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     end
   end
 
-  defp format_session_id(session_id) when is_binary(session_id) do
+  defp _format_session_id(session_id) when is_binary(session_id) do
     String.slice(session_id, 0, 8) <> "..."
   end
 
-  defp format_session_id(_), do: "N/A"
+  defp _format_session_id(_), do: "N/A"
 
   defp get_session_url(message) do
     case message do

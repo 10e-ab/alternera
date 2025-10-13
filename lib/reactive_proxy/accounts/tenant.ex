@@ -58,7 +58,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :protocol_preference,
         :client_protocol_preference,
         :websocket_enabled,
-        :retry_policy
+        :retry_policy,
+        :ssl_verification_mode,
+        :ssl_skip_verification_hostnames
       ]
     end
 
@@ -83,7 +85,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :protocol_preference,
         :client_protocol_preference,
         :websocket_enabled,
-        :retry_policy
+        :retry_policy,
+        :ssl_verification_mode,
+        :ssl_skip_verification_hostnames
       ]
     end
 
@@ -243,6 +247,20 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints one_of: [:disabled, :safe, :idempotent, :all_methods]
     end
 
+    # SSL/TLS certificate verification settings
+    attribute :ssl_verification_mode, :atom do
+      description "SSL certificate verification mode (verify_peer, verify_peer_custom_ca, verify_none)"
+      default :verify_peer
+      public? true
+      constraints one_of: [:verify_peer, :verify_peer_custom_ca, :verify_none]
+    end
+
+    attribute :ssl_skip_verification_hostnames, {:array, :string} do
+      description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
+      default []
+      public? true
+    end
+
     create_timestamp :inserted_at
     update_timestamp :updated_at
   end
@@ -254,6 +272,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :mocks, ReactiveProxy.Proxy.Mock
     has_many :api_keys, ReactiveProxy.Accounts.ApiKey
     has_many :certificates, ReactiveProxy.SSL.TenantCertificate
+
+    # SSL/TLS certificate verification
+    has_many :ca_certificates, ReactiveProxy.Accounts.CaCertificate
+    has_many :certificate_errors, ReactiveProxy.Proxy.CertificateError
 
     # For AshAuthentication API key strategy
     has_many :valid_api_keys, ReactiveProxy.Accounts.ApiKey do

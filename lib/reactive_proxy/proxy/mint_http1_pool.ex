@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     pool_timeout = Keyword.get(opts, :pool_timeout, 5_000)
     receive_timeout = Keyword.get(opts, :timeout, 30_000)
     conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 10_000)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
 
     Logger.debug(
       "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}"
@@ -70,82 +71,99 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         start_time = System.monotonic_time(:millisecond)
 
         # Connect if needed
-        conn = ensure_connected(conn, scheme, host, port, conn_max_idle_time)
+        {conn, connect_error} =
+          ensure_connected(conn, scheme, host, port, conn_max_idle_time, tenant_id, opts)
+
         Logger.debug("Connection ready: #{inspect(conn != nil)}")
 
-        # Ensure the connection is owned by the calling process
-        conn =
-          if conn && conn.mint do
-            case Mint.HTTP1.controlling_process(conn.mint, pid) do
-              {:ok, mint} ->
-                Logger.debug("Transferred connection to caller process #{inspect(pid)}")
-                %{conn | mint: mint}
+        # Check if connection failed
+        if conn == nil do
+          # Connection failed (e.g., SSL verification error)
+          Logger.error("Failed to establish connection to #{scheme}://#{host}:#{port}")
 
-              {:error, reason} ->
-                Logger.error("Failed to transfer connection: #{inspect(reason)}")
-                # Connection is dead, reconnect
-                if conn.mint, do: Mint.HTTP1.close(conn.mint)
-                connect(scheme, host, port, conn_max_idle_time)
-            end
-          else
-            conn
-          end
+          error_reason =
+            if connect_error, do: {:connection_failed, connect_error}, else: :connection_failed
 
-        # Make the request
-        case make_request(conn, path, method, headers, body, receive_timeout) do
-          {:ok, response, conn} ->
-            duration = System.monotonic_time(:millisecond) - start_time
-            Logger.debug("HTTP/1.1 request completed in #{duration}ms")
-
-            # Add protocol information to response
-            protocol = detect_protocol(conn)
-            response = add_protocol_metadata(response, protocol, host)
-
-            # Transfer connection back to pool process
-            parent = self()
-
-            conn =
-              case Mint.HTTP1.controlling_process(conn.mint, parent) do
+          {{:error, %Mint.TransportError{reason: error_reason}}, :closed}
+        else
+          # Ensure the connection is owned by the calling process
+          conn =
+            if conn && conn.mint do
+              case Mint.HTTP1.controlling_process(conn.mint, pid) do
                 {:ok, mint} ->
+                  Logger.debug("Transferred connection to caller process #{inspect(pid)}")
                   %{conn | mint: mint}
 
-                {:error, _} ->
-                  # Connection is dead
-                  nil
-              end
+                {:error, reason} ->
+                  Logger.error("Failed to transfer connection: #{inspect(reason)}")
+                  # Connection is dead, reconnect
+                  if conn.mint, do: Mint.HTTP1.close(conn.mint)
 
-            # Return response and connection state
-            if conn && Mint.HTTP1.open?(conn.mint) do
-              {{:ok, response}, {:ok, conn}}
+                  {new_conn, _error} =
+                    connect(scheme, host, port, conn_max_idle_time, tenant_id, opts)
+
+                  new_conn
+              end
             else
-              {{:ok, response}, :closed}
+              conn
             end
 
-          {:error, reason, conn} ->
-            duration = System.monotonic_time(:millisecond) - start_time
-            Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
+          # Make the request
+          case make_request(conn, path, method, headers, body, receive_timeout) do
+            {:ok, response, conn} ->
+              duration = System.monotonic_time(:millisecond) - start_time
+              Logger.debug("HTTP/1.1 request completed in #{duration}ms")
 
-            # Transfer connection back if it's still alive
-            conn =
-              if conn && conn.mint do
-                parent = self()
+              # Add protocol information to response
+              protocol = detect_protocol(conn)
+              response = add_protocol_metadata(response, protocol, host)
 
+              # Transfer connection back to pool process
+              parent = self()
+
+              conn =
                 case Mint.HTTP1.controlling_process(conn.mint, parent) do
                   {:ok, mint} ->
                     %{conn | mint: mint}
 
                   {:error, _} ->
+                    # Connection is dead
                     nil
                 end
+
+              # Return response and connection state
+              if conn && Mint.HTTP1.open?(conn.mint) do
+                {{:ok, response}, {:ok, conn}}
               else
-                conn
+                {{:ok, response}, :closed}
               end
 
-            if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
-              {{:error, reason}, {:ok, conn}}
-            else
-              {{:error, reason}, :closed}
-            end
+            {:error, reason, conn} ->
+              duration = System.monotonic_time(:millisecond) - start_time
+              Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
+
+              # Transfer connection back if it's still alive
+              conn =
+                if conn && conn.mint do
+                  parent = self()
+
+                  case Mint.HTTP1.controlling_process(conn.mint, parent) do
+                    {:ok, mint} ->
+                      %{conn | mint: mint}
+
+                    {:error, _} ->
+                      nil
+                  end
+                else
+                  conn
+                end
+
+              if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
+                {{:error, reason}, {:ok, conn}}
+              else
+                {{:error, reason}, :closed}
+              end
+          end
         end
       end,
       pool_timeout
@@ -303,28 +321,28 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   # Private functions
 
-  defp ensure_connected(nil, scheme, host, port, max_idle_time) do
-    connect(scheme, host, port, max_idle_time)
+  defp ensure_connected(nil, scheme, host, port, max_idle_time, tenant_id, opts) do
+    connect(scheme, host, port, max_idle_time, tenant_id, opts)
   end
 
-  defp ensure_connected(conn, scheme, host, port, max_idle_time) do
+  defp ensure_connected(conn, scheme, host, port, max_idle_time, tenant_id, opts) do
     # Check if connection matches and is open
     if conn.scheme == scheme and conn.host == host and conn.port == port and
          conn.mint != nil and Mint.HTTP1.open?(conn.mint) do
-      conn
+      {conn, nil}
     else
       # Need a new connection
       if conn.mint, do: Mint.HTTP1.close(conn.mint)
-      connect(scheme, host, port, max_idle_time)
+      connect(scheme, host, port, max_idle_time, tenant_id, opts)
     end
   end
 
-  defp connect(scheme, host, port, max_idle_time) do
+  defp connect(scheme, host, port, max_idle_time, tenant_id, _opts) do
     Logger.debug("Establishing new HTTP/1.1 connection to #{scheme}://#{host}:#{port}")
 
     conn_opts = [
       mode: :passive,
-      transport_opts: transport_opts(scheme),
+      transport_opts: transport_opts(scheme, tenant_id, host),
       # Add connection timeout to prevent hanging on unreachable hosts
       timeout: 30_000
     ]
@@ -340,7 +358,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       {:ok, mint} ->
         Logger.debug("Connected successfully in #{duration}ms")
 
-        %Connection{
+        conn = %Connection{
           mint: mint,
           scheme: scheme,
           host: host,
@@ -349,26 +367,57 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           max_idle_time: max_idle_time
         }
 
+        {conn, nil}
+
       {:error, reason} ->
         Logger.error("Failed to connect after #{duration}ms: #{inspect(reason)}")
-        raise "Connection failed: #{inspect(reason)}"
+        # Return nil connection and the error reason
+        {nil, reason}
     end
   end
 
-  defp transport_opts(:https) do
+  defp transport_opts(:https, tenant_id, hostname)
+       when is_binary(tenant_id) and is_binary(hostname) do
+    # Get SSL options from CertificateVerifier
+    # Settings are cached in SettingsCache GenServer, shared across all processes
+    ssl_opts =
+      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+        {:ok, opts} ->
+          opts
+
+        {:error, reason} ->
+          Logger.warning(
+            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none."
+          )
+
+          [verify: :verify_none]
+      end
+
+    # Merge with TCP options
+    ssl_opts ++
+      [
+        # Enable TCP keepalive to prevent server from closing idle connections
+        keepalive: true,
+        # Disable Nagle's algorithm for lower latency
+        nodelay: true,
+        # Match client-side buffer sizes for consistency
+        sndbuf: 256 * 1024,
+        recbuf: 256 * 1024
+      ]
+  end
+
+  defp transport_opts(:https, _tenant_id, _hostname) do
+    # Fallback when tenant_id or hostname not available
     [
       verify: :verify_none,
-      # Enable TCP keepalive to prevent server from closing idle connections
       keepalive: true,
-      # Disable Nagle's algorithm for lower latency
       nodelay: true,
-      # Match client-side buffer sizes for consistency
       sndbuf: 256 * 1024,
       recbuf: 256 * 1024
     ]
   end
 
-  defp transport_opts(_) do
+  defp transport_opts(_scheme, _tenant_id, _hostname) do
     [
       # Enable TCP keepalive for HTTP connections too
       keepalive: true,

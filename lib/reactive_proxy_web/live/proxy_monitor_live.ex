@@ -267,6 +267,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:ws_messages_page, 1)
       |> assign(:ws_messages_per_page, 20)
       |> stream(:ws_messages_stream, [], reset: true)
+      # Initialize errors tab
+      |> assign(:errors_page, 1)
+      |> assign(:errors_per_page, 20)
+      |> assign(:errors_total_count, 0)
+      |> assign(:errors_displayed_count, 0)
+      |> assign(:errors_time_range, time_range)
+      |> assign(:error_filters, %{
+        "url" => "",
+        "message" => ""
+      })
+      |> assign(
+        :error_filter_form,
+        to_form(%{
+          "url" => "",
+          "message" => ""
+        })
+      )
+      |> assign(:errors_active_filter_count, 0)
+      |> stream(:error_exchanges, [], reset: true)
       # Initialize stream for rule executions
       |> stream(:rule_executions, [], reset: true)
 
@@ -1812,6 +1831,128 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  def handle_event("errors_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    # Load the requested page of error data
+    errors =
+      load_error_exchanges(
+        socket.assigns.errors_time_range,
+        socket.assigns.error_filters,
+        socket.assigns.current_user,
+        page: page,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket =
+      socket
+      |> assign(:errors_page, page)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_errors_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    # Get total count for the new time range
+    total_count =
+      count_error_exchanges(time_range, socket.assigns.error_filters, socket.assigns.current_user)
+
+    # Load first page of data with new time range
+    errors =
+      load_error_exchanges(
+        time_range,
+        socket.assigns.error_filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket =
+      socket
+      |> assign(:errors_time_range, time_range)
+      |> assign(:errors_page, 1)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_error_filters", %{"error_filters" => filters}, socket) do
+    # Count active filters
+    active_count = count_active_error_filters(filters)
+
+    # Get total count with filters
+    total_count =
+      count_error_exchanges(
+        socket.assigns.errors_time_range,
+        filters,
+        socket.assigns.current_user
+      )
+
+    # Load first page with filters
+    errors =
+      load_error_exchanges(
+        socket.assigns.errors_time_range,
+        filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket =
+      socket
+      |> assign(:error_filters, filters)
+      |> assign(:error_filter_form, to_form(filters))
+      |> assign(:errors_active_filter_count, active_count)
+      |> assign(:errors_page, 1)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_error_filters", _params, socket) do
+    filters = %{
+      "url" => "",
+      "message" => ""
+    }
+
+    # Get total count without filters
+    total_count =
+      count_error_exchanges(
+        socket.assigns.errors_time_range,
+        filters,
+        socket.assigns.current_user
+      )
+
+    # Load first page without filters
+    errors =
+      load_error_exchanges(
+        socket.assigns.errors_time_range,
+        filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket =
+      socket
+      |> assign(:error_filters, filters)
+      |> assign(:error_filter_form, to_form(filters))
+      |> assign(:errors_active_filter_count, 0)
+      |> assign(:errors_page, 1)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    {:noreply, socket}
+  end
+
   def handle_event("change_recorded_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
@@ -2145,6 +2286,223 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
             {:noreply, socket}
         end
+      end
+    else
+      socket =
+        socket
+        |> notify_error("Could not extract domain from URL")
+        |> push_event("notification", %{
+          type: "error",
+          message: "Could not extract domain from URL"
+        })
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("skip_ssl_verification_host", %{"url" => url}, socket) do
+    # Extract host from URL
+    host =
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> host
+      end
+
+    if host do
+      current_user = socket.assigns[:current_user]
+
+      if current_user && current_user.current_tenant_id do
+        # Get tenant settings
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hostnames = tenant.ssl_skip_verification_hostnames || []
+
+            # Check if host is already in the list
+            if host in current_hostnames do
+              socket =
+                socket
+                |> notify_info("Host #{host} already skips SSL verification")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Host #{host} already skips SSL verification"
+                })
+
+              {:noreply, socket}
+            else
+              # Add the new host to the skip list
+              updated_hostnames = [host | current_hostnames]
+
+              case ReactiveProxy.Accounts.Tenant.update(
+                     tenant,
+                     %{ssl_skip_verification_hostnames: updated_hostnames},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  # Update SettingsCache with new tenant settings
+                  # This updates the shared cache that all processes use
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket =
+                    socket
+                    |> notify_success("Added #{host} to SSL skip verification list")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added #{host} to SSL skip verification list. SSL certificates for this host will no longer be verified."
+                    })
+
+                  {:noreply, socket}
+
+                {:error, error} ->
+                  Logger.error("Failed to update SSL skip verification list: #{inspect(error)}")
+
+                  socket =
+                    socket
+                    |> notify_error("Failed to update SSL skip verification list")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update SSL skip verification list. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, reason} ->
+            Logger.error("Failed to load tenant settings: #{inspect(reason)}")
+
+            socket =
+              socket
+              |> notify_error("Failed to load tenant settings")
+              |> push_event("notification", %{
+                type: "error",
+                message: "Failed to load tenant settings. Please try again."
+              })
+
+            {:noreply, socket}
+        end
+      else
+        socket =
+          socket
+          |> notify_error("SSL configuration requires tenant context")
+          |> push_event("notification", %{
+            type: "error",
+            message: "SSL configuration is only available for tenants"
+          })
+
+        {:noreply, socket}
+      end
+    else
+      socket =
+        socket
+        |> notify_error("Could not extract host from URL")
+        |> push_event("notification", %{
+          type: "error",
+          message: "Could not extract host from URL"
+        })
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("skip_ssl_verification_domain", %{"url" => url}, socket) do
+    # Extract the top-level domain from the URL
+    domain =
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> extract_top_domain(host)
+      end
+
+    if domain do
+      current_user = socket.assigns[:current_user]
+
+      if current_user && current_user.current_tenant_id do
+        # Get tenant settings
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hostnames = tenant.ssl_skip_verification_hostnames || []
+
+            # Use wildcard pattern for domain
+            pattern = "*.#{domain}"
+
+            # Check if pattern is already in the list
+            if pattern in current_hostnames do
+              socket =
+                socket
+                |> notify_info("Domain #{domain} already skips SSL verification")
+                |> push_event("notification", %{
+                  type: "info",
+                  message: "Domain #{domain} already skips SSL verification"
+                })
+
+              {:noreply, socket}
+            else
+              # Add the wildcard pattern to the skip list
+              updated_hostnames = [pattern | current_hostnames]
+
+              case ReactiveProxy.Accounts.Tenant.update(
+                     tenant,
+                     %{ssl_skip_verification_hostnames: updated_hostnames},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  # Update SettingsCache with new tenant settings
+                  # This updates the shared cache that all processes use
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket =
+                    socket
+                    |> notify_success("Added domain #{domain} to SSL skip verification list")
+                    |> push_event("notification", %{
+                      type: "success",
+                      message:
+                        "Successfully added domain #{domain} to SSL skip verification list. All subdomains will skip SSL verification."
+                    })
+
+                  {:noreply, socket}
+
+                {:error, error} ->
+                  Logger.error("Failed to update SSL skip verification list: #{inspect(error)}")
+
+                  socket =
+                    socket
+                    |> notify_error("Failed to update SSL skip verification list")
+                    |> push_event("notification", %{
+                      type: "error",
+                      message: "Failed to update SSL skip verification list. Please try again."
+                    })
+
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, reason} ->
+            Logger.error("Failed to load tenant settings: #{inspect(reason)}")
+
+            socket =
+              socket
+              |> notify_error("Failed to load tenant settings")
+              |> push_event("notification", %{
+                type: "error",
+                message: "Failed to load tenant settings. Please try again."
+              })
+
+            {:noreply, socket}
+        end
+      else
+        socket =
+          socket
+          |> notify_error("SSL configuration requires tenant context")
+          |> push_event("notification", %{
+            type: "error",
+            message: "SSL configuration is only available for tenants"
+          })
+
+        {:noreply, socket}
       end
     else
       socket =
@@ -2856,7 +3214,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Define default arguments once
-  defp load_http_exchanges_with_time(time_range_minutes, filters, current_user, opts \\ []) do
+  defp load_http_exchanges_with_time(time_range_minutes, filters, current_user, opts) do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, 20)
     offset = (page - 1) * per_page
@@ -2982,6 +3340,142 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         Logger.error("Failed to count HTTP exchanges: #{inspect(reason)}")
         0
     end
+  end
+
+  defp load_error_exchanges(time_range_minutes, filters, current_user, opts) do
+    page = Keyword.get(opts, :page, 1)
+    per_page = Keyword.get(opts, :per_page, 20)
+    offset = (page - 1) * per_page
+
+    # Calculate cutoff time based on time range
+    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+
+    # Fields needed for error display
+    fields = [
+      :id,
+      :method,
+      :url,
+      :requested_at,
+      :request_body_size,
+      :request_storage_type,
+      :request_is_truncated,
+      :request_body_decompressed,
+      :status_code,
+      :response_time_ms,
+      :responded_at,
+      :response_body_size,
+      :response_storage_type,
+      :response_is_truncated,
+      :response_body_decompressed,
+      :proxy_user_id,
+      :rules_applied,
+      :applied_rule_ids,
+      :protocol_version,
+      :client_protocol,
+      :protocol_negotiated,
+      :alpn_protocol,
+      :http2_stream_id,
+      :http2_multiplexed,
+      :retry_count,
+      # For error messages
+      :response_text_body
+    ]
+
+    # Start with base query
+    query =
+      HttpExchange
+      |> Ash.Query.filter(requested_at >= ^cutoff_time and status_code >= 400)
+
+    # Apply URL filter if specified
+    query =
+      case Map.get(filters, "url", "") do
+        "" -> query
+        url_pattern -> Ash.Query.filter(query, contains(url, ^url_pattern))
+      end
+
+    # Apply error message filter if specified
+    query =
+      case Map.get(filters, "message", "") do
+        "" -> query
+        msg_pattern -> Ash.Query.filter(query, contains(response_text_body, ^msg_pattern))
+      end
+
+    query =
+      query
+      |> Ash.Query.sort(requested_at: :desc)
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.limit(per_page)
+      |> Ash.Query.select(fields)
+
+    # Set tenant context if user has current_tenant_id
+    query =
+      if current_user && current_user.current_tenant_id do
+        Ash.Query.set_tenant(query, current_user.current_tenant_id)
+      else
+        query
+      end
+
+    # Use the current_user as actor if available, otherwise system
+    actor = current_user || :system
+
+    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, errors} ->
+        Logger.info("Loaded #{length(errors)} errors (page #{page}, offset #{offset})")
+        errors
+
+      {:error, reason} ->
+        Logger.error("Failed to load error exchanges: #{inspect(reason)}")
+        []
+    end
+  end
+
+  defp count_error_exchanges(time_range_minutes, filters, current_user) do
+    # Calculate cutoff time based on time range
+    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+
+    query =
+      HttpExchange
+      |> Ash.Query.filter(requested_at >= ^cutoff_time and status_code >= 400)
+
+    # Apply URL filter if specified
+    query =
+      case Map.get(filters, "url", "") do
+        "" -> query
+        url_pattern -> Ash.Query.filter(query, contains(url, ^url_pattern))
+      end
+
+    # Apply error message filter if specified
+    query =
+      case Map.get(filters, "message", "") do
+        "" -> query
+        msg_pattern -> Ash.Query.filter(query, contains(response_text_body, ^msg_pattern))
+      end
+
+    query =
+      query
+
+    # Set tenant context if user has current_tenant_id
+    query =
+      if current_user && current_user.current_tenant_id do
+        Ash.Query.set_tenant(query, current_user.current_tenant_id)
+      else
+        query
+      end
+
+    actor = current_user || :system
+
+    case Ash.count(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, count} ->
+        count
+
+      {:error, reason} ->
+        Logger.error("Failed to count error exchanges: #{inspect(reason)}")
+        0
+    end
+  end
+
+  defp count_active_error_filters(filters) do
+    Enum.count(filters, fn {_key, value} -> value != "" end)
   end
 
   defp get_last_request_id([]), do: nil
@@ -4100,6 +4594,37 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  defp load_tab_data(socket, "errors") do
+    Logger.info("[Tab Switch] Loading errors for errors tab")
+
+    # Get total error count (status >= 400)
+    total_count =
+      count_error_exchanges(
+        socket.assigns.errors_time_range,
+        socket.assigns.error_filters,
+        socket.assigns.current_user
+      )
+
+    # Load first page of errors
+    errors =
+      load_error_exchanges(
+        socket.assigns.errors_time_range,
+        socket.assigns.error_filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns[:errors_per_page] || 20
+      )
+
+    Logger.info("[Tab Switch] Loaded #{length(errors)} errors out of #{total_count} total")
+
+    socket
+    |> assign(:errors_total_count, total_count)
+    |> assign(:errors_page, 1)
+    |> assign(:errors_per_page, socket.assigns[:errors_per_page] || 20)
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
+
   defp load_tab_data(socket, _tab) do
     # No special data loading needed for other tabs
     socket
@@ -4784,15 +5309,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp strip_query_params(_), do: ""
 
-  defp format_ws_time_range(5), do: "5 minutes"
-  defp format_ws_time_range(15), do: "15 minutes"
-  defp format_ws_time_range(30), do: "30 minutes"
-  defp format_ws_time_range(60), do: "hour"
-  defp format_ws_time_range(360), do: "6 hours"
-  defp format_ws_time_range(1440), do: "24 hours"
-  defp format_ws_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
-  defp format_ws_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
-  defp format_ws_time_range(minutes), do: "#{div(minutes, 1440)} days"
+  defp _format_ws_time_range(5), do: "5 minutes"
+  defp _format_ws_time_range(15), do: "15 minutes"
+  defp _format_ws_time_range(30), do: "30 minutes"
+  defp _format_ws_time_range(60), do: "hour"
+  defp _format_ws_time_range(360), do: "6 hours"
+  defp _format_ws_time_range(1440), do: "24 hours"
+  defp _format_ws_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
+  defp _format_ws_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
+  defp _format_ws_time_range(minutes), do: "#{div(minutes, 1440)} days"
 
   defp pagination_range(current_page, total_pages) do
     # Show up to 7 page buttons

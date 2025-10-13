@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.InitialMigration do
+defmodule ReactiveProxy.Repo.Migrations.AddClientProtocol do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 
@@ -8,14 +8,14 @@ defmodule ReactiveProxy.Repo.Migrations.InitialMigration do
   use Ecto.Migration
 
   def up do
-    alter table(:tenants) do
-      add :websocket_enabled, :boolean, default: false
+    alter table(:http_exchanges) do
+      add :client_protocol, :text, default: "HTTP/1.1"
     end
   end
 
   def down do
-    alter table(:tenants) do
-      remove :websocket_enabled
+    alter table(:http_exchanges) do
+      remove :client_protocol
     end
   end
 end

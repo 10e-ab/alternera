@@ -103,6 +103,19 @@
             >
               Recorded WebSocket Messages
             </button>
+            <button
+              phx-click="switch_tab"
+              phx-value-tab="errors"
+              class={[
+                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
+                @active_tab == "errors" &&
+                  "border-blue-500 text-blue-600 dark:text-blue-400",
+                @active_tab != "errors" &&
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+              ]}
+            >
+              Errors
+            </button>
           </nav>
         </div>
       </div>
@@ -674,6 +687,7 @@
             timezone={@timezone}
             displayed_count={@displayed_count}
             show_ignore_buttons={@recording_mode == :record_all}
+            show_ssl_skip_buttons={false}
             recording_mode={@recording_mode}
             masking_enabled={@masking_enabled}
             mask_headers={@mask_headers}
@@ -1924,6 +1938,159 @@
               >
                 Next
               </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <%!-- Errors Tab --%>
+      <div :if={@active_tab == "errors"} class="space-y-6">
+        <%!-- Error Filter Panel --%>
+        <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+          <.form for={@error_filter_form} phx-change="update_error_filters" id="error-filter-form">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+              <%!-- Time Range Filter --%>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Time Range
+                </label>
+                <select
+                  name="time_range"
+                  id="error-time-range-filter"
+                  phx-change="change_errors_time_range"
+                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="5" selected={@errors_time_range == 5}>Last 5 minutes</option>
+                  <option value="15" selected={@errors_time_range == 15}>Last 15 minutes</option>
+                  <option value="30" selected={@errors_time_range == 30}>Last 30 minutes</option>
+                  <option value="60" selected={@errors_time_range == 60}>Last hour</option>
+                  <option value="360" selected={@errors_time_range == 360}>Last 6 hours</option>
+                  <option value="1440" selected={@errors_time_range == 1440}>
+                    Last 24 hours
+                  </option>
+                  <option value="10080" selected={@errors_time_range == 10080}>
+                    Last 7 days
+                  </option>
+                </select>
+              </div>
+
+              <%!-- URL Filter --%>
+              <div class="lg:col-span-2">
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  URL
+                </label>
+                <input
+                  type="text"
+                  name="error_filters[url]"
+                  value={@error_filters["url"] || ""}
+                  placeholder="Search URL..."
+                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+              </div>
+
+              <%!-- Error Message Filter --%>
+              <div class="lg:col-span-2">
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Error Message
+                </label>
+                <input
+                  type="text"
+                  name="error_filters[message]"
+                  value={@error_filters["message"] || ""}
+                  placeholder="Search error message..."
+                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div class="mt-4 flex justify-end items-center">
+              <div class="flex items-center space-x-2">
+                <span
+                  :if={@errors_active_filter_count > 0}
+                  class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
+                >
+                  {@errors_active_filter_count} active filters
+                </span>
+                <.button
+                  type="button"
+                  phx-click="clear_error_filters"
+                  class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap"
+                >
+                  Clear Filters
+                </.button>
+              </div>
+            </div>
+          </.form>
+        </div>
+
+        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+          <.http_exchange_table
+            stream={@streams.error_exchanges}
+            timezone={@timezone}
+            displayed_count={@errors_displayed_count}
+            show_ignore_buttons={false}
+            show_ssl_skip_buttons={true}
+            recording_mode={@recording_mode}
+            masking_enabled={@masking_enabled}
+            mask_headers={@mask_headers}
+            mask_query_params={@mask_query_params}
+            tenant_id={@current_tenant_id}
+          />
+
+          <%!-- Pagination Controls --%>
+          <div
+            :if={@errors_total_count > 0}
+            class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
+          >
+            <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
+              <div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Showing
+                  <span class="font-medium">
+                    {if @errors_displayed_count > 0,
+                      do: (@errors_page - 1) * @errors_per_page + 1,
+                      else: 0}
+                  </span>
+                  to
+                  <span class="font-medium">
+                    {(@errors_page - 1) * @errors_per_page + @errors_displayed_count}
+                  </span>
+                  of <span class="font-medium">{@errors_total_count}</span>
+                  errors
+                </p>
+              </div>
+              <div>
+                <button
+                  phx-click="errors_page_change"
+                  phx-value-page={max(@errors_page - 1, 1)}
+                  disabled={@errors_page == 1}
+                  class={[
+                    "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+                    if @errors_page == 1 do
+                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                    else
+                      "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+                    end
+                  ]}
+                >
+                  Previous
+                </button>
+                <button
+                  phx-click="errors_page_change"
+                  phx-value-page={@errors_page + 1}
+                  disabled={@errors_page * @errors_per_page >= @errors_total_count}
+                  class={[
+                    "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+                    if @errors_page * @errors_per_page >= @errors_total_count do
+                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                    else
+                      "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+                    end
+                  ]}
+                >
+                  Next
+                </button>
+              </div>
             </div>
           </div>
         </div>

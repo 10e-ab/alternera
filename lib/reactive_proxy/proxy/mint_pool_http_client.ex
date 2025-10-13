@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
     else
       # Use protocol detection to determine the best protocol
-      protocol = ReactiveProxy.Proxy.ProtocolCache.get_protocol(scheme, host, port)
+      protocol = ReactiveProxy.Proxy.ProtocolCache.get_protocol(scheme, host, port, tenant_id)
 
       case protocol do
         :http1 ->

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.InitialMigration do
+defmodule ReactiveProxy.Repo.Migrations.AddRetryPolicy do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

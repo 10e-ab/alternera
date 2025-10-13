@@ -249,18 +249,18 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
 
   defp format_reason(reason), do: to_string(reason)
 
-  defp format_time_range(5), do: "5 minutes"
-  defp format_time_range(15), do: "15 minutes"
-  defp format_time_range(30), do: "30 minutes"
-  defp format_time_range(60), do: "hour"
-  defp format_time_range(360), do: "6 hours"
-  defp format_time_range(1440), do: "24 hours"
-  defp format_time_range(10080), do: "7 days"
-  defp format_time_range(20160), do: "14 days"
-  defp format_time_range(43200), do: "30 days"
-  defp format_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
-  defp format_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
-  defp format_time_range(minutes), do: "#{div(minutes, 1440)} days"
+  defp _format_time_range(5), do: "5 minutes"
+  defp _format_time_range(15), do: "15 minutes"
+  defp _format_time_range(30), do: "30 minutes"
+  defp _format_time_range(60), do: "hour"
+  defp _format_time_range(360), do: "6 hours"
+  defp _format_time_range(1440), do: "24 hours"
+  defp _format_time_range(10080), do: "7 days"
+  defp _format_time_range(20160), do: "14 days"
+  defp _format_time_range(43200), do: "30 days"
+  defp _format_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
+  defp _format_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
+  defp _format_time_range(minutes), do: "#{div(minutes, 1440)} days"
 
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 10.0 do
     "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"

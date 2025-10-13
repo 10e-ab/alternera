@@ -270,6 +270,9 @@ defmodule ReactiveProxy.SettingsCache do
       websocket_enabled: tenant.websocket_enabled || false,
       retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,
+      # SSL/TLS settings
+      ssl_verification_mode: tenant.ssl_verification_mode || :verify_peer,
+      ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,
       timezone: "UTC"
