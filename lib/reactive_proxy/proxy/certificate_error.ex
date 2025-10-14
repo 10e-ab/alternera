@@ -72,13 +72,10 @@ defmodule ReactiveProxy.Proxy.CertificateError do
         allow_nil? false
       end
 
-      prepare fn query, _context ->
-        tenant_id = Ash.Query.get_argument(query, :tenant_id)
-        host = Ash.Query.get_argument(query, :host)
+      filter expr(tenant_id == ^arg(:tenant_id) and host == ^arg(:host))
 
-        query
-        |> Ash.Query.filter(expr(tenant_id == ^tenant_id and host == ^host))
-        |> Ash.Query.sort(occurred_at: :desc)
+      prepare fn query, _context ->
+        Ash.Query.sort(query, occurred_at: :desc)
       end
     end
 
@@ -93,14 +90,11 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       end
 
       prepare fn query, _context ->
-        tenant_id = Ash.Query.get_argument(query, :tenant_id)
         hours = Ash.Query.get_argument(query, :hours)
-
-        # Calculate threshold datetime
         threshold_datetime = DateTime.add(DateTime.utc_now(), -hours, :hour)
 
         query
-        |> Ash.Query.filter(expr(tenant_id == ^tenant_id and occurred_at >= ^threshold_datetime))
+        |> Ash.Query.filter(expr(tenant_id == ^arg(:tenant_id) and occurred_at >= ^threshold_datetime))
         |> Ash.Query.sort(occurred_at: :desc)
       end
     end
