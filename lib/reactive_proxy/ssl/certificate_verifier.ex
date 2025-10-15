@@ -18,9 +18,11 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   """
 
   require Logger
+  require Ash.Query
 
-  alias ReactiveProxy.Accounts.{Tenant, CaCertificate}
-  alias ReactiveProxy.SSL.HostnameMatcher
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.SSL.{HostnameMatcher, UpstreamCaCertificate}
+  alias UpstreamCaCertificate, as: CaCertificate
 
   @doc """
   Get SSL options for making an HTTPS connection to the given hostname.
@@ -140,11 +142,22 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
     # Check if hostname should skip verification
     skip_verification? = HostnameMatcher.matches?(hostname, ssl_settings.verification_skip_hosts)
 
+    Logger.info(
+      "Building SSL options for #{hostname}, tenant #{tenant_id}, mode: #{ssl_settings.verification_mode}, trust_store: #{ssl_settings.trust_store_source}, skip: #{skip_verification?}"
+    )
+
+    # Determine the actual SSL verify mode
+    # :verify_peer_custom_ca is our internal mode, but SSL only understands :verify_peer or :verify_none
     verification_mode =
-      if skip_verification? do
-        :verify_none
-      else
-        ssl_settings.verification_mode
+      cond do
+        skip_verification? ->
+          :verify_none
+
+        ssl_settings.verification_mode in [:verify_peer, :verify_peer_custom_ca] ->
+          :verify_peer
+
+        true ->
+          :verify_none
       end
 
     # Build base SSL options
@@ -164,6 +177,10 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
         ssl_opts
       end
 
+    Logger.info(
+      "Final SSL options for #{hostname}: verify=#{verification_mode}, has_cacerts=#{Keyword.has_key?(ssl_opts, :cacerts)}"
+    )
+
     {:ok, ssl_opts}
   end
 
@@ -182,6 +199,8 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
   defp trust_store_options(:custom, tenant_id) do
     # Use only custom CA certificates
+    Logger.info("Loading custom CA trust store for tenant #{tenant_id}")
+
     case load_custom_ca_certs(tenant_id) do
       [] ->
         Logger.warning(
@@ -191,7 +210,15 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
         []
 
       cacerts ->
-        [cacerts: cacerts]
+        Logger.info("Using #{length(cacerts)} custom CA certificates for tenant #{tenant_id}")
+
+        # Add both partial_chain and verify_fun to accept leaf certificates as trust anchors
+        # This mimics Java truststore behavior where leaf certs can be trust anchors
+        [
+          cacerts: cacerts,
+          partial_chain: &partial_chain_anchor(cacerts, &1),
+          verify_fun: {&verify_peer_custom/3, %{trusted_certs: cacerts}}
+        ]
     end
   end
 
@@ -204,39 +231,63 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
       end
 
     custom_cas = load_custom_ca_certs(tenant_id)
+    all_cacerts = system_cas ++ custom_cas
 
-    [cacerts: system_cas ++ custom_cas]
+    # Add partial_chain and verify_fun callbacks for custom certificates in combined mode
+    [
+      cacerts: all_cacerts,
+      partial_chain: &partial_chain_anchor(custom_cas, &1),
+      verify_fun: {&verify_peer_custom/3, %{trusted_certs: custom_cas}}
+    ]
   end
 
   # Load custom CA certificates from database
   defp load_custom_ca_certs(tenant_id) do
-    case CaCertificate.for_tenant(tenant_id) do
+    # Load CA certificates using Ash query with proper domain
+    Logger.debug("Querying CA certificates for tenant_id: #{tenant_id}")
+
+    query =
+      CaCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+
+    Logger.debug("Query filter: #{inspect(query.filter)}")
+
+    result = Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false)
+    Logger.debug("Ash.read result: #{inspect(result)}")
+
+    case result do
       {:ok, ca_certificates} ->
-        Enum.flat_map(ca_certificates, fn ca_cert ->
-          case File.read(ca_cert.certificate_file_path) do
-            {:ok, pem_data} ->
-              # Decode PEM to DER format
-              case :public_key.pem_decode(pem_data) do
-                [] ->
-                  Logger.warning("Failed to decode CA certificate #{ca_cert.id}: empty PEM")
-                  []
+        Logger.info(
+          "Loading #{length(ca_certificates)} custom CA certificates for tenant #{tenant_id}"
+        )
 
-                pem_entries ->
-                  Enum.map(pem_entries, fn
-                    {:Certificate, der_cert, :not_encrypted} -> der_cert
-                    _ -> nil
-                  end)
-                  |> Enum.reject(&is_nil/1)
-              end
+        certs =
+          Enum.flat_map(ca_certificates, fn ca_cert ->
+            Logger.debug("Processing CA certificate: #{ca_cert.name}")
+            # cert_pem is already a PEM-encoded string in the database
+            pem_data = ca_cert.cert_pem
 
-            {:error, reason} ->
-              Logger.error(
-                "Failed to read CA certificate file #{ca_cert.certificate_file_path}: #{inspect(reason)}"
-              )
+            # Decode PEM to DER format
+            case :public_key.pem_decode(pem_data) do
+              [] ->
+                Logger.warning("Failed to decode CA certificate #{ca_cert.id}: empty PEM")
+                []
 
-              []
-          end
-        end)
+              pem_entries ->
+                Logger.debug(
+                  "Decoded #{length(pem_entries)} PEM entries from certificate #{ca_cert.name}"
+                )
+
+                Enum.map(pem_entries, fn
+                  {:Certificate, der_cert, :not_encrypted} -> der_cert
+                  _ -> nil
+                end)
+                |> Enum.reject(&is_nil/1)
+            end
+          end)
+
+        Logger.info("Loaded #{length(certs)} DER certificates for tenant #{tenant_id}")
+        certs
 
       {:error, reason} ->
         Logger.error("Failed to load CA certificates for tenant #{tenant_id}: #{inspect(reason)}")
@@ -258,5 +309,91 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   defp hostname_verification_options(false, _hostname) do
     # Disable hostname verification
     []
+  end
+
+  # Custom verify function
+  # This allows us to accept self-signed certificates that are in our trust store
+  defp verify_peer_custom(otp_cert, event, user_state) do
+    Logger.debug("verify_peer_custom called with event: #{inspect(event)}")
+
+    case event do
+      {:bad_cert, :selfsigned_peer} ->
+        # Extract DER-encoded certificate from OTP certificate
+        der_cert = :public_key.pkix_encode(:OTPCertificate, otp_cert, :otp)
+        trusted_certs = Map.get(user_state, :trusted_certs, [])
+
+        Logger.info(
+          "Checking if self-signed certificate matches one of #{length(trusted_certs)} trusted certificates"
+        )
+
+        # Check if this certificate is in our trusted list
+        if Enum.member?(trusted_certs, der_cert) do
+          Logger.info("Self-signed certificate matches a trusted certificate, accepting")
+          {:valid, user_state}
+        else
+          Logger.warning(
+            "Self-signed certificate does not match any trusted certificate, rejecting"
+          )
+
+          {:fail, :selfsigned_peer}
+        end
+
+      {:bad_cert, reason} ->
+        # Other bad_cert reasons: use default behavior (fail)
+        Logger.debug("Certificate error: #{reason}, using default behavior")
+        {:fail, reason}
+
+      :valid ->
+        # Certificate is valid, continue
+        {:valid, user_state}
+
+      :valid_peer ->
+        # Peer certificate is valid, continue
+        {:valid, user_state}
+
+      {:extension, _extension} ->
+        # Unknown extension, let default handler decide
+        {:unknown, user_state}
+
+      _ ->
+        # Unknown event, let default handler decide
+        Logger.debug("Unknown verification event: #{inspect(event)}")
+        {:unknown, user_state}
+    end
+  end
+
+  # Partial chain anchor function
+  # This allows leaf certificates to act as trust anchors, similar to Java truststores
+  # If any certificate in the chain matches one of our trusted certificates, accept it
+  defp partial_chain_anchor(trusted_certs, chain) do
+    Logger.info(
+      "partial_chain_anchor called with #{length(chain)} certificates in chain, #{length(trusted_certs)} trusted certificates"
+    )
+
+    # Log chain details
+    Enum.each(Enum.with_index(chain), fn {cert, idx} ->
+      Logger.debug("Chain cert #{idx}: #{byte_size(cert)} bytes")
+    end)
+
+    # Check if any certificate in the chain matches our trusted certificates
+    match_result =
+      Enum.find_index(chain, fn cert ->
+        Enum.member?(trusted_certs, cert)
+      end)
+
+    case match_result do
+      nil ->
+        # No match found, continue normal validation
+        Logger.warning("No matching certificate found in chain")
+        :unknown_ca
+
+      idx ->
+        # Found a matching certificate, use it as trust anchor
+        Logger.info(
+          "Found matching certificate at index #{idx} in chain, accepting as trust anchor"
+        )
+
+        {:trusted_ca, Enum.at(chain, idx)}
+    end
   end
 end
