@@ -9,12 +9,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   require Ash.Query
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxyWeb.Components.JsonFormatter
   alias ReactiveProxy.Proxy.WebSocketSession
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
+  import ReactiveProxyWeb.CertificateErrorComponents
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -274,14 +277,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:errors_displayed_count, 0)
       |> assign(:errors_time_range, time_range)
       |> assign(:error_filters, %{
-        "url" => "",
-        "message" => ""
+        "host" => "",
+        "message" => "",
+        "direction" => ""
       })
       |> assign(
         :error_filter_form,
         to_form(%{
-          "url" => "",
-          "message" => ""
+          "host" => "",
+          "message" => "",
+          "direction" => ""
         })
       )
       |> assign(:errors_active_filter_count, 0)
@@ -322,6 +327,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           Phoenix.PubSub.subscribe(
             ReactiveProxy.PubSub,
             "proxy:#{tenant_id_str}:websocket_messages"
+          )
+
+          Phoenix.PubSub.subscribe(
+            ReactiveProxy.PubSub,
+            "proxy:#{tenant_id_str}:certificate_errors"
           )
 
           Logger.info("[ProxyMonitor] Subscribed to topics for tenant #{tenant_id_str}")
@@ -521,8 +531,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Check for error filter parameter changes
     error_filters = %{
-      "url" => Map.get(params, "url", ""),
-      "message" => Map.get(params, "message", "")
+      "host" => Map.get(params, "host", ""),
+      "message" => Map.get(params, "message", ""),
+      "direction" => Map.get(params, "direction", "")
     }
 
     error_filters_changed = error_filters != socket.assigns.error_filters
@@ -1006,6 +1017,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           # Filters are active, don't auto-update
           {:noreply, socket}
         end
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:certificate_error_created, error}, socket) do
+    if socket.assigns.active_tab == "ssl_errors" and socket.assigns.current_tenant_id do
+      if socket.assigns.paused do
+        {:noreply, update(socket, :pending_updates, &(&1 + 1))}
+      else
+        socket =
+          socket
+          |> stream_insert(:error_exchanges, error, at: 0)
+          |> update(:errors_displayed_count, &(&1 + 1))
+          |> update(:errors_total_count, &(&1 + 1))
+
+        {:noreply, socket}
       end
     else
       {:noreply, socket}
@@ -1989,7 +2018,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # First drop existing filter keys, then merge new non-empty ones
     updated_params =
       socket.assigns.url_params
-      |> Map.drop(["url", "message"])
+      |> Map.drop(["host", "message", "direction"])
       |> Map.merge(error_filters_to_url_params(filters))
 
     current_uri = build_current_uri(updated_params)
@@ -2011,8 +2040,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_event("clear_error_filters", _params, socket) do
     filters = %{
-      "url" => "",
-      "message" => ""
+      "host" => "",
+      "message" => "",
+      "direction" => ""
     }
 
     # Get total count without filters
@@ -2036,7 +2066,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Remove error filter params from URL
     updated_params =
       socket.assigns.url_params
-      |> Map.drop(["url", "message"])
+      |> Map.drop(["host", "message", "direction"])
 
     current_uri = build_current_uri(updated_params)
 
@@ -2053,6 +2083,289 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:errors_displayed_count, length(errors))
 
     {:noreply, push_patch(socket, to: current_uri)}
+  end
+
+  def handle_event("add_host_to_skip_list", %{"host" => host, "error-id" => error_id}, socket) do
+    tenant_id = socket.assigns.current_tenant_id
+    current_user = socket.assigns.current_user
+
+    if !tenant_id do
+      socket = notify_error(socket, "No tenant selected")
+      {:noreply, socket}
+    else
+      # Load the tenant
+      case Tenant.get_by_id(tenant_id, actor: current_user) do
+        {:ok, tenant} ->
+          # Get current skip list and add the new host if not already present
+          current_skip_list = tenant.ssl_skip_verification_hostnames || []
+
+          if host in current_skip_list do
+            socket = notify_info(socket, "#{host} is already in the skip list")
+            {:noreply, socket}
+          else
+            updated_skip_list = [host | current_skip_list]
+
+            # Update the tenant
+            case Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_skip_list},
+                   actor: current_user
+                 ) do
+              {:ok, updated_tenant} ->
+                # Update SettingsCache with new tenant settings
+                ReactiveProxy.SettingsCache.update_tenant_settings(tenant_id, updated_tenant)
+
+                # Optionally delete the error record since it's now in skip list
+                case Ash.get(CertificateError, error_id,
+                       tenant: tenant_id,
+                       authorize?: current_user != nil,
+                       actor: current_user || :system
+                     ) do
+                  {:ok, error_record} ->
+                    case CertificateError.destroy(error_record,
+                           authorize?: current_user != nil,
+                           actor: current_user || :system
+                         ) do
+                      :ok ->
+                        Logger.info(
+                          "Deleted certificate error #{error_id} after adding #{host} to skip list"
+                        )
+
+                      {:error, reason} ->
+                        Logger.warning(
+                          "Failed to delete certificate error #{error_id}: #{inspect(reason)}"
+                        )
+                    end
+
+                  {:error, reason} ->
+                    Logger.warning(
+                      "Failed to load certificate error #{error_id} for deletion: #{inspect(reason)}"
+                    )
+                end
+
+                # Reload errors to reflect the deletion
+                errors =
+                  load_error_exchanges(
+                    socket.assigns.errors_time_range,
+                    socket.assigns.error_filters,
+                    current_user,
+                    page: socket.assigns.errors_page,
+                    per_page: socket.assigns.errors_per_page
+                  )
+
+                socket =
+                  socket
+                  |> notify_success(
+                    "Added #{host} to verification skip list and removed error from list"
+                  )
+                  |> stream(:error_exchanges, errors, reset: true)
+                  |> assign(:errors_displayed_count, length(errors))
+
+                {:noreply, socket}
+
+              {:error, error} ->
+                Logger.error("Failed to update tenant skip list: #{inspect(error)}")
+                socket = notify_error(socket, "Failed to add host to skip list")
+                {:noreply, socket}
+            end
+          end
+
+        {:error, error} ->
+          Logger.error("Failed to load tenant: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to load tenant settings")
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event("import_certificate", %{"host" => host, "error-id" => error_id}, socket) do
+    tenant_id = socket.assigns.current_tenant_id
+    current_user = socket.assigns.current_user
+
+    if !tenant_id do
+      socket = notify_error(socket, "No tenant selected")
+      {:noreply, socket}
+    else
+      # Load the certificate error to get the PEM
+      case Ash.get(CertificateError, error_id,
+             tenant: tenant_id,
+             authorize?: current_user != nil,
+             actor: current_user || :system
+           ) do
+        {:ok, error_record} ->
+          if error_record.server_certificate_pem do
+            # Use CertificateExtractor to parse the certificate
+            case ReactiveProxy.SSL.CertificateExtractor.extract_from_pem(
+                   error_record.server_certificate_pem
+                 ) do
+              {:ok, cert_info} ->
+                # Create UpstreamCaCertificate
+                attrs = %{
+                  tenant_id: tenant_id,
+                  name: "#{host} CA Certificate",
+                  description: "Imported from SSL error for #{host}",
+                  cert_pem: error_record.server_certificate_pem,
+                  subject: cert_info.subject,
+                  issuer: cert_info.issuer,
+                  valid_from: cert_info.not_before,
+                  valid_until: cert_info.not_after,
+                  serial_number: cert_info.serial_number,
+                  fingerprint_sha256: cert_info.fingerprint_sha256,
+                  key_type: cert_info.key_type,
+                  key_size: cert_info.key_size
+                }
+
+                case ReactiveProxy.SSL.UpstreamCaCertificate.create(attrs, authorize?: false) do
+                  {:ok, _ca_cert} ->
+                    # Clear certificate cache to pick up new certificate
+                    ReactiveProxy.SSL.CertificateVerifier.clear_cache()
+
+                    # Delete the error record
+                    case CertificateError.destroy(error_record,
+                           authorize?: current_user != nil,
+                           actor: current_user || :system
+                         ) do
+                      :ok ->
+                        Logger.info(
+                          "Deleted certificate error #{error_id} after importing certificate"
+                        )
+
+                      {:error, reason} ->
+                        Logger.warning("Failed to delete certificate error: #{inspect(reason)}")
+                    end
+
+                    # Reload errors
+                    errors =
+                      load_error_exchanges(
+                        socket.assigns.errors_time_range,
+                        socket.assigns.error_filters,
+                        current_user,
+                        page: socket.assigns.errors_page,
+                        per_page: socket.assigns.errors_per_page
+                      )
+
+                    socket =
+                      socket
+                      |> notify_success("Certificate imported successfully for #{host}")
+                      |> stream(:error_exchanges, errors, reset: true)
+                      |> assign(:errors_displayed_count, length(errors))
+
+                    {:noreply, socket}
+
+                  {:error, error} ->
+                    Logger.error("Failed to import certificate: #{inspect(error)}")
+                    socket = notify_error(socket, "Failed to import certificate")
+                    {:noreply, socket}
+                end
+
+              {:error, reason} ->
+                Logger.error("Failed to extract certificate info: #{inspect(reason)}")
+                socket = notify_error(socket, "Failed to parse certificate")
+                {:noreply, socket}
+            end
+          else
+            socket = notify_error(socket, "No certificate data available for this error")
+            {:noreply, socket}
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to load certificate error: #{inspect(reason)}")
+          socket = notify_error(socket, "Failed to load error details")
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event(
+        "extract_certificate",
+        %{"host" => host, "port" => port, "error-id" => error_id},
+        socket
+      ) do
+    tenant_id = socket.assigns.current_tenant_id
+    current_user = socket.assigns.current_user
+
+    if !tenant_id do
+      socket = notify_error(socket, "No tenant selected")
+      {:noreply, socket}
+    else
+      # Use CertificateExtractor to extract the certificate
+      port_int = String.to_integer(port)
+
+      case ReactiveProxy.SSL.CertificateExtractor.extract_from_host(host, port_int) do
+        {:ok, cert_info} ->
+          # Create UpstreamCaCertificate
+          attrs = %{
+            tenant_id: tenant_id,
+            name: "#{host} CA Certificate",
+            description: "Extracted from #{host}:#{port}",
+            cert_pem: cert_info.pem,
+            subject: cert_info.subject,
+            issuer: cert_info.issuer,
+            valid_from: cert_info.valid_from,
+            valid_until: cert_info.valid_until,
+            serial_number: cert_info.serial_number,
+            fingerprint_sha256: cert_info.fingerprint_sha256,
+            key_type: cert_info.key_type,
+            key_size: cert_info.key_size
+          }
+
+          case ReactiveProxy.SSL.UpstreamCaCertificate.create(attrs, authorize?: false) do
+            {:ok, _ca_cert} ->
+              # Clear certificate cache to pick up new certificate
+              ReactiveProxy.SSL.CertificateVerifier.clear_cache()
+
+              # Delete the error record
+              case Ash.get(CertificateError, error_id,
+                     tenant: tenant_id,
+                     authorize?: current_user != nil,
+                     actor: current_user || :system
+                   ) do
+                {:ok, error_record} ->
+                  case CertificateError.destroy(error_record,
+                         authorize?: current_user != nil,
+                         actor: current_user || :system
+                       ) do
+                    :ok ->
+                      Logger.info(
+                        "Deleted certificate error #{error_id} after extracting certificate"
+                      )
+
+                    {:error, reason} ->
+                      Logger.warning("Failed to delete certificate error: #{inspect(reason)}")
+                  end
+
+                {:error, _reason} ->
+                  Logger.warning("Failed to load certificate error for deletion")
+              end
+
+              # Reload errors
+              errors =
+                load_error_exchanges(
+                  socket.assigns.errors_time_range,
+                  socket.assigns.error_filters,
+                  current_user,
+                  page: socket.assigns.errors_page,
+                  per_page: socket.assigns.errors_per_page
+                )
+
+              socket =
+                socket
+                |> notify_success("Certificate extracted and imported successfully for #{host}")
+                |> stream(:error_exchanges, errors, reset: true)
+                |> assign(:errors_displayed_count, length(errors))
+
+              {:noreply, socket}
+
+            {:error, error} ->
+              Logger.error("Failed to import extracted certificate: #{inspect(error)}")
+              socket = notify_error(socket, "Failed to import certificate")
+              {:noreply, socket}
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+          socket = notify_error(socket, "Failed to extract certificate from host: #{reason}")
+          {:noreply, socket}
+      end
+    end
   end
 
   def handle_event("change_recorded_time_range", %{"time_range" => time_range_str}, socket) do
@@ -3497,62 +3810,39 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Calculate cutoff time based on time range
     cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
 
-    # Fields needed for error display
-    fields = [
-      :id,
-      :method,
-      :url,
-      :requested_at,
-      :request_body_size,
-      :request_storage_type,
-      :request_is_truncated,
-      :request_body_decompressed,
-      :status_code,
-      :response_time_ms,
-      :responded_at,
-      :response_body_size,
-      :response_storage_type,
-      :response_is_truncated,
-      :response_body_decompressed,
-      :proxy_user_id,
-      :rules_applied,
-      :applied_rule_ids,
-      :protocol_version,
-      :client_protocol,
-      :protocol_negotiated,
-      :alpn_protocol,
-      :http2_stream_id,
-      :http2_multiplexed,
-      :retry_count,
-      # For error messages
-      :response_text_body
-    ]
-
-    # Start with base query
+    # Start with base query for certificate errors
     query =
-      HttpExchange
-      |> Ash.Query.filter(requested_at >= ^cutoff_time and status_code >= 400)
+      CertificateError
+      |> Ash.Query.filter(occurred_at >= ^cutoff_time)
 
-    # Apply URL filter if specified
+    # Apply host filter if specified (supporting both "url" and "host" keys for backward compatibility)
     query =
-      case Map.get(filters, "url", "") do
+      case Map.get(filters, "host", Map.get(filters, "url", "")) do
         "" -> query
-        url_pattern -> Ash.Query.filter(query, contains(url, ^url_pattern))
+        host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
       end
 
     # Apply error message filter if specified
     query =
       case Map.get(filters, "message", "") do
         "" -> query
-        msg_pattern -> Ash.Query.filter(query, contains(response_text_body, ^msg_pattern))
+        msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
+      end
+
+    # Apply direction filter if specified
+    query =
+      case Map.get(filters, "direction", "") do
+        "" -> query
+        "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
+        "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
+        _ -> query
       end
 
     query =
       query
-      |> Ash.Query.sort(requested_at: :desc)
+      |> Ash.Query.sort(occurred_at: :desc)
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
-      |> Ash.Query.select(fields)
 
     # Set tenant context if user has current_tenant_id
     query =
@@ -3567,11 +3857,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     case Ash.read(query, actor: actor, authorize?: current_user != nil) do
       {:ok, errors} ->
-        Logger.info("Loaded #{length(errors)} errors (page #{page}, offset #{offset})")
+        Logger.info(
+          "Loaded #{length(errors)} certificate errors (page #{page}, offset #{offset})"
+        )
+
         errors
 
       {:error, reason} ->
-        Logger.error("Failed to load error exchanges: #{inspect(reason)}")
+        Logger.error("Failed to load certificate errors: #{inspect(reason)}")
         []
     end
   end
@@ -3581,25 +3874,31 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
 
     query =
-      HttpExchange
-      |> Ash.Query.filter(requested_at >= ^cutoff_time and status_code >= 400)
+      CertificateError
+      |> Ash.Query.filter(occurred_at >= ^cutoff_time)
 
-    # Apply URL filter if specified
+    # Apply host filter if specified (supporting both "url" and "host" keys for backward compatibility)
     query =
-      case Map.get(filters, "url", "") do
+      case Map.get(filters, "host", Map.get(filters, "url", "")) do
         "" -> query
-        url_pattern -> Ash.Query.filter(query, contains(url, ^url_pattern))
+        host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
       end
 
     # Apply error message filter if specified
     query =
       case Map.get(filters, "message", "") do
         "" -> query
-        msg_pattern -> Ash.Query.filter(query, contains(response_text_body, ^msg_pattern))
+        msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
       end
 
+    # Apply direction filter if specified
     query =
-      query
+      case Map.get(filters, "direction", "") do
+        "" -> query
+        "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
+        "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
+        _ -> query
+      end
 
     # Set tenant context if user has current_tenant_id
     query =
@@ -3616,7 +3915,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         count
 
       {:error, reason} ->
-        Logger.error("Failed to count error exchanges: #{inspect(reason)}")
+        Logger.error("Failed to count certificate errors: #{inspect(reason)}")
         0
     end
   end
@@ -4773,6 +5072,69 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       )
 
     Logger.info("[Tab Switch] Loaded #{length(errors)} errors out of #{total_count} total")
+
+    socket
+    |> assign(:errors_total_count, total_count)
+    |> assign(:errors_page, 1)
+    |> assign(:errors_per_page, socket.assigns[:errors_per_page] || 20)
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
+
+  defp load_tab_data(socket, "recorded") do
+    Logger.info("[Tab Switch] Loading recorded traffic for Recorded Traffic tab")
+
+    # Get total recorded exchanges count
+    total_count =
+      count_http_exchanges_with_time(
+        socket.assigns.recorded_time_range,
+        socket.assigns.current_user
+      )
+
+    # Load first page of recorded exchanges (no filters for recorded tab)
+    exchanges =
+      load_http_exchanges_with_time(
+        socket.assigns.recorded_time_range,
+        %{},
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns[:recorded_per_page] || 20
+      )
+
+    Logger.info(
+      "[Tab Switch] Loaded #{length(exchanges)} recorded exchanges out of #{total_count} total"
+    )
+
+    socket
+    |> assign(:recorded_total_count, total_count)
+    |> assign(:recorded_page, 1)
+    |> assign(:recorded_per_page, socket.assigns[:recorded_per_page] || 20)
+    |> stream(:http_exchanges, exchanges, reset: true)
+    |> assign(:displayed_count, length(exchanges))
+  end
+
+  defp load_tab_data(socket, "ssl_errors") do
+    Logger.info("[Tab Switch] Loading certificate errors for SSL Errors tab")
+
+    # Get total SSL error count
+    total_count =
+      count_error_exchanges(
+        socket.assigns.errors_time_range,
+        socket.assigns.error_filters,
+        socket.assigns.current_user
+      )
+
+    # Load first page of SSL errors
+    errors =
+      load_error_exchanges(
+        socket.assigns.errors_time_range,
+        socket.assigns.error_filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns[:errors_per_page] || 20
+      )
+
+    Logger.info("[Tab Switch] Loaded #{length(errors)} SSL errors out of #{total_count} total")
 
     socket
     |> assign(:errors_total_count, total_count)

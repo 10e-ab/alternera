@@ -1948,7 +1948,7 @@
         <%!-- Error Filter Panel --%>
         <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
           <.form for={@error_filter_form} phx-change="update_error_filters" id="error-filter-form">
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
               <%!-- Time Range Filter --%>
               <div>
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -1974,16 +1974,39 @@
                 </select>
               </div>
 
-              <%!-- URL Filter --%>
+              <%!-- Direction Filter --%>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Direction
+                </label>
+                <select
+                  name="error_filters[direction]"
+                  id="error-direction-filter"
+                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="" selected={@error_filters["direction"] == ""}>All</option>
+                  <option value="upstream" selected={@error_filters["direction"] == "upstream"}>
+                    Upstream
+                  </option>
+                  <option
+                    value="client_handshake"
+                    selected={@error_filters["direction"] == "client_handshake"}
+                  >
+                    Client
+                  </option>
+                </select>
+              </div>
+
+              <%!-- Host Filter --%>
               <div class="lg:col-span-2">
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  URL
+                  Host
                 </label>
                 <input
                   type="text"
-                  name="error_filters[url]"
-                  value={@error_filters["url"] || ""}
-                  placeholder="Search URL..."
+                  name="error_filters[host]"
+                  value={@error_filters["host"] || ""}
+                  placeholder="Search host..."
                   class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
@@ -2024,16 +2047,10 @@
         </div>
 
         <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-          <.http_exchange_table
+          <.certificate_error_table
             stream={@streams.error_exchanges}
             timezone={@timezone}
             displayed_count={@errors_displayed_count}
-            show_ignore_buttons={false}
-            show_ssl_skip_buttons={true}
-            recording_mode={@recording_mode}
-            masking_enabled={@masking_enabled}
-            mask_headers={@mask_headers}
-            mask_query_params={@mask_query_params}
             tenant_id={@current_tenant_id}
           />
 
