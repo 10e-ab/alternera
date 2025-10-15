@@ -152,10 +152,12 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
 
-      # Should use custom CA verification mode
-      assert ssl_opts[:verify] == :verify_peer_custom_ca
-      # cacerts key might not be present if no custom CAs are uploaded (empty list is not added)
+      # :verify_peer_custom_ca is mapped to :verify_peer internally (Erlang SSL only knows verify_peer)
+      assert ssl_opts[:verify] == :verify_peer
+      # Without custom CAs uploaded, won't have verify_fun/partial_chain
+      # But should still have basic verification settings
       assert is_list(ssl_opts)
+      assert Keyword.has_key?(ssl_opts, :depth)
     end
   end
 

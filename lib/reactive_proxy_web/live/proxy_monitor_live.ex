@@ -5466,16 +5466,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp strip_query_params(_), do: ""
 
-  defp _format_ws_time_range(5), do: "5 minutes"
-  defp _format_ws_time_range(15), do: "15 minutes"
-  defp _format_ws_time_range(30), do: "30 minutes"
-  defp _format_ws_time_range(60), do: "hour"
-  defp _format_ws_time_range(360), do: "6 hours"
-  defp _format_ws_time_range(1440), do: "24 hours"
-  defp _format_ws_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
-  defp _format_ws_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
-  defp _format_ws_time_range(minutes), do: "#{div(minutes, 1440)} days"
-
   defp pagination_range(current_page, total_pages) do
     # Show up to 7 page buttons
     max_buttons = 7

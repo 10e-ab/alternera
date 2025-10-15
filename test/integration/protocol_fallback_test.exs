@@ -98,7 +98,7 @@ defmodule ReactiveProxy.Integration.ProtocolFallbackTest do
           protocols: [:http2, :http1]
         )
 
-      {:ok, resp1} = HttpClientV2.request(conn1, :get, "/", [], "")
+      {:ok, _resp1} = HttpClientV2.request(conn1, :get, "/", [], "")
 
       # Second connection should remember HTTP/1.1 preference
       {:ok, conn2} =
@@ -106,7 +106,7 @@ defmodule ReactiveProxy.Integration.ProtocolFallbackTest do
           protocols: [:http2, :http1]
         )
 
-      {:ok, resp2} = HttpClientV2.request(conn2, :get, "/", [], "")
+      {:ok, _resp2} = HttpClientV2.request(conn2, :get, "/", [], "")
 
       # Assert: Should skip HTTP/2 attempt on second connection
       assert HttpClientV2.get_protocol(conn1) == :http1
@@ -150,7 +150,7 @@ defmodule ReactiveProxy.Integration.ProtocolFallbackTest do
               protocols: [:http1]
             )
 
-          {:ok, response} = HttpClientV2.request(conn2, :get, "/", [], "")
+          {:ok, _response} = HttpClientV2.request(conn2, :get, "/", [], "")
           assert HttpClientV2.get_protocol(conn2) == :http1
 
         {:ok, response} ->
@@ -259,7 +259,7 @@ defmodule ReactiveProxy.Integration.ProtocolFallbackTest do
         )
 
       results =
-        Enum.map(1..5, fn i ->
+        Enum.map(1..5, fn _i ->
           case HttpClientV2.request(conn, :get, "/", [], "") do
             {:ok, response} ->
               {:ok, response.status}
