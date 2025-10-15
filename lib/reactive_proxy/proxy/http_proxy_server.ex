@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.WebSocketHandler
   alias ReactiveProxy.Proxy.WebSocketRecorder
+  alias ReactiveProxy.Proxy.CertificateError
 
   @default_port 8888
   @default_backlog 1024
@@ -1121,6 +1122,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
 
+                            # Record client handshake error
+                            record_client_handshake_error(
+                              tenant_id,
+                              host,
+                              port,
+                              reason,
+                              cert_file
+                            )
+
                             fallback_to_tunnel(
                               socket,
                               host,
@@ -1185,6 +1195,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                           {:error, reason} ->
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+
+                            # Record client handshake error
+                            record_client_handshake_error(
+                              tenant_id,
+                              host,
+                              port,
+                              reason,
+                              cert_file
+                            )
 
                             fallback_to_tunnel(
                               socket,
@@ -1278,6 +1297,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
 
+                            # Record client handshake error
+                            record_client_handshake_error(
+                              tenant_id,
+                              host,
+                              port,
+                              reason,
+                              cert_file
+                            )
+
                             fallback_to_tunnel(
                               socket,
                               host,
@@ -1342,6 +1370,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                           {:error, reason} ->
                             Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
                             Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+
+                            # Record client handshake error
+                            record_client_handshake_error(
+                              tenant_id,
+                              host,
+                              port,
+                              reason,
+                              cert_file
+                            )
 
                             fallback_to_tunnel(
                               socket,
@@ -1472,7 +1509,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          cert_file,
          mock_mock_id,
          _user_id,
-         _auth_info,
+         auth_info,
          real_client_ip
        ) do
     Logger.info(
@@ -1482,6 +1519,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Use the real client IP from PROXY protocol if available, otherwise get from socket
     client_ip = real_client_ip || get_client_ip(client_socket)
     Logger.info("Using client IP for mocked SSL requests: #{client_ip}")
+
+    # Get tenant_id for error recording
+    tenant_id = Map.get(auth_info, :tenant_id)
 
     # SSL options with certificate files and ALPN support
     ssl_opts = [
@@ -1541,6 +1581,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         {:error, reason} ->
           Logger.error("SSL handshake failed for mocked #{host}: #{inspect(reason)}")
+
+          # Record client handshake error
+          record_client_handshake_error(tenant_id, host, port, reason, cert_file)
 
           # Close the connection
           :gen_tcp.close(client_socket)
@@ -1778,6 +1821,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         content_type
                       )
                     end
+
+                    # Record certificate error if it's an SSL/TLS error
+                    maybe_record_upstream_certificate_error(
+                      reason,
+                      request_data,
+                      prepared_request
+                    )
 
                     send_ssl_error_response(
                       ssl_socket,
@@ -2244,6 +2294,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
           end
 
+          # Record certificate error if it's an SSL/TLS error
+          maybe_record_upstream_certificate_error(reason, request_data, prepared_request)
+
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
     end
@@ -2369,6 +2422,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             }
           )
         end
+
+        # Record certificate error if it's an SSL/TLS error
+        maybe_record_upstream_certificate_error(reason, request_data, nil)
 
         send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
     end
@@ -4305,6 +4361,220 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp format_error_reason(_reason),
     do: "An unexpected error occurred while connecting to the upstream server"
 
+  # Record upstream certificate verification errors
+  defp maybe_record_upstream_certificate_error(error_reason, request_data, prepared_request) do
+    # Extract SSL/TLS certificate errors from various error formats
+    Logger.info(
+      "[SSL Error] maybe_record_upstream_certificate_error CALLED with error: #{inspect(error_reason)}"
+    )
+
+    Logger.debug("[SSL Error Debug] Checking error_reason: #{inspect(error_reason)}")
+
+    case extract_certificate_error(error_reason) do
+      {:ok, {error_type, error_message}} ->
+        Logger.debug(
+          "[SSL Error Debug] extract_certificate_error returned: {:ok, {#{inspect(error_type)}, #{inspect(error_message)}}}"
+        )
+
+        Logger.debug("[SSL Error Debug] prepared_request: #{inspect(prepared_request)}")
+        Logger.debug("[SSL Error Debug] request_data: #{inspect(request_data)}")
+
+        # Extract host and port from request
+        {host, port} =
+          cond do
+            # prepared_request has a :url field
+            prepared_request && Map.has_key?(prepared_request, :url) ->
+              Logger.debug("[SSL Error Debug] Using prepared_request.url")
+              uri = URI.parse(prepared_request.url)
+              {uri.host || "unknown", uri.port || 443}
+
+            # request_data.headers["Host"] might have the host
+            request_data && Map.has_key?(request_data, :headers) ->
+              Logger.debug("[SSL Error Debug] Using request_data.headers[Host]")
+
+              host_header =
+                Map.get(request_data.headers, "Host") || Map.get(request_data.headers, "host")
+
+              if host_header do
+                case String.split(host_header, ":") do
+                  [h, p] -> {h, String.to_integer(p)}
+                  [h] -> {h, 443}
+                end
+              else
+                {"unknown", 443}
+              end
+
+            true ->
+              {"unknown", 443}
+          end
+
+        # Get tenant_id
+        tenant_id =
+          cond do
+            prepared_request && Map.has_key?(prepared_request, :tenant_id) ->
+              prepared_request.tenant_id
+
+            request_data && Map.has_key?(request_data, :auth_info) ->
+              get_in(request_data, [:auth_info, :tenant_id])
+
+            true ->
+              nil
+          end
+
+        Logger.debug(
+          "[SSL Error Debug] Extracted host: #{host}, port: #{port}, tenant_id: #{inspect(tenant_id)}"
+        )
+
+        if tenant_id && host != "unknown" do
+          Logger.debug("[SSL Error Debug] Attempting to create certificate error record")
+
+          attrs = %{
+            tenant_id: tenant_id,
+            host: host,
+            port: port,
+            error_direction: :upstream,
+            error_type: error_type,
+            error_message: error_message,
+            occurred_at: DateTime.utc_now()
+          }
+
+          Logger.debug("[SSL Error Debug] Certificate error attrs: #{inspect(attrs)}")
+
+          case CertificateError.create(attrs, authorize?: false) do
+            {:ok, error_record} ->
+              Logger.info(
+                "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
+              )
+
+              # Broadcast to LiveView subscribers
+              Phoenix.PubSub.broadcast(
+                ReactiveProxy.PubSub,
+                "proxy:#{tenant_id}:certificate_errors",
+                {:certificate_error_created, error_record}
+              )
+
+              :ok
+
+            {:error, error} ->
+              Logger.error("[SSL Error] Failed to record upstream error: #{inspect(error)}")
+              :error
+          end
+        else
+          Logger.warning(
+            "[SSL Error] Skipping certificate error recording - tenant_id: #{inspect(tenant_id)}, host: #{host}"
+          )
+
+          :skip
+        end
+
+      :not_certificate_error ->
+        Logger.debug("[SSL Error Debug] Not a certificate error, skipping")
+        :skip
+    end
+  end
+
+  # Extract certificate error details from various error formats
+  defp extract_certificate_error(error_reason) do
+    case error_reason do
+      # Double-wrapped Req.TransportError (from HttpClientAdapter)
+      %Req.TransportError{
+        reason: %Req.TransportError{
+          reason: {:connection_failed, %Mint.TransportError{reason: reason}}
+        }
+      } ->
+        Logger.debug("[SSL Error Debug] Matched double-wrapped Req.TransportError pattern")
+        extract_mint_certificate_error(reason)
+
+      # Req.TransportError with connection_failed and Mint.TransportError
+      %Req.TransportError{reason: {:connection_failed, %Mint.TransportError{reason: reason}}} ->
+        Logger.debug(
+          "[SSL Error Debug] Matched Req.TransportError with connection_failed pattern"
+        )
+
+        extract_mint_certificate_error(reason)
+
+      # Direct Mint.TransportError
+      %Mint.TransportError{reason: reason} ->
+        Logger.debug("[SSL Error Debug] Matched direct Mint.TransportError pattern")
+        extract_mint_certificate_error(reason)
+
+      # Nested error tuple
+      {:connection_failed, %Mint.TransportError{reason: reason}} ->
+        Logger.debug("[SSL Error Debug] Matched nested error tuple pattern")
+        extract_mint_certificate_error(reason)
+
+      # TLS alert directly
+      {:tls_alert, alert} ->
+        Logger.debug("[SSL Error Debug] Matched direct TLS alert pattern: #{inspect(alert)}")
+        classify_tls_alert(alert)
+
+      _ ->
+        Logger.debug("[SSL Error Debug] No pattern matched in extract_certificate_error")
+        :not_certificate_error
+    end
+  end
+
+  # Extract certificate error from Mint error reason
+  defp extract_mint_certificate_error(reason) do
+    Logger.debug(
+      "[SSL Error Debug] extract_mint_certificate_error called with: #{inspect(reason)}"
+    )
+
+    case reason do
+      {:tls_alert, alert} ->
+        Logger.debug("[SSL Error Debug] Found TLS alert in Mint error: #{inspect(alert)}")
+        classify_tls_alert(alert)
+
+      _ ->
+        Logger.debug("[SSL Error Debug] Mint error is not a TLS alert")
+        :not_certificate_error
+    end
+  end
+
+  # Classify TLS alert into certificate error type
+  defp classify_tls_alert(alert) do
+    Logger.debug("[SSL Error Debug] classify_tls_alert called with: #{inspect(alert)}")
+
+    case alert do
+      {:handshake_failure, message} when is_list(message) or is_binary(message) ->
+        message_str = to_string(message)
+        Logger.debug("[SSL Error Debug] Handshake failure message: #{message_str}")
+
+        cond do
+          String.contains?(message_str, "selfsigned_peer") ->
+            Logger.debug("[SSL Error Debug] Matched selfsigned_peer")
+            {:ok, {:self_signed, "Self-signed certificate rejected"}}
+
+          String.contains?(message_str, "unknown_ca") ->
+            {:ok, {:unknown_ca, "Certificate signed by unknown authority"}}
+
+          String.contains?(message_str, "certificate_expired") ->
+            {:ok, {:expired, "Certificate has expired"}}
+
+          String.contains?(message_str, "hostname_mismatch") ->
+            {:ok, {:hostname_mismatch, "Certificate hostname does not match"}}
+
+          true ->
+            {:ok, {:unknown, "SSL handshake failed: #{inspect(alert)}"}}
+        end
+
+      {:unknown_ca, _} ->
+        {:ok, {:unknown_ca, "Certificate signed by unknown authority"}}
+
+      {:bad_certificate, _} ->
+        {:ok, {:unknown, "Bad certificate"}}
+
+      {:certificate_expired, _} ->
+        {:ok, {:expired, "Certificate has expired"}}
+
+      {:certificate_revoked, _} ->
+        {:ok, {:revoked, "Certificate has been revoked"}}
+
+      _ ->
+        :not_certificate_error
+    end
+  end
+
   # Helper to format specific connection failure reasons
   defp format_connection_failed_reason({:tls_alert, {:bad_certificate, message}})
        when is_list(message) do
@@ -4855,4 +5125,56 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp parse_boolean("true"), do: true
   defp parse_boolean("false"), do: false
   defp parse_boolean(_), do: nil
+
+  # Record client-to-proxy SSL handshake errors
+  defp record_client_handshake_error(tenant_id, host, port, error_reason, cert_file) do
+    {error_type, error_message} = CertificateError.classify_ssl_error(error_reason)
+
+    # Read the certificate PEM if available
+    certificate_pem =
+      case cert_file do
+        nil ->
+          nil
+
+        path when is_binary(path) ->
+          case File.read(path) do
+            {:ok, pem} -> pem
+            {:error, _} -> nil
+          end
+
+        _ ->
+          nil
+      end
+
+    attrs = %{
+      tenant_id: tenant_id,
+      host: host,
+      port: port,
+      error_direction: :client_handshake,
+      error_type: error_type,
+      error_message: error_message,
+      server_certificate_pem: certificate_pem,
+      occurred_at: DateTime.utc_now()
+    }
+
+    case CertificateError.create(attrs, authorize?: false) do
+      {:ok, error_record} ->
+        Logger.info(
+          "[SSL Error] Recorded client handshake error for #{host}:#{port} - #{error_type}"
+        )
+
+        # Broadcast to LiveView subscribers
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "proxy:#{tenant_id}:certificate_errors",
+          {:certificate_error_created, error_record}
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.error("[SSL Error] Failed to record client handshake error: #{inspect(error)}")
+        :error
+    end
+  end
 end

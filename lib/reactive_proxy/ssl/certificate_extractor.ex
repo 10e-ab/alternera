@@ -9,6 +9,43 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   require Logger
 
   @doc """
+  Extract certificate information from PEM-encoded certificate data.
+
+  ## Parameters
+    - pem_data: PEM-encoded certificate string
+
+  ## Examples
+
+      iex> extract_from_pem("-----BEGIN CERTIFICATE-----\n...")
+      {:ok, %{
+        pem: "-----BEGIN CERTIFICATE-----\n...",
+        subject: "CN=example.com",
+        issuer: "CN=DigiCert SHA2 Secure Server CA",
+        valid_from: ~U[2023-01-01 00:00:00Z],
+        valid_until: ~U[2024-01-01 00:00:00Z]
+      }}
+  """
+  def extract_from_pem(pem_data) when is_binary(pem_data) do
+    try do
+      # Decode PEM to DER
+      case :public_key.pem_decode(pem_data) do
+        [{:Certificate, cert_der, :not_encrypted}] ->
+          parse_certificate(cert_der)
+
+        [] ->
+          {:error, "No certificate found in PEM data"}
+
+        _ ->
+          {:error, "Invalid PEM format"}
+      end
+    rescue
+      error ->
+        Logger.error("Failed to decode PEM certificate: #{inspect(error)}")
+        {:error, "Failed to decode PEM certificate"}
+    end
+  end
+
+  @doc """
   Extract the server certificate from a remote host.
 
   Note: Due to limitations in the Erlang SSL API, only the server certificate

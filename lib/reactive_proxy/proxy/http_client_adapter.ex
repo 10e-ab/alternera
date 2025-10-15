@@ -200,7 +200,8 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   defp convert_error_to_req_format(reason) when is_atom(reason),
     do: %Req.TransportError{reason: reason}
 
-  defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: inspect(reason)}
+  # Keep error structure intact instead of stringifying it
+  defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: reason}
 
   # Make request using the existing Req client
   defp make_req_request(method, url, headers, body, opts) do
