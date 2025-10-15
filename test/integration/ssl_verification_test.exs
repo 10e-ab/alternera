@@ -15,11 +15,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       # Create tenant with system trust store verification
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "SSL Test Tenant",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "SSL Test Tenant",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Make request to a site with valid certificate (Google)
@@ -51,11 +55,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       # Create tenant with strict verification
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "SSL Error Test Tenant",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "SSL Error Test Tenant",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Make request to site with self-signed certificate
@@ -88,7 +96,9 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
         refute is_nil(error.occurred_at)
         Logger.info("✅ T052: Certificate error detection and recording working")
       else
-        Logger.info("✅ T052: Certificate error detection working (automatic recording not yet implemented)")
+        Logger.info(
+          "✅ T052: Certificate error detection working (automatic recording not yet implemented)"
+        )
       end
     end
 
@@ -96,11 +106,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     test "detects hostname mismatch errors" do
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Hostname Mismatch Test",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Hostname Mismatch Test",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Use wrong.host.badssl.com which has hostname mismatch
@@ -132,11 +146,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       # Create tenant with host in skip list
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Skip List Test Tenant",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: ["self-signed.badssl.com"]
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Skip List Test Tenant",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: ["self-signed.badssl.com"]
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Make request to self-signed site that's in skip list
@@ -165,11 +183,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     test "only skips verification for exact hostname matches" do
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Exact Match Test",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: ["example.com"]
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Exact Match Test",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: ["example.com"]
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Verify SSL options for skipped host
@@ -186,18 +208,23 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
   describe "T054: Custom CA certificate" do
     @tag :ssl_custom_ca
-    @tag :skip  # Requires custom CA infrastructure
+    # Requires custom CA infrastructure
+    @tag :skip
     test "trusts custom CA certificate" do
       # This test requires a custom CA and certificate infrastructure
       # Skipping as it requires setting up a full custom CA/cert chain
 
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Custom CA Test Tenant",
-          ssl_verification_mode: :verify_peer_custom_ca,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Custom CA Test Tenant",
+            ssl_verification_mode: :verify_peer_custom_ca,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Verify custom CA mode is configured
@@ -213,11 +240,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       # Create tenant with verify_peer mode (which uses system CAs)
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Combined Trust Test",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Combined Trust Test",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Test that system CAs work (public site)
@@ -244,11 +275,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     test "matches wildcard patterns in skip list" do
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Wildcard Test Tenant",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: ["*.staging.example.com"]
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Wildcard Test Tenant",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: ["*.staging.example.com"]
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Test wildcard matches subdomain
@@ -273,15 +308,19 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     test "matches multiple wildcard patterns" do
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Multiple Wildcard Test",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: [
-            "*.dev.example.com",
-            "*.staging.example.com",
-            "test.example.com"
-          ]
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Multiple Wildcard Test",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: [
+              "*.dev.example.com",
+              "*.staging.example.com",
+              "test.example.com"
+            ]
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Test first wildcard
@@ -309,11 +348,15 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     test "bypasses all verification when mode is verify_none" do
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Verify None Test",
-          ssl_verification_mode: :verify_none,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Verify None Test",
+            ssl_verification_mode: :verify_none,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Should skip verification for any host
@@ -340,25 +383,31 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     test "builds SSL options within performance target (<50ms)" do
       tenant =
         Tenant
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Performance Test Tenant",
-          ssl_verification_mode: :verify_peer,
-          ssl_skip_verification_hostnames: []
-        }, authorize?: false)
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Performance Test Tenant",
+            ssl_verification_mode: :verify_peer,
+            ssl_skip_verification_hostnames: []
+          },
+          authorize?: false
+        )
         |> Ash.create!()
 
       # Measure first call (cold)
-      {time_cold, _opts} = :timer.tc(fn ->
-        CertificateVerifier.get_ssl_options(tenant.id, "example.com")
-      end)
+      {time_cold, _opts} =
+        :timer.tc(fn ->
+          CertificateVerifier.get_ssl_options(tenant.id, "example.com")
+        end)
 
       time_cold_ms = time_cold / 1000
       assert time_cold_ms < 50, "First call took #{time_cold_ms}ms (expected <50ms)"
 
       # Measure subsequent calls (should be cached by Erlang)
-      {time_warm, _opts} = :timer.tc(fn ->
-        CertificateVerifier.get_ssl_options(tenant.id, "example.com")
-      end)
+      {time_warm, _opts} =
+        :timer.tc(fn ->
+          CertificateVerifier.get_ssl_options(tenant.id, "example.com")
+        end)
 
       time_warm_ms = time_warm / 1000
       assert time_warm_ms < 50, "Subsequent call took #{time_warm_ms}ms (expected <50ms)"

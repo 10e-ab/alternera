@@ -94,7 +94,9 @@ defmodule ReactiveProxy.Proxy.CertificateError do
         threshold_datetime = DateTime.add(DateTime.utc_now(), -hours, :hour)
 
         query
-        |> Ash.Query.filter(expr(tenant_id == ^arg(:tenant_id) and occurred_at >= ^threshold_datetime))
+        |> Ash.Query.filter(
+          expr(tenant_id == ^arg(:tenant_id) and occurred_at >= ^threshold_datetime)
+        )
         |> Ash.Query.sort(occurred_at: :desc)
       end
     end
