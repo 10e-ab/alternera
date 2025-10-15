@@ -1,16 +1,17 @@
-defmodule ReactiveProxy.SSL.CaCertificate do
+defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
   @moduledoc """
-  Ash resource for CA (Certificate Authority) certificates.
+  Ash resource for upstream CA (Certificate Authority) certificates.
 
-  Stores custom CA certificates that can be used to verify server certificates
-  when making outbound HTTPS requests.
+  Stores custom CA certificates that can be used to verify upstream server certificates
+  when making outbound HTTPS requests. This is separate from the proxy server's own
+  CA certificates stored in ReactiveProxy.Accounts.CaCertificate.
   """
   use Ash.Resource,
     domain: ReactiveProxy.SSL,
     data_layer: AshPostgres.DataLayer
 
   postgres do
-    table "ca_certificates"
+    table "upstream_ca_certificates"
     repo ReactiveProxy.Repo
   end
 
@@ -55,11 +56,6 @@ defmodule ReactiveProxy.SSL.CaCertificate do
 
   attributes do
     uuid_primary_key :id
-
-    attribute :tenant_id, :uuid do
-      allow_nil? false
-      public? true
-    end
 
     attribute :name, :string do
       allow_nil? false
@@ -122,6 +118,7 @@ defmodule ReactiveProxy.SSL.CaCertificate do
 
   relationships do
     belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      domain ReactiveProxy.Accounts
       allow_nil? false
       attribute_writable? true
     end
