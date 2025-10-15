@@ -484,14 +484,89 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
         current_uri = build_current_uri(url_params)
 
+        # Get total count for error exchanges with new time range
+        error_total_count =
+          count_error_exchanges(
+            new_time_range,
+            socket.assigns.error_filters,
+            socket.assigns.current_user
+          )
+
+        # Load first page of error data with new time range
+        errors =
+          load_error_exchanges(
+            new_time_range,
+            socket.assigns.error_filters,
+            socket.assigns.current_user,
+            page: 1,
+            per_page: socket.assigns.errors_per_page
+          )
+
         socket
         |> assign(:time_range, new_time_range)
         |> assign(:rules_time_range, new_time_range)
         |> assign(:ws_time_range, new_time_range)
+        |> assign(:errors_time_range, new_time_range)
         |> assign(:ws_message_filters, updated_ws_message_filters)
         |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
+        |> assign(:errors_page, 1)
+        |> assign(:errors_total_count, error_total_count)
+        |> stream(:error_exchanges, errors, reset: true)
+        |> assign(:errors_displayed_count, length(errors))
+      else
+        socket
+      end
+
+    # Check for error filter parameter changes
+    error_filters = %{
+      "url" => Map.get(params, "url", ""),
+      "message" => Map.get(params, "message", "")
+    }
+
+    error_filters_changed = error_filters != socket.assigns.error_filters
+
+    socket =
+      if error_filters_changed do
+        # Update error filters and reload error data
+        url_params =
+          url_params
+          |> Map.merge(error_filters_to_url_params(error_filters))
+
+        current_uri = build_current_uri(url_params)
+
+        # Count active filters
+        active_count = count_active_error_filters(error_filters)
+
+        # Get total count with filters
+        total_count =
+          count_error_exchanges(
+            socket.assigns.errors_time_range,
+            error_filters,
+            socket.assigns.current_user
+          )
+
+        # Load first page with filters
+        errors =
+          load_error_exchanges(
+            socket.assigns.errors_time_range,
+            error_filters,
+            socket.assigns.current_user,
+            page: 1,
+            per_page: socket.assigns.errors_per_page
+          )
+
+        socket
+        |> assign(:error_filters, error_filters)
+        |> assign(:error_filter_form, to_form(error_filters))
+        |> assign(:errors_active_filter_count, active_count)
+        |> assign(:errors_page, 1)
+        |> assign(:errors_total_count, total_count)
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> stream(:error_exchanges, errors, reset: true)
+        |> assign(:errors_displayed_count, length(errors))
       else
         socket
       end
@@ -1856,6 +1931,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("change_errors_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
+    # Update URL params with new time_range (global parameter)
+    updated_params = Map.put(socket.assigns.url_params, "time_range", time_range_str)
+    current_uri = build_current_uri(updated_params)
+
     # Get total count for the new time range
     total_count =
       count_error_exchanges(time_range, socket.assigns.error_filters, socket.assigns.current_user)
@@ -1873,12 +1952,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(:errors_time_range, time_range)
+      |> assign(:time_range, time_range)
       |> assign(:errors_page, 1)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
       |> assign(:errors_total_count, total_count)
       |> stream(:error_exchanges, errors, reset: true)
       |> assign(:errors_displayed_count, length(errors))
 
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: current_uri)}
   end
 
   def handle_event("update_error_filters", %{"error_filters" => filters}, socket) do
@@ -1903,6 +1985,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         per_page: socket.assigns.errors_per_page
       )
 
+    # Update URL params with new filters
+    # First drop existing filter keys, then merge new non-empty ones
+    updated_params =
+      socket.assigns.url_params
+      |> Map.drop(["url", "message"])
+      |> Map.merge(error_filters_to_url_params(filters))
+
+    current_uri = build_current_uri(updated_params)
+
     socket =
       socket
       |> assign(:error_filters, filters)
@@ -1910,10 +2001,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:errors_active_filter_count, active_count)
       |> assign(:errors_page, 1)
       |> assign(:errors_total_count, total_count)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
       |> stream(:error_exchanges, errors, reset: true)
       |> assign(:errors_displayed_count, length(errors))
 
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: current_uri)}
   end
 
   def handle_event("clear_error_filters", _params, socket) do
@@ -1940,6 +2033,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         per_page: socket.assigns.errors_per_page
       )
 
+    # Remove error filter params from URL
+    updated_params =
+      socket.assigns.url_params
+      |> Map.drop(["url", "message"])
+
+    current_uri = build_current_uri(updated_params)
+
     socket =
       socket
       |> assign(:error_filters, filters)
@@ -1947,10 +2047,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:errors_active_filter_count, 0)
       |> assign(:errors_page, 1)
       |> assign(:errors_total_count, total_count)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
       |> stream(:error_exchanges, errors, reset: true)
       |> assign(:errors_displayed_count, length(errors))
 
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: current_uri)}
   end
 
   def handle_event("change_recorded_time_range", %{"time_range" => time_range_str}, socket) do
@@ -3006,6 +3108,51 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> load_websocket_messages(filters, current_user)
 
     {:noreply, socket}
+  end
+
+  def handle_event("extract_cert_from_exchange", %{"exchange_id" => exchange_id}, socket) do
+    # Get the exchange to extract host and port
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.current_tenant_id
+
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} ->
+        # Parse the URL to extract host and port
+        case URI.parse(exchange.url) do
+          %URI{host: host, port: port, scheme: scheme} when not is_nil(host) ->
+            # Use default ports if not specified
+            port = port || if scheme == "https", do: 443, else: 80
+
+            # Redirect to tenant settings with host:port pre-filled
+            tenant_id = current_user.current_tenant_id
+
+            redirect_url =
+              "/tenants/#{tenant_id}?tenants_tab=ssl_verification&extract_host=#{host}&extract_port=#{port}"
+
+            {:noreply,
+             socket
+             |> put_flash(:info, "Redirecting to extract certificate from #{host}:#{port}")
+             |> redirect(to: redirect_url)}
+
+          _ ->
+            {:noreply,
+             socket
+             |> put_flash(:error, "Could not extract host from URL")
+             |> push_event("notification", %{
+               type: "error",
+               message: "Could not extract host from URL"
+             })}
+        end
+
+      {:error, _} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Could not find exchange")
+         |> push_event("notification", %{type: "error", message: "Could not find exchange"})}
+    end
   end
 
   defp apply_filters_immediately(socket, filters) do
@@ -4508,6 +4655,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       {"time_range", _} -> false
       # default row limit
       {"row_limit", "20"} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  defp error_filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
       {_key, _value} -> true
     end)
     |> Enum.into(%{})

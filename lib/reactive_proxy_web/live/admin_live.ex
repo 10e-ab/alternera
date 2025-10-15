@@ -23,17 +23,22 @@ defmodule ReactiveProxyWeb.AdminLive do
       # Read active tab from URL params, default to "users"
       active_tab = Map.get(params, "admin_tab", "users")
 
+      # Read filter params from URL
+      user_search = Map.get(params, "user", "")
+      tenant_search = Map.get(params, "tenant", "")
+
       socket =
         socket
         |> assign(:page_title, "Admin")
         |> assign(:active_tab, active_tab)
         |> assign(:current_scope, :admin)
         |> assign(:current_uri, current_uri)
+        |> assign(:query_string, get_query_string(current_uri))
         |> assign(:show_add_user_modal, false)
         |> assign(:show_add_tenant_modal, false)
         |> assign(:editing_tenant, nil)
-        |> assign(:user_search, "")
-        |> assign(:tenant_search, "")
+        |> assign(:user_search, user_search)
+        |> assign(:tenant_search, tenant_search)
         |> assign(:tenant_form, %{"name" => ""})
         |> assign(:tenant_error, nil)
         |> assign(:user_form, %{
@@ -62,13 +67,36 @@ defmodule ReactiveProxyWeb.AdminLive do
       when tab in ["users", "tenants"] do
     # Update current_uri to preserve query params
     current_uri = build_admin_uri(params)
-    {:noreply, socket |> assign(:active_tab, tab) |> assign(:current_uri, current_uri)}
+    query_string = get_query_string(current_uri)
+
+    # Read filter params from URL if present
+    user_search = Map.get(params, "user", socket.assigns.user_search)
+    tenant_search = Map.get(params, "tenant", socket.assigns.tenant_search)
+
+    {:noreply,
+     socket
+     |> assign(:active_tab, tab)
+     |> assign(:current_uri, current_uri)
+     |> assign(:query_string, query_string)
+     |> assign(:user_search, user_search)
+     |> assign(:tenant_search, tenant_search)}
   end
 
   def handle_params(params, _uri, socket) do
     # Update current_uri to preserve query params
     current_uri = build_admin_uri(params)
-    {:noreply, assign(socket, :current_uri, current_uri)}
+    query_string = get_query_string(current_uri)
+
+    # Read filter params from URL if present
+    user_search = Map.get(params, "user", socket.assigns.user_search)
+    tenant_search = Map.get(params, "tenant", socket.assigns.tenant_search)
+
+    {:noreply,
+     socket
+     |> assign(:current_uri, current_uri)
+     |> assign(:query_string, query_string)
+     |> assign(:user_search, user_search)
+     |> assign(:tenant_search, tenant_search)}
   end
 
   @impl true
@@ -101,21 +129,71 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   def handle_event("search_users", %{"value" => query}, socket) do
+    # Parse current URI to get existing query params
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query_str -> URI.decode_query(query_str)
+      end
+
+    # Update or remove user parameter
+    updated_params =
+      if query == "" do
+        Map.delete(existing_params, "user")
+      else
+        Map.put(existing_params, "user", query)
+      end
+
+    # Build new URI
+    new_uri =
+      if map_size(updated_params) > 0 do
+        "/admin?" <> URI.encode_query(updated_params)
+      else
+        "/admin"
+      end
+
     socket =
       socket
       |> assign(:user_search, query)
       |> load_users()
 
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: new_uri)}
   end
 
   def handle_event("search_tenants", %{"value" => query}, socket) do
+    # Parse current URI to get existing query params
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query_str -> URI.decode_query(query_str)
+      end
+
+    # Update or remove tenant parameter
+    updated_params =
+      if query == "" do
+        Map.delete(existing_params, "tenant")
+      else
+        Map.put(existing_params, "tenant", query)
+      end
+
+    # Build new URI
+    new_uri =
+      if map_size(updated_params) > 0 do
+        "/admin?" <> URI.encode_query(updated_params)
+      else
+        "/admin"
+      end
+
     socket =
       socket
       |> assign(:tenant_search, query)
       |> load_tenants()
 
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: new_uri)}
   end
 
   def handle_event("show_create_tenant_modal", _params, socket) do
@@ -406,4 +484,12 @@ defmodule ReactiveProxyWeb.AdminLive do
       "/admin"
     end
   end
+
+  # Helper function to extract query string from current_uri for use in navigation links
+  defp get_query_string(current_uri) when is_binary(current_uri) do
+    uri = URI.parse(current_uri)
+    if uri.query, do: "?" <> uri.query, else: ""
+  end
+
+  defp get_query_string(_), do: ""
 end

@@ -60,6 +60,7 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign(:rules_query, query_string)
         |> assign(:settings_query, query_string)
         |> assign(:admin_query, query_string)
+        |> assign(:tenant_query, query_string)
         |> assign(:current_path, current_path)
       else
         assigns
@@ -69,6 +70,7 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign_new(:rules_query, fn -> "" end)
         |> assign_new(:settings_query, fn -> "" end)
         |> assign_new(:admin_query, fn -> "" end)
+        |> assign_new(:tenant_query, fn -> "" end)
         |> assign_new(:current_path, fn -> "/" end)
       end
 
@@ -202,7 +204,7 @@ defmodule ReactiveProxyWeb.Layouts do
                 <%!-- The tenant page itself will check if they have proper permissions --%>
                 <li>
                   <.link
-                    navigate={"/tenants/#{@current_user.current_tenant_id}"}
+                    navigate={"/tenants/#{@current_user.current_tenant_id}" <> @tenant_query}
                     class={[
                       "px-3 py-2 rounded-md text-sm font-medium",
                       (String.starts_with?(@current_path, "/admin") ||

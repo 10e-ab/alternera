@@ -8,7 +8,14 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateHelper, CaCertificate}
+
+  alias ReactiveProxy.SSL.{
+    TenantCertificate,
+    CertificateHelper,
+    UpstreamCaCertificate,
+    CertificateExtractor
+  }
+
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
 
@@ -22,10 +29,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # Check if user is a super admin or tenant admin for this specific tenant
     cond do
       current_user.is_super_admin ->
-        mount_tenant_page(tenant_id, current_user, socket, true, current_uri)
+        mount_tenant_page(tenant_id, current_user, socket, true, current_uri, params)
 
       is_tenant_admin_for?(current_user, tenant_id) ->
-        mount_tenant_page(tenant_id, current_user, socket, false, current_uri)
+        mount_tenant_page(tenant_id, current_user, socket, false, current_uri, params)
 
       true ->
         socket =
@@ -37,18 +44,37 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin, current_uri) do
+  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin, current_uri, params) do
     case load_tenant(tenant_id) do
       {:ok, tenant} ->
+        # Check if we should pre-fill certificate extraction form
+        {show_extract_form, extract_form_data} =
+          case {params["extract_host"], params["extract_port"]} do
+            {host, port} when is_binary(host) and is_binary(port) ->
+              {true, %{"host" => host, "port" => port}}
+
+            {host, nil} when is_binary(host) ->
+              {true, %{"host" => host, "port" => "443"}}
+
+            _ ->
+              {false, %{}}
+          end
+
+        # Determine active tab from params or default to "settings"
+        active_tab = params["tenants_tab"] || "settings"
+
+        query_string = get_query_string(current_uri)
+
         socket =
           socket
           |> assign(:page_title, "Tenant: #{tenant.name}")
           |> assign(:current_scope, current_user)
           |> assign(:current_user, current_user)
           |> assign(:current_uri, current_uri)
+          |> assign(:query_string, query_string)
           |> assign(:tenant, tenant)
           |> assign(:is_super_admin, is_super_admin)
-          |> assign(:active_tab, "settings")
+          |> assign(:active_tab, active_tab)
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
           |> assign(:error, nil)
@@ -83,6 +109,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:ca_certificates, [])
           |> assign(:show_ca_cert_modal, false)
           |> assign(:selected_ca_cert, nil)
+          |> assign(:show_extract_cert_form, show_extract_form)
+          |> assign(:extract_form_data, extract_form_data)
+          |> assign(:extracted_cert_info, nil)
+          |> assign(:show_extracted_cert_review, false)
           |> load_tenant_stats(tenant)
           |> load_tenant_users(tenant)
           |> load_proxy_users(tenant)
@@ -107,8 +137,55 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   @impl true
+  def handle_params(params, uri, socket) do
+    # Update active_tab if tab parameter changed
+    active_tab = params["tenants_tab"] || socket.assigns.active_tab || "settings"
+    current_uri = uri
+
+    # Check if we should show certificate extraction modal
+    {show_extract_form, extract_form_data} =
+      case {params["extract_host"], params["extract_port"]} do
+        {host, port} when is_binary(host) and is_binary(port) ->
+          {true, %{"host" => host, "port" => port}}
+
+        {host, nil} when is_binary(host) ->
+          {true, %{"host" => host, "port" => "443"}}
+
+        _ ->
+          # Keep existing values if no params provided
+          {socket.assigns[:show_extract_cert_form] || false,
+           socket.assigns[:extract_form_data] || %{}}
+      end
+
+    socket =
+      socket
+      |> assign(:active_tab, active_tab)
+      |> assign(:current_uri, current_uri)
+      |> assign(:show_extract_cert_form, show_extract_form)
+      |> assign(:extract_form_data, extract_form_data)
+
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    {:noreply, assign(socket, :active_tab, tab)}
+    # Parse current URI to get existing query params
+    uri = URI.parse(socket.assigns.current_uri)
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    # Update tab parameter
+    updated_params = Map.put(existing_params, "tenants_tab", tab)
+
+    # Build new URI with tenant_id
+    tenant_id = socket.assigns.tenant.id
+    new_uri = build_tenant_uri(tenant_id, updated_params)
+
+    {:noreply, push_patch(socket, to: new_uri)}
   end
 
   def handle_event("edit_member_role", %{"member-id" => member_id}, socket) do
@@ -1387,6 +1464,19 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  def handle_event("show_extract_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_extract_cert_form, true)}
+  end
+
+  def handle_event("hide_extract_cert_form", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_extract_cert_form, false)
+      |> assign(:extract_form_data, %{})
+
+    {:noreply, socket}
+  end
+
   def handle_event("upload_ca_certificate", %{"ca_certificate" => params}, socket) do
     tenant = socket.assigns.tenant
 
@@ -1396,6 +1486,82 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         socket = notify_error(socket, "Failed to upload CA certificate: #{reason}")
         {:noreply, socket}
     end
+  end
+
+  def handle_event("extract_certificate_from_host", %{"extract" => params}, socket) do
+    host = params["host"]
+    port = String.to_integer(params["port"] || "443")
+
+    case CertificateExtractor.extract_from_host(host, port) do
+      {:ok, cert_info} ->
+        # Store extracted certificate for user review
+        extracted_cert = Map.put(cert_info, :extracted_from, "#{host}:#{port}")
+
+        socket =
+          socket
+          |> assign(:extracted_cert_info, extracted_cert)
+          |> assign(:show_extract_cert_form, false)
+          |> assign(:show_extracted_cert_review, true)
+          |> notify_success("Certificate extracted successfully from #{host}")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+        socket = notify_error(socket, "Failed to extract certificate: #{reason}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "save_extracted_certificate",
+        %{"name" => name, "description" => description},
+        socket
+      ) do
+    tenant = socket.assigns.tenant
+    cert_info = socket.assigns.extracted_cert_info
+
+    case UpstreamCaCertificate.create(
+           %{
+             tenant_id: tenant.id,
+             name: name,
+             description: description,
+             cert_pem: cert_info.pem,
+             subject: cert_info.subject,
+             issuer: cert_info.issuer,
+             valid_from: cert_info.valid_from,
+             valid_until: cert_info.valid_until,
+             serial_number: cert_info.serial_number,
+             fingerprint_sha256: cert_info.fingerprint_sha256,
+             key_type: cert_info.key_type,
+             key_size: cert_info.key_size
+           },
+           authorize?: false
+         ) do
+      {:ok, _cert} ->
+        socket =
+          socket
+          |> load_ca_certificates(tenant)
+          |> assign(:show_extracted_cert_review, false)
+          |> assign(:extracted_cert_info, nil)
+          |> notify_success("Certificate saved successfully")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to save extracted certificate: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to save certificate")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_extracted_certificate", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_extracted_cert_review, false)
+      |> assign(:extracted_cert_info, nil)
+
+    {:noreply, socket}
   end
 
   def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
@@ -1433,7 +1599,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     tenant = socket.assigns.tenant
 
     if cert do
-      case CaCertificate.destroy(cert, authorize?: false) do
+      case UpstreamCaCertificate.destroy(cert, authorize?: false) do
         :ok ->
           socket =
             socket
@@ -1450,6 +1616,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     else
       {:noreply, notify_error(socket, "CA certificate not found")}
     end
+  end
+
+  # Catch-all handler for events like stop_propagation that we don't need to handle
+  def handle_event("stop_propagation", _params, socket) do
+    {:noreply, socket}
   end
 
   defp load_tenant(tenant_id) do
@@ -1780,12 +1951,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp load_ca_certificates(socket, tenant) do
     query =
-      CaCertificate
+      UpstreamCaCertificate
       |> Ash.Query.filter(tenant_id == ^tenant.id)
       |> Ash.Query.sort(inserted_at: :desc)
 
     ca_certificates =
-      case Ash.read(query, authorize?: false) do
+      case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false) do
         {:ok, certs} ->
           certs
 
@@ -1909,4 +2080,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       "/tenants/#{tenant_id}"
     end
   end
+
+  # Helper function to extract query string from current_uri for use in navigation links
+  defp get_query_string(current_uri) when is_binary(current_uri) do
+    uri = URI.parse(current_uri)
+    if uri.query, do: "?" <> uri.query, else: ""
+  end
+
+  defp get_query_string(_), do: ""
 end

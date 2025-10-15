@@ -12,16 +12,21 @@ defmodule ReactiveProxyWeb.TenantsLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     current_user = socket.assigns.current_user
 
     # Check if user is a super admin
     if current_user.is_super_admin do
+      # Build current_uri from params to preserve query params
+      current_uri = build_tenants_uri(params)
+      query_string = get_query_string(current_uri)
+
       socket =
         socket
         |> assign(:page_title, "Tenant Management")
         |> assign(:current_scope, current_user)
-        |> assign(:current_uri, "/tenants")
+        |> assign(:current_uri, current_uri)
+        |> assign(:query_string, query_string)
         |> assign(:show_create_modal, false)
         |> assign(:create_form, %{"name" => ""})
         |> assign(:create_error, nil)
@@ -174,4 +179,31 @@ defmodule ReactiveProxyWeb.TenantsLive do
   end
 
   defp format_changeset_errors(_), do: "Unknown error"
+
+  # Build current URI to preserve query params
+  defp build_tenants_uri(params) do
+    query_params =
+      params
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/tenants?" <> URI.encode_query(query_params)
+    else
+      "/tenants"
+    end
+  end
+
+  # Helper function to extract query string from current_uri for use in navigation links
+  defp get_query_string(current_uri) when is_binary(current_uri) do
+    uri = URI.parse(current_uri)
+    if uri.query, do: "?" <> uri.query, else: ""
+  end
+
+  defp get_query_string(_), do: ""
 end

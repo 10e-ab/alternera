@@ -98,6 +98,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click={
+              JS.push("extract_cert_from_exchange", value: %{exchange_id: @exchange.id})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Extract cert from host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
               JS.push("skip_ssl_verification_host", value: %{url: @exchange.url})
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }

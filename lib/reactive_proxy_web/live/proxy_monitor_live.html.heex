@@ -105,16 +105,16 @@
             </button>
             <button
               phx-click="switch_tab"
-              phx-value-tab="errors"
+              phx-value-tab="ssl_errors"
               class={[
                 "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "errors" &&
+                @active_tab == "ssl_errors" &&
                   "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "errors" &&
+                @active_tab != "ssl_errors" &&
                   "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
               ]}
             >
-              Errors
+              SSL Errors
             </button>
           </nav>
         </div>
@@ -1943,8 +1943,8 @@
         </div>
       </div>
 
-      <%!-- Errors Tab --%>
-      <div :if={@active_tab == "errors"} class="space-y-6">
+      <%!-- SSL Errors Tab --%>
+      <div :if={@active_tab == "ssl_errors"} class="space-y-6">
         <%!-- Error Filter Panel --%>
         <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
           <.form for={@error_filter_form} phx-change="update_error_filters" id="error-filter-form">
