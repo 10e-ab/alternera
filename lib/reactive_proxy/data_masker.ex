@@ -369,11 +369,10 @@ defmodule ReactiveProxy.DataMasker do
     try do
       # Determine which storage type field to check based on body_type
       storage_type_field =
-        cond do
-          body_type == "request" -> :request_storage_type
-          body_type == "response" -> :response_storage_type
-          # fallback for legacy records
-          true -> :storage_type
+        if body_type == "request" do
+          :request_storage_type
+        else
+          :response_storage_type
         end
 
       # Normalize storage type to atom (handle both string and atom from database)
@@ -388,16 +387,10 @@ defmodule ReactiveProxy.DataMasker do
         :inline_text ->
           # Determine which text body field to use based on body_type
           text_body =
-            cond do
-              body_type == "request" && Map.has_key?(record, :request_text_body) ->
-                Map.get(record, :request_text_body)
-
-              body_type == "response" && Map.has_key?(record, :response_text_body) ->
-                Map.get(record, :response_text_body)
-
-              true ->
-                # Fallback to generic text_body for legacy support
-                Map.get(record, :text_body)
+            if body_type == "request" do
+              Map.get(record, :request_text_body)
+            else
+              Map.get(record, :response_text_body)
             end
 
           if is_binary(text_body) do
@@ -411,16 +404,10 @@ defmodule ReactiveProxy.DataMasker do
         :inline_binary ->
           # Determine which binary body field to use based on body_type
           binary_body =
-            cond do
-              body_type == "request" && Map.has_key?(record, :request_binary_body) ->
-                Map.get(record, :request_binary_body)
-
-              body_type == "response" && Map.has_key?(record, :response_binary_body) ->
-                Map.get(record, :response_binary_body)
-
-              true ->
-                # Fallback to generic binary_body for legacy support
-                Map.get(record, :binary_body)
+            if body_type == "request" do
+              Map.get(record, :request_binary_body)
+            else
+              Map.get(record, :response_binary_body)
             end
 
           if is_binary(binary_body) do
@@ -500,12 +487,7 @@ defmodule ReactiveProxy.DataMasker do
     end
   end
 
-  # Backward-compatible version with 2 parameters
-  def get_displayable_body_content(record, tenant_id) when is_map(record) do
-    get_displayable_body_content(record, tenant_id, nil)
-  end
-
-  def get_displayable_body_content(_, _), do: {:ok, :empty, ""}
+  def get_displayable_body_content(_, _, _), do: {:ok, :empty, ""}
 
   @doc """
   Check if body content contains masked data for the new storage structure.

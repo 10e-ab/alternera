@@ -18,10 +18,10 @@ defmodule ReactiveProxy.SettingsCache do
 
   @doc """
   Get cached settings for a specific tenant. Returns a map with settings or empty defaults if not loaded.
-  If tenant_id is nil, returns default/legacy settings.
   Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
   """
-  def get_settings(tenant_id \\ nil) do
+  def get_settings(tenant_id) when not is_nil(tenant_id) do
     # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_settings, normalized_id})
@@ -30,8 +30,9 @@ defmodule ReactiveProxy.SettingsCache do
   @doc """
   Get only the ignored hosts list from cached settings for a specific tenant.
   Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
   """
-  def get_ignored_hosts(tenant_id \\ nil) do
+  def get_ignored_hosts(tenant_id) when not is_nil(tenant_id) do
     # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_ignored_hosts, normalized_id})
@@ -41,8 +42,9 @@ defmodule ReactiveProxy.SettingsCache do
   Get the recording mode for a specific tenant from cached settings.
   Returns :record_all (default) or :record_selected.
   Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
   """
-  def get_recording_mode(tenant_id \\ nil) do
+  def get_recording_mode(tenant_id) when not is_nil(tenant_id) do
     # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_recording_mode, normalized_id})
@@ -183,17 +185,6 @@ defmodule ReactiveProxy.SettingsCache do
       end
 
     {:reply, active_cert_id, state}
-  end
-
-  # Support legacy calls without tenant_id - return empty settings
-  @impl true
-  def handle_call(:get_settings, _from, state) do
-    {:reply, %{}, state}
-  end
-
-  @impl true
-  def handle_call(:get_ignored_hosts, _from, state) do
-    {:reply, [], state}
   end
 
   @impl true

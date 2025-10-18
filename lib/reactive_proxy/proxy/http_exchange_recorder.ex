@@ -450,7 +450,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
-      # user_id is legacy - don't set it
       proxy_user_id: prepared_request.proxy_user_id,
       tenant_id: prepared_request.tenant_id,
       # Routing rules tracking
@@ -494,7 +493,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
-      # user_id is legacy - don't set it
       proxy_user_id: prepared_request.proxy_user_id,
       tenant_id: prepared_request.tenant_id,
       # Routing rules tracking
