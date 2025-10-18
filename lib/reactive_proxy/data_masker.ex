@@ -3,7 +3,9 @@ defmodule ReactiveProxy.DataMasker do
   Utilities for masking data in headers, query parameters, and request/response bodies based on user settings.
   """
 
-  @mask_value "**********"
+  alias ReactiveProxy.Settings
+
+  @mask_value Settings.default_mask_value()
 
   @doc """
   Get the current settings for data masking from cache.
@@ -11,8 +13,8 @@ defmodule ReactiveProxy.DataMasker do
   Accepts an optional tenant_id for multi-tenant support.
   """
   def get_settings(tenant_id \\ nil) do
-    # Get settings from cache instead of database
-    ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    # Get settings from public API
+    Settings.get_settings(tenant_id)
   end
 
   @doc """
@@ -27,8 +29,7 @@ defmodule ReactiveProxy.DataMasker do
   def mask_headers(headers, tenant_id \\ nil)
 
   def mask_headers(headers, tenant_id) when is_map(headers) do
-    settings = get_settings(tenant_id)
-    mask_headers_list = Map.get(settings, :mask_headers, [])
+    mask_headers_list = Settings.get_mask_headers(tenant_id)
     mask_map_values(headers, mask_headers_list)
   end
 
@@ -46,8 +47,7 @@ defmodule ReactiveProxy.DataMasker do
   def mask_query_params(query_params, tenant_id \\ nil)
 
   def mask_query_params(query_params, tenant_id) when is_map(query_params) do
-    settings = get_settings(tenant_id)
-    mask_query_params_list = Map.get(settings, :mask_query_params, [])
+    mask_query_params_list = Settings.get_mask_query_params(tenant_id)
     mask_map_values(query_params, mask_query_params_list)
   end
 
@@ -132,8 +132,7 @@ defmodule ReactiveProxy.DataMasker do
   def mask_body(body, tenant_id \\ nil)
 
   def mask_body(body, tenant_id) when is_binary(body) do
-    settings = get_settings(tenant_id)
-    mask_patterns = Map.get(settings, :mask_body_patterns, [])
+    mask_patterns = Settings.get_mask_body_patterns(tenant_id)
     mask_body_with_patterns(body, mask_patterns)
   end
 
@@ -174,8 +173,7 @@ defmodule ReactiveProxy.DataMasker do
   Check if a given body content contains data that should be masked based on current patterns.
   """
   def body_contains_masked_data?(body) when is_binary(body) do
-    settings = get_settings()
-    mask_patterns = Map.get(settings, :mask_body_patterns, [])
+    mask_patterns = Settings.get_mask_body_patterns()
     body_contains_masked_data_with_patterns?(body, mask_patterns)
   end
 
@@ -279,14 +277,12 @@ defmodule ReactiveProxy.DataMasker do
   If false, returns headers with sensitive values replaced with empty strings to prevent searching.
   """
   def mask_headers_for_search(headers) when is_map(headers) do
-    settings = get_settings()
-
-    if Map.get(settings, :allow_filter_on_masked_data, false) do
+    if Settings.get_allow_filter_on_masked_data() do
       # Return original data for searching
       headers
     else
       # Replace with empty strings for search
-      mask_headers = Map.get(settings, :mask_headers, [])
+      mask_headers = Settings.get_mask_headers()
       mask_map_values_with_empty_strings(headers, mask_headers)
     end
   end
@@ -299,14 +295,12 @@ defmodule ReactiveProxy.DataMasker do
   If false, returns query params with sensitive values replaced with empty strings to prevent searching.
   """
   def mask_query_params_for_search(query_params) when is_map(query_params) do
-    settings = get_settings()
-
-    if Map.get(settings, :allow_filter_on_masked_data, false) do
+    if Settings.get_allow_filter_on_masked_data() do
       # Return original data for searching
       query_params
     else
       # Replace with empty strings for search
-      mask_query_params = Map.get(settings, :mask_query_params, [])
+      mask_query_params = Settings.get_mask_query_params()
       mask_map_values_with_empty_strings(query_params, mask_query_params)
     end
   end
@@ -319,14 +313,12 @@ defmodule ReactiveProxy.DataMasker do
   If false, returns body with sensitive values replaced with empty strings to prevent searching.
   """
   def mask_body_for_search(body) when is_binary(body) do
-    settings = get_settings()
-
-    if Map.get(settings, :allow_filter_on_masked_data, false) do
+    if Settings.get_allow_filter_on_masked_data() do
       # Return original data for searching
       body
     else
       # Replace with empty strings for search
-      mask_body_patterns = Map.get(settings, :mask_body_patterns, [])
+      mask_body_patterns = Settings.get_mask_body_patterns()
       mask_body_with_empty_strings(body, mask_body_patterns)
     end
   end
@@ -337,8 +329,7 @@ defmodule ReactiveProxy.DataMasker do
   Get whether filtering on masked data is allowed based on current settings.
   """
   def allow_filter_on_masked_data? do
-    settings = get_settings()
-    Map.get(settings, :allow_filter_on_masked_data, false)
+    Settings.get_allow_filter_on_masked_data()
   end
 
   @doc """
@@ -353,8 +344,7 @@ defmodule ReactiveProxy.DataMasker do
   def mask_record_body(record) when is_map(record) do
     case record.storage_type do
       :inline_text when is_binary(record.text_body) ->
-        settings = get_settings()
-        mask_patterns = Map.get(settings, :mask_body_patterns, [])
+        mask_patterns = Settings.get_mask_body_patterns()
         masked_body = mask_body_with_patterns(record.text_body, mask_patterns)
         %{record | text_body: masked_body}
 
@@ -411,8 +401,7 @@ defmodule ReactiveProxy.DataMasker do
             end
 
           if is_binary(text_body) do
-            settings = get_settings(tenant_id)
-            mask_patterns = Map.get(settings, :mask_body_patterns, [])
+            mask_patterns = Settings.get_mask_body_patterns(tenant_id)
             masked_body = mask_body_with_patterns(text_body, mask_patterns)
             {:ok, :text, masked_body}
           else

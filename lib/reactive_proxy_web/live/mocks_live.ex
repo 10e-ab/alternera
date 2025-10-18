@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.MocksLive do
   use ReactiveProxyWeb, :live_view
   require Logger
   import ReactiveProxyWeb.Components.MockDetailsComponents
+  alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
 
@@ -19,10 +20,10 @@ defmodule ReactiveProxyWeb.MocksLive do
     Logger.info("[Mocks] Mounting MocksLive")
 
     # Load settings for timezone and masking
-    settings = get_settings()
-    timezone = get_timezone(settings)
-    mask_headers = Map.get(settings, :mask_headers, [])
-    mask_query_params = Map.get(settings, :mask_query_params, [])
+    # Note: MocksLive uses default/legacy settings (no multitenancy)
+    timezone = Settings.default_timezone()
+    mask_headers = Settings.get_mask_headers()
+    mask_query_params = Settings.get_mask_query_params()
 
     # Initialize filters - load from URL params if present
     initial_filters = %{
@@ -627,23 +628,6 @@ defmodule ReactiveProxyWeb.MocksLive do
       {"enabled", "all"} -> false
       {_, value} -> value != nil and value != ""
     end)
-  end
-
-  defp get_settings do
-    # Settings don't have multitenancy, so we can use system actor
-    case ReactiveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
-      {:ok, [settings]} -> settings
-      {:ok, [settings | _]} -> settings
-      {:ok, []} -> %{}
-      _ -> %{}
-    end
-  end
-
-  defp get_timezone(settings) do
-    case settings do
-      %{timezone: tz} when is_binary(tz) -> tz
-      _ -> "UTC"
-    end
   end
 
   # Pagination helper to generate page links

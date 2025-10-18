@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.WebSocketHandler
   alias ReactiveProxy.Proxy.WebSocketRecorder
   alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Settings
 
   @default_port 8888
   @default_backlog 1024
@@ -2110,7 +2111,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_h2c_upgrade_request(socket, request_data, tenant_id) do
     # Check tenant's client protocol preference
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    settings = Settings.get_settings(tenant_id)
     client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
 
     case client_protocol_preference do
@@ -2442,7 +2443,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("WebSocket tenant_id: #{inspect(tenant_id)}, user_id: #{inspect(user_id)}")
 
     # Check if WebSocket is enabled for this tenant
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    settings = Settings.get_settings(tenant_id)
     websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
     if not websocket_enabled do
@@ -4007,13 +4008,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
     # Get recording mode and host lists from cache for the specific tenant (no database query!)
-    recording_mode = ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
+    recording_mode = Settings.get_recording_mode(tenant_id)
 
     result =
       case recording_mode do
         :record_selected ->
           # In record_selected mode: ignore (passthrough) everything EXCEPT recorded_hosts
-          recorded_hosts = ReactiveProxy.SettingsCache.get_recorded_hosts(tenant_id)
+          recorded_hosts = Settings.get_recorded_hosts(tenant_id)
 
           Logger.debug(
             "Checking if #{clean_host} should be recorded for tenant #{inspect(tenant_id)} (record_selected mode). Recorded hosts: #{inspect(recorded_hosts)}"
@@ -4026,7 +4027,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         _ ->
           # Default :record_all mode: record everything EXCEPT ignored_hosts (current behavior)
-          ignored_hosts = ReactiveProxy.SettingsCache.get_ignored_hosts(tenant_id)
+          ignored_hosts = Settings.get_ignored_hosts(tenant_id)
 
           Logger.debug(
             "Checking if #{clean_host} should be ignored for tenant #{inspect(tenant_id)} (record_all mode). Ignored hosts: #{inspect(ignored_hosts)}"

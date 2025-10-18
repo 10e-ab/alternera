@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxy.Proxy.WebSocketSession
@@ -49,23 +50,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Load tenant settings for masking/redaction
     tenant_id = current_user && current_user.current_tenant_id
 
-    tenant_settings =
-      if tenant_id do
-        ReactiveProxy.SettingsCache.get_settings(tenant_id)
-      else
-        ReactiveProxy.SettingsCache.get_settings()
-      end
-
     # Get recording mode for passthrough traffic UI
     recording_mode =
       if tenant_id do
-        ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
+        Settings.get_recording_mode(tenant_id)
       else
         :record_all
       end
 
-    mask_headers = Map.get(tenant_settings, :mask_headers, [])
-    mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
+    mask_headers = Settings.get_mask_headers(tenant_id)
+    mask_query_params = Settings.get_mask_query_params(tenant_id)
 
     # Initialize filters from URL parameters if present
     initial_filters = %{
@@ -2117,7 +2111,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  ) do
               {:ok, updated_tenant} ->
                 # Update SettingsCache with new tenant settings
-                ReactiveProxy.SettingsCache.update_tenant_settings(tenant_id, updated_tenant)
+                Settings.update_tenant_settings(tenant_id, updated_tenant)
 
                 # Optionally delete the error record since it's now in skip list
                 case Ash.get(CertificateError, error_id,
@@ -2211,8 +2205,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                   cert_pem: error_record.server_certificate_pem,
                   subject: cert_info.subject,
                   issuer: cert_info.issuer,
-                  valid_from: cert_info.not_before,
-                  valid_until: cert_info.not_after,
+                  valid_from: cert_info.valid_from,
+                  valid_until: cert_info.valid_until,
                   serial_number: cert_info.serial_number,
                   fingerprint_sha256: cert_info.fingerprint_sha256,
                   key_type: cert_info.key_type,
@@ -2456,7 +2450,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                    ) do
                 {:ok, updated_tenant} ->
                   # Update the cache with the new tenant settings
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket =
                     socket
@@ -2515,7 +2509,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
               case ReactiveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
                 {:ok, _updated_settings} ->
-                  ReactiveProxy.SettingsCache.refresh()
+                  Settings.refresh()
 
                   socket =
                     socket
@@ -2605,7 +2599,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                    ) do
                 {:ok, updated_tenant} ->
                   # Update the cache with the new tenant settings
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket =
                     socket
@@ -2664,7 +2658,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
               case ReactiveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
                 {:ok, _updated_settings} ->
-                  ReactiveProxy.SettingsCache.refresh()
+                  Settings.refresh()
 
                   socket =
                     socket
@@ -2757,7 +2751,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 {:ok, updated_tenant} ->
                   # Update SettingsCache with new tenant settings
                   # This updates the shared cache that all processes use
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket =
                     socket
@@ -2867,7 +2861,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 {:ok, updated_tenant} ->
                   # Update SettingsCache with new tenant settings
                   # This updates the shared cache that all processes use
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket =
                     socket
@@ -2960,7 +2954,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                      actor: current_user
                    ) do
                 {:ok, updated_tenant} ->
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket =
                     socket
@@ -3051,7 +3045,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                      actor: current_user
                    ) do
                 {:ok, updated_tenant} ->
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket =
                     socket

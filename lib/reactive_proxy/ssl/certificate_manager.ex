@@ -7,6 +7,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   require Logger
   use GenServer
+  alias ReactiveProxy.Settings
 
   # Storage path helper functions
   defp storage_paths do
@@ -136,7 +137,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         if tenant_id do
           # Get active certificate ID from SettingsCache
           active_cert_id =
-            case ReactiveProxy.SettingsCache.get_active_certificate_id(tenant_id) do
+            case Settings.get_active_certificate_id(tenant_id) do
               :no_active_cert ->
                 nil
 
@@ -485,7 +486,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         File.write!(serial_file_path, "01\n")
 
         # Refresh settings cache to include the newly activated certificate
-        ReactiveProxy.SettingsCache.refresh()
+        Settings.refresh()
 
         Logger.info(
           "Successfully activated certificate #{certificate_id} for tenant #{tenant_id}"
@@ -507,7 +508,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     Logger.info("Deactivating certificate for tenant #{tenant_id}")
 
     # Refresh settings cache to reflect the deactivated certificate
-    ReactiveProxy.SettingsCache.refresh()
+    Settings.refresh()
 
     Logger.info(
       "Tenant certificate deactivated for tenant #{tenant_id}. Certificate files preserved on disk."
@@ -543,7 +544,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
 
     # Refresh settings cache to reflect the deleted certificate
-    ReactiveProxy.SettingsCache.refresh()
+    Settings.refresh()
 
     Logger.info("Permanently deleted certificate #{certificate_id} for tenant #{tenant_id}")
   end
@@ -699,7 +700,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       if tenant_id do
         # Get active certificate ID from SettingsCache to determine where to store domain cert
         active_cert_id =
-          case ReactiveProxy.SettingsCache.get_active_certificate_id(tenant_id) do
+          case Settings.get_active_certificate_id(tenant_id) do
             :no_active_cert -> nil
             cert_id -> cert_id
           end
@@ -807,7 +808,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       if tenant_id do
         # Get active certificate ID from SettingsCache
         active_cert_id =
-          case ReactiveProxy.SettingsCache.get_active_certificate_id(tenant_id) do
+          case Settings.get_active_certificate_id(tenant_id) do
             :no_active_cert -> nil
             cert_id -> cert_id
           end
@@ -965,7 +966,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   defp get_ca_paths_for_tenant(tenant_id, _state) do
     # Get active certificate ID from SettingsCache
     active_cert_id =
-      case ReactiveProxy.SettingsCache.get_active_certificate_id(tenant_id) do
+      case Settings.get_active_certificate_id(tenant_id) do
         :no_active_cert ->
           nil
 

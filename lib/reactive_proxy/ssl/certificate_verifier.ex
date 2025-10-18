@@ -23,6 +23,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.SSL.{HostnameMatcher, UpstreamCaCertificate}
   alias UpstreamCaCertificate, as: CaCertificate
+  alias ReactiveProxy.Settings
 
   @doc """
   Get SSL options for making an HTTPS connection to the given hostname.
@@ -82,8 +83,8 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   # Load SSL settings from cache or database
   defp load_ssl_settings(tenant_id, use_cache?) do
     if use_cache? do
-      # Use SettingsCache GenServer for shared cache across all processes
-      case ReactiveProxy.SettingsCache.get_settings(tenant_id) do
+      # Use Settings facade for clean API
+      case Settings.get_settings(tenant_id) do
         settings when is_map(settings) and map_size(settings) > 0 ->
           # Convert cached settings to SSL settings format
           ssl_settings = %{

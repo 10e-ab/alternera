@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Settings
 
   alias ReactiveProxy.SSL.{
     TenantCertificate,
@@ -949,7 +950,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
         # Update the settings cache with the new tenant data
-        ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
 
         # Clear tenant's connection pools if protocol preference was changed
         protocol_changed =
@@ -1446,7 +1447,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
         # Update SettingsCache with new tenant settings
-        ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
 
         socket =
           socket
@@ -1477,7 +1478,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          ) do
       {:ok, updated_tenant} ->
         # Update SettingsCache with new tenant settings
-        ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
 
         socket =
           socket

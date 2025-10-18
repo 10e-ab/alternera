@@ -4,7 +4,6 @@
 
 ### High Priority
 - [ ] Add some sort of rate limiting to the UI
-- [x] Create new api key is broken
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool
@@ -17,7 +16,6 @@
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
 
 ### Settings & Configuration
-- [ ] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
 - [ ] Add default values for mask parameters in settings page
   - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token
   - Should include common mask query params like: token, api_key, password, secret, access_token
@@ -40,8 +38,8 @@
 
 ## Code Quality & Refactoring
 
-- [ ] Use module attributes for the common settings
 - [ ] Why do we have authorize?: false all over the place?
+- [ ] Clean up and remove unused code
 
 ## Maybe/Future Ideas
 
@@ -56,6 +54,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] Use module attributes for the common settings
+- [x] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
+- [x] Create new api key is broken
 - [x] The proxy authentication is not showing up in the UI if there is proxy authentication created
 - [x] We have client_expanded_row and expand_row event handlers, do we need both
 - [x] Add support to MCP to get/download large payloads/files (if possible)

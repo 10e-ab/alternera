@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Settings
 
   @doc """
   Broadcast a request without inserting it into the database.
@@ -643,8 +644,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp load_tenant_settings(nil), do: nil
 
   defp load_tenant_settings(tenant_id) do
-    # Get tenant settings from cache instead of database
-    ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    Settings.get_settings(tenant_id)
   end
 
   # Extract rule IDs from the matching rules list

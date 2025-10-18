@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   """
 
   require Logger
+  alias ReactiveProxy.Settings
 
   @doc """
   Make an HTTP request using the configured client implementation.
@@ -79,7 +80,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   defp make_mint_pool_request(method, url, headers, body, opts) do
     # Get tenant's protocol preference and retry policy from settings cache
     tenant_id = Keyword.get(opts, :tenant_id, "default")
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    settings = Settings.get_settings(tenant_id)
 
     # Add protocol preference to options if not already specified
     opts_with_protocol =
@@ -128,7 +129,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   defp make_tenant_pool_request(method, url, headers, body, opts) do
     # Get tenant's protocol preference from settings cache
     tenant_id = Keyword.get(opts, :tenant_id, "default")
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    settings = Settings.get_settings(tenant_id)
 
     # Add protocol preference to options if not already specified
     opts_with_protocol =

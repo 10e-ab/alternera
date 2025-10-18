@@ -142,7 +142,7 @@ defmodule ReactiveProxy.SettingsCache do
         %{}
       end
 
-    ignored_hosts = Map.get(settings, :ignored_hosts, []) || []
+    ignored_hosts = settings[:ignored_hosts] || []
     {:reply, ignored_hosts, state}
   end
 
@@ -155,7 +155,7 @@ defmodule ReactiveProxy.SettingsCache do
         %{}
       end
 
-    recording_mode = Map.get(settings, :recording_mode, :record_all) || :record_all
+    recording_mode = settings[:recording_mode] || :record_all
     {:reply, recording_mode, state}
   end
 
@@ -168,7 +168,7 @@ defmodule ReactiveProxy.SettingsCache do
         %{}
       end
 
-    recorded_hosts = Map.get(settings, :recorded_hosts, []) || []
+    recorded_hosts = settings[:recorded_hosts] || []
     {:reply, recorded_hosts, state}
   end
 

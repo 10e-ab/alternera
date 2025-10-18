@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   use ReactiveProxyWeb, :live_view
   require Logger
+  alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
 
@@ -20,23 +21,15 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    # Load tenant settings for masking
-    tenant_settings =
-      if tenant_id do
-        ReactiveProxy.SettingsCache.get_settings(tenant_id)
-      else
-        ReactiveProxy.SettingsCache.get_settings()
-      end
-
     # Use user-level timezone setting
     timezone = (current_user && current_user.timezone) || "UTC"
-    mask_headers = Map.get(tenant_settings, :mask_headers, [])
-    mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
+    mask_headers = Settings.get_mask_headers(tenant_id)
+    mask_query_params = Settings.get_mask_query_params(tenant_id)
 
     # Load recording mode
     recording_mode =
       if tenant_id do
-        ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
+        Settings.get_recording_mode(tenant_id)
       else
         :record_all
       end
@@ -602,7 +595,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                    ) do
                 {:ok, updated_tenant} ->
                   # Update the cache with the new tenant settings
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket = notify_success(socket, "Added #{host} to ignore list")
                   {:noreply, socket}
@@ -662,7 +655,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                    ) do
                 {:ok, updated_tenant} ->
                   # Update the cache with the new tenant settings
-                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+                  Settings.update_tenant_settings(tenant.id, updated_tenant)
 
                   socket = notify_success(socket, "Added domain #{domain} to ignore list")
                   {:noreply, socket}
