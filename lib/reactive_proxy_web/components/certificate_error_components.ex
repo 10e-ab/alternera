@@ -116,7 +116,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
                         <button
                           type="button"
                           phx-click={
-                            Phoenix.LiveView.JS.toggle(
+                            JS.toggle(
                               to: "#actions-dropdown-#{error.id}",
                               in:
                                 {"ease-out duration-100", "opacity-0 scale-95",

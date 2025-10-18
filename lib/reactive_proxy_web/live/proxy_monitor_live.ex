@@ -2215,9 +2215,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
                 case ReactiveProxy.SSL.UpstreamCaCertificate.create(attrs, authorize?: false) do
                   {:ok, _ca_cert} ->
-                    # Clear certificate cache to pick up new certificate
-                    ReactiveProxy.SSL.CertificateVerifier.clear_cache()
-
                     # Delete the error record
                     case CertificateError.destroy(error_record,
                            authorize?: current_user != nil,
@@ -2309,9 +2306,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
           case ReactiveProxy.SSL.UpstreamCaCertificate.create(attrs, authorize?: false) do
             {:ok, _ca_cert} ->
-              # Clear certificate cache to pick up new certificate
-              ReactiveProxy.SSL.CertificateVerifier.clear_cache()
-
               # Delete the error record
               case Ash.get(CertificateError, error_id,
                      tenant: tenant_id,
