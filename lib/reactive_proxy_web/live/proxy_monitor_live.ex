@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
-  alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxy.Proxy.WebSocketSession
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.PassthroughStatsComponent

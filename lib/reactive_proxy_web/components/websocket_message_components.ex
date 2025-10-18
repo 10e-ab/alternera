@@ -9,7 +9,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   require Logger
 
   use ReactiveProxyWeb.Components.MishkaComponents
-  alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxyWeb.JsonFormatter
 
   @doc """
   Renders a table of WebSocket messages with expandable rows.
@@ -541,9 +541,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         "(empty)"
 
       String.printable?(payload) ->
-        # Try to format as JSON with colorization
-        case JsonFormatter.prettify_json_colored(payload) do
-          {:ok, colorized} -> Phoenix.HTML.raw(colorized)
+        # Try to format as JSON (syntax highlighting done client-side)
+        case JsonFormatter.prettify_json(payload) do
+          {:ok, prettified} -> prettified
           :error -> payload
         end
 
@@ -556,12 +556,13 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     # Remove payload from metadata display (it's shown separately)
     metadata_without_payload = Map.delete(metadata, "payload")
 
-    # Try to encode and colorize the metadata as JSON
+    # Try to encode and prettify the metadata as JSON
+    # Note: Syntax highlighting done client-side
     try do
       json_string = Jason.encode!(metadata_without_payload, pretty: true)
 
-      case JsonFormatter.prettify_json_colored(json_string) do
-        {:ok, colorized} -> Phoenix.HTML.raw(colorized)
+      case JsonFormatter.prettify_json(json_string) do
+        {:ok, prettified} -> prettified
         :error -> json_string
       end
     rescue

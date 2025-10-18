@@ -10,7 +10,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxyWeb.JsonFormatter
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
 
@@ -976,9 +976,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           data-original-content={@raw_content || @content}
           data-is-prettified={to_string(@is_prettified)}
           data-has-nested={to_string(@has_nested)}
+          data-is-json={to_string(@is_json)}
           data-record-id={@record_id}
           data-record-type={@record_type}
-        ><%= if @is_prettified, do: Phoenix.HTML.raw(@content), else: @content %></pre>
+        ><%= @content %></pre>
       </div>
 
       <div :if={@storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
@@ -1111,9 +1112,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           end
 
         # Prettify JSON by default if it's JSON content
+        # Note: Syntax highlighting is done client-side via JavaScript
         {display_content, is_prettified} =
           if is_json do
-            case JsonFormatter.prettify_json_colored(content) do
+            case JsonFormatter.prettify_json(content) do
               {:ok, prettified} -> {prettified, true}
               # Fall back to raw if prettification fails
               :error -> {content, false}

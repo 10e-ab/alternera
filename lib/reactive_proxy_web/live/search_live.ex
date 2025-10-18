@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   use ReactiveProxyWeb, :live_view
   require Logger
-  alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -348,8 +348,8 @@ defmodule ReactiveProxyWeb.SearchLive do
                nil
              ) do
           {:ok, :text, content} ->
-            # Try to prettify as JSON
-            case JsonFormatter.prettify_json_colored(content) do
+            # Try to prettify as JSON (syntax highlighting done client-side)
+            case JsonFormatter.prettify_json(content) do
               {:ok, prettified} ->
                 # Check if the JSON actually has nested JSON
                 actual_has_nested =

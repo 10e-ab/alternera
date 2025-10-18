@@ -15,7 +15,6 @@
 
 ### Components & Code Quality
 - [ ] Can we use the table component when creating our custom request/response view?
-- [ ] JsonFormatter is not a component
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
 - [ ] We have client_expanded_row and expand_row event handlers, do we need both
 
@@ -60,6 +59,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] JsonFormatter is not a component - Moved from components/ to lib/reactive_proxy_web/ as a utility module
 - [x] Add support for showing ssl error messages in the UI
 - [x] Show when bypass/proxy mode gets triggered in the UI
 - [x] Add support for allow/block lists for url to save large payloads for

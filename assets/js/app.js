@@ -58,28 +58,159 @@ const DownloadHook = {
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 
+/**
+ * Colorizes JSON content with syntax highlighting using HTML spans.
+ * This function applies CSS classes for different JSON elements:
+ * - .json-key: property names
+ * - .json-string: string values
+ * - .json-number: numeric values
+ * - .json-boolean: true/false
+ * - .json-null: null values
+ * - .json-bracket: {}, []
+ */
+function colorizeJSON(jsonString) {
+  if (!jsonString || typeof jsonString !== 'string') {
+    return jsonString || '';
+  }
+
+  // Build result as we process character by character
+  let result = '';
+  let i = 0;
+  const len = jsonString.length;
+
+  while (i < len) {
+    const char = jsonString[i];
+
+    // Handle strings (quoted content)
+    if (char === '"') {
+      let stringContent = '"';
+      i++;
+
+      // Collect the string content, handling escaped quotes
+      while (i < len) {
+        const c = jsonString[i];
+        stringContent += c;
+
+        if (c === '\\' && i + 1 < len) {
+          // Skip escaped character
+          i++;
+          stringContent += jsonString[i];
+        } else if (c === '"') {
+          // End of string
+          i++;
+          break;
+        }
+        i++;
+      }
+
+      // Check if this string is a property name (followed by colon)
+      let j = i;
+      while (j < len && /\s/.test(jsonString[j])) j++;
+
+      const isKey = j < len && jsonString[j] === ':';
+      const escapedString = stringContent
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+      if (isKey) {
+        result += '<span class="json-key">' + escapedString + '</span>';
+      } else {
+        result += '<span class="json-string">' + escapedString + '</span>';
+      }
+      continue;
+    }
+
+    // Handle numbers
+    if (/\d/.test(char) || (char === '-' && i + 1 < len && /\d/.test(jsonString[i + 1]))) {
+      let numStr = '';
+      while (i < len && /[\d.eE+\-]/.test(jsonString[i])) {
+        numStr += jsonString[i];
+        i++;
+      }
+      result += '<span class="json-number">' + numStr + '</span>';
+      continue;
+    }
+
+    // Handle booleans and null
+    if (char === 't' && jsonString.substr(i, 4) === 'true') {
+      result += '<span class="json-boolean">true</span>';
+      i += 4;
+      continue;
+    }
+    if (char === 'f' && jsonString.substr(i, 5) === 'false') {
+      result += '<span class="json-boolean">false</span>';
+      i += 5;
+      continue;
+    }
+    if (char === 'n' && jsonString.substr(i, 4) === 'null') {
+      result += '<span class="json-null">null</span>';
+      i += 4;
+      continue;
+    }
+
+    // Handle brackets and braces
+    if (char === '{' || char === '}' || char === '[' || char === ']') {
+      result += '<span class="json-bracket">' + char + '</span>';
+      i++;
+      continue;
+    }
+
+    // Handle other characters (whitespace, commas, colons, etc.)
+    if (char === '<') {
+      result += '&lt;';
+    } else if (char === '>') {
+      result += '&gt;';
+    } else if (char === '&') {
+      result += '&amp;';
+    } else {
+      result += char;
+    }
+    i++;
+  }
+
+  return result;
+}
+
 // Hook to handle body display and prettification
 const BodyDisplay = {
   mounted() {
-    
+
     // Check if content is already prettified from server-side render
     const isPrettifiedAttr = this.el.dataset.isPrettified;
     this.isPrettified = isPrettifiedAttr === 'true';
-    
-    
+
+    // Check if this is JSON content
+    const isJSONAttr = this.el.dataset.isJson;
+    this.isJSON = isJSONAttr === 'true';
+
     if (this.isPrettified) {
       // Content is already prettified, we need to get the original from data attribute
-      this.originalContent = this.el.dataset.originalContent || this.el.innerHTML;
-      this.prettifiedContent = this.el.innerHTML;
+      this.originalContent = this.el.dataset.originalContent || this.el.textContent;
+
+      // Apply syntax highlighting if it's JSON
+      if (this.isJSON) {
+        const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+        this.prettifiedContent = colorized;
+      } else {
+        this.prettifiedContent = this.el.innerHTML;
+      }
     } else {
       // Content is raw, store it as original
-      this.originalContent = this.el.innerHTML;
+      this.originalContent = this.el.textContent;
       this.prettifiedContent = null;
+
+      // Even if not prettified initially, if it's JSON we should apply colors
+      if (this.isJSON) {
+        const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+      }
     }
-    
+
     this.originalTextContent = this.el.textContent;
     this.isExpanded = false;
-    
+
     // Check if there's nested JSON from data attribute
     const hasNestedAttr = this.el.dataset.hasNested;
     this.hasNested = hasNestedAttr === 'true';
@@ -94,10 +225,12 @@ const BodyDisplay = {
         if (payload.is_expanded) {
           // Handle expanded nested JSON
           if (!this.isPrettified) {
-            this.originalContent = this.el.innerHTML;
+            this.originalContent = this.el.textContent;
             this.originalTextContent = this.el.textContent;
           }
-          this.el.innerHTML = payload.content;
+          // Apply syntax highlighting to expanded JSON
+          const colorized = colorizeJSON(payload.content);
+          this.el.innerHTML = colorized;
           this.isPrettified = true;
           this.isExpanded = true;
           
@@ -139,16 +272,18 @@ const BodyDisplay = {
           
         } else if (payload.is_prettified && !this.isExpanded) {
           // Handle regular prettification
-          
+
           if (payload.content) {
             // Server sent new prettified content
             if (!this.isPrettified) {
-              this.originalContent = this.el.innerHTML;
+              this.originalContent = this.el.textContent;
               this.originalTextContent = this.el.textContent;
             }
-            
-            this.el.innerHTML = payload.content;
-            this.prettifiedContent = payload.content;
+
+            // Apply syntax highlighting to JSON content
+            const colorized = colorizeJSON(payload.content);
+            this.el.innerHTML = colorized;
+            this.prettifiedContent = colorized;
           } else {
             // Server just sent toggle command, restore from stored prettified content
             
@@ -198,7 +333,7 @@ const BodyDisplay = {
           // Show original content (RAW) - explicit check for false
 
           if (this.originalContent) {
-            this.el.innerHTML = this.originalContent;
+            this.el.textContent = this.originalContent;
           }
 
           this.isPrettified = false;
@@ -277,10 +412,33 @@ const BodyDisplay = {
   updated() {
     // Check if prettified state changed in data attribute
     const isPrettifiedAttr = this.el.dataset.isPrettified;
-    const wasPrettified = this.isPrettified;
+    const isJSONAttr = this.el.dataset.isJson;
+
     this.isPrettified = isPrettifiedAttr === 'true';
-    
-    if (wasPrettified !== this.isPrettified) {
+    this.isJSON = isJSONAttr === 'true';
+
+    // Check if content needs colorization
+    // If it's prettified JSON but doesn't have our color spans, we need to colorize
+    if (this.isPrettified && this.isJSON) {
+      const hasColorSpans = this.el.innerHTML.includes('class="json-');
+      const currentTextContent = this.el.textContent;
+      const contentChanged = this.originalTextContent !== currentTextContent;
+
+      console.log('[BodyDisplay] updated:', {
+        id: this.el.id,
+        hasColorSpans,
+        contentChanged,
+        textContentLength: currentTextContent.length
+      });
+
+      // Apply colorization if we don't have color spans OR if content changed
+      if (!hasColorSpans || contentChanged) {
+        console.log('[BodyDisplay] Applying colorization in updated()');
+        this.originalTextContent = currentTextContent;
+        const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+        this.prettifiedContent = colorized;
+      }
     }
   }
 };
