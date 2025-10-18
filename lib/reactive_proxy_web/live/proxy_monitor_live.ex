@@ -685,20 +685,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # DEPRECATED: Old response handler - we only use :new_exchange messages now
-  def handle_info({:new_response, request_id, _request_data, _response, _user_id}, socket)
-      when is_binary(request_id) do
-    Logger.debug("[ProxyMonitor] Ignoring :new_response message - using :new_exchange only")
-    {:noreply, socket}
-  end
-
-  # DEPRECATED: Old response handler - we only use :new_exchange messages now
-  def handle_info({:new_response, request_id, _response, _user_id}, socket)
-      when is_binary(request_id) do
-    Logger.debug("[ProxyMonitor] Ignoring old :new_response message - using :new_exchange only")
-    {:noreply, socket}
-  end
-
   @impl true
   # Handler for new requests (pending - no response yet)
 
@@ -1699,12 +1685,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:expanded_rows, updated_rows)
       |> handle_auto_pause_resume(updated_rows)
 
-    {:noreply, socket}
-  end
-
-  # Keep old toggle_row for backward compatibility but it's not used anymore
-  def handle_event("toggle_row", %{"id" => _row_id}, socket) do
-    # This is no longer used, expansion is handled client-side
     {:noreply, socket}
   end
 

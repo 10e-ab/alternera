@@ -98,7 +98,6 @@ defmodule ReactiveProxy.MixProject do
       # Note: :ssl and :public_key are built-in Erlang modules (OTP 27+)
       # Used for SSL/TLS certificate verification and CA certificate parsing
       {:mint_web_socket, "~> 1.0"},
-      {:finch, "~> 0.18"},
       {:nimble_pool, "~> 1.0"},
       {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
