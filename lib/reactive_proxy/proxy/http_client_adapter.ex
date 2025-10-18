@@ -69,14 +69,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   end
 
   # Convert generic errors to Req-compatible format
-  defp convert_error_to_req_format(:timeout), do: %Req.TransportError{reason: :timeout}
-  defp convert_error_to_req_format(:pool_timeout), do: %Req.TransportError{reason: :timeout}
-  defp convert_error_to_req_format({:error, reason}), do: %Req.TransportError{reason: reason}
-
-  defp convert_error_to_req_format(reason) when is_atom(reason),
-    do: %Req.TransportError{reason: reason}
-
-  # Keep error structure intact instead of stringifying it
+  # MintPoolHttpClient returns errors that we wrap in Req.TransportError for compatibility
   defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: reason}
 
   @doc """

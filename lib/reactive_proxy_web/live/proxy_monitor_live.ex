@@ -2468,64 +2468,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             {:noreply, socket}
         end
       else
-        # Fall back to legacy Settings for users without tenant
-        # This is temporary until all users are migrated
-        case ReactiveProxy.Proxy.Settings.read() do
-          {:ok, [settings | _]} ->
-            current_hosts = settings.ignored_hosts || []
+        # All users must be assigned to a tenant
+        socket =
+          socket
+          |> notify_error("No tenant assigned")
+          |> push_event("notification", %{
+            type: "error",
+            message: "You must be assigned to a tenant to use this feature. Please contact your administrator."
+          })
 
-            if host in current_hosts do
-              socket =
-                socket
-                |> notify_info("Host #{host} is already in the ignore list")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Host #{host} is already in the ignore list"
-                })
-
-              {:noreply, socket}
-            else
-              updated_hosts = [host | current_hosts]
-
-              case ReactiveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
-                {:ok, _updated_settings} ->
-                  Settings.refresh()
-
-                  socket =
-                    socket
-                    |> notify_success("Added #{host} to ignore list")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, _error} ->
-                  socket =
-                    socket
-                    |> notify_error("Failed to update ignore list")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update ignore list. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
-            end
-
-          _ ->
-            socket =
-              socket
-              |> notify_error("Failed to load settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load settings. Please try again."
-              })
-
-            {:noreply, socket}
-        end
+        {:noreply, socket}
       end
     else
       socket =
@@ -2617,64 +2569,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             {:noreply, socket}
         end
       else
-        # Fall back to legacy Settings for users without tenant
-        # This is temporary until all users are migrated
-        case ReactiveProxy.Proxy.Settings.read() do
-          {:ok, [settings | _]} ->
-            current_hosts = settings.ignored_hosts || []
+        # All users must be assigned to a tenant
+        socket =
+          socket
+          |> notify_error("No tenant assigned")
+          |> push_event("notification", %{
+            type: "error",
+            message: "You must be assigned to a tenant to use this feature. Please contact your administrator."
+          })
 
-            if domain in current_hosts do
-              socket =
-                socket
-                |> notify_info("Domain #{domain} is already in the ignore list")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Domain #{domain} is already in the ignore list"
-                })
-
-              {:noreply, socket}
-            else
-              updated_hosts = [domain | current_hosts]
-
-              case ReactiveProxy.Proxy.Settings.update(settings, %{ignored_hosts: updated_hosts}) do
-                {:ok, _updated_settings} ->
-                  Settings.refresh()
-
-                  socket =
-                    socket
-                    |> notify_success("Added domain #{domain} to ignore list")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, _error} ->
-                  socket =
-                    socket
-                    |> notify_error("Failed to update ignore list")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update ignore list. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
-            end
-
-          _ ->
-            socket =
-              socket
-              |> notify_error("Failed to load settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load settings. Please try again."
-              })
-
-            {:noreply, socket}
-        end
+        {:noreply, socket}
       end
     else
       socket =
