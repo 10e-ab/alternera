@@ -76,9 +76,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :protocol_negotiated,
         :alpn_protocol,
         :http2_stream_id,
-        :http2_multiplexed,
-        # Legacy field (will be migrated)
-        :user_id
+        :http2_multiplexed
       ]
     end
 
@@ -338,12 +336,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     belongs_to :proxy_user, ReactiveProxy.Accounts.ProxyUser do
       allow_nil? true
       description "The proxy user who made the request"
-    end
-
-    # Legacy relationship - will be removed after migration
-    belongs_to :user, ReactiveProxy.Accounts.User do
-      allow_nil? true
-      description "The user who made the request through the proxy (legacy)"
     end
   end
 end
