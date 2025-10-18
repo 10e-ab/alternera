@@ -82,8 +82,9 @@ defmodule ReactiveProxyWeb.Router do
 
     forward "/", AshAi.Mcp.Router,
       tools: [
-        # Proxy monitoring tool
-        :search_http_proxy_logs
+        # Proxy monitoring tools
+        :search_http_proxy_logs,
+        :get_http_exchange_body
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy

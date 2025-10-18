@@ -9,6 +9,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   alias ReactiveProxy.DataMasker
   require Ash.Query
 
+  # MCP protocol limit - keep under 1MB
+  @max_text_size 1_000_000
+  # Account for Base64 encoding overhead (~33% increase)
+  @max_binary_size 750_000
+
   actions do
     action :search_http_proxy_logs, :map do
       description """
@@ -119,6 +124,86 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
           end
         rescue
           error ->
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_http_exchange_body, :map do
+      description """
+      Download the full body content for a specific HTTP exchange.
+
+      Returns the complete request or response body for a given exchange ID.
+      For bodies larger than ~1MB, content will be truncated to fit MCP protocol limits.
+
+      If save_to_file is provided, the body will be saved to that file path instead of
+      being returned, bypassing MCP size limits.
+      """
+
+      argument :exchange_id, :string do
+        description "UUID of the HTTP exchange"
+        allow_nil? false
+      end
+
+      argument :body_type, :string do
+        description "Either 'request' or 'response'"
+        allow_nil? false
+      end
+
+      argument :save_to_file, :string do
+        description "Optional file path to save the body content to instead of returning it"
+        allow_nil? true
+      end
+
+      run fn input, context ->
+        require Logger
+        alias ReactiveProxy.BodyStorage
+
+        try do
+          # Get the tenant from the context (authenticated via API key)
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          exchange_id = input.arguments[:exchange_id]
+          body_type = input.arguments[:body_type]
+          save_to_file = input.arguments[:save_to_file]
+
+          # Validate body_type
+          unless body_type in ["request", "response"] do
+            {:error, "body_type must be 'request' or 'response'"}
+          end
+
+          # Fetch the exchange
+          read_opts =
+            if tenant_id do
+              [actor: tenant, tenant: tenant_id, authorize?: false]
+            else
+              [actor: :system, authorize?: false]
+            end
+
+          case Ash.get(HttpExchange, exchange_id, read_opts) do
+            {:ok, nil} ->
+              {:error, "Exchange not found"}
+
+            {:ok, exchange} ->
+              # Get the body based on type
+              body_type_atom = String.to_existing_atom(body_type)
+
+              if save_to_file do
+                # Save to file mode
+                save_body_to_file(exchange, body_type_atom, save_to_file, tenant_id)
+              else
+                # Return via MCP mode
+                retrieve_and_format_body(exchange, body_type_atom, tenant_id)
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to fetch exchange #{exchange_id}: #{inspect(error)}")
+              {:error, "Failed to fetch exchange: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_http_exchange_body: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -484,7 +569,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
           Map.merge(result, %{
             request_body: get_body_summary_for_exchange(exchange, :request),
             request_body_size: exchange.request_body_size,
-            request_content_type: exchange.request_content_type
+            request_content_type: exchange.request_content_type,
+            request_body_info: get_body_info(exchange, :request)
           })
         else
           result
@@ -507,7 +593,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
             Map.merge(response_data, %{
               response_body: get_body_summary_for_exchange(exchange, :response),
               response_body_size: exchange.response_body_size,
-              response_content_type: exchange.response_content_type
+              response_content_type: exchange.response_content_type,
+              response_body_info: get_body_info(exchange, :response)
             })
           else
             response_data
@@ -555,4 +642,229 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   defp format_file_size(_), do: "0 bytes"
+
+  # Get metadata about body storage and availability
+  defp get_body_info(exchange, type) do
+    {storage_type, is_truncated, body_size} =
+      case type do
+        :request ->
+          {exchange.request_storage_type, exchange.request_is_truncated,
+           exchange.request_body_size}
+
+        :response ->
+          {exchange.response_storage_type, exchange.response_is_truncated,
+           exchange.response_body_size}
+      end
+
+    # full_body_available means the complete original body can be retrieved
+    # For file storage: full body is always available on disk (is_truncated just means UI display is truncated)
+    # For inline storage: full body is only available if not truncated during storage
+    full_body_available =
+      case storage_type do
+        :file -> true
+        _ -> not is_truncated
+      end
+
+    %{
+      storage_type: storage_type,
+      is_truncated: is_truncated,
+      full_body_available: full_body_available,
+      size: body_size
+    }
+  end
+
+  # Retrieve and format body content for MCP response
+  defp retrieve_and_format_body(exchange, body_type, tenant_id) do
+    require Logger
+    alias ReactiveProxy.BodyStorage
+
+    # Get body fields based on type
+    {text_body, binary_body, file_path, content_type, body_size, storage_type, is_truncated} =
+      case body_type do
+        :request ->
+          {exchange.request_text_body, exchange.request_binary_body,
+           exchange.request_body_file_path, exchange.request_content_type,
+           exchange.request_body_size, exchange.request_storage_type,
+           exchange.request_is_truncated}
+
+        :response ->
+          {exchange.response_text_body, exchange.response_binary_body,
+           exchange.response_body_file_path, exchange.response_content_type,
+           exchange.response_body_size, exchange.response_storage_type,
+           exchange.response_is_truncated}
+      end
+
+    # Check if body exists
+    if body_size == 0 || body_size == nil do
+      {:error, "No #{body_type} body available for this exchange"}
+    else
+      # Build storage result map for BodyStorage.retrieve_body/1
+      storage_result = %{
+        storage_type: storage_type,
+        content: text_body || binary_body,
+        file_path: file_path,
+        content_type: content_type,
+        size: body_size,
+        is_truncated: is_truncated,
+        was_decompressed: false
+      }
+
+      # Retrieve the body content
+      case BodyStorage.retrieve_body(storage_result) do
+        {:ok, body_content} ->
+          format_body_for_mcp(
+            body_content,
+            content_type,
+            body_size,
+            storage_type,
+            is_truncated,
+            tenant_id
+          )
+
+        {:error, :file_not_found} ->
+          {:error, "Body file not found on disk"}
+
+        {:error, reason} ->
+          Logger.error("Failed to retrieve body: #{inspect(reason)}")
+          {:error, "Failed to retrieve body content"}
+      end
+    end
+  end
+
+  # Save body content directly to a file, bypassing MCP size limits
+  defp save_body_to_file(exchange, body_type, file_path, _tenant_id) do
+    require Logger
+    alias ReactiveProxy.BodyStorage
+
+    # Get body fields based on type
+    {text_body, binary_body, storage_file_path, content_type, body_size, storage_type,
+     is_truncated} =
+      case body_type do
+        :request ->
+          {exchange.request_text_body, exchange.request_binary_body,
+           exchange.request_body_file_path, exchange.request_content_type,
+           exchange.request_body_size, exchange.request_storage_type,
+           exchange.request_is_truncated}
+
+        :response ->
+          {exchange.response_text_body, exchange.response_binary_body,
+           exchange.response_body_file_path, exchange.response_content_type,
+           exchange.response_body_size, exchange.response_storage_type,
+           exchange.response_is_truncated}
+      end
+
+    # Check if body exists
+    if body_size == 0 || body_size == nil do
+      {:error, "No #{body_type} body available for this exchange"}
+    else
+      # Build storage result map for BodyStorage.retrieve_body/1
+      storage_result = %{
+        storage_type: storage_type,
+        content: text_body || binary_body,
+        file_path: storage_file_path,
+        content_type: content_type,
+        size: body_size,
+        is_truncated: is_truncated,
+        was_decompressed: false
+      }
+
+      # Retrieve the body content
+      case BodyStorage.retrieve_body(storage_result) do
+        {:ok, body_content} ->
+          # Ensure parent directory exists
+          case File.mkdir_p(Path.dirname(file_path)) do
+            :ok ->
+              # Write the body to the specified file
+              case File.write(file_path, body_content) do
+                :ok ->
+                  Logger.info("Saved #{body_type} body (#{body_size} bytes) to #{file_path}")
+
+                  {:ok,
+                   %{
+                     saved: true,
+                     file_path: file_path,
+                     size: body_size,
+                     content_type: content_type,
+                     storage_type: storage_type,
+                     was_truncated_at_storage: is_truncated
+                   }}
+
+                {:error, reason} ->
+                  Logger.error("Failed to write body to #{file_path}: #{inspect(reason)}")
+                  {:error, "Failed to write file: #{inspect(reason)}"}
+              end
+
+            {:error, reason} ->
+              Logger.error("Failed to create directory for #{file_path}: #{inspect(reason)}")
+              {:error, "Failed to create directory: #{inspect(reason)}"}
+          end
+
+        {:error, :file_not_found} ->
+          {:error, "Body file not found on disk"}
+
+        {:error, reason} ->
+          Logger.error("Failed to retrieve body: #{inspect(reason)}")
+          {:error, "Failed to retrieve body content"}
+      end
+    end
+  end
+
+  # Format body content for MCP response, respecting size limits
+  defp format_body_for_mcp(
+         body_content,
+         content_type,
+         original_size,
+         storage_type,
+         was_truncated_at_storage,
+         _tenant_id
+       ) do
+    alias ReactiveProxy.BodyStorage
+
+    # Determine if content is binary
+    is_binary_content = BodyStorage.is_binary_content?(body_content, content_type || "")
+
+    {content, encoding, returned_size, mcp_truncated} =
+      if is_binary_content do
+        # Binary content - Base64 encode
+        encoded = Base.encode64(body_content)
+        encoded_size = byte_size(encoded)
+
+        if encoded_size > @max_binary_size do
+          # Truncate before encoding to fit MCP limit
+          truncated_binary = binary_part(body_content, 0, @max_binary_size)
+          truncated_encoded = Base.encode64(truncated_binary)
+          {truncated_encoded, "base64", byte_size(truncated_encoded), true}
+        else
+          {encoded, "base64", encoded_size, false}
+        end
+      else
+        # Text content
+        text_size = byte_size(body_content)
+
+        if text_size > @max_text_size do
+          # Truncate to fit MCP limit
+          truncated = binary_part(body_content, 0, @max_text_size)
+          {truncated, "text", byte_size(truncated), true}
+        else
+          {body_content, "text", text_size, false}
+        end
+      end
+
+    # Final truncation status - either from storage or from MCP limits
+    final_truncated = was_truncated_at_storage || mcp_truncated
+
+    result = %{
+      content: content,
+      encoding: encoding,
+      content_type: content_type || "application/octet-stream",
+      original_size: original_size,
+      returned_size: returned_size,
+      is_truncated: final_truncated,
+      truncated_at_storage: was_truncated_at_storage,
+      truncated_for_mcp: mcp_truncated,
+      storage_type: storage_type
+    }
+
+    {:ok, result}
+  end
 end
