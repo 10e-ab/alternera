@@ -630,41 +630,6 @@ defmodule ReactiveProxyWeb.MocksLive do
     end)
   end
 
-  # Pagination helper to generate page links
-  defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
-    1..total_pages |> Enum.to_list()
-  end
-
-  defp pagination_links(current_page, total_pages) do
-    # Show first page, last page, current page, and 2 pages on each side
-    pages = [1]
-
-    pages =
-      if current_page > 4 do
-        pages ++ ["..."]
-      else
-        pages
-      end
-
-    start_page = max(2, current_page - 2)
-    end_page = min(total_pages - 1, current_page + 2)
-
-    pages = pages ++ (start_page..end_page |> Enum.to_list())
-
-    pages =
-      if current_page < total_pages - 3 do
-        pages ++ ["..."]
-      else
-        pages
-      end
-
-    if total_pages > 1 do
-      pages ++ [total_pages]
-    else
-      pages
-    end
-  end
-
   # Helper function to build a record structure for body operations
   defp build_record_for_body(mock, "request") do
     %{

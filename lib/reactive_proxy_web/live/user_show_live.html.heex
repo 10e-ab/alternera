@@ -85,85 +85,47 @@
       </div>
 
       <div class="p-6">
-        <dl class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Email</dt>
-            <dd class="mt-1 text-sm text-gray-900 dark:text-white">{@user.email}</dd>
-          </div>
-
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Name</dt>
-            <dd class="mt-1 text-sm text-gray-900 dark:text-white">
-              {@user.name || "No name set"}
-            </dd>
-          </div>
-
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Timezone</dt>
-            <dd class="mt-1 text-sm text-gray-900 dark:text-white">{@user.timezone || "UTC"}</dd>
-          </div>
-
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-              Auto Pause on Expand
-            </dt>
-            <dd class="mt-1 text-sm text-gray-900 dark:text-white">
-              {if @user.auto_pause_on_expand, do: "Yes", else: "No"}
-            </dd>
-          </div>
-
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Super Admin</dt>
-            <dd class="mt-1">
-              <span class={[
-                "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
-                if(@user.is_super_admin,
-                  do: "bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200",
-                  else: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200"
-                )
-              ]}>
-                {if @user.is_super_admin, do: "Yes", else: "No"}
-              </span>
-            </dd>
-          </div>
-
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Email Confirmed</dt>
-            <dd class="mt-1">
-              <span class={[
-                "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
-                if(@user.confirmed_at,
-                  do: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200",
-                  else: "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200"
-                )
-              ]}>
-                {if @user.confirmed_at, do: "Yes", else: "Pending"}
-              </span>
-            </dd>
-          </div>
-
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Account Status</dt>
-            <dd class="mt-1">
-              <span class={[
-                "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
-                if(@user.disabled,
-                  do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
-                  else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
-                )
-              ]}>
-                {if @user.disabled, do: "Disabled", else: "Active"}
-              </span>
-            </dd>
-          </div>
-
-          <div class="md:col-span-2">
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">User ID</dt>
-            <dd class="mt-1 text-sm font-mono text-gray-900 dark:text-white break-all">
-              {@user.id}
-            </dd>
-          </div>
-        </dl>
+        <.reactive_detail_list class="grid-cols-1 md:grid-cols-2 gap-6">
+          <:item label="Email">
+            {@user.email}
+          </:item>
+          <:item label="Name">
+            {@user.name || "No name set"}
+          </:item>
+          <:item label="Timezone">
+            {@user.timezone || "UTC"}
+          </:item>
+          <:item label="Auto Pause on Expand">
+            {if @user.auto_pause_on_expand, do: "Yes", else: "No"}
+          </:item>
+          <:item label="Super Admin">
+            <.reactive_badge
+              color={if @user.is_super_admin, do: "purple", else: "gray"}
+              variant="pill"
+            >
+              {if @user.is_super_admin, do: "Yes", else: "No"}
+            </.reactive_badge>
+          </:item>
+          <:item label="Email Confirmed">
+            <.reactive_badge
+              color={if @user.confirmed_at, do: "green", else: "yellow"}
+              variant="pill"
+            >
+              {if @user.confirmed_at, do: "Yes", else: "Pending"}
+            </.reactive_badge>
+          </:item>
+          <:item label="Account Status">
+            <.reactive_badge
+              color={if @user.disabled, do: "red", else: "green"}
+              variant="pill"
+            >
+              {if @user.disabled, do: "Disabled", else: "Active"}
+            </.reactive_badge>
+          </:item>
+          <:item label="User ID" class="font-mono break-all md:col-span-2">
+            {@user.id}
+          </:item>
+        </.reactive_detail_list>
       </div>
     </div>
     

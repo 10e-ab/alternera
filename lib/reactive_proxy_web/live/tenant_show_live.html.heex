@@ -128,98 +128,15 @@
     </div>
 
     <%!-- Tab Navigation --%>
-    <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-      <nav class="-mb-px flex space-x-8">
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="settings"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "settings" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Organization Settings
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="api"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "api" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          API & Integration
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="users"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "users" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Organization Users
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="proxy"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "proxy" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Proxy Users
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="certificates"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "certificates" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Certificates
-        </button>
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="ssl_verification"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "ssl_verification" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          SSL Verification
-        </button>
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="data"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "data" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Data
-        </button>
-      </nav>
-    </div>
+    <.reactive_tabs active={@active_tab} on_change="switch_tab">
+      <:tab id="settings" label="Organization Settings" />
+      <:tab id="api" label="API & Integration" />
+      <:tab id="users" label="Organization Users" />
+      <:tab id="proxy" label="Proxy Users" />
+      <:tab id="certificates" label="Certificates" />
+      <:tab id="ssl_verification" label="SSL Verification" />
+      <:tab id="data" label="Data" />
+    </.reactive_tabs>
 
     <%!-- Tab Content --%>
     <div class="space-y-6">
@@ -286,26 +203,16 @@
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Organization Name
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">{@tenant.name}</span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Tenant ID
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
-                        {@tenant.id}
-                      </code>
-                    </dd>
-                  </div>
-                </dl>
+                <.reactive_detail_list>
+                  <:item label="Organization Name">
+                    {@tenant.name}
+                  </:item>
+                  <:item label="Tenant ID">
+                    <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                      {@tenant.id}
+                    </code>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -405,50 +312,29 @@
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Masked Headers
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.mask_headers && @tenant.mask_headers != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.mask_headers, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Masked Query Parameters
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.mask_query_params && @tenant.mask_query_params != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.mask_query_params, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Allow Filter on Masked Data
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        {if @tenant.allow_filter_on_masked_data, do: "Yes", else: "No"}
+                <.reactive_detail_list>
+                  <:item label="Masked Headers">
+                    <%= if @tenant.mask_headers && @tenant.mask_headers != [] do %>
+                      {Enum.join(@tenant.mask_headers, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
                       </span>
-                    </dd>
-                  </div>
-                </dl>
+                    <% end %>
+                  </:item>
+                  <:item label="Masked Query Parameters">
+                    <%= if @tenant.mask_query_params && @tenant.mask_query_params != [] do %>
+                      {Enum.join(@tenant.mask_query_params, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                  <:item label="Allow Filter on Masked Data">
+                    {if @tenant.allow_filter_on_masked_data, do: "Yes", else: "No"}
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -548,50 +434,29 @@
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Redaction Enabled
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        {if @tenant.redaction_enabled, do: "Yes", else: "No"}
+                <.reactive_detail_list>
+                  <:item label="Redaction Enabled">
+                    {if @tenant.redaction_enabled, do: "Yes", else: "No"}
+                  </:item>
+                  <:item label="Redacted Headers">
+                    <%= if @tenant.redact_headers && @tenant.redact_headers != [] do %>
+                      {Enum.join(@tenant.redact_headers, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
                       </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Redacted Headers
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.redact_headers && @tenant.redact_headers != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.redact_headers, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Redacted Query Parameters
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.redact_query_params && @tenant.redact_query_params != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.redact_query_params, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                </dl>
+                    <% end %>
+                  </:item>
+                  <:item label="Redacted Query Parameters">
+                    <%= if @tenant.redact_query_params && @tenant.redact_query_params != [] do %>
+                      {Enum.join(@tenant.redact_query_params, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -856,148 +721,99 @@
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      HTTP Protocol Preference (Upstream)
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        <%= case @tenant.protocol_preference || :auto do %>
-                          <% :auto -> %>
-                            Auto (Negotiate best available)
-                          <% :http1 -> %>
-                            Force HTTP/1.1
-                        <% end %>
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Client Protocol Preference
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        <%= case @tenant.client_protocol_preference || :http1_only do %>
-                          <% :auto -> %>
-                            Auto (Allow HTTP/2 and HTTP/1.1)
-                          <% :http1_only -> %>
-                            HTTP/1.1 Only
-                        <% end %>
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      WebSocket Support
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        <%= if @tenant.websocket_enabled do %>
-                          <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
-                            Enabled
-                          </span>
-                        <% else %>
-                          <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                            Disabled
-                          </span>
-                        <% end %>
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      HTTP Retry Policy
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        <%= case @tenant.retry_policy || :safe do %>
-                          <% :disabled -> %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                              Disabled
-                            </span>
-                          <% :safe -> %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200">
-                              Safe (GET/HEAD only)
-                            </span>
-                          <% :idempotent -> %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
-                              Idempotent (Standard methods)
-                            </span>
-                          <% :all_methods -> %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200">
-                              All Methods (Including POST)
-                            </span>
-                        <% end %>
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Recording Mode
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class={[
-                        "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium",
-                        if(@tenant.recording_mode == :record_selected,
-                          do:
-                            "bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200",
-                          else: "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200"
-                        )
-                      ]}>
-                        <%= if @tenant.recording_mode == :record_selected do %>
-                          Record Selected
-                        <% else %>
-                          Record All
-                        <% end %>
-                      </span>
-                    </dd>
-                  </div>
-
-                  <%= if @tenant.recording_mode == :record_selected do %>
-                    <div>
-                      <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                        Recorded Hosts
-                      </dt>
-                      <dd class="mt-1 text-sm">
-                        <%= if @tenant.recorded_hosts && @tenant.recorded_hosts != [] do %>
-                          <div class="space-y-1">
-                            <%= for host <- @tenant.recorded_hosts do %>
-                              <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
-                                {host}
-                              </div>
-                            <% end %>
-                          </div>
-                        <% else %>
-                          <span class="text-gray-400 dark:text-gray-500 italic">
-                            None configured (all traffic will be passed through)
-                          </span>
-                        <% end %>
-                      </dd>
-                    </div>
-                  <% else %>
-                    <div>
-                      <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                        Ignored Hosts
-                      </dt>
-                      <dd class="mt-1 text-sm">
-                        <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
-                          <div class="space-y-1">
-                            <%= for host <- @tenant.ignored_hosts do %>
-                              <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
-                                {host}
-                              </div>
-                            <% end %>
-                          </div>
-                        <% else %>
-                          <span class="text-gray-400 dark:text-gray-500 italic">
-                            None configured
-                          </span>
-                        <% end %>
-                      </dd>
-                    </div>
-                  <% end %>
-                </dl>
+                <.reactive_detail_list>
+                  <:item label="HTTP Protocol Preference (Upstream)">
+                    <%= case @tenant.protocol_preference || :auto do %>
+                      <% :auto -> %>
+                        Auto (Negotiate best available)
+                      <% :http1 -> %>
+                        Force HTTP/1.1
+                    <% end %>
+                  </:item>
+                  <:item label="Client Protocol Preference">
+                    <%= case @tenant.client_protocol_preference || :http1_only do %>
+                      <% :auto -> %>
+                        Auto (Allow HTTP/2 and HTTP/1.1)
+                      <% :http1_only -> %>
+                        HTTP/1.1 Only
+                    <% end %>
+                  </:item>
+                  <:item label="WebSocket Support">
+                    <.reactive_badge
+                      color={if @tenant.websocket_enabled, do: "green", else: "gray"}
+                      variant="small"
+                    >
+                      {if @tenant.websocket_enabled, do: "Enabled", else: "Disabled"}
+                    </.reactive_badge>
+                  </:item>
+                  <:item label="HTTP Retry Policy">
+                    <%= case @tenant.retry_policy || :safe do %>
+                      <% :disabled -> %>
+                        <.reactive_badge color="gray" variant="small">
+                          Disabled
+                        </.reactive_badge>
+                      <% :safe -> %>
+                        <.reactive_badge color="blue" variant="small">
+                          Safe (GET/HEAD only)
+                        </.reactive_badge>
+                      <% :idempotent -> %>
+                        <.reactive_badge color="green" variant="small">
+                          Idempotent (Standard methods)
+                        </.reactive_badge>
+                      <% :all_methods -> %>
+                        <.reactive_badge color="yellow" variant="small">
+                          All Methods (Including POST)
+                        </.reactive_badge>
+                    <% end %>
+                  </:item>
+                  <:item label="Recording Mode">
+                    <.reactive_badge
+                      color={
+                        if @tenant.recording_mode == :record_selected, do: "purple", else: "blue"
+                      }
+                      variant="small"
+                    >
+                      {if @tenant.recording_mode == :record_selected,
+                        do: "Record Selected",
+                        else: "Record All"}
+                    </.reactive_badge>
+                  </:item>
+                  <:item label={
+                    if @tenant.recording_mode == :record_selected,
+                      do: "Recorded Hosts",
+                      else: "Ignored Hosts"
+                  }>
+                    <%= if @tenant.recording_mode == :record_selected do %>
+                      <%= if @tenant.recorded_hosts && @tenant.recorded_hosts != [] do %>
+                        <div class="space-y-1">
+                          <%= for host <- @tenant.recorded_hosts do %>
+                            <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                              {host}
+                            </div>
+                          <% end %>
+                        </div>
+                      <% else %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">
+                          None configured (all traffic will be passed through)
+                        </span>
+                      <% end %>
+                    <% else %>
+                      <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
+                        <div class="space-y-1">
+                          <%= for host <- @tenant.ignored_hosts do %>
+                            <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                              {host}
+                            </div>
+                          <% end %>
+                        </div>
+                      <% else %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">
+                          None configured
+                        </span>
+                      <% end %>
+                    <% end %>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -1561,15 +1377,18 @@
                           {Calendar.strftime(api_key.expires_at, "%Y-%m-%d")}
                         </td>
                         <td class="whitespace-nowrap px-6 py-4 text-sm">
-                          <%= if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt do %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
-                              Valid
-                            </span>
-                          <% else %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200">
-                              Expired
-                            </span>
-                          <% end %>
+                          <.reactive_badge
+                            color={
+                              if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt,
+                                do: "green",
+                                else: "red"
+                            }
+                            variant="small"
+                          >
+                            {if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt,
+                              do: "Valid",
+                              else: "Expired"}
+                          </.reactive_badge>
                         </td>
                         <td class="whitespace-nowrap px-6 py-4 text-sm text-right">
                           <button

@@ -1656,26 +1656,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     []
   end
 
-  defp pagination_range(current_page, total_pages) do
-    # Show up to 7 page buttons
-    max_buttons = 7
-    half = div(max_buttons, 2)
-
-    cond do
-      total_pages <= max_buttons ->
-        1..total_pages |> Enum.to_list()
-
-      current_page <= half ->
-        1..min(max_buttons, total_pages) |> Enum.to_list()
-
-      current_page >= total_pages - half ->
-        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
-
-      true ->
-        (current_page - half)..(current_page + half) |> Enum.to_list()
-    end
-  end
-
   defp get_rule_name(execution) do
     cond do
       # Check if routing_rule is loaded and has a name
@@ -2516,113 +2496,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         </div>
 
         <%!-- Pagination Controls --%>
-        <div
-          :if={@total_count > 0}
-          class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
-        >
-          <div class="flex-1 flex justify-between sm:hidden">
-            <button
-              phx-click="rules_page_change"
-              phx-value-page={@page - 1}
-              disabled={@page == 1}
-              class={[
-                "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                if @page == 1 do
-                  "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                else
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                end
-              ]}
-            >
-              Previous
-            </button>
-            <button
-              phx-click="rules_page_change"
-              phx-value-page={@page + 1}
-              disabled={@page * @per_page >= @total_count}
-              class={[
-                "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                if @page * @per_page >= @total_count do
-                  "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                else
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                end
-              ]}
-            >
-              Next
-            </button>
-          </div>
-
-          <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-            <div>
-              <p class="text-sm text-gray-700 dark:text-gray-300">
-                Showing <span class="font-medium">{(@page - 1) * @per_page + 1}</span>
-                to <span class="font-medium">{min(@page * @per_page, @total_count)}</span>
-                of <span class="font-medium">{@total_count}</span>
-                results
-              </p>
-            </div>
-            <div>
-              <nav
-                class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-                aria-label="Pagination"
-              >
-                <button
-                  phx-click="rules_page_change"
-                  phx-value-page={@page - 1}
-                  disabled={@page == 1}
-                  class={[
-                    "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
-                    if @page == 1 do
-                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                    else
-                      "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  <span class="sr-only">Previous</span>
-                  <.icon name="hero-chevron-left" class="h-5 w-5" />
-                </button>
-
-                <%!-- Page numbers --%>
-                <%= for page_num <- pagination_range(@page, ceil(@total_count / @per_page)) do %>
-                  <button
-                    phx-click="rules_page_change"
-                    phx-value-page={page_num}
-                    class={[
-                      "relative inline-flex items-center px-4 py-2 text-sm font-medium",
-                      if page_num == @page do
-                        "z-10 bg-blue-50 border-blue-500 text-blue-600 dark:bg-blue-900/50 dark:border-blue-500 dark:text-blue-400"
-                      else
-                        "bg-white border-gray-300 text-gray-700 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                      end,
-                      "border"
-                    ]}
-                  >
-                    {page_num}
-                  </button>
-                <% end %>
-
-                <button
-                  phx-click="rules_page_change"
-                  phx-value-page={@page + 1}
-                  disabled={@page * @per_page >= @total_count}
-                  class={[
-                    "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
-                    if @page * @per_page >= @total_count do
-                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                    else
-                      "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  <span class="sr-only">Next</span>
-                  <.icon name="hero-chevron-right" class="h-5 w-5" />
-                </button>
-              </nav>
-            </div>
-          </div>
-        </div>
+        <.reactive_pagination
+          current_page={@page}
+          total_pages={ceil(@total_count / @per_page)}
+          total_count={@total_count}
+          per_page={@per_page}
+          page_event="rules_page_change"
+        />
       </div>
     </div>
     """

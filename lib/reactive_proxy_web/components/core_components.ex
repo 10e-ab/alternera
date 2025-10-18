@@ -489,4 +489,612 @@ defmodule ReactiveProxyWeb.CoreComponents do
 
   def format_protocol(nil), do: "HTTP/1.1"
   def format_protocol(_), do: "HTTP/1.1"
+
+  @doc """
+  Renders a modal dialog with backdrop.
+
+  ## Examples
+
+      <.reactive_modal :if={@show_modal} id="add-user" title="Add User" on_cancel="hide_modal">
+        <:body>
+          <.form for={@form} phx-submit="save">
+            <.input field={@form[:email]} type="email" label="Email" />
+          </.form>
+        </:body>
+        <:actions>
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" phx-click="hide_modal" class="btn">Cancel</button>
+        </:actions>
+      </.reactive_modal>
+  """
+  attr :id, :string, required: true, doc: "unique identifier for the modal"
+  attr :title, :string, required: true, doc: "modal title text"
+  attr :on_cancel, :string, default: nil, doc: "phx-click event name for cancel/backdrop click"
+  attr :show, :boolean, default: true, doc: "whether to show the modal"
+
+  slot :body, required: true, doc: "modal body content"
+  slot :actions, doc: "modal action buttons (footer)"
+
+  def reactive_modal(assigns) do
+    ~H"""
+    <div
+      :if={@show}
+      id={@id}
+      class="relative z-50"
+      aria-labelledby={"#{@id}-title"}
+      role="dialog"
+      aria-modal="true"
+    >
+      <%!-- Background backdrop --%>
+      <div
+        class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
+        phx-click={@on_cancel}
+      >
+      </div>
+
+      <div class="fixed inset-0 z-10 overflow-y-auto">
+        <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+          <%!-- Modal panel --%>
+          <div class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-lg">
+            <div class="bg-white dark:bg-gray-800 px-4 pb-4 pt-5 sm:p-6 sm:pb-4">
+              <div class="sm:flex sm:items-start">
+                <div class="mt-3 w-full text-center sm:mt-0 sm:text-left">
+                  <h3
+                    class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
+                    id={"#{@id}-title"}
+                  >
+                    {@title}
+                  </h3>
+                  <div class="mt-4">
+                    {render_slot(@body)}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div
+              :if={@actions != []}
+              class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6"
+            >
+              {render_slot(@actions)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders tab navigation with active state handling.
+
+  ## Examples
+
+      <.reactive_tabs active={@active_tab} on_change="switch_tab">
+        <:tab id="user" label="Personal Settings" />
+        <:tab id="security" label="Security" />
+        <:tab id="api" label="API & Integration" />
+      </.reactive_tabs>
+
+      <%!-- Tab content --%>
+      <div :if={@active_tab == "user"}>
+        ...
+      </div>
+  """
+  attr :active, :string, required: true, doc: "the currently active tab id"
+  attr :on_change, :string, required: true, doc: "phx-click event name for tab changes"
+  attr :class, :string, default: nil, doc: "additional CSS classes for the container"
+
+  slot :tab, required: true do
+    attr :id, :string, required: true
+    attr :label, :string, required: true
+  end
+
+  def reactive_tabs(assigns) do
+    ~H"""
+    <div class={["border-b border-gray-200 dark:border-gray-700 mb-6", @class]}>
+      <nav class="-mb-px flex space-x-8">
+        <button
+          :for={tab <- @tab}
+          phx-click={@on_change}
+          phx-value-tab={tab.id}
+          class={[
+            "whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm",
+            @active == tab.id &&
+              "border-blue-500 text-blue-600 dark:text-blue-400",
+            @active != tab.id &&
+              "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+          ]}
+        >
+          {tab.label}
+        </button>
+      </nav>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a simple data table with consistent styling and optional empty state.
+
+  This component is designed for basic admin tables with static data.
+  For complex tables with streams, expandable rows, or real-time updates,
+  use specialized components like `http_exchange_table` or `mock_table`.
+
+  ## Examples
+
+      <.reactive_simple_table id="users-table" rows={@users} empty_message="No users found">
+        <:col :let={user} label="Name">{user.name}</:col>
+        <:col :let={user} label="Email">{user.email}</:col>
+        <:col :let={user} label="Actions">
+          <button phx-click="edit" phx-value-id={user.id}>Edit</button>
+        </:col>
+      </.reactive_simple_table>
+  """
+  attr :id, :string, required: true, doc: "unique identifier for the table"
+  attr :rows, :list, required: true, doc: "list of data rows to display"
+  attr :empty_message, :string, default: "No items found", doc: "message when rows is empty"
+  attr :class, :string, default: nil, doc: "additional CSS classes for the table container"
+
+  slot :col, required: true do
+    attr :label, :string, required: true
+  end
+
+  def reactive_simple_table(assigns) do
+    ~H"""
+    <div class={["mt-8 flex flex-col", @class]}>
+      <div class="-my-2 -mx-4 overflow-x-auto sm:-mx-6 lg:-mx-8">
+        <div class="inline-block min-w-full py-2 align-middle md:px-6 lg:px-8">
+          <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+            <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+              <thead class="bg-gray-50 dark:bg-gray-900">
+                <tr>
+                  <th
+                    :for={col <- @col}
+                    scope="col"
+                    class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                  >
+                    {col.label}
+                  </th>
+                </tr>
+              </thead>
+              <tbody
+                id={@id}
+                class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
+              >
+                <%= if @rows == [] do %>
+                  <tr>
+                    <td
+                      colspan={length(@col)}
+                      class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
+                    >
+                      {@empty_message}
+                    </td>
+                  </tr>
+                <% else %>
+                  <tr :for={row <- @rows}>
+                    <td
+                      :for={col <- @col}
+                      class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100"
+                    >
+                      {render_slot(col, row)}
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a detail list (key-value pairs) commonly used in detail views and expanded rows.
+
+  ## Examples
+
+      <.reactive_detail_list>
+        <:item label="Request ID">{@exchange.id}</:item>
+        <:item label="Method" class="font-mono">{@exchange.method}</:item>
+        <:item label="URL" class="break-all">{@exchange.url}</:item>
+      </.reactive_detail_list>
+  """
+  attr :class, :string, default: nil, doc: "additional CSS classes for the container"
+
+  slot :item, required: true do
+    attr :label, :string, required: true
+    attr :class, :string
+  end
+
+  def reactive_detail_list(assigns) do
+    ~H"""
+    <dl class={["grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3", @class]}>
+      <div :for={item <- @item} class="sm:col-span-1">
+        <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+          {item.label}
+        </dt>
+        <dd class={[
+          "mt-1 text-sm text-gray-900 dark:text-gray-100",
+          item[:class]
+        ]}>
+          {render_slot(item)}
+        </dd>
+      </div>
+    </dl>
+    """
+  end
+
+  @doc """
+  Renders a status badge with consistent styling and color variants.
+
+  ## Examples
+
+      <.reactive_badge color="green">Active</.reactive_badge>
+      <.reactive_badge color="red">Disabled</.reactive_badge>
+      <.reactive_badge color="blue" variant="pill">Confirmed</.reactive_badge>
+      <.reactive_badge color="purple" variant="small">Admin</.reactive_badge>
+  """
+  attr :color, :string,
+    default: "gray",
+    values: ["green", "red", "blue", "purple", "yellow", "gray"],
+    doc: "badge color variant"
+
+  attr :variant, :string,
+    default: "default",
+    values: ["default", "pill", "small"],
+    doc: "badge style variant"
+
+  attr :class, :string, default: nil, doc: "additional CSS classes"
+
+  slot :inner_block, required: true
+
+  def reactive_badge(assigns) do
+    ~H"""
+    <span class={[
+      badge_base_classes(@variant),
+      badge_color_classes(@color),
+      @class
+    ]}>
+      {render_slot(@inner_block)}
+    </span>
+    """
+  end
+
+  defp badge_base_classes("default"), do: "px-2 py-1 text-xs rounded"
+  defp badge_base_classes("pill"), do: "inline-flex px-2 py-1 text-xs font-semibold rounded-full"
+
+  defp badge_base_classes("small"),
+    do: "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
+
+  defp badge_color_classes("green"),
+    do: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
+
+  defp badge_color_classes("red"),
+    do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200"
+
+  defp badge_color_classes("blue"),
+    do: "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200"
+
+  defp badge_color_classes("purple"),
+    do: "bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200"
+
+  defp badge_color_classes("yellow"),
+    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200"
+
+  defp badge_color_classes("gray"),
+    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+
+  @doc """
+  Renders a form input field with label, optional error display, and consistent styling.
+
+  ## Examples
+
+      <.reactive_input
+        label="Email Address"
+        type="email"
+        name="user[email]"
+        value={@user_form["email"]}
+        required
+      />
+
+      <.reactive_input
+        label="Description"
+        type="textarea"
+        name="item[description]"
+        value={@form["description"]}
+        rows={4}
+        help="Brief description of the item"
+      />
+
+      <.reactive_input
+        label="Password"
+        type="password"
+        name="user[password]"
+        value=""
+        error={@errors[:password]}
+        required
+      />
+  """
+  attr :id, :string, default: nil
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, default: nil
+  attr :type, :string, default: "text"
+  attr :placeholder, :string, default: nil
+  attr :required, :boolean, default: false
+  attr :disabled, :boolean, default: false
+  attr :readonly, :boolean, default: false
+  attr :error, :string, default: nil
+  attr :help, :string, default: nil, doc: "help text displayed below the input"
+  attr :rows, :integer, default: 3, doc: "number of rows for textarea"
+  attr :minlength, :integer, default: nil
+  attr :maxlength, :integer, default: nil
+  attr :class, :string, default: nil, doc: "additional CSS classes for the input"
+  attr :rest, :global
+
+  def reactive_input(assigns) do
+    assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
+
+    ~H"""
+    <div>
+      <label for={@id} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        {@label}
+        <%= if @required do %>
+          <span class="text-red-500">*</span>
+        <% end %>
+      </label>
+
+      <%= if @type == "textarea" do %>
+        <textarea
+          id={@id}
+          name={@name}
+          rows={@rows}
+          placeholder={@placeholder}
+          required={@required}
+          disabled={@disabled}
+          readonly={@readonly}
+          minlength={@minlength}
+          maxlength={@maxlength}
+          class={[
+            "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+            "dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+            @error && "border-red-500 dark:border-red-500",
+            !@error && "border-gray-300",
+            @class
+          ]}
+          {@rest}
+        ><%= @value %></textarea>
+      <% else %>
+        <input
+          type={@type}
+          id={@id}
+          name={@name}
+          value={@value}
+          placeholder={@placeholder}
+          required={@required}
+          disabled={@disabled}
+          readonly={@readonly}
+          minlength={@minlength}
+          maxlength={@maxlength}
+          class={[
+            "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+            "dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+            @error && "border-red-500 dark:border-red-500",
+            !@error && "border-gray-300",
+            @class
+          ]}
+          {@rest}
+        />
+      <% end %>
+
+      <%= if @help do %>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+          {@help}
+        </p>
+      <% end %>
+
+      <%= if @error do %>
+        <p class="text-sm text-red-600 dark:text-red-400 mt-1">
+          {@error}
+        </p>
+      <% end %>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders pagination controls with page numbers, prev/next buttons, and result info.
+
+  Supports two patterns:
+  1. Single event with page value (use `page_event` attribute)
+  2. Separate events (use `prev_event`, `next_event`, `goto_event`)
+
+  ## Examples
+
+      # Single event pattern (most common)
+      <.reactive_pagination
+        current_page={@current_page}
+        total_pages={@total_pages}
+        total_count={@total_count}
+        per_page={@per_page}
+        page_event="page_change"
+      />
+
+      # Separate events pattern
+      <.reactive_pagination
+        current_page={@current_page}
+        total_pages={@total_pages}
+        total_count={@total_count}
+        per_page={@per_page}
+        prev_event="prev_page"
+        next_event="next_page"
+        goto_event="goto_page"
+      />
+  """
+  attr :current_page, :integer, required: true
+  attr :total_pages, :integer, required: true
+  attr :total_count, :integer, required: true
+  attr :per_page, :integer, required: true
+
+  attr :page_event, :string,
+    default: nil,
+    doc:
+      "Single Phoenix event for all pagination actions (with phx-value-page). Takes precedence over separate events."
+
+  attr :prev_event, :string,
+    default: "prev_page",
+    doc: "Phoenix event name for previous page (ignored if page_event is set)"
+
+  attr :next_event, :string,
+    default: "next_page",
+    doc: "Phoenix event name for next page (ignored if page_event is set)"
+
+  attr :goto_event, :string,
+    default: "goto_page",
+    doc: "Phoenix event name for going to specific page (ignored if page_event is set)"
+
+  def reactive_pagination(assigns) do
+    # Calculate event names and attributes based on pattern
+    assigns =
+      if assigns.page_event do
+        assign(assigns,
+          prev_event: assigns.page_event,
+          prev_page: assigns.current_page - 1,
+          next_event: assigns.page_event,
+          next_page: assigns.current_page + 1,
+          goto_event: assigns.page_event,
+          use_page_value: true
+        )
+      else
+        assign(assigns, use_page_value: false)
+      end
+
+    ~H"""
+    <div
+      :if={@total_count > 0 && @total_pages > 1}
+      class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
+    >
+      <%!-- Mobile: Simple Previous/Next --%>
+      <div class="flex-1 flex justify-between sm:hidden">
+        <button
+          type="button"
+          phx-click={@prev_event}
+          phx-value-page={if @use_page_value, do: @prev_page, else: nil}
+          disabled={@current_page == 1}
+          class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          phx-click={@next_event}
+          phx-value-page={if @use_page_value, do: @next_page, else: nil}
+          disabled={@current_page == @total_pages}
+          class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Next
+        </button>
+      </div>
+      <%!-- Desktop: Full Pagination --%>
+      <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
+        <div>
+          <p class="text-sm text-gray-700 dark:text-gray-300">
+            Showing page <span class="font-medium">{@current_page}</span>
+            of <span class="font-medium">{@total_pages}</span>
+            <span class="ml-2">
+              ({(@current_page - 1) * @per_page + 1} - {min(@current_page * @per_page, @total_count)} of {@total_count} results)
+            </span>
+          </p>
+        </div>
+        <div>
+          <nav
+            class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
+            aria-label="Pagination"
+          >
+            <button
+              type="button"
+              phx-click={@prev_event}
+              phx-value-page={if @use_page_value, do: @prev_page, else: nil}
+              disabled={@current_page == 1}
+              class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span class="sr-only">Previous</span>
+              <.icon name="hero-chevron-left" class="h-5 w-5" />
+            </button>
+
+            <%= for page <- pagination_links(@current_page, @total_pages) do %>
+              <%= if page == "..." do %>
+                <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
+                  ...
+                </span>
+              <% else %>
+                <button
+                  type="button"
+                  phx-click={@goto_event}
+                  phx-value-page={page}
+                  class={[
+                    "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
+                    if(page == @current_page,
+                      do:
+                        "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
+                      else:
+                        "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+                    )
+                  ]}
+                >
+                  {page}
+                </button>
+              <% end %>
+            <% end %>
+
+            <button
+              type="button"
+              phx-click={@next_event}
+              phx-value-page={if @use_page_value, do: @next_page, else: nil}
+              disabled={@current_page == @total_pages}
+              class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span class="sr-only">Next</span>
+              <.icon name="hero-chevron-right" class="h-5 w-5" />
+            </button>
+          </nav>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # Helper function for pagination links
+  defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
+    1..total_pages |> Enum.to_list()
+  end
+
+  defp pagination_links(current_page, total_pages) do
+    # Show first page, last page, current page, and 2 pages on each side
+    pages = [1]
+
+    # Add ellipsis if needed before current page range
+    pages =
+      if current_page > 4 do
+        pages ++ ["..."]
+      else
+        pages
+      end
+
+    # Add pages around current page
+    start_page = max(2, current_page - 2)
+    end_page = min(total_pages - 1, current_page + 2)
+    pages = pages ++ (start_page..end_page |> Enum.to_list())
+
+    # Add ellipsis if needed after current page range
+    pages =
+      if current_page < total_pages - 3 do
+        pages ++ ["..."]
+      else
+        pages
+      end
+
+    # Always show last page
+    pages ++ [total_pages]
+  end
 end

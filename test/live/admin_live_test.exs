@@ -104,9 +104,13 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       |> element("[phx-click='show_create_user_modal']")
       |> render_click()
 
-      # Modal should be open
-      assert has_element?(view, "#user_email")
-      assert render(view) =~ "Create User"
+      html = render(view)
+      # Modal should be open with form fields
+      assert html =~ "Create User"
+      assert html =~ "Email Address"
+      # Check for form element and input by name attribute (more reliable than ID)
+      assert html =~ "create-user-form"
+      assert html =~ ~s(name="user[email]")
     end
 
     test "creates new user", %{conn: conn, admin_user: admin_user} do
@@ -164,8 +168,8 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       html = render(view)
       # Check for any validation error message
       assert html =~ "required" or html =~ "can't be blank" or html =~ "error"
-      # Modal should stay open
-      assert has_element?(view, "#user_email")
+      # Modal should stay open - check for form by name attribute
+      assert html =~ ~s(name="user[email]")
     end
 
     test "validates password confirmation", %{conn: conn, admin_user: admin_user} do
@@ -320,9 +324,13 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       |> element("[phx-click='show_create_tenant_modal']")
       |> render_click()
 
-      # Modal should be open
-      assert has_element?(view, "#tenant_name")
-      assert render(view) =~ "Create Tenant"
+      html = render(view)
+      # Modal should be open with form fields
+      assert html =~ "Create Tenant"
+      assert html =~ "Organization Name"
+      # Check for form element and input by name attribute
+      assert html =~ "create-tenant-form"
+      assert html =~ ~s(name="tenant[name]")
     end
 
     test "creates new tenant", %{conn: conn, admin_user: admin_user} do
@@ -373,7 +381,8 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       html = render(view)
       # Name field is required, should show some error
       assert html =~ "required" or html =~ "can't be blank" or html =~ "is required"
-      assert has_element?(view, "#tenant_name")
+      # Modal should stay open - check for form field by name attribute
+      assert html =~ ~s(name="tenant[name]")
     end
 
     test "prevents duplicate tenant names", %{conn: conn, admin_user: admin_user, tenant: tenant} do

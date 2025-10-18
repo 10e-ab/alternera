@@ -36,88 +36,15 @@
       </div>
 
       <%!-- Tab Navigation --%>
-      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6">
-        <div class="border-b border-gray-200 dark:border-gray-700">
-          <nav class="-mb-px flex space-x-8 px-6" aria-label="Tabs">
-            <button
-              phx-click="switch_tab"
-              phx-value-tab="recorded"
-              class={[
-                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "recorded" && "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "recorded" &&
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-              ]}
-            >
-              Recorded Traffic
-            </button>
-            <button
-              phx-click="switch_tab"
-              phx-value-tab="passthrough"
-              class={[
-                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "passthrough" &&
-                  "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "passthrough" &&
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-              ]}
-            >
-              Passthrough Traffic
-            </button>
-            <button
-              phx-click="switch_tab"
-              phx-value-tab="applied_rules"
-              class={[
-                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "applied_rules" &&
-                  "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "applied_rules" &&
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-              ]}
-            >
-              Applied Rules
-            </button>
-            <button
-              phx-click="switch_tab"
-              phx-value-tab="websocket"
-              class={[
-                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "websocket" &&
-                  "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "websocket" &&
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-              ]}
-            >
-              Recorded WebSocket Sessions
-            </button>
-            <button
-              phx-click="switch_tab"
-              phx-value-tab="websocket_messages"
-              class={[
-                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "websocket_messages" &&
-                  "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "websocket_messages" &&
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-              ]}
-            >
-              Recorded WebSocket Messages
-            </button>
-            <button
-              phx-click="switch_tab"
-              phx-value-tab="ssl_errors"
-              class={[
-                "py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap",
-                @active_tab == "ssl_errors" &&
-                  "border-blue-500 text-blue-600 dark:text-blue-400",
-                @active_tab != "ssl_errors" &&
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-              ]}
-            >
-              SSL Errors
-            </button>
-          </nav>
-        </div>
+      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+        <.reactive_tabs active={@active_tab} on_change="switch_tab" class="border-none mb-0">
+          <:tab id="recorded" label="Recorded Traffic" />
+          <:tab id="passthrough" label="Passthrough Traffic" />
+          <:tab id="applied_rules" label="Applied Rules" />
+          <:tab id="websocket" label="Recorded WebSocket Sessions" />
+          <:tab id="websocket_messages" label="Recorded WebSocket Messages" />
+          <:tab id="ssl_errors" label="SSL Errors" />
+        </.reactive_tabs>
       </div>
 
       <%!-- Statistics Section (only for recorded tab) --%>
@@ -696,131 +623,13 @@
           />
 
           <%!-- Pagination Controls --%>
-          <div
-            :if={@recorded_total_count > 0}
-            class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
-          >
-            <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm text-gray-700 dark:text-gray-300">
-                  Showing
-                  <span class="font-medium">
-                    {if @displayed_count > 0,
-                      do: (@recorded_page - 1) * @recorded_per_page + 1,
-                      else: 0}
-                  </span>
-                  to
-                  <span class="font-medium">
-                    {(@recorded_page - 1) * @recorded_per_page + @displayed_count}
-                  </span>
-                  of <span class="font-medium">{@recorded_total_count}</span>
-                  requests
-                </p>
-              </div>
-              <div>
-                <nav
-                  class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-                  aria-label="Pagination"
-                >
-                  <button
-                    phx-click="recorded_page_change"
-                    phx-value-page={@recorded_page - 1}
-                    disabled={@recorded_page <= 1}
-                    class={[
-                      "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
-                      if @recorded_page <= 1 do
-                        "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                      else
-                        "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                      end
-                    ]}
-                  >
-                    <span class="sr-only">Previous</span>
-                    <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fill-rule="evenodd"
-                        d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </button>
-
-                  <%!-- Page numbers --%>
-                  <%= for page_num <- pagination_range(@recorded_page, ceil(@recorded_total_count / @recorded_per_page)) do %>
-                    <button
-                      phx-click="recorded_page_change"
-                      phx-value-page={page_num}
-                      class={[
-                        "relative inline-flex items-center px-4 py-2 text-sm font-medium",
-                        if page_num == @recorded_page do
-                          "z-10 bg-blue-600 text-white border-blue-600"
-                        else
-                          "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                        end
-                      ]}
-                    >
-                      {page_num}
-                    </button>
-                  <% end %>
-
-                  <button
-                    phx-click="recorded_page_change"
-                    phx-value-page={@recorded_page + 1}
-                    disabled={@recorded_page * @recorded_per_page >= @recorded_total_count}
-                    class={[
-                      "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
-                      if @recorded_page * @recorded_per_page >= @recorded_total_count do
-                        "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                      else
-                        "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                      end
-                    ]}
-                  >
-                    <span class="sr-only">Next</span>
-                    <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fill-rule="evenodd"
-                        d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </button>
-                </nav>
-              </div>
-            </div>
-            <div class="flex flex-1 justify-between sm:hidden">
-              <button
-                phx-click="recorded_page_change"
-                phx-value-page={@recorded_page - 1}
-                disabled={@recorded_page <= 1}
-                class={[
-                  "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                  if @recorded_page <= 1 do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                Previous
-              </button>
-              <button
-                phx-click="recorded_page_change"
-                phx-value-page={@recorded_page + 1}
-                disabled={@recorded_page * @recorded_per_page >= @recorded_total_count}
-                class={[
-                  "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                  if @recorded_page * @recorded_per_page >= @recorded_total_count do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <.reactive_pagination
+            current_page={@recorded_page}
+            total_pages={ceil(@recorded_total_count / @recorded_per_page)}
+            total_count={@recorded_total_count}
+            per_page={@recorded_per_page}
+            page_event="recorded_page_change"
+          />
         </div>
       </div>
 
@@ -1424,124 +1233,13 @@
           </div>
 
           <%!-- Pagination Controls --%>
-          <div
-            :if={@ws_total_count > 0}
-            class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
-          >
-            <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm text-gray-700 dark:text-gray-300">
-                  Showing <span class="font-medium">{(@ws_page - 1) * @ws_per_page + 1}</span>
-                  to
-                  <span class="font-medium">{min(@ws_page * @ws_per_page, @ws_total_count)}</span>
-                  of <span class="font-medium">{@ws_total_count}</span>
-                  sessions
-                </p>
-              </div>
-              <div>
-                <nav
-                  class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-                  aria-label="Pagination"
-                >
-                  <button
-                    phx-click="ws_page_change"
-                    phx-value-page={@ws_page - 1}
-                    disabled={@ws_page <= 1}
-                    class={[
-                      "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
-                      if @ws_page <= 1 do
-                        "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                      else
-                        "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                      end
-                    ]}
-                  >
-                    <span class="sr-only">Previous</span>
-                    <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fill-rule="evenodd"
-                        d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </button>
-
-                  <%!-- Page numbers --%>
-                  <%= for page_num <- pagination_range(@ws_page, ceil(@ws_total_count / @ws_per_page)) do %>
-                    <button
-                      phx-click="ws_page_change"
-                      phx-value-page={page_num}
-                      class={[
-                        "relative inline-flex items-center px-4 py-2 text-sm font-medium",
-                        if page_num == @ws_page do
-                          "z-10 bg-blue-600 text-white border-blue-600"
-                        else
-                          "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                        end
-                      ]}
-                    >
-                      {page_num}
-                    </button>
-                  <% end %>
-
-                  <button
-                    phx-click="ws_page_change"
-                    phx-value-page={@ws_page + 1}
-                    disabled={@ws_page * @ws_per_page >= @ws_total_count}
-                    class={[
-                      "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
-                      if @ws_page * @ws_per_page >= @ws_total_count do
-                        "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                      else
-                        "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                      end
-                    ]}
-                  >
-                    <span class="sr-only">Next</span>
-                    <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fill-rule="evenodd"
-                        d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </button>
-                </nav>
-              </div>
-            </div>
-            <div class="flex flex-1 justify-between sm:hidden">
-              <button
-                phx-click="ws_page_change"
-                phx-value-page={@ws_page - 1}
-                disabled={@ws_page <= 1}
-                class={[
-                  "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                  if @ws_page <= 1 do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                Previous
-              </button>
-              <button
-                phx-click="ws_page_change"
-                phx-value-page={@ws_page + 1}
-                disabled={@ws_page * @ws_per_page >= @ws_total_count}
-                class={[
-                  "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                  if @ws_page * @ws_per_page >= @ws_total_count do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <.reactive_pagination
+            current_page={@ws_page}
+            total_pages={ceil(@ws_total_count / @ws_per_page)}
+            total_count={@ws_total_count}
+            per_page={@ws_per_page}
+            page_event="ws_page_change"
+          />
         </div>
       </div>
 
@@ -1810,136 +1508,13 @@
           />
 
           <%!-- Pagination Controls --%>
-          <div
-            :if={@ws_messages_total_count > 0}
-            class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
-          >
-            <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm text-gray-700 dark:text-gray-300">
-                  Showing
-                  <span class="font-medium">
-                    {(@ws_messages_page - 1) * @ws_messages_per_page + 1}
-                  </span>
-                  to
-                  <span class="font-medium">
-                    {min(
-                      @ws_messages_page * @ws_messages_per_page,
-                      @ws_messages_total_count
-                    )}
-                  </span>
-                  of <span class="font-medium">{@ws_messages_total_count}</span>
-                  messages
-                </p>
-              </div>
-              <div>
-                <nav
-                  class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-                  aria-label="Pagination"
-                >
-                  <button
-                    phx-click="ws_messages_page_change"
-                    phx-value-page={@ws_messages_page - 1}
-                    disabled={@ws_messages_page <= 1}
-                    class={[
-                      "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
-                      if @ws_messages_page <= 1 do
-                        "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                      else
-                        "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                      end
-                    ]}
-                  >
-                    <span class="sr-only">Previous</span>
-                    <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fill-rule="evenodd"
-                        d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </button>
-                  <%!-- Page numbers --%>
-                  <%= for page_num <- pagination_range(
-                        @ws_messages_page,
-                        ceil(@ws_messages_total_count / @ws_messages_per_page)
-                      ) do %>
-                    <button
-                      phx-click="ws_messages_page_change"
-                      phx-value-page={page_num}
-                      class={[
-                        "relative inline-flex items-center px-4 py-2 text-sm font-medium",
-                        if page_num == @ws_messages_page do
-                          "z-10 bg-blue-600 text-white border-blue-600"
-                        else
-                          "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                        end
-                      ]}
-                    >
-                      {page_num}
-                    </button>
-                  <% end %>
-
-                  <button
-                    phx-click="ws_messages_page_change"
-                    phx-value-page={@ws_messages_page + 1}
-                    disabled={
-                      @ws_messages_page * @ws_messages_per_page >= @ws_messages_total_count
-                    }
-                    class={[
-                      "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
-                      if @ws_messages_page * @ws_messages_per_page >= @ws_messages_total_count do
-                        "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                      else
-                        "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                      end
-                    ]}
-                  >
-                    <span class="sr-only">Next</span>
-                    <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fill-rule="evenodd"
-                        d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </button>
-                </nav>
-              </div>
-            </div>
-            <div class="flex flex-1 justify-between sm:hidden">
-              <button
-                phx-click="ws_messages_page_change"
-                phx-value-page={@ws_messages_page - 1}
-                disabled={@ws_messages_page <= 1}
-                class={[
-                  "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                  if @ws_messages_page <= 1 do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                Previous
-              </button>
-              <button
-                phx-click="ws_messages_page_change"
-                phx-value-page={@ws_messages_page + 1}
-                disabled={@ws_messages_page * @ws_messages_per_page >= @ws_messages_total_count}
-                class={[
-                  "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                  if @ws_messages_page * @ws_messages_per_page >= @ws_messages_total_count do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <.reactive_pagination
+            current_page={@ws_messages_page}
+            total_pages={ceil(@ws_messages_total_count / @ws_messages_per_page)}
+            total_count={@ws_messages_total_count}
+            per_page={@ws_messages_per_page}
+            page_event="ws_messages_page_change"
+          />
         </div>
       </div>
 
@@ -2055,61 +1630,13 @@
           />
 
           <%!-- Pagination Controls --%>
-          <div
-            :if={@errors_total_count > 0}
-            class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
-          >
-            <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm text-gray-700 dark:text-gray-300">
-                  Showing
-                  <span class="font-medium">
-                    {if @errors_displayed_count > 0,
-                      do: (@errors_page - 1) * @errors_per_page + 1,
-                      else: 0}
-                  </span>
-                  to
-                  <span class="font-medium">
-                    {(@errors_page - 1) * @errors_per_page + @errors_displayed_count}
-                  </span>
-                  of <span class="font-medium">{@errors_total_count}</span>
-                  errors
-                </p>
-              </div>
-              <div>
-                <button
-                  phx-click="errors_page_change"
-                  phx-value-page={max(@errors_page - 1, 1)}
-                  disabled={@errors_page == 1}
-                  class={[
-                    "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                    if @errors_page == 1 do
-                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                    else
-                      "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  Previous
-                </button>
-                <button
-                  phx-click="errors_page_change"
-                  phx-value-page={@errors_page + 1}
-                  disabled={@errors_page * @errors_per_page >= @errors_total_count}
-                  class={[
-                    "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                    if @errors_page * @errors_per_page >= @errors_total_count do
-                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                    else
-                      "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          </div>
+          <.reactive_pagination
+            current_page={@errors_page}
+            total_pages={ceil(@errors_total_count / @errors_per_page)}
+            total_count={@errors_total_count}
+            per_page={@errors_per_page}
+            page_event="errors_page_change"
+          />
         </div>
       </div>
     </div>

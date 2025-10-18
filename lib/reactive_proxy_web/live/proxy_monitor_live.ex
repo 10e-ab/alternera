@@ -2474,7 +2474,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           |> notify_error("No tenant assigned")
           |> push_event("notification", %{
             type: "error",
-            message: "You must be assigned to a tenant to use this feature. Please contact your administrator."
+            message:
+              "You must be assigned to a tenant to use this feature. Please contact your administrator."
           })
 
         {:noreply, socket}
@@ -2575,7 +2576,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           |> notify_error("No tenant assigned")
           |> push_event("notification", %{
             type: "error",
-            message: "You must be assigned to a tenant to use this feature. Please contact your administrator."
+            message:
+              "You must be assigned to a tenant to use this feature. Please contact your administrator."
           })
 
         {:noreply, socket}
@@ -5677,24 +5679,4 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp strip_query_params(_), do: ""
-
-  defp pagination_range(current_page, total_pages) do
-    # Show up to 7 page buttons
-    max_buttons = 7
-    half = div(max_buttons, 2)
-
-    cond do
-      total_pages <= max_buttons ->
-        1..total_pages |> Enum.to_list()
-
-      current_page <= half ->
-        1..min(max_buttons, total_pages) |> Enum.to_list()
-
-      current_page >= total_pages - half ->
-        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
-
-      true ->
-        (current_page - half)..(current_page + half) |> Enum.to_list()
-    end
-  end
 end

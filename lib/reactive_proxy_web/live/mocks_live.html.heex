@@ -163,88 +163,16 @@
       />
 
       <%!-- Pagination Controls --%>
-      <div
-        :if={@displayed_count > 0 && @total_pages > 1}
-        class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
-      >
-        <div class="flex-1 flex justify-between sm:hidden">
-          <button
-            type="button"
-            phx-click="prev_page"
-            disabled={@current_page == 1}
-            class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            phx-click="next_page"
-            disabled={@current_page == @total_pages}
-            class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Next
-          </button>
-        </div>
-        <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-          <div>
-            <p class="text-sm text-gray-700 dark:text-gray-300">
-              Showing page <span class="font-medium">{@current_page}</span>
-              of <span class="font-medium">{@total_pages}</span>
-            </p>
-          </div>
-          <div>
-            <nav
-              class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-              aria-label="Pagination"
-            >
-              <button
-                type="button"
-                phx-click="prev_page"
-                disabled={@current_page == 1}
-                class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span class="sr-only">Previous</span>
-                <.icon name="hero-chevron-left" class="h-5 w-5" />
-              </button>
-
-              <%= for page <- pagination_links(@current_page, @total_pages) do %>
-                <%= if page == "..." do %>
-                  <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
-                    ...
-                  </span>
-                <% else %>
-                  <button
-                    type="button"
-                    phx-click="goto_page"
-                    phx-value-page={page}
-                    class={[
-                      "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
-                      if(page == @current_page,
-                        do:
-                          "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
-                        else:
-                          "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
-                      )
-                    ]}
-                  >
-                    {page}
-                  </button>
-                <% end %>
-              <% end %>
-
-              <button
-                type="button"
-                phx-click="next_page"
-                disabled={@current_page == @total_pages}
-                class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span class="sr-only">Next</span>
-                <.icon name="hero-chevron-right" class="h-5 w-5" />
-              </button>
-            </nav>
-          </div>
-        </div>
-      </div>
+      <.reactive_pagination
+        :if={@displayed_count > 0}
+        current_page={@current_page}
+        total_pages={@total_pages}
+        total_count={@displayed_count}
+        per_page={@per_page}
+        prev_event="prev_page"
+        next_event="next_page"
+        goto_event="goto_page"
+      />
     </div>
   </div>
 </Layouts.app>

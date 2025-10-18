@@ -434,86 +434,42 @@
               Certificate Details
             </h3>
             <div class="space-y-4">
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Domain
-                  </label>
-                  <p class="mt-1 text-sm text-gray-900 dark:text-white">
-                    {@selected_certificate.domain}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Common Name
-                  </label>
-                  <p class="mt-1 text-sm text-gray-900 dark:text-white">
-                    {@selected_certificate.common_name}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Issuer
-                  </label>
-                  <p class="mt-1 text-sm text-gray-900 dark:text-white">
-                    {@selected_certificate.issuer}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Serial Number
-                  </label>
-                  <p class="mt-1 text-sm font-mono text-xs text-gray-900 dark:text-white">
-                    {@selected_certificate.serial_number}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Valid From
-                  </label>
-                  <p class="mt-1 text-sm text-gray-900 dark:text-white">
-                    {format_datetime(@selected_certificate.not_before)}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Valid Until
-                  </label>
-                  <p class={[
-                    "mt-1 text-sm",
+              <.reactive_detail_list class="grid-cols-1 md:grid-cols-2 gap-4">
+                <:item label="Domain">
+                  {@selected_certificate.domain}
+                </:item>
+                <:item label="Common Name">
+                  {@selected_certificate.common_name}
+                </:item>
+                <:item label="Issuer">
+                  {@selected_certificate.issuer}
+                </:item>
+                <:item label="Serial Number" class="font-mono text-xs">
+                  {@selected_certificate.serial_number}
+                </:item>
+                <:item label="Valid From">
+                  {format_datetime(@selected_certificate.not_before)}
+                </:item>
+                <:item label="Valid Until">
+                  <span class={[
                     if(is_expired?(@selected_certificate.not_after),
-                      do: "text-red-600 dark:text-red-400",
-                      else: "text-gray-900 dark:text-white"
+                      do: "text-red-600 dark:text-red-400"
                     )
                   ]}>
                     {format_datetime(@selected_certificate.not_after)}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Fingerprint (SHA256)
-                  </label>
-                  <p class="mt-1 text-sm font-mono text-xs text-gray-900 dark:text-white break-all">
-                    {@selected_certificate.fingerprint}
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Status
-                  </label>
-                  <p class="mt-1">
-                    <%= if @selected_certificate.is_active do %>
-                      <span class="px-2 py-1 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
-                        Active
-                      </span>
-                    <% else %>
-                      <span class="px-2 py-1 text-xs bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300 rounded">
-                        Inactive
-                      </span>
-                    <% end %>
-                  </p>
-                </div>
-              </div>
+                  </span>
+                </:item>
+                <:item label="Fingerprint (SHA256)" class="font-mono text-xs break-all">
+                  {@selected_certificate.fingerprint}
+                </:item>
+                <:item label="Status">
+                  <.reactive_badge color={
+                    if @selected_certificate.is_active, do: "green", else: "gray"
+                  }>
+                    {if @selected_certificate.is_active, do: "Active", else: "Inactive"}
+                  </.reactive_badge>
+                </:item>
+              </.reactive_detail_list>
 
               <%= if @selected_certificate.subject_alt_names do %>
                 <div>

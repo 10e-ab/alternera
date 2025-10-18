@@ -108,5 +108,4 @@ defmodule ReactiveProxy.Application do
       []
     end
   end
-
 end
