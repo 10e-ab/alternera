@@ -1,0 +1,106 @@
+# TODO List
+
+## UI/Frontend
+
+### High Priority
+- [ ] Add some sort of rate limiting to the UI
+- [ ] The proxy authentication is not showing up in the UI if there is proxy authentication created
+- [ ] Create new api key is broken
+
+### Search & Monitoring
+- [ ] The logic for searching should be shared between the Search and the MCP tool
+- [ ] Add more stats to the monitor page
+- [ ] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
+- [ ] Investigate search performance and possibly redesign the table structure
+
+### Components & Code Quality
+- [ ] Can we use the table component when creating our custom request/response view?
+- [ ] JsonFormatter is not a component
+- [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
+- [ ] We have client_expanded_row and expand_row event handlers, do we need both
+
+### Settings & Configuration
+- [ ] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
+- [ ] Add default values for mask parameters in settings page
+  - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token
+  - Should include common mask query params like: token, api_key, password, secret, access_token
+  - Consider adding a "Load Defaults" button or checkbox to pre-populate these values
+
+### User Management & Admin
+- [ ] Not sure that the resend invite link is working
+- [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
+- [ ] Show the username/email and its role in the top right corner when logged in
+
+## Proxy/Backend
+
+### Performance & Scalability
+- [ ] Add some sort of rate limiting to the Proxy
+- [ ] Add fallback to pass through mode if the proxy is receiving too many requests
+- [ ] Investigate live view memory usage, it seems too high
+- [ ] We should support chunked responses from the proxy
+
+### Features
+- [ ] Add support to MCP to get/download large payloads/files (if possible)
+
+## Code Quality & Refactoring
+
+- [ ] Use module attributes for the common settings
+- [ ] Why do we have authorize?: false all over the place?
+
+## Maybe/Future Ideas
+
+Ideas and features that might be worth exploring but aren't committed yet:
+
+- [ ] Should we combine the search and monitor page?
+- [ ] Add support for mTLS authentication?
+- [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
+- [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
+- [ ] Add an admin dashboard with stats and graphs
+- [ ] Add support running request again in the UI
+
+## Completed Items
+
+- [x] Add support for showing ssl error messages in the UI
+- [x] Show when bypass/proxy mode gets triggered in the UI
+- [x] Add support for allow/block lists for url to save large payloads for
+- [x] When a ssl termination fails we should save a response with status 0 or at least something to indicate that we changed to a "tunnel" mode
+- [x] Add json and xml prettify to the UI in expanded view
+- [x] Add or use both Request timestamp and Response timestamp in the UI
+- [x] Add support for searching in all text fields. That is request url, request body, response body, request headers, response headers, method, status code, etc.
+- [x] Make components for the table view and request/response view
+- [x] Add support for http2
+- [x] Should we save the query params and headers as text or json?
+- [x] Add Redact support
+- [x] Investigate parameters to the datamasker, cant we just read all the setting in the DataMasker module?
+- [x] Check if we have a truncated column in the database, if so we should not display it in the UI and expose it in the MCP tool
+- [x] Make app multitenant
+- [x] Support for proxy authentication
+- [x] Can/Do we support socket reuse so that the we dont have to authenticate the socket for every request?
+- [x] Rename simple_server to something more descriptive
+- [x] Investigate select queries on receiving requests/responses
+- [x] When LiveView is rendering the table in /monitor it should not load the details of the request/response. Only the content of the table. The details should be loaded when the user clicks on a row.
+- [x] Don't insert on request, only on response. But keep the broadcast on request.
+- [x] The top part of the UI should be fixed when scrolling -- No its good enough that we have the notifications fixed
+- [x] Maybe even log all the bypass requests/responses?
+- [x] The flash need to be more visible in the UI
+- [x] Add action menu on the details view for "Add to mock" "Ignore host" ...
+- [x] There should be a visual difference between the header and the hover state of the table
+- [x] Rename "Monitor" to "Live Monitor" or "Live Traffic" or "Live"
+- [x] Review how we log errors, a lot of the errors aren't logged at all
+- [x] Add button under Tenants to delete all Exchanges/requests/Responses for a tenant
+- [x] Rename to Reactive Proxy? Or Active Proxy? Tag line (Inspect • Assert • Mock • Simulate)
+- [x] Raw/prettify toggle is not working
+- [x] Change to async for the proxy request/response recordings
+- [x] Can we have different certificates for different tenants?
+- [x] Use different folders for saving data for different tenants
+- [x] Flip the order so that default is not to record request/response body
+- [x] Flip the order so that default is not to save large payloads
+- [x] We need to add passthrough/bypass logging or aggregate stats to the UI
+- [x] Make sure that we dont silently drop errors
+- [x] Add regex-based body filtering for data masking
+  - ✅ Added mask_body_patterns field to Settings schema
+  - ✅ Implemented regex pattern matching in DataMasker module
+  - ✅ Added UI for configuring regex patterns in settings page
+  - ✅ Applied masking to all body displays (request/response, collapsible and modal views)
+  - ✅ Protected search functionality from searching on masked body content
+  - ✅ Supports patterns like `client_secret=[^&\s]+` for OAuth and `"password":\s*"[^"]*"` for JSON
