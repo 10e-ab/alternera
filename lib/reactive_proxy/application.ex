@@ -67,6 +67,8 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.RoutingRules.CompilationSupervisor,
         # WebSocket recorder for tracking WebSocket sessions and messages
         ReactiveProxy.Proxy.WebSocketRecorder,
+        # WebSocket session cleanup worker for periodic stale session removal
+        ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
         # Start settings cache before proxy server
         ReactiveProxy.SettingsCache,
         # Start a worker by calling: ReactiveProxy.Worker.start_link(arg)
@@ -84,6 +86,14 @@ defmodule ReactiveProxy.Application do
 
     case Supervisor.start_link(children, opts) do
       {:ok, _pid} = result ->
+        # Clean up stale WebSocket sessions from previous server runs
+        Task.start(fn ->
+          # Use 0 minutes to close any "connected"/"connecting" sessions immediately
+          ReactiveProxy.Proxy.WebSocketSessionCleanup.cleanup_stale_sessions(
+            stale_after_minutes: 0
+          )
+        end)
+
         # Attach telemetry handlers after supervisor starts
         ReactiveProxy.Telemetry.PassthroughMetrics.attach_handlers()
         ReactiveProxy.Telemetry.RoutingRulesHandler.setup()

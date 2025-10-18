@@ -13,19 +13,24 @@ defmodule ReactiveProxyWeb.UserShowLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(%{"id" => user_id}, _session, socket) do
+  def mount(%{"id" => user_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
 
     # Check if user is a super admin
     if current_user.is_super_admin do
       case load_user(user_id) do
         {:ok, user} ->
+          # Build current_uri from params to preserve query params
+          current_uri = build_user_uri(user_id, params)
+          query_string = get_query_string(current_uri)
+
           socket =
             socket
             |> assign(:page_title, "User: #{user.email}")
             |> assign(:current_scope, :admin)
             |> assign(:current_user, current_user)
-            |> assign(:current_uri, "/admin/users/#{user_id}")
+            |> assign(:current_uri, current_uri)
+            |> assign(:query_string, query_string)
             |> assign(:user, user)
             |> assign(:tenant_memberships, user.tenant_memberships || [])
 
@@ -197,4 +202,32 @@ defmodule ReactiveProxyWeb.UserShowLive do
       {:error, error} -> {:error, error}
     end
   end
+
+  # Build current URI to preserve query params
+  defp build_user_uri(user_id, params) do
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/users/#{user_id}?" <> URI.encode_query(query_params)
+    else
+      "/users/#{user_id}"
+    end
+  end
+
+  # Helper function to extract query string from current_uri for use in navigation links
+  defp get_query_string(current_uri) when is_binary(current_uri) do
+    uri = URI.parse(current_uri)
+    if uri.query, do: "?" <> uri.query, else: ""
+  end
+
+  defp get_query_string(_), do: ""
 end

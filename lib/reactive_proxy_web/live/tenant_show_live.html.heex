@@ -1,4 +1,9 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  current_uri={@current_uri}
+>
   <div class="max-w-6xl mx-auto">
     <%!-- Header --%>
     <div class="mb-6">
@@ -23,7 +28,7 @@
         <div class="flex items-center gap-3">
           <%= if @is_super_admin do %>
             <.link
-              navigate="/admin"
+              navigate={"/admin#{@query_string}"}
               class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
             >
               <.icon name="hero-arrow-left" class="w-4 h-4 inline mr-1" /> Back to Admin
@@ -188,6 +193,18 @@
                 end}
         >
           Certificates
+        </button>
+        <button
+          phx-click="switch_tab"
+          phx-value-tab="ssl_verification"
+          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
+                if @active_tab == "ssl_verification" do
+                  "border-blue-500 text-blue-600 dark:text-blue-400"
+                else
+                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+                end}
+        >
+          SSL Verification
         </button>
         <button
           phx-click="switch_tab"
@@ -659,6 +676,63 @@
                       </p>
                     </div>
 
+                    <div>
+                      <label class="flex items-center">
+                        <input
+                          type="checkbox"
+                          name="form[websocket_enabled]"
+                          value="true"
+                          checked={
+                            @form_data["websocket_enabled"] == true ||
+                              @form_data["websocket_enabled"] == "true"
+                          }
+                          class="mr-2 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                        />
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Enable WebSocket Support
+                        </span>
+                      </label>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
+                        Allow WebSocket connections through the proxy for this tenant.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        HTTP Retry Policy
+                      </label>
+                      <select
+                        name="form[retry_policy]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option
+                          value="disabled"
+                          selected={@form_data["retry_policy"] == "disabled"}
+                        >
+                          Disabled - No retry (maximum caution)
+                        </option>
+                        <option value="safe" selected={@form_data["retry_policy"] == "safe"}>
+                          Safe - GET/HEAD only (default, minimal risk)
+                        </option>
+                        <option
+                          value="idempotent"
+                          selected={@form_data["retry_policy"] == "idempotent"}
+                        >
+                          Idempotent - Standard methods (industry standard)
+                        </option>
+                        <option
+                          value="all_methods"
+                          selected={@form_data["retry_policy"] == "all_methods"}
+                        >
+                          All Methods - Including POST/PATCH
+                        </option>
+                      </select>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Controls automatic retry behavior when connection is closed by server.
+                        Safe mode only retries read-only requests (GET/HEAD).
+                      </p>
+                    </div>
+
                     <div class="p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md">
                       <div class="flex">
                         <div class="flex-shrink-0">
@@ -683,6 +757,40 @@
                     </div>
 
                     <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Recording Mode
+                      </label>
+                      <div class="space-y-2">
+                        <label class="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="form[recording_mode]"
+                            value="record_all"
+                            checked={@form_data["recording_mode"] == "record_all"}
+                            class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                          />
+                          <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Record All</span>
+                            - Record everything except ignored hosts
+                          </span>
+                        </label>
+                        <label class="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="form[recording_mode]"
+                            value="record_selected"
+                            checked={@form_data["recording_mode"] == "record_selected"}
+                            class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                          />
+                          <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Record Selected</span>
+                            - Only record specified hosts (ignore all others)
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div :if={@form_data["recording_mode"] == "record_all"}>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                         Ignored Hosts
                       </label>
@@ -695,6 +803,33 @@
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One hostname per line. These hosts will bypass proxy interception.
                       </p>
+                      <%!-- Hidden field to preserve recorded_hosts when in record_all mode --%>
+                      <input
+                        type="hidden"
+                        name="form[recorded_hosts]"
+                        value={@form_data["recorded_hosts"]}
+                      />
+                    </div>
+
+                    <div :if={@form_data["recording_mode"] == "record_selected"}>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Recorded Hosts
+                      </label>
+                      <textarea
+                        name="form[recorded_hosts]"
+                        rows="3"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="api.example.com\napp.mysite.com"
+                      >{@form_data["recorded_hosts"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        One hostname per line. Only these hosts will be recorded. All others will be passed through.
+                      </p>
+                      <%!-- Hidden field to preserve ignored_hosts when in record_selected mode --%>
+                      <input
+                        type="hidden"
+                        name="form[ignored_hosts]"
+                        value={@form_data["ignored_hosts"]}
+                      />
                     </div>
 
                     <%= if @error do %>
@@ -754,24 +889,114 @@
                   </div>
                   <div>
                     <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Ignored Hosts
+                      WebSocket Support
                     </dt>
                     <dd class="mt-1 text-sm">
-                      <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
-                        <div class="space-y-1">
-                          <%= for host <- @tenant.ignored_hosts do %>
-                            <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
-                              {host}
-                            </div>
-                          <% end %>
-                        </div>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
+                      <span class="text-gray-900 dark:text-white">
+                        <%= if @tenant.websocket_enabled do %>
+                          <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                            Enabled
+                          </span>
+                        <% else %>
+                          <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                            Disabled
+                          </span>
+                        <% end %>
+                      </span>
                     </dd>
                   </div>
+                  <div>
+                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                      HTTP Retry Policy
+                    </dt>
+                    <dd class="mt-1 text-sm">
+                      <span class="text-gray-900 dark:text-white">
+                        <%= case @tenant.retry_policy || :safe do %>
+                          <% :disabled -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                              Disabled
+                            </span>
+                          <% :safe -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200">
+                              Safe (GET/HEAD only)
+                            </span>
+                          <% :idempotent -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                              Idempotent (Standard methods)
+                            </span>
+                          <% :all_methods -> %>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200">
+                              All Methods (Including POST)
+                            </span>
+                        <% end %>
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                      Recording Mode
+                    </dt>
+                    <dd class="mt-1 text-sm">
+                      <span class={[
+                        "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium",
+                        if(@tenant.recording_mode == :record_selected,
+                          do:
+                            "bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200",
+                          else: "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200"
+                        )
+                      ]}>
+                        <%= if @tenant.recording_mode == :record_selected do %>
+                          Record Selected
+                        <% else %>
+                          Record All
+                        <% end %>
+                      </span>
+                    </dd>
+                  </div>
+
+                  <%= if @tenant.recording_mode == :record_selected do %>
+                    <div>
+                      <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Recorded Hosts
+                      </dt>
+                      <dd class="mt-1 text-sm">
+                        <%= if @tenant.recorded_hosts && @tenant.recorded_hosts != [] do %>
+                          <div class="space-y-1">
+                            <%= for host <- @tenant.recorded_hosts do %>
+                              <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                                {host}
+                              </div>
+                            <% end %>
+                          </div>
+                        <% else %>
+                          <span class="text-gray-400 dark:text-gray-500 italic">
+                            None configured (all traffic will be passed through)
+                          </span>
+                        <% end %>
+                      </dd>
+                    </div>
+                  <% else %>
+                    <div>
+                      <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Ignored Hosts
+                      </dt>
+                      <dd class="mt-1 text-sm">
+                        <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
+                          <div class="space-y-1">
+                            <%= for host <- @tenant.ignored_hosts do %>
+                              <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                                {host}
+                              </div>
+                            <% end %>
+                          </div>
+                        <% else %>
+                          <span class="text-gray-400 dark:text-gray-500 italic">
+                            None configured
+                          </span>
+                        <% end %>
+                      </dd>
+                    </div>
+                  <% end %>
                 </dl>
               <% end %>
             </div>
@@ -1546,6 +1771,794 @@
         </div>
       <% end %>
 
+      <%!-- SSL Verification Tab --%>
+      <%= if @active_tab == "ssl_verification" do %>
+        <div class="space-y-6">
+          <%!-- Verification Mode Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Certificate Verification Mode
+              </h3>
+              <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                Control how the proxy verifies SSL/TLS certificates when making outbound HTTPS requests.
+              </p>
+
+              <div class="space-y-4">
+                <label class="flex items-start">
+                  <input
+                    type="radio"
+                    name="verification_mode"
+                    value="verify_peer"
+                    checked={@tenant.ssl_verification_mode == :verify_peer}
+                    phx-click="update_verification_mode"
+                    phx-value-mode="verify_peer"
+                    class="mt-1 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                  />
+                  <span class="ml-3">
+                    <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                      Verify with System CA Bundle (Recommended)
+                    </span>
+                    <span class="block text-sm text-gray-600 dark:text-gray-400">
+                      Use the operating system's trusted certificate authorities to verify server certificates.
+                    </span>
+                  </span>
+                </label>
+
+                <label class="flex items-start">
+                  <input
+                    type="radio"
+                    name="verification_mode"
+                    value="verify_peer_custom_ca"
+                    checked={@tenant.ssl_verification_mode == :verify_peer_custom_ca}
+                    phx-click="update_verification_mode"
+                    phx-value-mode="verify_peer_custom_ca"
+                    class="mt-1 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                  />
+                  <span class="ml-3">
+                    <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                      Verify with Custom CA Certificates
+                    </span>
+                    <span class="block text-sm text-gray-600 dark:text-gray-400">
+                      Use only your uploaded CA certificates to verify server certificates. Ideal for internal/private CAs.
+                    </span>
+                  </span>
+                </label>
+
+                <label class="flex items-start">
+                  <input
+                    type="radio"
+                    name="verification_mode"
+                    value="verify_none"
+                    checked={@tenant.ssl_verification_mode == :verify_none}
+                    phx-click="update_verification_mode"
+                    phx-value-mode="verify_none"
+                    class="mt-1 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                  />
+                  <span class="ml-3">
+                    <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                      No Verification (Insecure)
+                    </span>
+                    <span class="block text-sm text-gray-600 dark:text-gray-400">
+                      Accept all certificates without verification. Only use for development/testing.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <%!-- Hostname Skip List Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Skip Verification for Specific Hostnames
+              </h3>
+              <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                Disable certificate verification for specific hostnames. Supports wildcards (e.g., *.example.com).
+              </p>
+
+              <form
+                phx-submit="update_hostname_skip_list"
+                class="space-y-4"
+              >
+                <div>
+                  <label
+                    for="hostnames"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    Hostnames (one per line)
+                  </label>
+                  <textarea
+                    id="hostnames"
+                    name="hostnames"
+                    rows="6"
+                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    placeholder="*.dev.example.com\ntest.local"
+                  >{Enum.join(@tenant.ssl_skip_verification_hostnames || [], "\n")}</textarea>
+                  <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+                    Examples: localhost, *.internal.company.com, dev.example.com
+                  </p>
+                </div>
+
+                <div class="flex justify-end">
+                  <button
+                    type="submit"
+                    class="inline-flex justify-center rounded-md border border-transparent bg-blue-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                  >
+                    Save Hostname Skip List
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <%!-- CA Certificates Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <div class="flex justify-between items-center mb-6">
+                <div>
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Custom CA Certificates
+                  </h3>
+                  <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                    Upload CA certificates for verifying servers with custom or private certificate authorities.
+                  </p>
+                </div>
+                <div class="flex space-x-3">
+                  <button
+                    onclick="document.getElementById('ca-cert-extract-form').classList.toggle('hidden'); document.getElementById('ca-cert-upload-form').classList.add('hidden')"
+                    class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-green-600 hover:bg-green-700"
+                  >
+                    Extract from Host
+                  </button>
+                  <button
+                    onclick="document.getElementById('ca-cert-upload-form').classList.toggle('hidden'); document.getElementById('ca-cert-extract-form').classList.add('hidden')"
+                    class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+                  >
+                    Upload CA Certificate
+                  </button>
+                </div>
+              </div>
+
+              <%!-- Extract from Host Form --%>
+              <div
+                id="ca-cert-extract-form"
+                class="hidden mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
+              >
+                <h4 class="text-md font-medium text-gray-900 dark:text-white mb-4">
+                  Extract Certificate from Host
+                </h4>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  Connect to a remote host and extract its server certificate.
+                  This will retrieve the certificate information that you can review before adding to your trust store.
+                </p>
+                <form
+                  phx-submit="extract_certificate_from_host"
+                  class="space-y-4"
+                >
+                  <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div class="sm:col-span-2">
+                      <label
+                        for="extract_host"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Hostname
+                      </label>
+                      <input
+                        type="text"
+                        id="extract_host"
+                        name="extract[host]"
+                        required
+                        placeholder="example.com"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        for="extract_port"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Port
+                      </label>
+                      <input
+                        type="number"
+                        id="extract_port"
+                        name="extract[port]"
+                        value="443"
+                        required
+                        min="1"
+                        max="65535"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="flex justify-end space-x-3">
+                    <button
+                      type="button"
+                      onclick="document.getElementById('ca-cert-extract-form').classList.add('hidden')"
+                      class="inline-flex justify-center rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      class="inline-flex justify-center rounded-md border border-transparent bg-green-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+                    >
+                      Extract Certificate
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <%!-- Upload Form --%>
+              <div
+                id="ca-cert-upload-form"
+                class="hidden mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
+              >
+                <form
+                  phx-submit="upload_ca_certificate"
+                  class="space-y-4"
+                >
+                  <div>
+                    <label
+                      for="ca_cert_name"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Name
+                    </label>
+                    <input
+                      type="text"
+                      id="ca_cert_name"
+                      name="ca_certificate[name]"
+                      required
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      for="ca_cert_description"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Description (optional)
+                    </label>
+                    <input
+                      type="text"
+                      id="ca_cert_description"
+                      name="ca_certificate[description]"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      for="ca_cert_pem"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Certificate (PEM format)
+                    </label>
+                    <textarea
+                      id="ca_cert_pem"
+                      name="ca_certificate[cert_pem]"
+                      rows="10"
+                      required
+                      placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm font-mono dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                    ></textarea>
+                  </div>
+
+                  <div class="flex justify-end space-x-3">
+                    <button
+                      type="button"
+                      onclick="document.getElementById('ca-cert-upload-form').classList.add('hidden')"
+                      class="inline-flex justify-center rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      class="inline-flex justify-center rounded-md border border-transparent bg-blue-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                    >
+                      Upload Certificate
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <%!-- CA Certificates List --%>
+              <%= if Enum.empty?(@ca_certificates) do %>
+                <div class="text-center py-8">
+                  <svg
+                    class="mx-auto h-12 w-12 text-gray-400"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+                    />
+                  </svg>
+                  <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+                    No CA certificates
+                  </h3>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    Upload CA certificates to verify servers with custom certificate authorities.
+                  </p>
+                </div>
+              <% else %>
+                <div class="overflow-x-auto shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+                  <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+                    <thead class="bg-gray-50 dark:bg-gray-900">
+                      <tr>
+                        <th
+                          scope="col"
+                          class="py-3.5 pl-4 pr-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100 sm:pl-6"
+                        >
+                          Name
+                        </th>
+                        <th
+                          scope="col"
+                          class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100"
+                        >
+                          Subject
+                        </th>
+                        <th
+                          scope="col"
+                          class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100"
+                        >
+                          Valid Until
+                        </th>
+                        <th
+                          scope="col"
+                          class="py-3.5 pl-3 pr-4 text-right text-sm font-semibold text-gray-900 dark:text-gray-100 sm:pr-6"
+                        >
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-800 bg-white dark:bg-gray-800">
+                      <%= for cert <- @ca_certificates do %>
+                        <tr>
+                          <td class="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 dark:text-gray-100 sm:pl-6">
+                            {cert.name}
+                          </td>
+                          <td class="px-3 py-4 text-sm text-gray-500 dark:text-gray-400 max-w-md break-words">
+                            {cert.subject}
+                          </td>
+                          <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500 dark:text-gray-400">
+                            {Calendar.strftime(cert.valid_until, "%Y-%m-%d")}
+                          </td>
+                          <td class="relative whitespace-nowrap py-4 pl-3 pr-4 text-right text-sm font-medium sm:pr-6">
+                            <div class="relative inline-block text-left">
+                              <button
+                                type="button"
+                                onclick={"document.getElementById('ca-cert-menu-#{cert.id}').classList.toggle('hidden')"}
+                                class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 shadow-sm text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                              >
+                                Actions
+                                <svg
+                                  class="ml-2 -mr-0.5 h-4 w-4"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  viewBox="0 0 20 20"
+                                  fill="currentColor"
+                                >
+                                  <path
+                                    fill-rule="evenodd"
+                                    d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+                                    clip-rule="evenodd"
+                                  />
+                                </svg>
+                              </button>
+                              <div
+                                id={"ca-cert-menu-#{cert.id}"}
+                                class="hidden origin-top-right absolute right-0 mt-2 w-48 rounded-md shadow-lg bg-white dark:bg-gray-700 ring-1 ring-black ring-opacity-5 z-10"
+                              >
+                                <div class="py-1" role="menu">
+                                  <button
+                                    phx-click="view_ca_cert_details"
+                                    phx-value-id={cert.id}
+                                    class="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600"
+                                    role="menuitem"
+                                  >
+                                    View Details
+                                  </button>
+                                  <button
+                                    phx-click="download_ca_cert"
+                                    phx-value-id={cert.id}
+                                    class="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600"
+                                    role="menuitem"
+                                  >
+                                    Download
+                                  </button>
+                                  <button
+                                    phx-click="delete_ca_cert"
+                                    phx-value-id={cert.id}
+                                    data-confirm="Are you sure you want to delete this CA certificate?"
+                                    class="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-600"
+                                    role="menuitem"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      <% end %>
+                    </tbody>
+                  </table>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+
+        <%!-- CA Certificate Details Modal --%>
+        <%= if @selected_ca_cert do %>
+          <div
+            class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity z-50"
+            phx-click="close_ca_cert_modal"
+          >
+          </div>
+          <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+              <div
+                class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-3xl"
+                phx-click="stop_propagation"
+              >
+                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                  <div class="flex items-start justify-between mb-4">
+                    <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-white">
+                      CA Certificate Details
+                    </h3>
+                    <button
+                      phx-click="close_ca_cert_modal"
+                      class="text-gray-400 hover:text-gray-500"
+                    >
+                      <span class="sr-only">Close</span>
+                      <svg
+                        class="h-6 w-6"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M6 18L18 6M6 6l12 12"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div class="space-y-4">
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Name
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                        {@selected_ca_cert.name}
+                      </p>
+                    </div>
+
+                    <%= if @selected_ca_cert.description do %>
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Description
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {@selected_ca_cert.description}
+                        </p>
+                      </div>
+                    <% end %>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Subject
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                        {@selected_ca_cert.subject}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Issuer
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                        {@selected_ca_cert.issuer}
+                      </p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Valid From
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {Calendar.strftime(@selected_ca_cert.valid_from, "%Y-%m-%d %H:%M:%S")}
+                        </p>
+                      </div>
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Valid Until
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {Calendar.strftime(@selected_ca_cert.valid_until, "%Y-%m-%d %H:%M:%S")}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Fingerprint (SHA256)
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                        {@selected_ca_cert.fingerprint_sha256}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Serial Number
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                        {@selected_ca_cert.serial_number}
+                      </p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Key Type
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {@selected_ca_cert.key_type}
+                        </p>
+                      </div>
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Key Size
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {@selected_ca_cert.key_size} bits
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6">
+                  <button
+                    phx-click="close_ca_cert_modal"
+                    type="button"
+                    class="inline-flex w-full justify-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        <% end %>
+
+        <%!-- Extracted Certificate Review Modal --%>
+        <%= if @show_extracted_cert_review && @extracted_cert_info do %>
+          <div
+            class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity z-50"
+            phx-click="cancel_extracted_certificate"
+          >
+          </div>
+          <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+              <div
+                class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-3xl"
+                phx-click="stop_propagation"
+              >
+                <form phx-submit="save_extracted_certificate">
+                  <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                    <div class="flex items-start justify-between mb-4">
+                      <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-white">
+                        Review Extracted Certificate
+                      </h3>
+                      <button
+                        phx-click="cancel_extracted_certificate"
+                        type="button"
+                        class="text-gray-400 hover:text-gray-500"
+                      >
+                        <span class="sr-only">Close</span>
+                        <svg
+                          class="h-6 w-6"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            d="M6 18L18 6M6 6l12 12"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+
+                    <div class="space-y-4">
+                      <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-4">
+                        <div class="flex">
+                          <div class="flex-shrink-0">
+                            <svg
+                              class="h-5 w-5 text-blue-400"
+                              viewBox="0 0 20 20"
+                              fill="currentColor"
+                            >
+                              <path
+                                fill-rule="evenodd"
+                                d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                                clip-rule="evenodd"
+                              />
+                            </svg>
+                          </div>
+                          <div class="ml-3">
+                            <p class="text-sm text-blue-700 dark:text-blue-300">
+                              Certificate extracted from
+                              <strong>{@extracted_cert_info.extracted_from}</strong>
+                              . Review the details below and provide a name before saving.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="grid grid-cols-1 gap-4">
+                        <div>
+                          <label
+                            for="cert_name"
+                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            Certificate Name <span class="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            id="cert_name"
+                            name="name"
+                            required
+                            value={@extracted_cert_info.subject}
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            for="cert_description"
+                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            Description
+                          </label>
+                          <textarea
+                            id="cert_description"
+                            name="description"
+                            rows="2"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >Extracted from {@extracted_cert_info.extracted_from}</textarea>
+                        </div>
+                      </div>
+
+                      <div class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-4">
+                        <h4 class="text-md font-medium text-gray-900 dark:text-white">
+                          Certificate Details
+                        </h4>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Subject
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                            {@extracted_cert_info.subject}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Issuer
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                            {@extracted_cert_info.issuer}
+                          </p>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Valid From
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {Calendar.strftime(
+                                @extracted_cert_info.valid_from,
+                                "%Y-%m-%d %H:%M:%S"
+                              )}
+                            </p>
+                          </div>
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Valid Until
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {Calendar.strftime(
+                                @extracted_cert_info.valid_until,
+                                "%Y-%m-%d %H:%M:%S"
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Fingerprint (SHA256)
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                            {@extracted_cert_info.fingerprint_sha256}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Serial Number
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                            {@extracted_cert_info.serial_number}
+                          </p>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Key Type
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {@extracted_cert_info.key_type}
+                            </p>
+                          </div>
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Key Size
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {@extracted_cert_info.key_size} bits
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 space-x-3 space-x-reverse">
+                    <button
+                      type="submit"
+                      class="inline-flex w-full justify-center rounded-md border border-transparent bg-green-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm"
+                    >
+                      Save Certificate
+                    </button>
+                    <button
+                      phx-click="cancel_extracted_certificate"
+                      type="button"
+                      class="mt-3 inline-flex w-full justify-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-2 text-base font-medium text-gray-700 dark:text-gray-300 shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:mt-0 sm:w-auto sm:text-sm"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        <% end %>
+      <% end %>
+
       <%!-- Data Tab --%>
       <%= if @active_tab == "data" do %>
         <div class="space-y-6">
@@ -2052,6 +3065,114 @@
               Cancel
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Extract Certificate from Host Modal --%>
+  <%= if @show_extract_cert_form do %>
+    <div
+      class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity z-50"
+      phx-click="hide_extract_cert_form"
+    >
+    </div>
+    <div class="fixed inset-0 z-50 overflow-y-auto">
+      <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+        <div
+          class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-2xl"
+          phx-click="stop_propagation"
+        >
+          <form phx-submit="extract_certificate_from_host">
+            <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+              <div class="flex items-start justify-between mb-4">
+                <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-white">
+                  Extract Certificate from Host
+                </h3>
+                <button
+                  phx-click="hide_extract_cert_form"
+                  type="button"
+                  class="text-gray-400 hover:text-gray-500"
+                >
+                  <span class="sr-only">Close</span>
+                  <svg
+                    class="h-6 w-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M6 18L18 6M6 6l12 12"
+                    />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="space-y-4">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  Connect to a remote host and extract its server certificate.
+                  This will retrieve the certificate information that you can review before adding to your trust store.
+                </p>
+
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div class="sm:col-span-2">
+                    <label
+                      for="modal_extract_host"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Hostname
+                    </label>
+                    <input
+                      type="text"
+                      id="modal_extract_host"
+                      name="extract[host]"
+                      value={@extract_form_data["host"] || ""}
+                      required
+                      placeholder="example.com"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      for="modal_extract_port"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Port
+                    </label>
+                    <input
+                      type="number"
+                      id="modal_extract_port"
+                      name="extract[port]"
+                      value={@extract_form_data["port"] || "443"}
+                      required
+                      min="1"
+                      max="65535"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-gray-50 dark:bg-gray-900 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6">
+              <button
+                type="submit"
+                class="inline-flex w-full justify-center rounded-md border border-transparent bg-green-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm"
+              >
+                Extract Certificate
+              </button>
+              <button
+                type="button"
+                phx-click="hide_extract_cert_form"
+                class="mt-3 inline-flex w-full justify-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-2 text-base font-medium text-gray-700 dark:text-gray-300 shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 sm:mt-0 sm:w-auto sm:text-sm"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

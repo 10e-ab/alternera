@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
 
   # Make request using Mint-based pools with protocol detection
   defp make_mint_pool_request(method, url, headers, body, opts) do
-    # Get tenant's protocol preference from settings cache
+    # Get tenant's protocol preference and retry policy from settings cache
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
 
@@ -95,12 +95,26 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         Keyword.put(opts, :protocol_preference, protocol_pref)
       end
 
+    # Add retry policy to options if not already specified
+    opts_with_retry =
+      if Keyword.has_key?(opts_with_protocol, :retry_policy) do
+        opts_with_protocol
+      else
+        retry_policy = Map.get(settings, :retry_policy, :safe)
+
+        Logger.debug(
+          "HttpClientAdapter: Tenant #{tenant_id} has retry_policy: #{inspect(retry_policy)}"
+        )
+
+        Keyword.put(opts_with_protocol, :retry_policy, retry_policy)
+      end
+
     case ReactiveProxy.Proxy.MintPoolHttpClient.request(
            method,
            url,
            headers,
            body,
-           opts_with_protocol
+           opts_with_retry
          ) do
       {:ok, response} ->
         {:ok, response}
@@ -186,7 +200,8 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   defp convert_error_to_req_format(reason) when is_atom(reason),
     do: %Req.TransportError{reason: reason}
 
-  defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: inspect(reason)}
+  # Keep error structure intact instead of stringifying it
+  defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: reason}
 
   # Make request using the existing Req client
   defp make_req_request(method, url, headers, body, opts) do
@@ -194,6 +209,17 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
     timeout = Keyword.get(opts, :timeout, 600_000)
     follow_redirects = Keyword.get(opts, :follow_redirects, false)
     decode_body = Keyword.get(opts, :decode_body, false)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+
+    # Extract hostname from URL for SSL verification
+    hostname = extract_hostname(url)
+
+    # Get SSL options from CertificateVerifier
+    ssl_opts =
+      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+        {:ok, opts} -> opts ++ [versions: [:"tlsv1.2", :"tlsv1.3"]]
+        {:error, _reason} -> [verify: :verify_none, versions: [:"tlsv1.2", :"tlsv1.3"]]
+      end
 
     req_opts = [
       body: body,
@@ -206,10 +232,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
       decode_body: decode_body,
       redirect: follow_redirects,
       connect_options: [
-        transport_opts: [
-          verify: :verify_none,
-          versions: [:"tlsv1.2", :"tlsv1.3"]
-        ]
+        transport_opts: ssl_opts
       ]
     ]
 
@@ -251,4 +274,14 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         nil
     end
   end
+
+  # Extract hostname from URL for SSL verification
+  defp extract_hostname(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host} when is_binary(host) -> host
+      _ -> "unknown"
+    end
+  end
+
+  defp extract_hostname(_), do: "unknown"
 end

@@ -30,6 +30,14 @@ defmodule ReactiveProxyWeb.SearchLive do
     mask_headers = Map.get(tenant_settings, :mask_headers, [])
     mask_query_params = Map.get(tenant_settings, :mask_query_params, [])
 
+    # Load recording mode
+    recording_mode =
+      if tenant_id do
+        ReactiveProxy.SettingsCache.get_recording_mode(tenant_id)
+      else
+        :record_all
+      end
+
     # Initialize filters - load from URL params if present
     initial_filters = %{
       "all" => params["all"] || "",
@@ -51,8 +59,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       "date_to" => params["date_to"] || ""
     }
 
-    # Build current_uri from params
-    current_uri = build_search_uri(initial_filters)
+    # Store all URL params (including non-search ones like tab from monitor)
+    # Build current_uri from all params (preserving non-search params like tab)
+    current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
     # Check if we have active filters from URL params
     active_count = count_active_filters(initial_filters)
@@ -65,6 +74,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:current_user, current_user)
       |> assign(:current_tenant_id, tenant_id)
+      |> assign(:current_tenant, current_tenant)
+      |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
@@ -79,6 +90,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
+      |> assign(:recording_mode, recording_mode)
       |> stream(:http_exchanges, [], reset: true)
 
     # Defer data loading to after mount completes
@@ -96,10 +108,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     if filters != socket.assigns.filters do
       active_count = count_active_filters(filters)
-      current_uri = build_search_uri(filters)
+      # Preserve all params including non-search ones like tab
+      current_uri = build_uri_with_all_params("/search", params, filters)
 
       {:noreply,
        socket
+       |> assign(:url_params, params)
        |> assign(:filters, filters)
        |> assign(:filter_form, to_form(filters))
        |> assign(:active_filter_count, active_count)
@@ -118,7 +132,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("search", _params, socket) do
     try do
       filters = socket.assigns.filters
-      path = build_search_uri(filters)
+      # Use url_params to preserve non-search params like tab
+      path = build_uri_with_all_params("/search", socket.assigns.url_params, filters)
 
       socket =
         socket
@@ -156,7 +171,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
-      |> assign(:current_uri, build_search_uri(filters))
+      |> assign(
+        :current_uri,
+        build_uri_with_all_params("/search", socket.assigns.url_params, filters)
+      )
       |> then(fn s ->
         # Update page size if it changed
         if old_page_size != new_page_size do
@@ -191,13 +209,16 @@ defmodule ReactiveProxyWeb.SearchLive do
       "date_to" => ""
     }
 
+    # Preserve non-search params like tab when clearing filters
+    path = build_uri_with_all_params("/search", socket.assigns.url_params, initial_filters)
+
     socket =
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
-      |> assign(:current_uri, "/search")
-      |> push_patch(to: "/search", replace: true)
+      |> assign(:current_uri, path)
+      |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
   end
@@ -225,10 +246,25 @@ defmodule ReactiveProxyWeb.SearchLive do
         filters
       end
 
+    # Update URL params with new time_range
+    time_range = updated_filters["time_range"]
+
+    updated_url_params =
+      if time_range != "" and time_range != "custom" do
+        Map.put(socket.assigns.url_params, "time_range", time_range)
+      else
+        Map.put(socket.assigns.url_params, "time_range", "")
+      end
+
+    current_uri = build_uri_with_all_params("/search", updated_url_params, updated_filters)
+
     socket =
       socket
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
+      |> assign(:url_params, updated_url_params)
+      |> assign(:current_uri, current_uri)
+      |> push_patch(to: current_uri)
 
     {:noreply, socket}
   end
@@ -528,6 +564,126 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
+    # Extract host from URL
+    host =
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> host
+      end
+
+    if host do
+      current_user = socket.assigns[:current_user]
+      current_tenant = socket.assigns[:current_tenant]
+
+      if current_tenant do
+        # Get tenant
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_tenant.id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.ignored_hosts || []
+
+            # Check if host is already in the list
+            if host in current_hosts do
+              socket = notify_info(socket, "Host #{host} is already in the ignore list")
+              {:noreply, socket}
+            else
+              # Add the new host to the ignore list
+              updated_hosts = [host | current_hosts]
+
+              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  # Update the cache with the new tenant settings
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket = notify_success(socket, "Added #{host} to ignore list")
+                  {:noreply, socket}
+
+                {:error, error} ->
+                  Logger.error("Failed to update ignore list: #{inspect(error)}")
+                  socket = notify_error(socket, "Failed to update ignore list")
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, error} ->
+            Logger.error("Failed to load tenant: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to load tenant settings")
+            {:noreply, socket}
+        end
+      else
+        socket = notify_error(socket, "No tenant associated with current user")
+        {:noreply, socket}
+      end
+    else
+      socket = notify_error(socket, "Unable to extract host from URL")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("ignore_domain", %{"url" => url}, socket) do
+    # Extract the top-level domain from the URL
+    domain =
+      case URI.parse(url) do
+        %URI{host: nil} -> nil
+        %URI{host: host} -> extract_top_domain(host)
+      end
+
+    if domain do
+      current_user = socket.assigns[:current_user]
+      current_tenant = socket.assigns[:current_tenant]
+
+      if current_tenant do
+        # Get tenant
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_tenant.id},
+               actor: current_user
+             ) do
+          {:ok, tenant} ->
+            current_hosts = tenant.ignored_hosts || []
+
+            # Check if domain is already in the list
+            if domain in current_hosts do
+              socket = notify_info(socket, "Domain #{domain} is already in the ignore list")
+              {:noreply, socket}
+            else
+              # Add the new domain to the ignore list
+              updated_hosts = [domain | current_hosts]
+
+              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
+                     actor: current_user
+                   ) do
+                {:ok, updated_tenant} ->
+                  # Update the cache with the new tenant settings
+                  ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, updated_tenant)
+
+                  socket = notify_success(socket, "Added domain #{domain} to ignore list")
+                  {:noreply, socket}
+
+                {:error, error} ->
+                  Logger.error("Failed to update ignore list: #{inspect(error)}")
+                  socket = notify_error(socket, "Failed to update ignore list")
+                  {:noreply, socket}
+              end
+            end
+
+          {:error, error} ->
+            Logger.error("Failed to load tenant: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to load tenant settings")
+            {:noreply, socket}
+        end
+      else
+        socket = notify_error(socket, "No tenant associated with current user")
+        {:noreply, socket}
+      end
+    else
+      socket = notify_error(socket, "Unable to extract domain from URL")
+      {:noreply, socket}
+    end
+  end
+
   defp load_and_filter_data(socket) do
     # Get page size from row_limit filter
     per_page = get_row_limit(socket.assigns.filters)
@@ -614,12 +770,14 @@ defmodule ReactiveProxyWeb.SearchLive do
       :request_body_size,
       :request_storage_type,
       :request_is_truncated,
+      :request_body_decompressed,
       :status_code,
       :response_time_ms,
       :responded_at,
       :response_body_size,
       :response_storage_type,
       :response_is_truncated,
+      :response_body_decompressed,
       :retry_count,
       :rules_applied,
       :applied_rule_ids,
@@ -673,18 +831,29 @@ defmodule ReactiveProxyWeb.SearchLive do
           query
       end
 
-    # Apply status filter directly on the status_code field
+    # Apply status filter - supports comma-separated exact status codes (e.g., "200,404,500")
     query =
       case filters["status"] do
         status when is_binary(status) and status != "" ->
-          case Integer.parse(status) do
-            {status_code, ""} ->
-              # Filter directly on the status_code field
-              filter(query, status_code == ^status_code)
+          # Split by comma, trim, and parse as integers
+          status_codes =
+            status
+            |> String.split(",")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+            |> Enum.map(fn s ->
+              case Integer.parse(s) do
+                {code, ""} -> code
+                _ -> nil
+              end
+            end)
+            |> Enum.reject(&is_nil/1)
 
-            _ ->
-              # Skip non-integer status filters
-              query
+          if Enum.empty?(status_codes) do
+            query
+          else
+            # Filter for status codes in the list
+            filter(query, status_code in ^status_codes)
           end
 
         _ ->
@@ -1091,41 +1260,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Calculate relative time from now
-  defp calculate_relative_time(now, time_range) do
-    case parse_time_range(time_range) do
-      {amount, :minutes} ->
-        DateTime.add(now, -amount * 60, :second)
-
-      {amount, :hours} ->
-        DateTime.add(now, -amount * 3600, :second)
-
-      {amount, :days} ->
-        DateTime.add(now, -amount * 86400, :second)
+  # time_range is in minutes as an integer string
+  defp calculate_relative_time(now, time_range) when is_binary(time_range) do
+    case Integer.parse(time_range) do
+      {minutes, ""} when minutes > 0 ->
+        DateTime.add(now, -minutes * 60, :second)
 
       _ ->
         nil
     end
   end
 
-  # Parse time range string like "5m", "1h", "3d"
-  defp parse_time_range(time_range) do
-    case Regex.run(~r/^(\d+)([mhd])$/, time_range) do
-      [_, amount_str, unit] ->
-        amount = String.to_integer(amount_str)
-
-        unit_atom =
-          case unit do
-            "m" -> :minutes
-            "h" -> :hours
-            "d" -> :days
-          end
-
-        {amount, unit_atom}
-
-      _ ->
-        nil
-    end
-  end
+  defp calculate_relative_time(_now, _time_range), do: nil
 
   # Apply date filter to query
   defp apply_date_filter(query, {nil, nil}), do: query
@@ -1316,13 +1462,16 @@ defmodule ReactiveProxyWeb.SearchLive do
     }
   end
 
-  # Build current URI for navbar link preservation
-  defp build_search_uri(filters) do
+  # Build URI preserving all params from URL (including non-search params like tab)
+  defp build_uri_with_all_params(path, all_params, page_filters) do
+    # Start with all params from URL
+    # Then override with page-specific filter values
+    combined_params = Map.merge(all_params, page_filters)
+
     # Filter out empty values
     url_params =
-      filters
+      combined_params
       |> Enum.filter(fn
-        # Skip empty lists (methods or any other list fields)
         {_key, list} when is_list(list) -> length(list) > 0
         {"row_limit", "100"} -> false
         {_key, ""} -> false
@@ -1332,9 +1481,36 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> Enum.into(%{})
 
     if map_size(url_params) > 0 do
-      "/search?" <> URI.encode_query(url_params)
+      path <> "?" <> URI.encode_query(url_params)
     else
-      "/search"
+      path
+    end
+  end
+
+  # Extract top-level domain from host
+  defp extract_top_domain(host) when is_binary(host) do
+    parts = String.split(host, ".")
+
+    case length(parts) do
+      # Single part (e.g., "localhost")
+      1 ->
+        host
+
+      # Two parts (e.g., "example.com")
+      2 ->
+        host
+
+      # Three or more parts - take last two for most cases
+      _ ->
+        # Handle special cases like co.uk, com.au, etc.
+        if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
+             Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
+          # Special second-level domain (e.g., "example.co.uk")
+          Enum.slice(parts, -3, 3) |> Enum.join(".")
+        else
+          # Standard domain (e.g., "subdomain.example.com" -> "example.com")
+          Enum.slice(parts, -2, 2) |> Enum.join(".")
+        end
     end
   end
 end

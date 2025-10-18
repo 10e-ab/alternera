@@ -75,7 +75,7 @@
                   <tr>
                     <td class="whitespace-nowrap px-6 py-4 text-sm font-medium">
                       <.link
-                        navigate={"/tenants/#{tenant_info.tenant.id}"}
+                        navigate={"/tenants/#{tenant_info.tenant.id}#{@query_string}"}
                         class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
                       >
                         {tenant_info.tenant.name}
@@ -95,7 +95,7 @@
                     </td>
                     <td class="relative whitespace-nowrap py-4 pl-3 pr-6 text-right text-sm font-medium">
                       <.link
-                        navigate={"/tenants/#{tenant_info.tenant.id}"}
+                        navigate={"/tenants/#{tenant_info.tenant.id}#{@query_string}"}
                         class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
                       >
                         View

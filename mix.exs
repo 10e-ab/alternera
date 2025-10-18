@@ -95,6 +95,8 @@ defmodule ReactiveProxy.MixProject do
 
       # Mint HTTP client dependencies for HTTP/2 and WebSocket support
       {:mint, "~> 1.5"},
+      # Note: :ssl and :public_key are built-in Erlang modules (OTP 27+)
+      # Used for SSL/TLS certificate verification and CA certificate parsing
       {:mint_web_socket, "~> 1.0"},
       {:finch, "~> 0.18"},
       {:nimble_pool, "~> 1.0"},

@@ -40,14 +40,27 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
     Logger.debug("Starting WebSocket upgrade to: #{upstream_url}")
 
+    # Extract client's WebSocket key for response
+    client_ws_key = get_header_value(headers, "sec-websocket-key")
+
     with {:ok, uri} <- parse_websocket_url(upstream_url),
          _ = Logger.debug("Parsed URI: #{inspect(uri)}"),
          {:ok, conn} <- establish_connection(uri),
-         _ = Logger.debug("Connection established"),
-         {:ok, conn, ref, ws_key} <- send_upgrade_request(conn, uri, headers),
-         _ = Logger.debug("Upgrade request sent with key: #{ws_key}, waiting for response..."),
-         {:ok, conn, websocket, response} <- await_upgrade_response(conn, ref, ws_key) do
+         _ = Logger.debug("Mint connection established"),
+         {:ok, conn, ref} <- send_upgrade_request(conn, uri, headers),
+         _ = Logger.debug("Upgrade request sent, waiting for response..."),
+         {:ok, conn, websocket} <- await_upgrade_response(conn, ref) do
       Logger.debug("WebSocket upgrade successful!")
+
+      # Generate the proper sec-websocket-accept header for the CLIENT
+      client_accept_key = generate_accept_key(client_ws_key)
+
+      # Build response headers for the client
+      client_response_headers = [
+        {"upgrade", "websocket"},
+        {"connection", "Upgrade"},
+        {"sec-websocket-accept", client_accept_key}
+      ]
 
       session = %{
         id: session_id,
@@ -55,16 +68,16 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
         client_socket: client_socket,
         upstream_conn: conn,
         websocket: websocket,
+        upstream_ref: ref,
         status: :connected,
         uri: uri,
-        ref: ref,
-        response_headers: response.headers
+        response_headers: client_response_headers
       }
 
       {:ok, session}
     else
       {:error, reason} = error ->
-        Logger.error("WebSocket upgrade failed at step: #{inspect(reason)}")
+        Logger.error("WebSocket upgrade failed: #{inspect(reason)}")
         error
     end
   end
@@ -73,6 +86,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Handle a WebSocket message from client.
   """
   def handle_client_message(session, message) do
+    # Decode frames from client
     case WebSocket.decode(session.websocket, message) do
       {:ok, websocket, frames} ->
         session = %{session | websocket: websocket}
@@ -97,6 +111,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Handle a WebSocket message from upstream.
   """
   def handle_upstream_message(session, message) do
+    # Decode frames from upstream
     case WebSocket.decode(session.websocket, message) do
       {:ok, websocket, frames} ->
         session = %{session | websocket: websocket}
@@ -121,15 +136,23 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Send a ping frame to the upstream server.
   """
   def send_ping(session) do
-    ping_frame = WebSocket.encode(session.websocket, {:ping, ""})
+    case WebSocket.encode(session.websocket, {:ping, ""}) do
+      {:ok, websocket, data} ->
+        # After WebSocket upgrade, send directly through the socket
+        upstream_socket = Mint.HTTP.get_socket(session.upstream_conn)
 
-    case Mint.HTTP.stream(session.upstream_conn, ping_frame) do
-      {:ok, conn, _responses} ->
-        {:ok, %{session | upstream_conn: conn}}
+        case send_to_socket(upstream_socket, data) do
+          :ok ->
+            {:ok, %{session | websocket: websocket}}
 
-      {:error, _conn, reason} ->
-        Logger.error("Failed to send ping: #{inspect(reason)}")
-        {:error, reason}
+          {:error, reason} ->
+            Logger.error("Failed to send ping: #{inspect(reason)}")
+            {:error, reason, %{session | websocket: websocket}}
+        end
+
+      {:error, websocket, reason} ->
+        Logger.error("Failed to encode ping: #{inspect(reason)}")
+        {:error, reason, %{session | websocket: websocket}}
     end
   end
 
@@ -137,27 +160,16 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Close a WebSocket connection.
   """
   def close_connection(session, code, reason) do
-    close_frame = WebSocket.encode(session.websocket, {:close, code, reason})
+    # Close frames have already been forwarded in the raw bytes
+    # We just need to clean up and record the closure
 
-    # Send close frame to upstream
-    case HTTP.stream(session.upstream_conn, close_frame) do
-      {:ok, conn, _responses} ->
-        # Send close frame to client
-        :gen_tcp.send(session.client_socket, close_frame)
+    # Close the upstream connection
+    HTTP.close(session.upstream_conn)
 
-        # Close the upstream connection
-        {:ok, _conn} = HTTP.close(conn)
+    # Record session closure
+    WebSocketRecorder.record_close(session.db_session_id, code, reason)
 
-        # Record session closure
-        WebSocketRecorder.record_close(session.db_session_id, code, reason)
-
-        {:ok, %{session | status: :closed}}
-
-      {:error, conn, reason} ->
-        Logger.error("Failed to send close frame: #{inspect(reason)}")
-        HTTP.close(conn)
-        {:ok, %{session | status: :closed}}
-    end
+    {:ok, %{session | status: :closed}}
   end
 
   @doc """
@@ -209,10 +221,11 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   # Private functions
 
   defp establish_connection(uri) do
+    # Use Mint to establish connection
     scheme = if uri.scheme == "wss", do: :https, else: :http
     port = uri.port || if scheme == :https, do: 443, else: 80
 
-    HTTP.connect(scheme, uri.host, port)
+    HTTP.connect(scheme, uri.host, port, transport_opts: [timeout: 5000])
   end
 
   defp send_upgrade_request(conn, uri, headers) do
@@ -220,19 +233,17 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     query = if uri.query, do: "?#{uri.query}", else: ""
     full_path = "#{path}#{query}"
 
-    headers = prepare_upgrade_headers(headers, uri.host)
+    # Prepare headers for upgrade request
+    upgrade_headers = prepare_upgrade_headers(headers, uri.host)
 
-    # Extract the WebSocket key for verification
-    ws_key = get_header_value(headers, "sec-websocket-key")
+    # Determine the WebSocket scheme based on the URI scheme
+    ws_scheme = if uri.scheme == "wss", do: :wss, else: :ws
 
-    # Use Mint.WebSocket.upgrade to send the WebSocket upgrade request
-    # This ensures the key is properly stored for validation
-    scheme = if uri.scheme == "wss", do: :wss, else: :ws
-
-    case WebSocket.upgrade(scheme, conn, full_path, headers, []) do
+    # Use Mint.WebSocket.upgrade to send the upgrade request
+    case WebSocket.upgrade(ws_scheme, conn, full_path, upgrade_headers) do
       {:ok, conn, ref} ->
         Logger.debug("WebSocket upgrade request sent with ref: #{inspect(ref)}")
-        {:ok, conn, ref, ws_key}
+        {:ok, conn, ref}
 
       {:error, _conn, reason} ->
         Logger.error("Failed to send WebSocket upgrade: #{inspect(reason)}")
@@ -240,111 +251,72 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     end
   end
 
-  defp await_upgrade_response(conn, ref, ws_key) do
-    # With Mint, we need to actively receive data from the socket
+  defp await_upgrade_response(conn, ref) do
+    # Get the socket from Mint connection
     socket = HTTP.get_socket(conn)
 
-    case wait_for_upgrade_response(conn, ref, ws_key, socket, 5000) do
-      {:ok, conn, websocket, response} ->
-        {:ok, conn, websocket, response}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    # Wait for the upgrade response
+    wait_for_upgrade(conn, ref, socket, 5000)
   end
 
-  defp wait_for_upgrade_response(conn, ref, ws_key, socket, timeout) do
-    start_time = System.monotonic_time(:millisecond)
-    do_wait_for_upgrade(conn, ref, ws_key, socket, timeout, start_time)
-  end
+  defp wait_for_upgrade(conn, ref, socket, timeout) do
+    # Set socket to active mode to receive data
+    :inet.setopts(socket, active: :once)
 
-  defp do_wait_for_upgrade(conn, ref, ws_key, socket, timeout, start_time) do
-    elapsed = System.monotonic_time(:millisecond) - start_time
-    remaining = timeout - elapsed
+    receive do
+      {tag, ^socket, data} when tag in [:tcp, :ssl] ->
+        # Stream the data through Mint.WebSocket
+        case WebSocket.stream(conn, {tag, socket, data}) do
+          {:ok, conn, responses} ->
+            case process_upgrade_responses(conn, ref, responses) do
+              {:ok, conn, websocket} ->
+                {:ok, conn, websocket}
 
-    if remaining <= 0 do
-      {:error, :timeout}
-    else
-      # Set socket to active mode to receive data
-      :inet.setopts(socket, active: :once)
+              :continue ->
+                # Need more data
+                wait_for_upgrade(conn, ref, socket, timeout)
 
-      receive do
-        {tag, ^socket, data} when tag in [:tcp, :ssl] ->
-          # Use Mint.WebSocket.stream for WebSocket upgrades
-          case WebSocket.stream(conn, {tag, socket, data}) do
-            {:ok, conn, responses} ->
-              case handle_upgrade_responses(conn, ref, ws_key, responses) do
-                {:ok, conn, websocket, response} ->
-                  {:ok, conn, websocket, response}
+              {:error, reason} ->
+                {:error, reason}
+            end
 
-                {:error, :no_upgrade} ->
-                  # Continue waiting for more responses
-                  do_wait_for_upgrade(conn, ref, ws_key, socket, timeout, start_time)
-
-                other ->
-                  other
-              end
-
-            {:error, _conn, reason} ->
-              Logger.error("Failed to stream response: #{inspect(reason)}")
-              {:error, reason}
-          end
-
-        {tag, ^socket} when tag in [:tcp_closed, :ssl_closed] ->
-          {:error, :connection_closed}
-
-        {tag, ^socket, reason} when tag in [:tcp_error, :ssl_error] ->
-          {:error, {:connection_error, reason}}
-      after
-        remaining ->
-          {:error, :timeout}
-      end
-    end
-  end
-
-  defp handle_upgrade_responses(conn, ref, ws_key, responses) do
-    Logger.debug("Received upgrade responses: #{inspect(responses)}")
-
-    Enum.reduce_while(responses, {:error, :no_upgrade}, fn
-      {:status, ^ref, status_code}, _acc ->
-        Logger.debug("Got status: #{status_code}")
-
-        if status_code == 101 do
-          {:cont, {:status, 101}}
-        else
-          {:halt, {:error, {:bad_status, status_code}}}
+          {:error, _conn, reason} ->
+            Logger.error("Failed to stream upgrade response: #{inspect(reason)}")
+            {:error, reason}
         end
 
-      {:headers, ^ref, headers}, {:status, 101} ->
-        Logger.debug("Got headers with 101 status, creating WebSocket")
-        Logger.debug("Response headers: #{inspect(headers)}")
-        Logger.debug("WebSocket key was: #{ws_key}")
+      {tag, ^socket} when tag in [:tcp_closed, :ssl_closed] ->
+        {:error, :connection_closed}
 
-        # mint_web_socket uses new/4 with the correct signature
+      {tag, ^socket, reason} when tag in [:tcp_error, :ssl_error] ->
+        {:error, {:connection_error, reason}}
+    after
+      timeout ->
+        {:error, :timeout}
+    end
+  end
+
+  defp process_upgrade_responses(conn, ref, responses) do
+    Enum.reduce_while(responses, :continue, fn
+      {:status, ^ref, 101}, _acc ->
+        {:cont, {:status, 101}}
+
+      {:headers, ^ref, headers}, {:status, 101} ->
+        Logger.debug("Got 101 response, creating WebSocket")
+
         case WebSocket.new(conn, ref, 101, headers) do
           {:ok, conn, websocket} ->
-            {:halt, {:ok, conn, websocket, %{status: 101, headers: headers}}}
+            {:halt, {:ok, conn, websocket}}
 
           {:error, _conn, reason} ->
             Logger.error("Failed to create WebSocket: #{inspect(reason)}")
-            # Log the expected vs actual for debugging
-            expected_accept =
-              :crypto.hash(:sha, ws_key <> "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
-              |> Base.encode64()
-
-            actual_accept =
-              Enum.find_value(headers, fn
-                {"sec-websocket-accept", value} -> value
-                _ -> nil
-              end)
-
-            Logger.error("Expected Sec-WebSocket-Accept: #{expected_accept}")
-            Logger.error("Actual Sec-WebSocket-Accept: #{actual_accept}")
             {:halt, {:error, reason}}
         end
 
-      response, acc ->
-        Logger.debug("Got other response: #{inspect(response)}")
+      {:status, ^ref, status}, _acc ->
+        {:halt, {:error, {:bad_status, status}}}
+
+      _response, acc ->
         {:cont, acc}
     end)
   end
@@ -352,22 +324,22 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   defp handle_frame_from_client(session, frame) do
     case frame do
       {:text, data} ->
-        forward_to_upstream(session, {:text, data})
+        updated_session = forward_to_upstream(session, {:text, data})
         WebSocketRecorder.record_message(session.db_session_id, :client_to_server, :text, data)
-        {:ok, session}
+        {:ok, updated_session}
 
       {:binary, data} ->
-        forward_to_upstream(session, {:binary, data})
+        updated_session = forward_to_upstream(session, {:binary, data})
         WebSocketRecorder.record_message(session.db_session_id, :client_to_server, :binary, data)
-        {:ok, session}
+        {:ok, updated_session}
 
       {:ping, data} ->
-        forward_to_upstream(session, {:ping, data})
-        {:ok, session}
+        updated_session = forward_to_upstream(session, {:ping, data})
+        {:ok, updated_session}
 
       {:pong, data} ->
-        forward_to_upstream(session, {:pong, data})
-        {:ok, session}
+        updated_session = forward_to_upstream(session, {:pong, data})
+        {:ok, updated_session}
 
       {:close, code, reason} ->
         {:close, code, reason}
@@ -380,22 +352,22 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   defp handle_frame_from_upstream(session, frame) do
     case frame do
       {:text, data} ->
-        forward_to_client(session, {:text, data})
+        updated_session = forward_to_client(session, {:text, data})
         WebSocketRecorder.record_message(session.db_session_id, :server_to_client, :text, data)
-        {:ok, session}
+        {:ok, updated_session}
 
       {:binary, data} ->
-        forward_to_client(session, {:binary, data})
+        updated_session = forward_to_client(session, {:binary, data})
         WebSocketRecorder.record_message(session.db_session_id, :server_to_client, :binary, data)
-        {:ok, session}
+        {:ok, updated_session}
 
       {:ping, data} ->
-        forward_to_client(session, {:ping, data})
-        {:ok, session}
+        updated_session = forward_to_client(session, {:ping, data})
+        {:ok, updated_session}
 
       {:pong, data} ->
-        forward_to_client(session, {:pong, data})
-        {:ok, session}
+        updated_session = forward_to_client(session, {:pong, data})
+        {:ok, updated_session}
 
       {:close, code, reason} ->
         {:close, code, reason}
@@ -406,22 +378,37 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   end
 
   defp forward_to_upstream(session, frame) do
-    encoded = WebSocket.encode(session.websocket, frame)
+    # Encode and send to upstream through socket
+    case WebSocket.encode(session.websocket, frame) do
+      {:ok, websocket, data} ->
+        upstream_socket = Mint.HTTP.get_socket(session.upstream_conn)
 
-    case HTTP.stream(session.upstream_conn, encoded) do
-      {:ok, conn, _responses} ->
-        %{session | upstream_conn: conn}
+        case send_to_socket(upstream_socket, data) do
+          :ok ->
+            %{session | websocket: websocket}
 
-      {:error, conn, reason} ->
-        Logger.error("Failed to forward to upstream: #{inspect(reason)}")
-        %{session | upstream_conn: conn}
+          {:error, reason} ->
+            Logger.error("Failed to forward to upstream: #{inspect(reason)}")
+            %{session | websocket: websocket}
+        end
+
+      {:error, websocket, reason} ->
+        Logger.error("Failed to encode frame for upstream: #{inspect(reason)}")
+        %{session | websocket: websocket}
     end
   end
 
   defp forward_to_client(session, frame) do
-    encoded = WebSocket.encode(session.websocket, frame)
-    :gen_tcp.send(session.client_socket, encoded)
-    session
+    # Encode and send to client socket
+    case WebSocket.encode(session.websocket, frame) do
+      {:ok, websocket, data} ->
+        :gen_tcp.send(session.client_socket, data)
+        %{session | websocket: websocket}
+
+      {:error, websocket, reason} ->
+        Logger.error("Failed to encode frame for client: #{inspect(reason)}")
+        %{session | websocket: websocket}
+    end
   end
 
   defp parse_websocket_url(url) do
@@ -493,17 +480,55 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     end)
   end
 
-  defp get_header_value(headers, name) do
-    name = String.downcase(name)
+  defp get_header_value(headers, name) when is_map(headers) do
+    # Headers as a map - search for the key case-insensitively
+    name_lower = String.downcase(name)
 
-    case List.keyfind(headers, name, 0) do
-      {^name, value} -> value
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == name_lower, do: v
+    end)
+  end
+
+  defp get_header_value(headers, name) when is_list(headers) do
+    # Headers as a list of tuples - search case-insensitively
+    name_lower = String.downcase(name)
+
+    Enum.find_value(headers, fn
+      {k, v} when is_binary(k) -> if String.downcase(k) == name_lower, do: v
       _ -> nil
-    end
+    end)
   end
 
   defp generate_session_id do
     :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
+  end
+
+  defp generate_accept_key(client_key) do
+    # WebSocket protocol: SHA-1 hash of (client key + magic GUID), then base64 encode
+    # See RFC 6455 Section 1.3
+    magic_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    :crypto.hash(:sha, client_key <> magic_guid) |> Base.encode64()
+  end
+
+  # Helper to send data through either TCP or SSL socket
+  defp send_to_socket(socket, data) when is_port(socket) do
+    # Regular TCP socket (port)
+    :gen_tcp.send(socket, data)
+  end
+
+  defp send_to_socket({:sslsocket, _, _} = socket, data) do
+    # SSL socket (tuple with :sslsocket tag)
+    :ssl.send(socket, data)
+  end
+
+  defp send_to_socket(socket, data) do
+    # Try to detect socket type and send
+    try do
+      :ssl.send(socket, data)
+    rescue
+      _ ->
+        :gen_tcp.send(socket, data)
+    end
   end
 
   defp parse_frame_simple(data) do

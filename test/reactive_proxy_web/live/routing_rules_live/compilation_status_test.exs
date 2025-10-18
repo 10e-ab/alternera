@@ -4,8 +4,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.RoutingRuleFactory
 
-  alias ReactiveProxy.RoutingRules.RoutingRule
-
   describe "routing rules compilation status display" do
     setup %{conn: conn} do
       # Create test tenant and admin user
@@ -301,7 +299,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
       |> render_click()
 
       # Navigate away and back
-      {:ok, new_view, html} = live(conn, "/routing-rules")
+      {:ok, _new_view, html} = live(conn, "/routing-rules")
 
       # Status should be restored (if compilation is still running)
       # or show last compilation result

@@ -43,15 +43,16 @@ defmodule ReactiveProxyWeb.Layouts do
   slot :inner_block, required: true
 
   def app(assigns) do
-    # Extract query params from current_uri and apply to ALL navigation links
-    # This allows filters to be shared across pages
+    # Extract query params from current_uri and preserve them across navigation
+    # Each page is responsible for maintaining its own current_uri with all relevant params
     assigns =
       if assigns[:current_uri] do
         uri = URI.parse(assigns.current_uri)
         query_string = if uri.query, do: "?" <> uri.query, else: ""
         current_path = uri.path || "/"
 
-        # Apply the same query params to all pages
+        # Apply the same query params to all pages - each LiveView will maintain
+        # its own current_uri with the params it wants to preserve
         assigns
         |> assign(:monitor_query, query_string)
         |> assign(:search_query, query_string)
@@ -59,6 +60,7 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign(:rules_query, query_string)
         |> assign(:settings_query, query_string)
         |> assign(:admin_query, query_string)
+        |> assign(:tenant_query, query_string)
         |> assign(:current_path, current_path)
       else
         assigns
@@ -68,6 +70,7 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign_new(:rules_query, fn -> "" end)
         |> assign_new(:settings_query, fn -> "" end)
         |> assign_new(:admin_query, fn -> "" end)
+        |> assign_new(:tenant_query, fn -> "" end)
         |> assign_new(:current_path, fn -> "/" end)
       end
 
@@ -88,26 +91,6 @@ defmodule ReactiveProxyWeb.Layouts do
               <.tenant_switcher current_user={@current_user} />
             </li>
           <% end %>
-          <li class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              nh
-            </kbd>
-            <span>nav left</span>
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              nl
-            </kbd>
-            <span>nav right</span>
-          </li>
-          <li class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              th
-            </kbd>
-            <span>tab left</span>
-            <kbd class="px-1.5 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-              tl
-            </kbd>
-            <span>tab right</span>
-          </li>
           <li>
             <.link
               navigate={"/monitor" <> @monitor_query}
@@ -221,7 +204,7 @@ defmodule ReactiveProxyWeb.Layouts do
                 <%!-- The tenant page itself will check if they have proper permissions --%>
                 <li>
                   <.link
-                    navigate={"/tenants/#{@current_user.current_tenant_id}"}
+                    navigate={"/tenants/#{@current_user.current_tenant_id}" <> @tenant_query}
                     class={[
                       "px-3 py-2 rounded-md text-sm font-medium",
                       (String.starts_with?(@current_path, "/admin") ||

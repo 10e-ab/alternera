@@ -99,6 +99,9 @@ config :reactive_proxy,
     # CA serial number file
     ca_serial_file: "priv/ssl/ca-cert.srl",
     ca_serial_backup_file: "priv/ssl/ca-cert.srl.backup",
+    # Base directory for tenant CA certificates (per-tenant trust store)
+    # Individual tenant CA certs stored at: priv/ssl/tenants/{tenant_id}/ca_certs/
+    ca_cert_base_dir: "priv/ssl",
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage"
   ],

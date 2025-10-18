@@ -308,7 +308,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         create_empty_storage_result()
 
       body when is_binary(body) ->
-        redacted_body = DataRedactor.redact_body(body, tenant_id)
+        # Decompress request body if compressed (for consistency with response handling)
+        {decompressed_body, was_decompressed} =
+          BodyStorage.decompress_response_body(body, prepared_request.headers)
+
+        redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
 
         content_type =
           ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
@@ -320,7 +324,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                tenant_id,
                prepared_request.headers,
                prepared_request.url,
-               tenant
+               tenant,
+               was_decompressed
              ) do
           {:ok, result} ->
             result
@@ -351,7 +356,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         create_empty_storage_result()
 
       body when is_binary(body) ->
-        redacted_body = DataRedactor.redact_body(body, tenant_id)
+        # Decompress the response body for database storage and broadcasting
+        # The client receives the original compressed response
+        {decompressed_body, was_decompressed} =
+          BodyStorage.decompress_response_body(body, normalized_headers)
+
+        redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
         content_type = ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
 
         case BodyStorage.store_body(
@@ -361,7 +371,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                tenant_id,
                redacted_headers,
                url,
-               tenant
+               tenant,
+               was_decompressed
              ) do
           {:ok, result} ->
             result
@@ -380,7 +391,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp store_error_body(error_body, record_id, content_type, tenant_id, url, tenant) do
-    case BodyStorage.store_body(error_body, content_type, record_id, tenant_id, %{}, url, tenant) do
+    case BodyStorage.store_body(
+           error_body,
+           content_type,
+           record_id,
+           tenant_id,
+           %{},
+           url,
+           tenant,
+           false
+         ) do
       {:ok, result} ->
         Logger.debug("Error body storage result: #{inspect(result)}")
         result
@@ -505,7 +525,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       request_content_type: storage_result[:content_type],
       request_body_size: storage_result[:size] || 0,
       request_storage_type: storage_result[:storage_type],
-      request_is_truncated: storage_result[:is_truncated] || false
+      request_is_truncated: storage_result[:is_truncated] || false,
+      request_body_decompressed: storage_result[:was_decompressed] || false
     }
   end
 
@@ -526,7 +547,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       response_content_type: storage_result[:content_type],
       response_body_size: storage_result[:size] || 0,
       response_storage_type: storage_result[:storage_type],
-      response_is_truncated: storage_result[:is_truncated] || false
+      response_is_truncated: storage_result[:is_truncated] || false,
+      response_body_decompressed: storage_result[:was_decompressed] || false
     }
   end
 

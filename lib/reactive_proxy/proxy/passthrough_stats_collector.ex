@@ -792,7 +792,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     per_page = Keyword.get(opts, :per_page, 20)
     sort_by = Keyword.get(opts, :sort_by, :last_accessed)
     sort_order = Keyword.get(opts, :sort_order, :desc)
-    search = Keyword.get(opts, :search, nil)
+    filter = Keyword.get(opts, :filter, nil)
     # Default 5 minutes
     time_range = Keyword.get(opts, :time_range, 5)
 
@@ -809,10 +809,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Merge current and historical data
     all_hosts = merge_host_data(current_hosts, historical_hosts)
 
-    # Apply search filter if provided
+    # Apply filter if provided (supports host and protocol filtering)
     filtered_hosts =
-      if search && search != "" do
-        filter_hosts_by_search(all_hosts, search)
+      if filter && filter != "" do
+        filter_hosts_by_filter(all_hosts, filter)
       else
         all_hosts
       end
@@ -1105,14 +1105,49 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     if DateTime.compare(dt1, dt2) == :gt, do: dt1, else: dt2
   end
 
-  defp filter_hosts_by_search(hosts, search) do
-    search_term = String.downcase(search)
+  defp filter_hosts_by_filter(hosts, filter) do
+    filter_term = String.downcase(filter)
+    Logger.debug("Filtering hosts with filter term: #{inspect(filter_term)}")
+    Logger.debug("Total hosts before filter: #{length(hosts)}")
 
     result =
       Enum.filter(hosts, fn host_data ->
-        String.contains?(String.downcase(host_data.host), search_term)
+        # Check if filter matches host name
+        host_matches = String.contains?(String.downcase(host_data.host), filter_term)
+
+        # Check if filter matches any protocol type
+        protocol_matches =
+          Enum.any?(host_data.types, fn type ->
+            match =
+              case {filter_term, type} do
+                {"http", :http_passthrough} -> true
+                {"https", :https_passthrough} -> true
+                {"https", :https_fallback} -> true
+                {"fallback", :https_fallback} -> true
+                _ -> false
+              end
+
+            if match do
+              Logger.debug(
+                "Protocol match found: filter=#{filter_term}, type=#{type}, host=#{host_data.host}"
+              )
+            end
+
+            match
+          end)
+
+        matches = host_matches || protocol_matches
+
+        if matches do
+          Logger.debug(
+            "Host matched: #{host_data.host}, host_match=#{host_matches}, protocol_match=#{protocol_matches}, types=#{inspect(host_data.types)}"
+          )
+        end
+
+        matches
       end)
 
+    Logger.debug("Total hosts after filter: #{length(result)}")
     result
   end
 

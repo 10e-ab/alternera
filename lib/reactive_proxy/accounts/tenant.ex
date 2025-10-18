@@ -48,13 +48,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :ignored_hosts,
+        :recording_mode,
+        :recorded_hosts,
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
         :protocol_preference,
-        :client_protocol_preference
+        :client_protocol_preference,
+        :websocket_enabled,
+        :retry_policy,
+        :ssl_verification_mode,
+        :ssl_skip_verification_hostnames
       ]
     end
 
@@ -69,13 +75,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :ignored_hosts,
+        :recording_mode,
+        :recorded_hosts,
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
         :protocol_preference,
-        :client_protocol_preference
+        :client_protocol_preference,
+        :websocket_enabled,
+        :retry_policy,
+        :ssl_verification_mode,
+        :ssl_skip_verification_hostnames
       ]
     end
 
@@ -164,6 +176,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
+    attribute :recording_mode, :atom do
+      description "Recording mode: :record_all (default, record everything except ignored_hosts) or :record_selected (record only recorded_hosts)"
+      default :record_all
+      public? true
+      constraints one_of: [:record_all, :record_selected]
+    end
+
+    attribute :recorded_hosts, {:array, :string} do
+      description "List of hostnames that should be recorded (only used when recording_mode is :record_selected)"
+      default []
+      public? true
+    end
+
     # Redaction settings (permanent data removal)
     attribute :redaction_enabled, :boolean do
       description "Enable permanent redaction of sensitive data before storage"
@@ -209,6 +234,33 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints one_of: [:auto, :http1_only]
     end
 
+    attribute :websocket_enabled, :boolean do
+      description "Enable WebSocket support for this tenant"
+      default false
+      public? true
+    end
+
+    attribute :retry_policy, :atom do
+      description "HTTP retry policy for connection errors (disabled, safe, idempotent, all_methods)"
+      default :safe
+      public? true
+      constraints one_of: [:disabled, :safe, :idempotent, :all_methods]
+    end
+
+    # SSL/TLS certificate verification settings
+    attribute :ssl_verification_mode, :atom do
+      description "SSL certificate verification mode (verify_peer, verify_peer_custom_ca, verify_none)"
+      default :verify_peer
+      public? true
+      constraints one_of: [:verify_peer, :verify_peer_custom_ca, :verify_none]
+    end
+
+    attribute :ssl_skip_verification_hostnames, {:array, :string} do
+      description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
+      default []
+      public? true
+    end
+
     create_timestamp :inserted_at
     update_timestamp :updated_at
   end
@@ -220,6 +272,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :mocks, ReactiveProxy.Proxy.Mock
     has_many :api_keys, ReactiveProxy.Accounts.ApiKey
     has_many :certificates, ReactiveProxy.SSL.TenantCertificate
+
+    # SSL/TLS certificate verification
+    has_many :ca_certificates, ReactiveProxy.Accounts.CaCertificate
+    has_many :certificate_errors, ReactiveProxy.Proxy.CertificateError
 
     # For AshAuthentication API key strategy
     has_many :valid_api_keys, ReactiveProxy.Accounts.ApiKey do

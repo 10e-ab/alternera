@@ -1079,6 +1079,53 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                       >
                         {rule.description}
                       </div>
+                      <%!-- Configuration Override Badges --%>
+                      <div
+                        :if={rule.metadata && map_size(rule.metadata) > 0}
+                        class="flex flex-wrap gap-1 mt-2"
+                      >
+                        <%= if rule.metadata["retry_policy"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
+                            title={"Retry: #{rule.metadata["retry_policy"]}"}
+                          >
+                            <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata[
+                              "retry_policy"
+                            ]}
+                          </span>
+                        <% end %>
+                        <%= if rule.metadata["timeout_ms"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+                            title={"Timeout: #{rule.metadata["timeout_ms"]}ms"}
+                          >
+                            <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {rule.metadata[
+                              "timeout_ms"
+                            ]}ms
+                          </span>
+                        <% end %>
+                        <%= if rule.metadata["protocol_preference"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                            title={"Protocol: #{rule.metadata["protocol_preference"]}"}
+                          >
+                            <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata[
+                              "protocol_preference"
+                            ]}
+                          </span>
+                        <% end %>
+                        <%= if rule.metadata["websocket_enabled"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+                            title={"WebSocket: #{rule.metadata["websocket_enabled"]}"}
+                          >
+                            <.icon name="hero-bolt" class="h-3 w-3 mr-1" />
+                            WS: {rule.metadata[
+                              "websocket_enabled"
+                            ]}
+                          </span>
+                        <% end %>
+                      </div>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap">
                       <.link

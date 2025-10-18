@@ -342,7 +342,7 @@ defmodule ReactiveProxy.Proxy.ConnectionPoolManagerTest do
       assert stats2.id == pool_id_2
 
       # Checkout from tenant1's pool
-      {:ok, conn1} = ConnectionPoolManager.checkout(pool_id_1, 1000)
+      {:ok, _conn1} = ConnectionPoolManager.checkout(pool_id_1, 1000)
 
       # Stats should only affect tenant1's pool
       {:ok, updated_stats1} = ConnectionPoolManager.get_pool_stats(pool_id_1)

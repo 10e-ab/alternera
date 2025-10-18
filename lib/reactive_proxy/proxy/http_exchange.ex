@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :request_body_size,
         :request_storage_type,
         :request_is_truncated,
+        :request_body_decompressed,
         :client_ip,
         :user_agent,
         :requested_at,
@@ -56,6 +57,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :response_body_size,
         :response_storage_type,
         :response_is_truncated,
+        :response_body_decompressed,
         :response_time_ms,
         :retry_count,
         :responded_at,
@@ -174,6 +176,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       default false
     end
 
+    attribute :request_body_decompressed, :boolean do
+      description "Whether the request body was decompressed before storage"
+      default false
+    end
+
     attribute :client_ip, :string do
       description "IP address of the client making the request"
     end
@@ -269,6 +276,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     attribute :response_is_truncated, :boolean do
       description "Whether the response body was truncated due to size limits"
+      default false
+    end
+
+    attribute :response_body_decompressed, :boolean do
+      description "Whether the response body was decompressed before storage"
       default false
     end
 

@@ -70,6 +70,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
         :client_ip,
         :client_port,
         :upstream_url,
+        :query_params,
         :upstream_host,
         :upstream_port,
         :protocol,
@@ -189,6 +190,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     attribute :upstream_url, :string do
       allow_nil? false
       description "Full WebSocket URL being proxied to"
+      public? true
+    end
+
+    attribute :query_params, :map do
+      description "Parsed query parameters from the WebSocket URL"
       public? true
     end
 

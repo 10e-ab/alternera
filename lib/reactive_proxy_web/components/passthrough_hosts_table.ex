@@ -5,49 +5,201 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   """
 
   use ReactiveProxyWeb, :html
+  alias Phoenix.LiveView.JS
+
+  attr :host, :string, required: true
+  attr :recording_mode, :atom, default: :record_all
+  attr :id_prefix, :string, default: "passthrough"
+
+  defp passthrough_actions_dropdown(assigns) do
+    ~H"""
+    <div
+      class="relative actions-dropdown"
+      phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}")}
+      data-no-expand="true"
+    >
+      <button
+        type="button"
+        phx-click={JS.toggle(to: "#passthrough_menu_#{@id_prefix}")}
+        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        id={"passthrough_button_#{@id_prefix}"}
+        data-no-expand="true"
+      >
+        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+        <span class="ml-1">Actions</span>
+      </button>
+
+      <div
+        id={"passthrough_menu_#{@id_prefix}"}
+        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
+        style="z-index: 9999;"
+      >
+        <div :if={@recording_mode == :record_selected} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("record_passthrough_host", value: %{host: @host})
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            title="Add exact host to recorded list"
+          >
+            <.icon name="hero-check-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Record Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("record_passthrough_domain", value: %{host: @host})
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            title="Add entire domain to recorded list (includes all subdomains)"
+          >
+            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+            <span>Record Domain</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 
   attr :hosts_data, :map, required: true
   attr :loading, :boolean, default: false
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
+  attr :time_range, :integer, default: 5
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
+  attr :recording_mode, :atom, default: :record_all
 
   def passthrough_hosts_table(assigns) do
     ~H"""
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
-      <%!-- Header with title and search --%>
-      <div class="p-6 border-b border-gray-200 dark:border-gray-700">
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-            All Passthrough Hosts
-            <span :if={@hosts_data} class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
-              ({@hosts_data.total_count} total)
-            </span>
-          </h3>
+    <%!-- Filter Panel --%>
+    <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+      <form phx-change="filter_hosts">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <%!-- Host Filter --%>
+          <div>
+            <label
+              for="host-filter"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+            >
+              Host
+            </label>
+            <input
+              type="text"
+              id="host-filter"
+              name="host_filter"
+              value={Map.get(@hosts_data || %{}, :host_filter, "")}
+              phx-debounce="300"
+              placeholder="Search host..."
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+            />
+          </div>
 
-          <%!-- Search input --%>
-          <div class="relative">
-            <form phx-change="search_hosts">
-              <input
-                type="text"
-                name="search"
-                value={Map.get(@hosts_data || %{}, :search, "")}
-                phx-debounce="300"
-                placeholder="Search hosts..."
-                class="pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white"
-              />
-            </form>
-            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                />
-              </svg>
-            </div>
+          <%!-- Protocol Filter --%>
+          <div>
+            <label
+              for="protocol-filter"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+            >
+              Type
+            </label>
+            <select
+              id="protocol-filter"
+              name="protocol_filter"
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="" selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == ""}>
+                All
+              </option>
+              <option
+                value="https"
+                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "https"}
+              >
+                HTTPS
+              </option>
+              <option
+                value="http"
+                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "http"}
+              >
+                HTTP
+              </option>
+              <option
+                value="fallback"
+                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "fallback"}
+              >
+                Fallback
+              </option>
+            </select>
+          </div>
+
+          <%!-- Time Range Filter --%>
+          <div>
+            <label
+              for="time-range"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+            >
+              Time Range
+            </label>
+            <select
+              id="time-range"
+              name="time_range"
+              phx-change="change_time_range"
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
+              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
+              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
+              <option value="60" selected={@time_range == 60}>Last hour</option>
+              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
+              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
+              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
+              <option value="20160" selected={@time_range == 20160}>Last 14 days</option>
+              <option value="43200" selected={@time_range == 43200}>Last 30 days</option>
+            </select>
           </div>
         </div>
+
+        <%!-- Filter Actions --%>
+        <div class="flex items-center justify-end gap-2 mt-4">
+          <.button type="button" phx-click="clear_passthrough_filters">
+            Clear Filters
+          </.button>
+          <span
+            :if={@paused && @pending_updates > 0}
+            class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+          >
+            {@pending_updates} pending
+          </span>
+          <.button
+            type="button"
+            phx-click="toggle_pause"
+            phx-disable-with="Processing..."
+            class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+          >
+            <%= if @paused do %>
+              <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+            <% end %>
+          </.button>
+        </div>
+      </form>
+    </div>
+
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
+      <%!-- Header with title --%>
+      <div class="p-6 border-b border-gray-200 dark:border-gray-700">
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+          All Passthrough Hosts
+          <span :if={@hosts_data} class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
+            ({@hosts_data.total_count} total)
+          </span>
+        </h3>
       </div>
 
       <%!-- Table --%>
@@ -58,12 +210,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               <th scope="col" class="px-6 py-3 text-left">
                 <button
                   phx-click="sort_hosts"
-                  phx-value-field="name"
+                  phx-value-field="last_accessed"
                   class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
                 >
-                  Host
+                  Last Accessed
                   <.sort_indicator
-                    field="name"
+                    field="last_accessed"
                     current_sort={@hosts_data[:sort_by]}
                     sort_order={@hosts_data[:sort_order]}
                   />
@@ -72,12 +224,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               <th scope="col" class="px-6 py-3 text-left">
                 <button
                   phx-click="sort_hosts"
-                  phx-value-field="last_accessed"
+                  phx-value-field="name"
                   class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
                 >
-                  Last Accessed
+                  Host
                   <.sort_indicator
-                    field="last_accessed"
+                    field="name"
                     current_sort={@hosts_data[:sort_by]}
                     sort_order={@hosts_data[:sort_order]}
                   />
@@ -106,6 +258,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               <th scope="col" class="px-6 py-3 text-left">
                 <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                   Fallback Rate
+                </span>
+              </th>
+              <th
+                :if={@recording_mode == :record_selected}
+                scope="col"
+                class="px-6 py-3 text-right"
+              >
+                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Actions
                 </span>
               </th>
             </tr>
@@ -144,19 +305,19 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               class="hover:bg-gray-50 dark:hover:bg-gray-700"
             >
               <td class="px-6 py-4 whitespace-nowrap">
-                <div
-                  class="text-sm font-medium text-gray-900 dark:text-white max-w-xs overflow-hidden text-ellipsis"
-                  title={host.host}
-                >
-                  {host.host}
-                </div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
                   {format_datetime(host.last_seen)}
                 </div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">
                   {time_ago(host.last_seen)}
+                </div>
+              </td>
+              <td class="px-6 py-4 whitespace-nowrap">
+                <div
+                  class="text-sm font-medium text-gray-900 dark:text-white max-w-xs overflow-hidden text-ellipsis"
+                  title={host.host}
+                >
+                  {host.host}
                 </div>
               </td>
               <td class="px-6 py-4 whitespace-nowrap">
@@ -196,77 +357,143 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   -
                 </div>
               </td>
+              <td
+                :if={@recording_mode == :record_selected}
+                class="px-6 py-4 whitespace-nowrap text-right"
+              >
+                <.passthrough_actions_dropdown
+                  host={host.host}
+                  recording_mode={@recording_mode}
+                  id_prefix={"passthrough_#{host.host |> String.replace(".", "_")}"}
+                />
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <%!-- Pagination --%>
+      <%!-- Pagination Controls --%>
       <div
-        :if={@hosts_data && @hosts_data.total_pages > 1}
-        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700"
+        :if={@hosts_data && @hosts_data.total_count > 0}
+        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
       >
-        <div class="flex items-center justify-between">
-          <div class="text-sm text-gray-700 dark:text-gray-300">
-            Showing
-            <span class="font-medium">{(@hosts_data.page - 1) * @hosts_data.per_page + 1}</span>
-            to
-            <span class="font-medium">
-              {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)}
-            </span>
-            of <span class="font-medium">{@hosts_data.total_count}</span>
-            hosts
+        <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
+          <div>
+            <p class="text-sm text-gray-700 dark:text-gray-300">
+              Showing
+              <span class="font-medium">{(@hosts_data.page - 1) * @hosts_data.per_page + 1}</span>
+              to
+              <span class="font-medium">
+                {min(
+                  @hosts_data.page * @hosts_data.per_page,
+                  @hosts_data.total_count
+                )}
+              </span>
+              of <span class="font-medium">{@hosts_data.total_count}</span>
+              hosts
+            </p>
           </div>
-
-          <div class="flex gap-2">
-            <button
-              phx-click="change_hosts_page"
-              phx-value-page={@hosts_data.page - 1}
-              disabled={@hosts_data.page <= 1}
-              class={[
-                "px-3 py-1 text-sm rounded-md",
-                @hosts_data.page <= 1 &&
-                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
-                @hosts_data.page > 1 &&
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-              ]}
+          <div>
+            <nav
+              class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
+              aria-label="Pagination"
             >
-              Previous
-            </button>
-
-            <%!-- Page numbers --%>
-            <div class="flex gap-1">
-              <%= for page <- pagination_range(@hosts_data.page, @hosts_data.total_pages) do %>
+              <button
+                phx-click="change_hosts_page"
+                phx-value-page={@hosts_data.page - 1}
+                disabled={@hosts_data.page <= 1}
+                class={[
+                  "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
+                  if @hosts_data.page <= 1 do
+                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                  else
+                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
+                  end
+                ]}
+              >
+                <span class="sr-only">Previous</span>
+                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+              <%!-- Page numbers --%>
+              <%= for page_num <- pagination_range(@hosts_data.page, @hosts_data.total_pages) do %>
                 <button
                   phx-click="change_hosts_page"
-                  phx-value-page={page}
+                  phx-value-page={page_num}
                   class={[
-                    "px-3 py-1 text-sm rounded-md",
-                    page == @hosts_data.page && "bg-blue-500 text-white",
-                    page != @hosts_data.page &&
+                    "relative inline-flex items-center px-4 py-2 text-sm font-medium",
+                    if page_num == @hosts_data.page do
+                      "z-10 bg-blue-600 text-white border-blue-600"
+                    else
                       "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+                    end
                   ]}
                 >
-                  {page}
+                  {page_num}
                 </button>
               <% end %>
-            </div>
 
-            <button
-              phx-click="change_hosts_page"
-              phx-value-page={@hosts_data.page + 1}
-              disabled={@hosts_data.page >= @hosts_data.total_pages}
-              class={[
-                "px-3 py-1 text-sm rounded-md",
-                @hosts_data.page >= @hosts_data.total_pages &&
-                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
-                @hosts_data.page < @hosts_data.total_pages &&
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-              ]}
-            >
-              Next
-            </button>
+              <button
+                phx-click="change_hosts_page"
+                phx-value-page={@hosts_data.page + 1}
+                disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
+                class={[
+                  "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
+                  if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
+                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                  else
+                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
+                  end
+                ]}
+              >
+                <span class="sr-only">Next</span>
+                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+            </nav>
           </div>
+        </div>
+        <div class="flex flex-1 justify-between sm:hidden">
+          <button
+            phx-click="change_hosts_page"
+            phx-value-page={@hosts_data.page - 1}
+            disabled={@hosts_data.page <= 1}
+            class={[
+              "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+              if @hosts_data.page <= 1 do
+                "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+              else
+                "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+              end
+            ]}
+          >
+            Previous
+          </button>
+          <button
+            phx-click="change_hosts_page"
+            phx-value-page={@hosts_data.page + 1}
+            disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
+            class={[
+              "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+              if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
+                "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+              else
+                "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
+              end
+            ]}
+          >
+            Next
+          </button>
         </div>
       </div>
     </div>
@@ -369,20 +596,23 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
   defp fallback_rate_class(_), do: "text-sm font-medium text-yellow-600 dark:text-yellow-400"
 
-  defp pagination_range(_current_page, total_pages) when total_pages <= 7 do
-    1..total_pages
-  end
-
   defp pagination_range(current_page, total_pages) do
-    cond do
-      current_page <= 3 ->
-        1..5
+    # Show up to 7 page buttons
+    max_buttons = 7
+    half = div(max_buttons, 2)
 
-      current_page >= total_pages - 2 ->
-        (total_pages - 4)..total_pages
+    cond do
+      total_pages <= max_buttons ->
+        1..total_pages |> Enum.to_list()
+
+      current_page <= half ->
+        1..min(max_buttons, total_pages) |> Enum.to_list()
+
+      current_page >= total_pages - half ->
+        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
 
       true ->
-        (current_page - 2)..(current_page + 2)
+        (current_page - half)..(current_page + half) |> Enum.to_list()
     end
   end
 end

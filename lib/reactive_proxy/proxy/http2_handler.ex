@@ -211,8 +211,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             Logger.error("[HTTP/2] Read error: #{inspect(reason)}")
         end
 
-      # Note: read_frame/1 only returns {:ok, ...} or {:need_more_data, ...}
-      # so we don't need an {:error, ...} clause here
+        # Note: read_frame/1 only returns {:ok, ...} or {:need_more_data, ...}
+        # so we don't need an {:error, ...} clause here
     end
   end
 
@@ -337,29 +337,32 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     padded = (flags &&& 0x08) == 0x08
     priority = (flags &&& 0x20) == 0x20
 
-    {fragment, _rest} = case {padded, priority, payload} do
-      {true, true, <<pad_len::8, _e_and_dep::32, _weight::8, rest::binary>>} ->
-        # Both PADDED and PRIORITY flags set
-        fragment_len = byte_size(rest) - pad_len
-        <<frag::binary-size(fragment_len), padding::binary>> = rest
-        {frag, padding}
+    {fragment, _rest} =
+      case {padded, priority, payload} do
+        {true, true, <<pad_len::8, _e_and_dep::32, _weight::8, rest::binary>>} ->
+          # Both PADDED and PRIORITY flags set
+          fragment_len = byte_size(rest) - pad_len
+          <<frag::binary-size(fragment_len), padding::binary>> = rest
+          {frag, padding}
 
-      {true, false, <<pad_len::8, rest::binary>>} ->
-        # Only PADDED flag set
-        fragment_len = byte_size(rest) - pad_len
-        <<frag::binary-size(fragment_len), padding::binary>> = rest
-        {frag, padding}
+        {true, false, <<pad_len::8, rest::binary>>} ->
+          # Only PADDED flag set
+          fragment_len = byte_size(rest) - pad_len
+          <<frag::binary-size(fragment_len), padding::binary>> = rest
+          {frag, padding}
 
-      {false, true, <<_e_and_dep::32, _weight::8, rest::binary>>} ->
-        # Only PRIORITY flag set
-        {rest, <<>>}
+        {false, true, <<_e_and_dep::32, _weight::8, rest::binary>>} ->
+          # Only PRIORITY flag set
+          {rest, <<>>}
 
-      {false, false, data} ->
-        # No flags, entire payload is the header block fragment
-        {data, <<>>}
-    end
+        {false, false, data} ->
+          # No flags, entire payload is the header block fragment
+          {data, <<>>}
+      end
 
-    Logger.debug("[HTTP/2] Extracted header fragment: #{byte_size(fragment)} bytes (from #{byte_size(payload)} total)")
+    Logger.debug(
+      "[HTTP/2] Extracted header fragment: #{byte_size(fragment)} bytes (from #{byte_size(payload)} total)"
+    )
 
     # Decode HPACK-compressed headers
     case HPAX.decode(fragment, state.recv_hpack_state) do
@@ -738,7 +741,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     method = String.downcase(request_data.method)
 
     # Use HttpClientAdapter to make the request
-    # decode_body: true (default) - automatically decompress gzip/br responses
+    # decode_body: false - keep original compressed response for client forwarding
+    # We'll decompress separately for database storage and broadcasting
     case HttpClientAdapter.request(
            String.to_atom(method),
            url,
@@ -747,7 +751,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            tenant_id: tenant_id || "default",
            timeout: 60_000,
            follow_redirects: false,
-           decode_body: true
+           decode_body: false
          ) do
       {:ok, %Req.Response{} = response} ->
         {:ok, response}
@@ -775,7 +779,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     ]
 
     # Filter and add regular headers
-    # Note: content-encoding is removed because we decompress the body before forwarding
+    # Note: We keep content-encoding since we're forwarding the original compressed response
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
@@ -787,8 +791,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "proxy-authorization",
           "trailer",
           "upgrade",
-          "proxy-connection",
-          "content-encoding"
+          "proxy-connection"
         ]
       end)
       |> Enum.flat_map(fn
@@ -828,7 +831,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Send DATA frames, chunking body if it exceeds max_frame_size
   # Only the last frame gets END_STREAM flag
-  defp send_data_frames(state, stream_id, body, max_frame_size) when byte_size(body) <= max_frame_size do
+  defp send_data_frames(state, stream_id, body, max_frame_size)
+       when byte_size(body) <= max_frame_size do
     # Body fits in a single frame, send with END_STREAM
     data_frame = build_frame(@frame_type_data, 0x01, stream_id, body)
     socket_send(state, data_frame)
@@ -842,7 +846,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     send_data_chunks(state, stream_id, body, max_frame_size, 0, body_size)
   end
 
-  defp send_data_chunks(state, stream_id, body, max_frame_size, offset, total_size) when offset + max_frame_size >= total_size do
+  defp send_data_chunks(state, stream_id, body, max_frame_size, offset, total_size)
+       when offset + max_frame_size >= total_size do
     # Last chunk, send with END_STREAM flag
     remaining = total_size - offset
     chunk = binary_part(body, offset, remaining)

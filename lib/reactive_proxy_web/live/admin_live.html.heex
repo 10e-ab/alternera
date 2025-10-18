@@ -94,7 +94,7 @@
               <%= for user <- @users do %>
                 <tr
                   class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
-                  phx-click={JS.navigate(~p"/users/#{user.id}")}
+                  phx-click={JS.navigate("/users/#{user.id}#{@query_string}")}
                 >
                   <td class="px-6 py-4 whitespace-nowrap">
                     <div>
@@ -201,7 +201,7 @@
               <%= for tenant <- @tenants do %>
                 <tr
                   class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
-                  phx-click={JS.navigate(~p"/tenants/#{tenant.id}")}
+                  phx-click={JS.navigate("/tenants/#{tenant.id}#{@query_string}")}
                 >
                   <td class="px-6 py-4 whitespace-nowrap">
                     <div class="text-sm font-medium text-gray-900 dark:text-white">
