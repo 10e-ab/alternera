@@ -54,8 +54,9 @@ defmodule ReactiveProxy.SettingsCache do
   Get the recorded hosts list from cached settings for a specific tenant.
   Only relevant when recording_mode is :record_selected.
   Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
   """
-  def get_recorded_hosts(tenant_id \\ nil) do
+  def get_recorded_hosts(tenant_id) when not is_nil(tenant_id) do
     # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_recorded_hosts, normalized_id})
@@ -74,8 +75,6 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   # Helper function to normalize tenant_id to string format
-  defp normalize_tenant_id(nil), do: nil
-
   defp normalize_tenant_id(tenant_id) when is_binary(tenant_id) do
     case byte_size(tenant_id) do
       16 ->
@@ -123,67 +122,35 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def handle_call({:get_settings, tenant_id}, _from, state) do
-    settings =
-      if tenant_id do
-        tenant_settings = Map.get(state.tenant_settings, tenant_id, %{})
-
-        tenant_settings
-      else
-        %{}
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
     {:reply, settings, state}
   end
 
   @impl true
   def handle_call({:get_ignored_hosts, tenant_id}, _from, state) do
-    settings =
-      if tenant_id do
-        Map.get(state.tenant_settings, tenant_id, %{})
-      else
-        %{}
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
     ignored_hosts = settings[:ignored_hosts] || []
     {:reply, ignored_hosts, state}
   end
 
   @impl true
   def handle_call({:get_recording_mode, tenant_id}, _from, state) do
-    settings =
-      if tenant_id do
-        Map.get(state.tenant_settings, tenant_id, %{})
-      else
-        %{}
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
     recording_mode = settings[:recording_mode] || :record_all
     {:reply, recording_mode, state}
   end
 
   @impl true
   def handle_call({:get_recorded_hosts, tenant_id}, _from, state) do
-    settings =
-      if tenant_id do
-        Map.get(state.tenant_settings, tenant_id, %{})
-      else
-        %{}
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
     recorded_hosts = settings[:recorded_hosts] || []
     {:reply, recorded_hosts, state}
   end
 
   @impl true
   def handle_call({:get_active_certificate_id, tenant_id}, _from, state) do
-    active_cert_id =
-      if tenant_id do
-        settings = Map.get(state.tenant_settings, tenant_id, %{})
-        Map.get(settings, :active_certificate_id)
-      else
-        nil
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
+    active_cert_id = Map.get(settings, :active_certificate_id)
     {:reply, active_cert_id, state}
   end
 

@@ -88,7 +88,7 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
         host_pattern: "example.com",
         compiled_pattern: RoutingRuleMatcher.compile_pattern("example.com"),
         conditions: [
-          %{"type" => "path", "pattern" => "/api/*", "comparison" => "matches"}
+          %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"}
         ]
       }
 
@@ -104,7 +104,7 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
         host_pattern: "example.com",
         compiled_pattern: RoutingRuleMatcher.compile_pattern("example.com"),
         conditions: [
-          %{"type" => "method", "value" => "POST", "comparison" => "equals"}
+          %{"type" => "method", "value" => "POST", "operator" => "equals"}
         ]
       }
 
@@ -120,7 +120,7 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
         host_pattern: "example.com",
         compiled_pattern: RoutingRuleMatcher.compile_pattern("example.com"),
         conditions: [
-          %{"type" => "protocol", "value" => "https", "comparison" => "equals"}
+          %{"type" => "protocol", "value" => "https", "operator" => "equals"}
         ]
       }
 
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
             "type" => "headers",
             "pattern" => "X-Custom-*",
             "value" => "test",
-            "comparison" => "equals"
+            "operator" => "equals"
           }
         ]
       }
@@ -168,7 +168,7 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
           %{
             "type" => "query",
             "pattern" => "api_key",
-            "comparison" => "exists"
+            "operator" => "exists"
           }
         ]
       }
@@ -193,8 +193,8 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
         host_pattern: "example.com",
         compiled_pattern: RoutingRuleMatcher.compile_pattern("example.com"),
         conditions: [
-          %{"type" => "method", "value" => "POST", "comparison" => "equals"},
-          %{"type" => "path", "pattern" => "/api/*", "comparison" => "matches"}
+          %{"type" => "method", "value" => "POST", "operator" => "equals"},
+          %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"}
         ]
       }
 
@@ -244,7 +244,7 @@ defmodule ReactiveProxy.RoutingRules.MatcherTest do
         host_pattern: "example.com",
         compiled_pattern: RoutingRuleMatcher.compile_pattern("example.com"),
         conditions: [
-          %{"type" => "headers", "pattern" => "X-Test", "comparison" => "exists"}
+          %{"type" => "headers", "pattern" => "X-Test", "operator" => "exists"}
         ]
       }
 

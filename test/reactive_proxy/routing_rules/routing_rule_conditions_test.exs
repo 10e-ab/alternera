@@ -329,7 +329,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
           :update,
           %{
             conditions: [
-              %{"type" => "scheme", "value" => "https"},
+              %{"type" => "protocol", "value" => "https"},
               %{"type" => "port", "value" => 443}
             ],
             request_transformations: [
@@ -347,7 +347,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
       assert length(updated_rule.request_transformations) == 1
       assert length(updated_rule.response_transformations) == 1
 
-      assert Enum.at(updated_rule.conditions, 0)["type"] == "scheme"
+      assert Enum.at(updated_rule.conditions, 0)["type"] == "protocol"
       assert Enum.at(updated_rule.request_transformations, 0)["type"] == "path"
       assert Enum.at(updated_rule.response_transformations, 0)["add"]["X-Processed"] == "true"
     end
