@@ -10,6 +10,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Page size for pagination and stream limits
+  @page_size 20
+
   @impl true
   def mount(params, _session, socket) do
     # Get current user and their tenant
@@ -85,7 +88,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:active_filter_count, active_count)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
-      |> assign(:per_page, get_row_limit(initial_filters))
+      |> assign(:per_page, @page_size)
       |> assign(:total_pages, 0)
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
@@ -163,8 +166,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     active_count = count_active_filters(filters)
 
     # Check if page size changed
-    old_page_size = get_row_limit(socket.assigns.filters)
-    new_page_size = get_row_limit(filters)
+    old_page_size = @page_size
+    new_page_size = @page_size
 
     socket =
       socket
@@ -318,7 +321,9 @@ defmodule ReactiveProxyWeb.SearchLive do
         {:ok, exchange} ->
           # Mark as collapsed
           socket
-          |> stream_insert(:http_exchanges, Map.merge(exchange, %{id: row_id, expanded: false}))
+          |> stream_insert(:http_exchanges, Map.merge(exchange, %{id: row_id, expanded: false}),
+            limit: @page_size
+          )
 
         _ ->
           socket
@@ -686,7 +691,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp load_and_filter_data(socket) do
     # Get page size from row_limit filter
-    per_page = get_row_limit(socket.assigns.filters)
+    per_page = @page_size
 
     # Calculate date range from filters
     date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
@@ -1207,15 +1212,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Filter helper functions - get page size from row_limit filter
-  defp get_row_limit(filters) do
-    case Integer.parse(filters["row_limit"] || "100") do
-      {limit, _} when limit in [20, 50, 100, 200, 500] -> limit
-      {limit, _} when limit > 0 and limit <= 1000 -> limit
-      _ -> 100
-    end
-  end
-
   # Calculate date range from filters
   defp calculate_date_range(filters, timezone) do
     case filters["time_range"] do
@@ -1424,7 +1420,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
             # Update the stream item with the detailed data
             socket
-            |> stream_insert(:http_exchanges, detailed_exchange)
+            |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
 
           {:error, _} ->
             socket

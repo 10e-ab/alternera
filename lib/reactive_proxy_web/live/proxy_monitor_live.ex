@@ -24,9 +24,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Telemetry event prefixes
   @telemetry_prefix [:reactive_proxy, :live_view, :proxy_monitor]
   @health_check_interval 5_000
-  # Removed unused @default_stream_size - now uses row_limit filter dynamically
-  # Messages per second to trigger protection (removed unused @high_load_threshold)
-  # Removed unused @batch_size module attribute
+
+  # Page size for pagination and stream limits
+  # Controls both the number of items loaded per page and the max items in DOM
+  @page_size 20
 
   @impl true
   def mount(params, _session, socket) do
@@ -94,7 +95,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     total_count = count_http_exchanges_with_time(time_range, socket.assigns.current_user)
 
     # Load first page of data with pagination
-    per_page = 20
+    per_page = @page_size
 
     exchanges =
       load_http_exchanges_with_time(
@@ -149,7 +150,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:mask_query_params, mask_query_params)
       # Pagination for recorded traffic
       |> assign(:recorded_page, 1)
-      |> assign(:recorded_per_page, per_page)
+      |> assign(:recorded_per_page, @page_size)
       |> assign(:recorded_total_count, total_count)
       |> assign(:recorded_time_range, time_range)
       |> assign(:message_buffer, {[], []})
@@ -177,7 +178,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_data, nil)
       |> assign(:hosts_loading, false)
       |> assign(:hosts_page, 1)
-      |> assign(:hosts_per_page, 20)
+      |> assign(:hosts_per_page, @page_size)
       |> assign(:hosts_sort_by, :last_accessed)
       |> assign(:hosts_sort_order, :desc)
       |> assign(:hosts_filter, "")
@@ -187,7 +188,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:ws_time_range, time_range)
       # Pagination for applied rules
       |> assign(:rules_page, 1)
-      |> assign(:rules_per_page, 20)
+      |> assign(:rules_per_page, @page_size)
       |> assign(:rules_total_count, 0)
       |> assign(:expanded_rules, MapSet.new())
       # Initialize Applied Rules filters
@@ -217,7 +218,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:ws_sessions_empty, true)
       # Pagination for WebSocket sessions
       |> assign(:ws_page, 1)
-      |> assign(:ws_per_page, 20)
+      |> assign(:ws_per_page, @page_size)
       |> assign(:ws_total_count, 0)
       # Initialize WebSocket session filters from URL params
       |> then(fn socket ->
@@ -268,11 +269,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:expanded_ws_messages, MapSet.new())
       # Pagination for WebSocket messages
       |> assign(:ws_messages_page, 1)
-      |> assign(:ws_messages_per_page, 20)
+      |> assign(:ws_messages_per_page, @page_size)
       |> stream(:ws_messages_stream, [], reset: true)
       # Initialize errors tab
       |> assign(:errors_page, 1)
-      |> assign(:errors_per_page, 20)
+      |> assign(:errors_per_page, @page_size)
       |> assign(:errors_total_count, 0)
       |> assign(:errors_displayed_count, 0)
       |> assign(:errors_time_range, time_range)
@@ -668,9 +669,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             socket
             |> stream_insert(:http_exchanges, new_exchange,
               at: 0,
-              limit: get_stream_limit(socket.assigns.filters)
+              limit: @page_size
             )
-            |> update(:displayed_count, &min(&1 + 1, get_stream_limit(socket.assigns.filters)))
+            |> update(:displayed_count, &min(&1 + 1, @page_size))
             |> update(:total_count, &(&1 + 1))
             |> assign(:last_request_id, request.id)
 
@@ -726,7 +727,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket =
           socket
           |> stream_delete(:http_exchanges, %{id: temp_request_id})
-          |> stream_insert(:http_exchanges, updated_exchange, at: 0)
+          |> stream_insert(:http_exchanges, updated_exchange,
+            at: 0,
+            limit: @page_size
+          )
 
         {:noreply, socket}
       else
@@ -850,7 +854,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           :passthrough_hosts_map,
           Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
         )
-        |> stream_insert(:passthrough_hosts, host_entry)
+        |> stream_insert(:passthrough_hosts, host_entry, at: 0, limit: @page_size)
 
       {:noreply, socket}
     else
@@ -946,7 +950,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         if DateTime.compare(session.connected_at, start_time) != :lt do
           socket =
             socket
-            |> stream_insert(:websocket_sessions, session, at: 0)
+            |> stream_insert(:websocket_sessions, session, at: 0, limit: @page_size)
 
           {:noreply, socket}
         else
@@ -967,7 +971,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       else
         socket =
           socket
-          |> stream_insert(:websocket_sessions, session)
+          |> stream_insert(:websocket_sessions, session, limit: @page_size)
 
         {:noreply, socket}
       end
@@ -1010,7 +1014,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
           socket =
             socket
-            |> stream_insert(:ws_messages_stream, message_with_session, at: 0)
+            |> stream_insert(:ws_messages_stream, message_with_session, at: 0, limit: @page_size)
 
           {:noreply, socket}
         else
@@ -1030,7 +1034,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       else
         socket =
           socket
-          |> stream_insert(:error_exchanges, error, at: 0)
+          |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
           |> update(:errors_displayed_count, &(&1 + 1))
           |> update(:errors_total_count, &(&1 + 1))
 
@@ -1351,7 +1355,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Clear the display without deleting from database
     socket =
       socket
-      |> stream(:http_exchanges, [], reset: true, limit: get_stream_limit(socket.assigns.filters))
+      |> stream(:http_exchanges, [], reset: true, limit: @page_size)
       |> assign(:displayed_count, 0)
       |> assign(:total_count, 0)
       |> assign(:expanded_rows, MapSet.new())
@@ -1688,7 +1692,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         {:ok, exchange} ->
           # Update the stream item with expanded: false
           socket
-          |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false))
+          |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false),
+            limit: @page_size
+          )
 
         _ ->
           socket
@@ -4802,34 +4808,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     Ash.Query.filter(query, contains(upstream_host, ^upstream_host))
   end
 
-  defp get_row_limit(filters) do
-    case filters["row_limit"] do
-      nil ->
-        50
-
-      "" ->
-        50
-
-      limit_str when is_binary(limit_str) ->
-        case Integer.parse(limit_str) do
-          {limit, ""} when limit > 0 and limit <= 50 -> limit
-          _ -> 50
-        end
-
-      limit when is_integer(limit) and limit > 0 and limit <= 50 ->
-        limit
-
-      _ ->
-        50
-    end
-  end
-
-  # Get the stream limit based on user's row_limit setting
-  # This ensures the stream respects the user's configured limit
-  defp get_stream_limit(filters) do
-    get_row_limit(filters)
-  end
-
   # Validate row limit is within acceptable range
   defp validate_row_limit(row_limit_str) when is_binary(row_limit_str) do
     case Integer.parse(row_limit_str) do
@@ -5430,7 +5408,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
             # Update the stream item with the detailed data
             socket
-            |> stream_insert(:http_exchanges, detailed_exchange)
+            |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
 
           {:error, _} ->
             socket
