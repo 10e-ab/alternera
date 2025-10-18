@@ -4,8 +4,7 @@
 
 ### High Priority
 - [ ] Add some sort of rate limiting to the UI
-- [ ] The proxy authentication is not showing up in the UI if there is proxy authentication created
-- [ ] Create new api key is broken
+- [x] Create new api key is broken
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool
@@ -16,7 +15,6 @@
 ### Components & Code Quality
 - [ ] Can we use the table component when creating our custom request/response view?
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
-- [ ] We have client_expanded_row and expand_row event handlers, do we need both
 
 ### Settings & Configuration
 - [ ] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
@@ -39,7 +37,6 @@
 - [ ] We should support chunked responses from the proxy
 
 ### Features
-- [ ] Add support to MCP to get/download large payloads/files (if possible)
 
 ## Code Quality & Refactoring
 
@@ -59,6 +56,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] The proxy authentication is not showing up in the UI if there is proxy authentication created
+- [x] We have client_expanded_row and expand_row event handlers, do we need both
+- [x] Add support to MCP to get/download large payloads/files (if possible)
 - [x] JsonFormatter is not a component - Moved from components/ to lib/reactive_proxy_web/ as a utility module
 - [x] Add support for showing ssl error messages in the UI
 - [x] Show when bypass/proxy mode gets triggered in the UI

@@ -1312,31 +1312,12 @@
 
           <%!-- Create new proxy user --%>
           <div class="mb-6">
-            <div class="flex gap-2">
-              <input
-                type="text"
-                id="new_proxy_display_name"
-                placeholder="Display name (shown in logs)"
-                class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-              <select
-                id="new_proxy_auth_mode"
-                class="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="basic">Password Only</option>
-                <option value="ip">IP Address Only</option>
-                <option value="both">Password + IP Address</option>
-              </select>
-              <button
-                phx-click="create_proxy_user"
-                phx-value-display_name=""
-                phx-value-auth_mode=""
-                onclick="this.setAttribute('phx-value-display_name', document.getElementById('new_proxy_display_name').value); this.setAttribute('phx-value-auth_mode', document.getElementById('new_proxy_auth_mode').value)"
-                class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
-              >
-                Create Proxy User
-              </button>
-            </div>
+            <button
+              phx-click="show_create_proxy_user_modal"
+              class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
+            >
+              Create Proxy User
+            </button>
           </div>
 
           <%!-- New proxy user credentials display --%>
@@ -2826,6 +2807,86 @@
               </div>
             </form>
           <% end %>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Create Proxy User Modal --%>
+  <%= if @show_create_proxy_user_modal do %>
+    <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+      <div class="flex items-center justify-center min-h-screen p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+          <h2 class="text-lg font-bold mb-4 text-gray-900 dark:text-white">Create Proxy User</h2>
+
+          <form phx-submit="create_proxy_user" phx-change="update_create_proxy_user_form">
+            <div class="space-y-4">
+              <%= if @create_proxy_user_error do %>
+                <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                  <p class="text-sm text-red-800 dark:text-red-200">{@create_proxy_user_error}</p>
+                </div>
+              <% end %>
+
+              <div>
+                <label
+                  for="create_proxy_user_display_name"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Display Name <span class="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="create_proxy_user_display_name"
+                  name="create_proxy_user_form[display_name]"
+                  value={@create_proxy_user_form["display_name"]}
+                  required
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  placeholder="e.g., Mobile App, CI/CD Pipeline"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Name shown in logs to identify this proxy user
+                </p>
+              </div>
+
+              <div>
+                <label
+                  for="create_proxy_user_auth_mode"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Authentication Mode
+                </label>
+                <select
+                  id="create_proxy_user_auth_mode"
+                  name="create_proxy_user_form[auth_mode]"
+                  value={@create_proxy_user_form["auth_mode"]}
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="basic">Password Only</option>
+                  <option value="ip">IP Address Only</option>
+                  <option value="both">Password + IP Address</option>
+                </select>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  How this proxy user will authenticate
+                </p>
+              </div>
+
+              <div class="flex justify-end space-x-3 pt-4">
+                <button
+                  type="button"
+                  phx-click="hide_create_proxy_user_modal"
+                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                >
+                  Create Proxy User
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       </div>
     </div>

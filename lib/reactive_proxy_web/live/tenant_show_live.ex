@@ -83,6 +83,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:show_add_member_modal, false)
           |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
           |> assign(:add_member_error, nil)
+          |> assign(:show_create_proxy_user_modal, false)
+          |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+          |> assign(:create_proxy_user_error, nil)
           |> assign(:new_proxy_user, nil)
           |> assign(:show_proxy_password, false)
           |> assign(:managing_ip_user, nil)
@@ -414,9 +417,34 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   # Proxy User Management Events
+  def handle_event("show_create_proxy_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_create_proxy_user_modal, true)
+      |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+      |> assign(:create_proxy_user_error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_create_proxy_user_modal", _params, socket) do
+    {:noreply, assign(socket, :show_create_proxy_user_modal, false)}
+  end
+
+  def handle_event(
+        "update_create_proxy_user_form",
+        %{"create_proxy_user_form" => form_params},
+        socket
+      ) do
+    socket = assign(socket, :create_proxy_user_form, form_params)
+    {:noreply, socket}
+  end
+
   def handle_event(
         "create_proxy_user",
-        %{"display_name" => display_name, "auth_mode" => auth_mode},
+        %{
+          "create_proxy_user_form" => %{"display_name" => display_name, "auth_mode" => auth_mode}
+        },
         socket
       ) do
     tenant = socket.assigns.tenant
@@ -443,6 +471,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         socket =
           socket
+          |> assign(:show_create_proxy_user_modal, false)
           |> assign(:new_proxy_user, new_proxy_user)
           |> assign(:show_proxy_password, false)
           |> load_proxy_users(tenant)
@@ -451,11 +480,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:noreply, socket}
 
       {:error, error} ->
+        Logger.error("Failed to create proxy user: #{inspect(error)}")
+
         socket =
-          notify_error(
-            socket,
-            "Failed to create proxy user: #{format_changeset_errors(error)}"
-          )
+          socket
+          |> assign(:create_proxy_user_error, format_changeset_errors(error))
 
         {:noreply, socket}
     end
