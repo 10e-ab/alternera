@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.ReactiveAlertBox do
     ]}>
       <div class={["flex", @icon && "items-center"]}>
         <%= if @icon do %>
-          <.icon name={@icon} class={["w-5 h-5 mr-2", icon_color_class(@variant)]} />
+          <.icon name={@icon} class={"w-5 h-5 mr-2 #{icon_color_class(@variant)}"} />
         <% end %>
         <div class={text_color_class(@variant)}>
           <%= if @message do %>
