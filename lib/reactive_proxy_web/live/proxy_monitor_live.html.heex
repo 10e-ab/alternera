@@ -65,13 +65,17 @@
             color={if @dropped_messages > 0, do: "red", else: "default"}
           />
           <%!-- Message Queue --%>
-          <.reactive_stat_card label="Queue" unit="pending" color={
-            cond do
-              @message_queue_len > 1000 -> "red"
-              @message_queue_len > 100 -> "amber"
-              true -> "default"
-            end
-          }>
+          <.reactive_stat_card
+            label="Queue"
+            unit="pending"
+            color={
+              cond do
+                @message_queue_len > 1000 -> "red"
+                @message_queue_len > 100 -> "amber"
+                true -> "default"
+              end
+            }
+          >
             {@message_queue_len}
           </.reactive_stat_card>
           <%!-- Message Rate --%>
@@ -95,7 +99,7 @@
             unit="circuit"
             color={if @circuit_breaker_open, do: "red", else: "green"}
           >
-            <%= if @circuit_breaker_open, do: "Active", else: "Normal" %>
+            {if @circuit_breaker_open, do: "Active", else: "Normal"}
           </.reactive_stat_card>
         </div>
 
@@ -370,6 +374,37 @@
             tenant_id={@current_tenant_id}
           />
 
+          <%!-- New Messages Notification (shown when not on page 1 and new messages arrived) --%>
+          <div
+            :if={@recorded_page != 1 && @new_messages_count > 0}
+            class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+          >
+            <div class="flex items-center gap-3">
+              <.icon
+                name="hero-information-circle"
+                class="w-5 h-5 text-blue-600 dark:text-blue-400"
+              />
+              <div>
+                <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {@new_messages_count} new {if @new_messages_count == 1,
+                    do: "message",
+                    else: "messages"} received
+                </p>
+                <p class="text-xs text-blue-700 dark:text-blue-300">
+                  New messages are only shown on page 1
+                </p>
+              </div>
+            </div>
+            <.reactive_button
+              variant="outline"
+              size="sm"
+              phx-click="recorded_page_change"
+              phx-value-page="1"
+            >
+              Go to Page 1
+            </.reactive_button>
+          </div>
+
           <%!-- Pagination Controls --%>
           <.reactive_pagination
             current_page={@recorded_page}
@@ -394,6 +429,7 @@
           passthrough_hosts_stream={@streams.passthrough_hosts}
           paused={@paused}
           pending_updates={@pending_updates}
+          new_hosts_count={Map.get(assigns, :new_hosts_count, 0)}
         />
       </div>
 
@@ -413,6 +449,7 @@
           rules_filters={Map.get(assigns, :rules_filters, %{})}
           filter_form={Map.get(assigns, :filter_form)}
           rules_active_filter_count={Map.get(assigns, :rules_active_filter_count, 0)}
+          new_rules_count={Map.get(assigns, :new_rules_count, 0)}
         />
       </div>
 
@@ -980,6 +1017,37 @@
             </table>
           </div>
 
+          <%!-- New Sessions Notification --%>
+          <div
+            :if={@ws_page != 1 && @new_ws_sessions_count > 0}
+            class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+          >
+            <div class="flex items-center gap-3">
+              <.icon
+                name="hero-information-circle"
+                class="w-5 h-5 text-blue-600 dark:text-blue-400"
+              />
+              <div>
+                <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {@new_ws_sessions_count} new {if @new_ws_sessions_count == 1,
+                    do: "session",
+                    else: "sessions"} created
+                </p>
+                <p class="text-xs text-blue-700 dark:text-blue-300">
+                  New sessions are only shown on page 1
+                </p>
+              </div>
+            </div>
+            <.reactive_button
+              variant="outline"
+              size="sm"
+              phx-click="ws_page_change"
+              phx-value-page="1"
+            >
+              Go to Page 1
+            </.reactive_button>
+          </div>
+
           <%!-- Pagination Controls --%>
           <.reactive_pagination
             current_page={@ws_page}
@@ -1255,6 +1323,37 @@
             id="ws-messages-stream"
           />
 
+          <%!-- New Messages Notification --%>
+          <div
+            :if={@ws_messages_page != 1 && @new_ws_messages_count > 0}
+            class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+          >
+            <div class="flex items-center gap-3">
+              <.icon
+                name="hero-information-circle"
+                class="w-5 h-5 text-blue-600 dark:text-blue-400"
+              />
+              <div>
+                <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {@new_ws_messages_count} new {if @new_ws_messages_count == 1,
+                    do: "message",
+                    else: "messages"} received
+                </p>
+                <p class="text-xs text-blue-700 dark:text-blue-300">
+                  New messages are only shown on page 1
+                </p>
+              </div>
+            </div>
+            <.reactive_button
+              variant="outline"
+              size="sm"
+              phx-click="ws_messages_page_change"
+              phx-value-page="1"
+            >
+              Go to Page 1
+            </.reactive_button>
+          </div>
+
           <%!-- Pagination Controls --%>
           <.reactive_pagination
             current_page={@ws_messages_page}
@@ -1376,6 +1475,37 @@
             displayed_count={@errors_displayed_count}
             tenant_id={@current_tenant_id}
           />
+
+          <%!-- New Errors Notification --%>
+          <div
+            :if={@errors_page != 1 && @new_errors_count > 0}
+            class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+          >
+            <div class="flex items-center gap-3">
+              <.icon
+                name="hero-information-circle"
+                class="w-5 h-5 text-blue-600 dark:text-blue-400"
+              />
+              <div>
+                <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {@new_errors_count} new SSL {if @new_errors_count == 1,
+                    do: "error",
+                    else: "errors"} occurred
+                </p>
+                <p class="text-xs text-blue-700 dark:text-blue-300">
+                  New errors are only shown on page 1
+                </p>
+              </div>
+            </div>
+            <.reactive_button
+              variant="outline"
+              size="sm"
+              phx-click="errors_page_change"
+              phx-value-page="1"
+            >
+              Go to Page 1
+            </.reactive_button>
+          </div>
 
           <%!-- Pagination Controls --%>
           <.reactive_pagination

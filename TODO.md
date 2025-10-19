@@ -10,9 +10,14 @@
 - [ ] Add more stats to the monitor page
 - [ ] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
 - [ ] Investigate search performance and possibly redesign the table structure
+- [ ] The filters does not work for broadcasted messages in the monitor page (Solution 1 - reload with required fields)
+- [x] Fix pagination + streaming conflict for ALL tabs - messages now only stream on page 1, notification shown on other pages (Solution 2)
+  - ✅ Recorded Traffic tab
+  - ✅ WebSocket Sessions tab
+  - ✅ WebSocket Messages tab
+  - ✅ SSL Errors tab
 
 ### Components & Code Quality
-- [ ] Can we use the table component when creating our custom request/response view?
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
 
 ### Settings & Configuration
@@ -38,8 +43,7 @@
 
 ## Code Quality & Refactoring
 
-- [ ] Why do we have authorize?: false all over the place?
-- [ ] Clean up and remove unused code
+- [-] Why do we have authorize?: false all over the place? docs/AUTHORIZATION_PATTERN.md
 
 ## Maybe/Future Ideas
 
@@ -54,6 +58,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] Can we use the table component when creating our custom request/response view?
+- [x] Clean up and remove unused code
 - [x] Use module attributes for the common settings
 - [x] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
 - [x] Create new api key is broken

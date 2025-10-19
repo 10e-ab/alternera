@@ -147,6 +147,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:recorded_per_page, @page_size)
       |> assign(:recorded_total_count, total_count)
       |> assign(:recorded_time_range, time_range)
+      |> assign(:new_messages_count, 0)
       |> assign(:message_buffer, {[], []})
       |> assign(:circuit_breaker_open, false)
       |> assign(:message_count, 0)
@@ -176,6 +177,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_sort_by, :last_accessed)
       |> assign(:hosts_sort_order, :desc)
       |> assign(:hosts_filter, "")
+      |> assign(:new_hosts_count, 0)
       # Single time_range from URL params used across all features
       |> assign(:time_range, time_range)
       |> assign(:rules_time_range, time_range)
@@ -185,6 +187,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:rules_per_page, @page_size)
       |> assign(:rules_total_count, 0)
       |> assign(:expanded_rules, MapSet.new())
+      |> assign(:new_rules_count, 0)
       # Initialize Applied Rules filters
       |> assign(:rules_filters, %{
         "rule_name" => "",
@@ -214,6 +217,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:ws_page, 1)
       |> assign(:ws_per_page, @page_size)
       |> assign(:ws_total_count, 0)
+      |> assign(:new_ws_sessions_count, 0)
       # Initialize WebSocket session filters from URL params
       |> then(fn socket ->
         initial_ws_session_filters = %{
@@ -264,12 +268,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       # Pagination for WebSocket messages
       |> assign(:ws_messages_page, 1)
       |> assign(:ws_messages_per_page, @page_size)
+      |> assign(:new_ws_messages_count, 0)
       |> stream(:ws_messages_stream, [], reset: true)
       # Initialize errors tab
       |> assign(:errors_page, 1)
       |> assign(:errors_per_page, @page_size)
       |> assign(:errors_total_count, 0)
       |> assign(:errors_displayed_count, 0)
+      |> assign(:new_errors_count, 0)
       |> assign(:errors_time_range, time_range)
       |> assign(:error_filters, %{
         "host" => "",
@@ -705,79 +711,92 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       {:noreply, socket}
     else
-      # Process if not paused - let Phoenix streams handle size limits
-      # Check if we received just an ID or a full request
-      request =
-        case request_or_id do
-          %{id: _id, method: _} ->
-            # Full request object, use as-is
-            request_or_id
-
-          %{id: id} ->
-            # Just ID, fetch minimal fields for table display
-            # Old format - try to get from HttpExchange
-            tenant_id =
-              socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
-
-            actor = socket.assigns[:current_user] || :system
-
-            opts = [
-              actor: actor,
-              authorize?: socket.assigns[:current_user] != nil
-            ]
-
-            opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
-
-            case Ash.get(HttpExchange, id, opts) do
-              {:ok, req} -> req
-              _ -> nil
-            end
-
-          _ ->
-            nil
-        end
-
-      if request do
-        # Create a minimal exchange object with request data only
-        # This will be replaced when the full exchange arrives
-        new_exchange = %{
-          id: request.id,
-          method: request.method,
-          url: request.url,
-          requested_at: request.requested_at,
-          client_ip: request.client_ip,
-          # Mark that we only have request data (no response yet)
-          status_code: nil,
-          # Include rules_applied field from request or default to false
-          rules_applied: Map.get(request, :rules_applied, false),
-          applied_rule_ids: Map.get(request, :applied_rule_ids, []),
-          # Default to collapsed
-          expanded: false
-        }
-
-        if passes_all_filters(new_exchange, socket.assigns.filters) do
-          socket =
-            socket
-            |> stream_insert(:http_exchanges, new_exchange,
-              at: 0,
-              limit: @page_size
-            )
-            |> update(:displayed_count, &min(&1 + 1, @page_size))
-            |> update(:total_count, &(&1 + 1))
-            |> assign(:last_request_id, request.id)
-
+      # Only process if we're on the recorded traffic tab
+      if socket.assigns.active_tab != "recorded" do
+        # Not on recorded tab, ignore the message
+        {:noreply, socket}
+      else
+        # On recorded tab - check if we're on page 1
+        if socket.assigns.recorded_page != 1 do
+          # Not on page 1, just track the count
+          socket = update(socket, :new_messages_count, &(&1 + 1))
           {:noreply, socket}
         else
-          socket =
-            socket
-            |> update(:total_count, &(&1 + 1))
-            |> assign(:last_request_id, request.id)
+          # Process if not paused - let Phoenix streams handle size limits
+          # Check if we received just an ID or a full request
+          request =
+            case request_or_id do
+              %{id: _id, method: _} ->
+                # Full request object, use as-is
+                request_or_id
 
-          {:noreply, socket}
+              %{id: id} ->
+                # Just ID, fetch minimal fields for table display
+                # Old format - try to get from HttpExchange
+                tenant_id =
+                  socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
+
+                actor = socket.assigns[:current_user] || :system
+
+                opts = [
+                  actor: actor,
+                  authorize?: socket.assigns[:current_user] != nil
+                ]
+
+                opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+                case Ash.get(HttpExchange, id, opts) do
+                  {:ok, req} -> req
+                  _ -> nil
+                end
+
+              _ ->
+                nil
+            end
+
+          if request do
+            # Create a minimal exchange object with request data only
+            # This will be replaced when the full exchange arrives
+            new_exchange = %{
+              id: request.id,
+              method: request.method,
+              url: request.url,
+              requested_at: request.requested_at,
+              client_ip: request.client_ip,
+              # Mark that we only have request data (no response yet)
+              status_code: nil,
+              # Include rules_applied field from request or default to false
+              rules_applied: Map.get(request, :rules_applied, false),
+              applied_rule_ids: Map.get(request, :applied_rule_ids, []),
+              # Default to collapsed
+              expanded: false
+            }
+
+            if passes_all_filters(new_exchange, socket.assigns.filters) do
+              socket =
+                socket
+                |> stream_insert(:http_exchanges, new_exchange,
+                  at: 0,
+                  limit: @page_size
+                )
+                |> update(:displayed_count, &min(&1 + 1, @page_size))
+                |> update(:total_count, &(&1 + 1))
+                |> assign(:last_request_id, request.id)
+
+              {:noreply, socket}
+            else
+              socket =
+                socket
+                |> update(:total_count, &(&1 + 1))
+                |> assign(:last_request_id, request.id)
+
+              {:noreply, socket}
+            end
+          else
+            # Request couldn't be fetched or was nil
+            {:noreply, socket}
+          end
         end
-      else
-        # Request couldn't be fetched or was nil
-        {:noreply, socket}
       end
     end
   end
@@ -793,31 +812,44 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if socket.assigns.paused do
       {:noreply, socket}
     else
-      # Pass the exchange directly without conversion
-      # Just add the expanded state
-      updated_exchange =
-        exchange
-        |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
-
-      if passes_all_filters(updated_exchange, socket.assigns.filters) do
-        # First, remove the temporary request if it exists
-        socket =
-          socket
-          |> stream_delete(:http_exchanges, %{id: temp_request_id})
-          |> stream_insert(:http_exchanges, updated_exchange,
-            at: 0,
-            limit: @page_size
-          )
-
+      # Only process if we're on the recorded traffic tab
+      if socket.assigns.active_tab != "recorded" do
+        # Not on recorded tab, ignore the message
         {:noreply, socket}
       else
-        # Remove the temporary request since the complete exchange doesn't pass filters
-        socket =
-          socket
-          |> stream_delete(:http_exchanges, %{id: temp_request_id})
-          |> update(:displayed_count, &max(0, &1 - 1))
+        # On recorded tab - check if we're on page 1
+        if socket.assigns.recorded_page != 1 do
+          # Not on page 1, just track the count
+          socket = update(socket, :new_messages_count, &(&1 + 1))
+          {:noreply, socket}
+        else
+          # Pass the exchange directly without conversion
+          # Just add the expanded state
+          updated_exchange =
+            exchange
+            |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
 
-        {:noreply, socket}
+          if passes_all_filters(updated_exchange, socket.assigns.filters) do
+            # First, remove the temporary request if it exists
+            socket =
+              socket
+              |> stream_delete(:http_exchanges, %{id: temp_request_id})
+              |> stream_insert(:http_exchanges, updated_exchange,
+                at: 0,
+                limit: @page_size
+              )
+
+            {:noreply, socket}
+          else
+            # Remove the temporary request since the complete exchange doesn't pass filters
+            socket =
+              socket
+              |> stream_delete(:http_exchanges, %{id: temp_request_id})
+              |> update(:displayed_count, &max(0, &1 - 1))
+
+            {:noreply, socket}
+          end
+        end
       end
     end
   end
@@ -851,89 +883,95 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       ) do
     # Stream individual host updates if we're on the passthrough tab
     if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
-      # Create or update the host entry in the stream
-      # Use consistent ID without type to merge all types for the same host
-      host_id = "host-#{host}"
+      # Only stream on page 1, otherwise just count
+      if socket.assigns.hosts_page != 1 do
+        socket = update(socket, :new_hosts_count, &(&1 + 1))
+        {:noreply, socket}
+      else
+        # Create or update the host entry in the stream
+        # Use consistent ID without type to merge all types for the same host
+        host_id = "host-#{host}"
 
-      # Get existing entry from stream if it exists
-      existing =
-        case socket.assigns[:passthrough_hosts_map] do
-          nil -> nil
-          map -> Map.get(map, host_id)
-        end
+        # Get existing entry from stream if it exists
+        existing =
+          case socket.assigns[:passthrough_hosts_map] do
+            nil -> nil
+            map -> Map.get(map, host_id)
+          end
 
-      # Merge with existing data or create new entry
-      host_entry =
-        if existing do
-          # Merge the new data with existing
-          connection_count =
-            if type in [:https_passthrough, :https_fallback] do
-              Map.get(existing, :connection_count, 0) + Map.get(metrics, :connection_count, 0)
-            else
-              Map.get(existing, :connection_count, 0)
-            end
+        # Merge with existing data or create new entry
+        host_entry =
+          if existing do
+            # Merge the new data with existing
+            connection_count =
+              if type in [:https_passthrough, :https_fallback] do
+                Map.get(existing, :connection_count, 0) + Map.get(metrics, :connection_count, 0)
+              else
+                Map.get(existing, :connection_count, 0)
+              end
 
-          request_count =
-            if type == :http_passthrough do
-              Map.get(existing, :request_count, 0) + Map.get(metrics, :request_count, 0)
-            else
-              Map.get(existing, :request_count, 0)
-            end
+            request_count =
+              if type == :http_passthrough do
+                Map.get(existing, :request_count, 0) + Map.get(metrics, :request_count, 0)
+              else
+                Map.get(existing, :request_count, 0)
+              end
 
-          %{
-            id: host_id,
-            host: host,
-            types: Enum.uniq([type | Map.get(existing, :types, [])]),
-            count: connection_count + request_count,
-            connection_count: connection_count,
-            request_count: request_count,
-            bytes_sent: Map.get(existing, :bytes_sent, 0) + Map.get(metrics, :bytes_sent, 0),
-            bytes_received:
-              Map.get(existing, :bytes_received, 0) + Map.get(metrics, :bytes_received, 0),
-            last_seen: timestamp,
-            fallback_count:
-              if(type == :https_fallback,
-                do: Map.get(existing, :fallback_count, 0) + 1,
-                else: Map.get(existing, :fallback_count, 0)
-              ),
-            # Would need to calculate based on total attempts
-            fallback_rate: 0.0
-          }
-        else
-          # New entry
-          connection_count =
-            if type in [:https_passthrough, :https_fallback],
-              do: Map.get(metrics, :connection_count, 0),
-              else: 0
+            %{
+              id: host_id,
+              host: host,
+              types: Enum.uniq([type | Map.get(existing, :types, [])]),
+              count: connection_count + request_count,
+              connection_count: connection_count,
+              request_count: request_count,
+              bytes_sent: Map.get(existing, :bytes_sent, 0) + Map.get(metrics, :bytes_sent, 0),
+              bytes_received:
+                Map.get(existing, :bytes_received, 0) + Map.get(metrics, :bytes_received, 0),
+              last_seen: timestamp,
+              fallback_count:
+                if(type == :https_fallback,
+                  do: Map.get(existing, :fallback_count, 0) + 1,
+                  else: Map.get(existing, :fallback_count, 0)
+                ),
+              # Would need to calculate based on total attempts
+              fallback_rate: 0.0
+            }
+          else
+            # New entry
+            connection_count =
+              if type in [:https_passthrough, :https_fallback],
+                do: Map.get(metrics, :connection_count, 0),
+                else: 0
 
-          request_count =
-            if type == :http_passthrough, do: Map.get(metrics, :request_count, 0), else: 0
+            request_count =
+              if type == :http_passthrough, do: Map.get(metrics, :request_count, 0), else: 0
 
-          %{
-            id: host_id,
-            host: host,
-            types: [type],
-            count: connection_count + request_count,
-            connection_count: connection_count,
-            request_count: request_count,
-            bytes_sent: Map.get(metrics, :bytes_sent, 0),
-            bytes_received: Map.get(metrics, :bytes_received, 0),
-            last_seen: timestamp,
-            fallback_count: if(type == :https_fallback, do: 1, else: 0),
-            fallback_rate: if(type == :https_fallback, do: 100.0, else: 0.0)
-          }
-        end
+            %{
+              id: host_id,
+              host: host,
+              types: [type],
+              count: connection_count + request_count,
+              connection_count: connection_count,
+              request_count: request_count,
+              bytes_sent: Map.get(metrics, :bytes_sent, 0),
+              bytes_received: Map.get(metrics, :bytes_received, 0),
+              last_seen: timestamp,
+              fallback_count: if(type == :https_fallback, do: 1, else: 0),
+              fallback_rate: if(type == :https_fallback, do: 100.0, else: 0.0)
+            }
+          end
 
-      # Update the map for tracking
-      socket =
-        socket
-        |> assign(
-          :passthrough_hosts_map,
-          Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
-        )
-        |> stream_insert(:passthrough_hosts, host_entry, at: 0, limit: @page_size)
+        # Update the map for tracking
+        socket =
+          socket
+          |> assign(
+            :passthrough_hosts_map,
+            Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
+          )
+          |> stream_insert(:passthrough_hosts, host_entry, at: 0, limit: @page_size)
 
-      {:noreply, socket}
+        {:noreply, socket}
+      end
     else
       {:noreply, socket}
     end
@@ -994,26 +1032,32 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        # Load the routing_rule relationship for proper display
-        execution_with_rule =
-          case ReactiveProxy.RoutingRules.get_execution(execution.id,
-                 actor: %{admin: true},
-                 tenant: socket.assigns.current_tenant_id,
-                 load: [:routing_rule]
-               ) do
-            {:ok, loaded_execution} ->
-              loaded_execution
+        # Only stream on page 1, otherwise just count
+        if socket.assigns.rules_page != 1 do
+          socket = update(socket, :new_rules_count, &(&1 + 1))
+          {:noreply, socket}
+        else
+          # Load the routing_rule relationship for proper display
+          execution_with_rule =
+            case ReactiveProxy.RoutingRules.get_execution(execution.id,
+                   actor: %{admin: true},
+                   tenant: socket.assigns.current_tenant_id,
+                   load: [:routing_rule]
+                 ) do
+              {:ok, loaded_execution} ->
+                loaded_execution
 
-            _ ->
-              # Fall back to the original execution if loading fails
-              execution
-          end
+              _ ->
+                # Fall back to the original execution if loading fails
+                execution
+            end
 
-        socket =
-          socket
-          |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
+          socket =
+            socket
+            |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
 
-        {:noreply, socket}
+          {:noreply, socket}
+        end
       end
     else
       {:noreply, socket}
@@ -1027,18 +1071,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        # Check if session is within current time range
-        time_range_minutes = socket.assigns[:ws_time_range] || 5
-        start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
-
-        if DateTime.compare(session.connected_at, start_time) != :lt do
-          socket =
-            socket
-            |> stream_insert(:websocket_sessions, session, at: 0, limit: @page_size)
-
+        # Only stream on page 1, otherwise just count
+        if socket.assigns.ws_page != 1 do
+          socket = update(socket, :new_ws_sessions_count, &(&1 + 1))
           {:noreply, socket}
         else
-          {:noreply, socket}
+          # Check if session is within current time range
+          time_range_minutes = socket.assigns[:ws_time_range] || 5
+          start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
+
+          if DateTime.compare(session.connected_at, start_time) != :lt do
+            socket =
+              socket
+              |> stream_insert(:websocket_sessions, session, at: 0, limit: @page_size)
+
+            {:noreply, socket}
+          else
+            {:noreply, socket}
+          end
         end
       end
     else
@@ -1053,11 +1103,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        socket =
-          socket
-          |> stream_insert(:websocket_sessions, session, limit: @page_size)
+        # Only stream on page 1, otherwise just count
+        if socket.assigns.ws_page != 1 do
+          socket = update(socket, :new_ws_sessions_count, &(&1 + 1))
+          {:noreply, socket}
+        else
+          socket =
+            socket
+            |> stream_insert(:websocket_sessions, session, limit: @page_size)
 
-        {:noreply, socket}
+          {:noreply, socket}
+        end
       end
     else
       {:noreply, socket}
@@ -1071,39 +1127,48 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        # Check if message matches current filters
-        filters = socket.assigns.ws_message_filters
-
-        # Simple check - if filters are active, skip real-time updates
-        # User can refresh to see new messages with filters applied
-        if filters["direction"] == "all" and filters["message_type"] == "all" and
-             (!filters["session_id"] or filters["session_id"] == "") and
-             (!filters["url"] or filters["url"] == "") and
-             (!filters["payload"] or filters["payload"] == "") do
-          # Load the session relationship for proper display
-          message_with_session =
-            case ReactiveProxy.Proxy.WebSocketMessage
-                 |> Ash.get(message.id,
-                   tenant: socket.assigns.current_tenant_id,
-                   authorize?: false,
-                   load: [:session]
-                 ) do
-              {:ok, loaded_message} ->
-                loaded_message
-
-              _ ->
-                # Fall back to the original message if loading fails
-                message
-            end
-
-          socket =
-            socket
-            |> stream_insert(:ws_messages_stream, message_with_session, at: 0, limit: @page_size)
-
+        # Only stream on page 1, otherwise just count
+        if socket.assigns.ws_messages_page != 1 do
+          socket = update(socket, :new_ws_messages_count, &(&1 + 1))
           {:noreply, socket}
         else
-          # Filters are active, don't auto-update
-          {:noreply, socket}
+          # Check if message matches current filters
+          filters = socket.assigns.ws_message_filters
+
+          # Simple check - if filters are active, skip real-time updates
+          # User can refresh to see new messages with filters applied
+          if filters["direction"] == "all" and filters["message_type"] == "all" and
+               (!filters["session_id"] or filters["session_id"] == "") and
+               (!filters["url"] or filters["url"] == "") and
+               (!filters["payload"] or filters["payload"] == "") do
+            # Load the session relationship for proper display
+            message_with_session =
+              case ReactiveProxy.Proxy.WebSocketMessage
+                   |> Ash.get(message.id,
+                     tenant: socket.assigns.current_tenant_id,
+                     authorize?: false,
+                     load: [:session]
+                   ) do
+                {:ok, loaded_message} ->
+                  loaded_message
+
+                _ ->
+                  # Fall back to the original message if loading fails
+                  message
+              end
+
+            socket =
+              socket
+              |> stream_insert(:ws_messages_stream, message_with_session,
+                at: 0,
+                limit: @page_size
+              )
+
+            {:noreply, socket}
+          else
+            # Filters are active, don't auto-update
+            {:noreply, socket}
+          end
         end
       end
     else
@@ -1116,13 +1181,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
-        socket =
-          socket
-          |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
-          |> update(:errors_displayed_count, &(&1 + 1))
-          |> update(:errors_total_count, &(&1 + 1))
+        # Only stream on page 1, otherwise just count
+        if socket.assigns.errors_page != 1 do
+          socket = update(socket, :new_errors_count, &(&1 + 1))
+          {:noreply, socket}
+        else
+          socket =
+            socket
+            |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
+            |> update(:errors_displayed_count, &(&1 + 1))
+            |> update(:errors_total_count, &(&1 + 1))
 
-        {:noreply, socket}
+          {:noreply, socket}
+        end
       end
     else
       {:noreply, socket}
@@ -1886,6 +1957,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:hosts_page, page)
       |> assign(:hosts_loading, true)
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_hosts_count, 0)
+        else
+          socket
+        end
+      end)
 
     send(self(), :load_hosts_data)
     {:noreply, socket}
@@ -1920,6 +1999,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:rules_page, page)
       |> load_rule_executions()
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_rules_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -2024,6 +2111,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:ws_page, page)
       |> load_websocket_data()
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_ws_sessions_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -2038,6 +2133,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket.assigns.ws_message_filters,
         socket.assigns.current_user
       )
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_ws_messages_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -2063,6 +2166,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:recorded_page, page)
       |> stream(:http_exchanges, filtered_exchanges, reset: true)
       |> assign(:displayed_count, length(filtered_exchanges))
+      # Reset new messages counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_messages_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -2085,6 +2196,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:errors_page, page)
       |> stream(:error_exchanges, errors, reset: true)
       |> assign(:errors_displayed_count, length(errors))
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_errors_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end

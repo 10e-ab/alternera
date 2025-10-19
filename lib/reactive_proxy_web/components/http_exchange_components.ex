@@ -13,6 +13,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.JsonFormatter
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
+  # Import reactive_button component
+  import ReactiveProxyWeb.ReactiveButton
 
   # Helper to check if an Ash relationship is loaded
   defp is_loaded?(%Ash.NotLoaded{}), do: false
@@ -2493,6 +2495,35 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           class="text-center py-8 text-gray-500"
         >
           No routing rule executions to display
+        </div>
+
+        <%!-- New Rules Notification --%>
+        <div
+          :if={@page != 1 && Map.get(assigns, :new_rules_count, 0) > 0}
+          class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+        >
+          <div class="flex items-center gap-3">
+            <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <div>
+              <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                {Map.get(assigns, :new_rules_count, 0)} new {if Map.get(assigns, :new_rules_count, 0) ==
+                                                                  1,
+                                                                do: "rule execution",
+                                                                else: "rule executions"}
+              </p>
+              <p class="text-xs text-blue-700 dark:text-blue-300">
+                New rule executions are only shown on page 1
+              </p>
+            </div>
+          </div>
+          <.reactive_button
+            variant="outline"
+            size="sm"
+            phx-click="rules_page_change"
+            phx-value-page="1"
+          >
+            Go to Page 1
+          </.reactive_button>
         </div>
 
         <%!-- Pagination Controls --%>

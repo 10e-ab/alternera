@@ -36,6 +36,11 @@ defmodule ReactiveProxyWeb.ReactiveButton do
       <.reactive_button variant="primary" size="large">
         Get Started
       </.reactive_button>
+
+      # Outline button
+      <.reactive_button variant="outline" size="sm" phx-click="go_back">
+        Go Back
+      </.reactive_button>
   """
   use Phoenix.Component
 
@@ -43,9 +48,9 @@ defmodule ReactiveProxyWeb.ReactiveButton do
 
   attr :variant, :string,
     default: "primary",
-    doc: "Button variant: primary, secondary, success, danger, warning"
+    doc: "Button variant: primary, secondary, success, danger, warning, outline"
 
-  attr :size, :string, default: "medium", doc: "Button size: small, medium, large"
+  attr :size, :string, default: "medium", doc: "Button size: sm, small, medium, large"
   attr :disabled, :boolean, default: false, doc: "Whether button is disabled"
   attr :form, :string, default: nil, doc: "Form ID for submit buttons (optional)"
   attr :class, :string, default: "", doc: "Additional CSS classes"
@@ -68,11 +73,12 @@ defmodule ReactiveProxyWeb.ReactiveButton do
       ]}
       {@rest}
     >
-      <%= render_slot(@inner_block) %>
+      {render_slot(@inner_block)}
     </button>
     """
   end
 
+  defp size_classes("sm"), do: "px-3 py-1.5 text-sm"
   defp size_classes("small"), do: "px-3 py-1.5 text-sm"
   defp size_classes("medium"), do: "px-4 py-2 text-sm"
   defp size_classes("large"), do: "px-6 py-3 text-base"
@@ -96,6 +102,10 @@ defmodule ReactiveProxyWeb.ReactiveButton do
 
   defp variant_classes("warning") do
     "bg-orange-600 text-white hover:bg-orange-700 focus:ring-orange-500"
+  end
+
+  defp variant_classes("outline") do
+    "bg-white text-blue-700 border border-blue-300 hover:bg-blue-50 focus:ring-blue-500 dark:bg-gray-800 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
   end
 
   defp variant_classes(_) do

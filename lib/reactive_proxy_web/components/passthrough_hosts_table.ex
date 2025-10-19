@@ -357,6 +357,39 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               hosts
             </p>
           </div>
+
+          <%!-- New Hosts Notification --%>
+          <div
+            :if={@hosts_data.page != 1 && Map.get(assigns, :new_hosts_count, 0) > 0}
+            class="col-span-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+          >
+            <div class="flex items-center gap-3">
+              <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              <div>
+                <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {Map.get(assigns, :new_hosts_count, 0)} new {if Map.get(
+                                                                    assigns,
+                                                                    :new_hosts_count,
+                                                                    0
+                                                                  ) == 1,
+                                                                  do: "host",
+                                                                  else: "hosts"}
+                </p>
+                <p class="text-xs text-blue-700 dark:text-blue-300">
+                  New hosts are only shown on page 1
+                </p>
+              </div>
+            </div>
+            <.reactive_button
+              variant="outline"
+              size="sm"
+              phx-click="change_hosts_page"
+              phx-value-page="1"
+            >
+              Go to Page 1
+            </.reactive_button>
+          </div>
+
           <div>
             <nav
               class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
