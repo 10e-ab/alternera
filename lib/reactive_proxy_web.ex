@@ -88,6 +88,14 @@ defmodule ReactiveProxyWeb do
       use ReactiveProxyWeb.Components.MishkaComponents
       # HTTP exchange components
       import ReactiveProxyWeb.Components.HttpExchangeComponents
+      # Reusable custom components
+      import ReactiveProxyWeb.ReactiveStatusBadge
+      import ReactiveProxyWeb.ReactiveAlertBox
+      import ReactiveProxyWeb.ReactiveStatCard
+      import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
+      import ReactiveProxyWeb.Filters.ReactiveFilterSelect
+      import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
+      import ReactiveProxyWeb.Filters.ReactiveFilterActionBar
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

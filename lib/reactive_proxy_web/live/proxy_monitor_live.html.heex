@@ -58,149 +58,76 @@
 
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
           <%!-- Dropped Messages --%>
-          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-            <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-              Dropped
-            </div>
-            <div class={[
-              "text-2xl font-bold",
-              if(@dropped_messages > 0,
-                do: "text-red-600 dark:text-red-400",
-                else: "text-gray-900 dark:text-white"
-              )
-            ]}>
-              {@dropped_messages}
-            </div>
-            <div class="text-xs text-gray-600 dark:text-gray-400">
-              messages
-            </div>
-          </div>
-
+          <.reactive_stat_card
+            label="Dropped"
+            value={@dropped_messages}
+            unit="messages"
+            color={if @dropped_messages > 0, do: "red", else: "default"}
+          />
           <%!-- Message Queue --%>
-          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-            <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-              Queue
-            </div>
-            <div class={[
-              "text-2xl font-bold",
-              cond do
-                @message_queue_len > 1000 -> "text-red-600 dark:text-red-400"
-                @message_queue_len > 100 -> "text-amber-600 dark:text-amber-400"
-                true -> "text-gray-900 dark:text-white"
-              end
-            ]}>
-              {@message_queue_len}
-            </div>
-            <div class="text-xs text-gray-600 dark:text-gray-400">
-              pending
-            </div>
-          </div>
-
+          <.reactive_stat_card label="Queue" unit="pending" color={
+            cond do
+              @message_queue_len > 1000 -> "red"
+              @message_queue_len > 100 -> "amber"
+              true -> "default"
+            end
+          }>
+            {@message_queue_len}
+          </.reactive_stat_card>
           <%!-- Message Rate --%>
-          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-            <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-              Rate
-            </div>
-            <div class="text-2xl font-bold text-gray-900 dark:text-white">
-              {Float.round(@message_rate, 1)}
-            </div>
-            <div class="text-xs text-gray-600 dark:text-gray-400">
-              msg/sec
-            </div>
-          </div>
-
+          <.reactive_stat_card label="Rate" unit="msg/sec">
+            {Float.round(@message_rate, 1)}
+          </.reactive_stat_card>
           <%!-- Memory Usage --%>
-          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-            <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-              Memory
-            </div>
-            <div class={[
-              "text-2xl font-bold",
-              if(String.contains?(@memory_usage, "MB") && parse_memory_mb(@memory_usage) > 50.0,
-                do: "text-amber-600 dark:text-amber-400",
-                else: "text-gray-900 dark:text-white"
-              )
-            ]}>
-              {@memory_usage}
-            </div>
-            <div class="text-xs text-gray-600 dark:text-gray-400">
-              used
-            </div>
-          </div>
-
+          <.reactive_stat_card
+            label="Memory"
+            value={@memory_usage}
+            unit="used"
+            color={
+              if String.contains?(@memory_usage, "MB") && parse_memory_mb(@memory_usage) > 50.0,
+                do: "amber",
+                else: "default"
+            }
+          />
           <%!-- Circuit Breaker Status --%>
-          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-            <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-              Protection
-            </div>
-            <div class={[
-              "text-2xl font-bold",
-              if(@circuit_breaker_open,
-                do: "text-red-600 dark:text-red-400",
-                else: "text-green-600 dark:text-green-400"
-              )
-            ]}>
-              <%= if @circuit_breaker_open do %>
-                Active
-              <% else %>
-                Normal
-              <% end %>
-            </div>
-            <div class="text-xs text-gray-600 dark:text-gray-400">
-              circuit
-            </div>
-          </div>
+          <.reactive_stat_card
+            label="Protection"
+            unit="circuit"
+            color={if @circuit_breaker_open, do: "red", else: "green"}
+          >
+            <%= if @circuit_breaker_open, do: "Active", else: "Normal" %>
+          </.reactive_stat_card>
         </div>
 
         <%!-- Warnings/Alerts --%>
         <div
           :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open}
-          class="mt-4"
+          class="mt-4 space-y-2"
         >
-          <div
+          <.reactive_alert_box
             :if={@circuit_breaker_open}
-            class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 mb-2"
+            variant="error"
+            icon="hero-exclamation-triangle"
+            border
           >
-            <div class="flex items-center">
-              <.icon
-                name="hero-exclamation-triangle"
-                class="w-5 h-5 text-red-600 dark:text-red-400 mr-2"
-              />
-              <span class="text-sm text-red-800 dark:text-red-200">
-                Circuit breaker activated - system is under heavy load
-              </span>
-            </div>
-          </div>
-
-          <div
+            Circuit breaker activated - system is under heavy load
+          </.reactive_alert_box>
+          <.reactive_alert_box
             :if={@message_queue_len > 1000}
-            class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 mb-2"
+            variant="warning"
+            icon="hero-exclamation-circle"
+            border
           >
-            <div class="flex items-center">
-              <.icon
-                name="hero-exclamation-circle"
-                class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2"
-              />
-              <span class="text-sm text-amber-800 dark:text-amber-200">
-                High message queue - consider pausing to catch up
-              </span>
-            </div>
-          </div>
-
-          <div
+            High message queue - consider pausing to catch up
+          </.reactive_alert_box>
+          <.reactive_alert_box
             :if={@dropped_messages > 0}
-            class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3"
+            variant="warning"
+            icon="hero-information-circle"
+            border
           >
-            <div class="flex items-center">
-              <.icon
-                name="hero-information-circle"
-                class="w-5 h-5 text-amber-600 dark:text-amber-400 mr-2"
-              />
-              <span class="text-sm text-amber-800 dark:text-amber-200">
-                {@dropped_messages} messages were dropped while paused
-              </span>
-            </div>
-          </div>
+            {@dropped_messages} messages were dropped while paused
+          </.reactive_alert_box>
         </div>
       </div>
 
@@ -212,255 +139,106 @@
         <.form for={@filter_form} phx-change="update_filters" id="filter-form">
           <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4" id="filter-inputs">
             <%!-- Method Filter --%>
-            <div class="row-span-2">
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Methods
-              </label>
-              <div class="space-y-2 max-h-[7.5rem] overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600">
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="GET"
-                    checked={"GET" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">GET</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="POST"
-                    checked={"POST" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">POST</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="PUT"
-                    checked={"PUT" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">PUT</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="DELETE"
-                    checked={"DELETE" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">DELETE</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="PATCH"
-                    checked={"PATCH" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">PATCH</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="OPTIONS"
-                    checked={"OPTIONS" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">OPTIONS</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="HEAD"
-                    checked={"HEAD" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">HEAD</span>
-                </label>
-                <label class="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    name="filters[methods][]"
-                    value="CONNECT"
-                    checked={"CONNECT" in (@filters["methods"] || [])}
-                    class="rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  <span class="text-gray-700 dark:text-gray-300">CONNECT</span>
-                </label>
-              </div>
-            </div>
-
+            <.reactive_filter_checkbox_group
+              label="Methods"
+              name="filters[methods][]"
+              options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
+              selected={@filters["methods"] || []}
+            />
             <%!-- All Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                All
-              </label>
-              <input
-                type="text"
-                name="filters[all]"
-                id="all-filter"
-                value={@filters["all"] || ""}
-                placeholder="Search everything... (use | for OR)"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="All"
+              name="filters[all]"
+              value={@filters["all"] || ""}
+              placeholder="Search everything... (use | for OR)"
+              id="all-filter"
+            />
             <%!-- URL Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                URL
-              </label>
-              <input
-                type="text"
-                name="filters[url]"
-                id="url-filter"
-                value={@filters["url"] || ""}
-                placeholder="Search URL... (use | for OR: google|microsoft)"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="URL"
+              name="filters[url]"
+              value={@filters["url"] || ""}
+              placeholder="Search URL... (use | for OR: google|microsoft)"
+              id="url-filter"
+            />
             <%!-- Query Params Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Query Params
-              </label>
-              <input
-                type="text"
-                name="filters[query_params]"
-                id="query-params-filter"
-                value={@filters["query_params"] || ""}
-                placeholder="Search params... (use | for OR: user_id|api_key)"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Query Params"
+              name="filters[query_params]"
+              value={@filters["query_params"] || ""}
+              placeholder="Search params... (use | for OR: user_id|api_key)"
+              id="query-params-filter"
+            />
             <%!-- Headers Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Headers
-              </label>
-              <input
-                type="text"
-                name="filters[headers]"
-                id="headers-filter"
-                value={@filters["headers"] || ""}
-                placeholder="Search headers... (use | for OR: json|xml|yaml)"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Headers"
+              name="filters[headers]"
+              value={@filters["headers"] || ""}
+              placeholder="Search headers... (use | for OR: json|xml|yaml)"
+              id="headers-filter"
+            />
             <%!-- Body Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Body
-              </label>
-              <input
-                type="text"
-                name="filters[body]"
-                id="body-filter"
-                value={@filters["body"] || ""}
-                placeholder="Search body... (use | for OR: error|success)"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Body"
+              name="filters[body]"
+              value={@filters["body"] || ""}
+              placeholder="Search body... (use | for OR: error|success)"
+              id="body-filter"
+            />
             <%!-- Status Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Status
-              </label>
-              <input
-                type="text"
-                name="filters[status]"
-                id="status-filter"
-                value={@filters["status"] || ""}
-                placeholder="e.g., 200, 404, 500"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Status"
+              name="filters[status]"
+              value={@filters["status"] || ""}
+              placeholder="e.g., 200, 404, 500"
+              id="status-filter"
+            />
             <%!-- Protocol Filter (Server) --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Protocol (Server)
-              </label>
-              <select
-                name="filters[protocol]"
-                id="protocol-filter"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="" selected={(@filters["protocol"] || "") == ""}>All</option>
-                <option value="http1" selected={@filters["protocol"] == "http1"}>HTTP/1.x</option>
-                <option value="http2" selected={@filters["protocol"] == "http2"}>HTTP/2</option>
-                <option value="none" selected={@filters["protocol"] == "none"}>Unknown</option>
-              </select>
-            </div>
-
+            <.reactive_filter_select
+              label="Protocol (Server)"
+              name="filters[protocol]"
+              value={@filters["protocol"] || ""}
+              options={[
+                {"All", ""},
+                {"HTTP/1.x", "http1"},
+                {"HTTP/2", "http2"},
+                {"Unknown", "none"}
+              ]}
+              id="protocol-filter"
+            />
             <%!-- Client Protocol Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Client Protocol
-              </label>
-              <select
-                name="filters[client_protocol]"
-                id="client-protocol-filter"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="" selected={(@filters["client_protocol"] || "") == ""}>All</option>
-                <option value="http1" selected={@filters["client_protocol"] == "http1"}>
-                  HTTP/1.x
-                </option>
-                <option value="http2" selected={@filters["client_protocol"] == "http2"}>
-                  HTTP/2
-                </option>
-                <option value="none" selected={@filters["client_protocol"] == "none"}>
-                  Unknown
-                </option>
-              </select>
-            </div>
-
+            <.reactive_filter_select
+              label="Client Protocol"
+              name="filters[client_protocol]"
+              value={@filters["client_protocol"] || ""}
+              options={[
+                {"All", ""},
+                {"HTTP/1.x", "http1"},
+                {"HTTP/2", "http2"},
+                {"Unknown", "none"}
+              ]}
+              id="client-protocol-filter"
+            />
             <%!-- Response Time Min --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Min Time (ms)
-              </label>
-              <input
-                type="number"
-                name="filters[response_time_min]"
-                id="min-time-filter"
-                value={@filters["response_time_min"] || ""}
-                placeholder="0"
-                min="0"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Min Time (ms)"
+              name="filters[response_time_min]"
+              value={@filters["response_time_min"] || ""}
+              placeholder="0"
+              type="number"
+              id="min-time-filter"
+              min="0"
+            />
             <%!-- Response Time Max --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Max Time (ms)
-              </label>
-              <input
-                type="number"
-                name="filters[response_time_max]"
-                id="max-time-filter"
-                value={@filters["response_time_max"] || ""}
-                placeholder="∞"
-                min="0"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
+            <.reactive_filter_text_input
+              label="Max Time (ms)"
+              name="filters[response_time_max]"
+              value={@filters["response_time_max"] || ""}
+              placeholder="∞"
+              type="number"
+              id="max-time-filter"
+              min="0"
+            />
 
             <%!-- Request Body Size Filter --%>
             <div>
@@ -521,58 +299,35 @@
             </div>
 
             <%!-- Time Range --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                Time Range
-              </label>
-              <select
-                name="time_range"
-                id="time-range-filter"
-                phx-change="change_recorded_time_range"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="5" selected={@recorded_time_range == 5}>Last 5 minutes</option>
-                <option value="15" selected={@recorded_time_range == 15}>Last 15 minutes</option>
-                <option value="30" selected={@recorded_time_range == 30}>Last 30 minutes</option>
-                <option value="60" selected={@recorded_time_range == 60}>Last hour</option>
-                <option value="360" selected={@recorded_time_range == 360}>Last 6 hours</option>
-                <option value="1440" selected={@recorded_time_range == 1440}>
-                  Last 24 hours
-                </option>
-                <option value="10080" selected={@recorded_time_range == 10080}>
-                  Last 7 days
-                </option>
-                <option value="20160" selected={@recorded_time_range == 20160}>
-                  Last 14 days
-                </option>
-                <option value="43200" selected={@recorded_time_range == 43200}>
-                  Last 30 days
-                </option>
-              </select>
-            </div>
+            <.reactive_filter_select
+              label="Time Range"
+              name="time_range"
+              value={to_string(@recorded_time_range)}
+              options={[
+                {"Last 5 minutes", "5"},
+                {"Last 15 minutes", "15"},
+                {"Last 30 minutes", "30"},
+                {"Last hour", "60"},
+                {"Last 6 hours", "360"},
+                {"Last 24 hours", "1440"},
+                {"Last 7 days", "10080"},
+                {"Last 14 days", "20160"},
+                {"Last 30 days", "43200"}
+              ]}
+              id="time-range-filter"
+              phx-change="change_recorded_time_range"
+            />
           </div>
 
-          <div class="mt-4 flex justify-end items-center">
-            <div class="flex items-center space-x-2">
-              <span
-                :if={@active_filter_count > 0}
-                class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
-              >
-                {@active_filter_count} active filters
-              </span>
-              <span
-                :if={@paused && @pending_updates > 0}
-                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
-              >
-                {@pending_updates} pending
-              </span>
-              <.button
-                type="button"
-                phx-click="clear_filters"
-                class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap"
-              >
-                Clear All Filters
-              </.button>
+          <.reactive_filter_action_bar
+            active_filter_count={@active_filter_count}
+            pending_updates={@pending_updates}
+            show_pending={@paused && @pending_updates > 0}
+            clear_event="clear_filters"
+            clear_label="Clear Filters"
+            justify="end"
+          >
+            <:action>
               <.button
                 type="button"
                 phx-click="toggle_pause"
@@ -585,6 +340,8 @@
                   <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
                 <% end %>
               </.button>
+            </:action>
+            <:action>
               <.button
                 type="button"
                 phx-click="refresh"
@@ -592,17 +349,8 @@
               >
                 <.icon name="hero-arrow-path" class="w-4 h-4 mr-1" /> Refresh
               </.button>
-              <.button
-                type="button"
-                phx-click="clear"
-                phx-disable-with="Clearing..."
-                data-confirm="Are you sure? This will clear all request/response data from the current view."
-                class="bg-red-600 hover:bg-red-700 whitespace-nowrap"
-              >
-                <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Clear
-              </.button>
-            </div>
-          </div>
+            </:action>
+          </.reactive_filter_action_bar>
         </.form>
       </div>
 

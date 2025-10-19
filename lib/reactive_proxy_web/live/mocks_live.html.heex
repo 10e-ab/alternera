@@ -20,48 +20,27 @@
         <.form for={@filter_form} phx-change="update_filters" phx-submit="search" id="filter-form">
           <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <%!-- All Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Search
-              </label>
-              <input
-                type="text"
-                name="filters[all]"
-                value={@filters["all"] || ""}
-                placeholder="Search all fields..."
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Search"
+              name="filters[all]"
+              value={@filters["all"] || ""}
+              placeholder="Search all fields..."
+            />
             <%!-- Name Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Name/Description
-              </label>
-              <input
-                type="text"
-                name="filters[name]"
-                value={@filters["name"] || ""}
-                placeholder="Search name..."
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Name/Description"
+              name="filters[name]"
+              value={@filters["name"] || ""}
+              placeholder="Search name..."
+            />
             <%!-- URL Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                URL
-              </label>
-              <input
-                type="text"
-                name="filters[url]"
-                value={@filters["url"] || ""}
-                placeholder="Search URL..."
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
-            <%!-- Method Filter --%>
+            <.reactive_filter_text_input
+              label="URL"
+              name="filters[url]"
+              value={@filters["url"] || ""}
+              placeholder="Search URL..."
+            />
+            <%!-- Method Filter (using select for now as it's multi-select) --%>
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Methods
@@ -79,76 +58,42 @@
                 <% end %>
               </select>
             </div>
-
             <%!-- Enabled Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Status
-              </label>
-              <select
-                name="filters[enabled]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="all" selected={@filters["enabled"] == "all"}>All</option>
-                <option value="enabled" selected={@filters["enabled"] == "enabled"}>
-                  Enabled
-                </option>
-                <option value="disabled" selected={@filters["enabled"] == "disabled"}>
-                  Disabled
-                </option>
-              </select>
-            </div>
-
+            <.reactive_filter_select
+              label="Status"
+              name="filters[enabled]"
+              value={@filters["enabled"] || "all"}
+              options={[
+                {"All", "all"},
+                {"Enabled", "enabled"},
+                {"Disabled", "disabled"}
+              ]}
+            />
             <%!-- Page Size --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Page Size
-              </label>
-              <select
-                name="filters[row_limit]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="20" selected={@filters["row_limit"] == "20"}>20</option>
-                <option value="50" selected={@filters["row_limit"] == "50"}>50</option>
-                <option
-                  value="100"
-                  selected={@filters["row_limit"] == "100" || @filters["row_limit"] == nil}
-                >
-                  100
-                </option>
-                <option value="200" selected={@filters["row_limit"] == "200"}>200</option>
-                <option value="500" selected={@filters["row_limit"] == "500"}>500</option>
-              </select>
-            </div>
+            <.reactive_filter_select
+              label="Page Size"
+              name="filters[row_limit]"
+              value={@filters["row_limit"] || "100"}
+              options={[
+                {"20", "20"},
+                {"50", "50"},
+                {"100", "100"},
+                {"200", "200"},
+                {"500", "500"}
+              ]}
+            />
           </div>
 
-          <div class="mt-4 flex justify-between items-center">
-            <div class="text-sm text-gray-600 dark:text-gray-400">
+          <.reactive_filter_action_bar
+            active_filter_count={@active_filter_count}
+            clear_event="clear_filters"
+            submit_label="Search"
+            submit_icon="hero-magnifying-glass"
+          >
+            <:left_content>
               Showing {@displayed_count} of {@total_count} mocks
-              <span
-                :if={@active_filter_count > 0}
-                class="ml-2 px-2 py-1 text-xs bg-blue-600 text-white rounded-full"
-              >
-                {@active_filter_count} active filters
-              </span>
-            </div>
-            <div class="flex items-center space-x-2">
-              <button
-                type="button"
-                phx-click="clear_filters"
-                class="px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
-              >
-                Clear Filters
-              </button>
-              <button
-                type="submit"
-                phx-disable-with="Searching..."
-                class="px-4 py-2 min-w-[120px] bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <.icon name="hero-magnifying-glass" class="w-4 h-4 mr-1 inline" /> Search
-              </button>
-            </div>
-          </div>
+            </:left_content>
+          </.reactive_filter_action_bar>
         </.form>
       </div>
 
