@@ -74,57 +74,29 @@
 
     <%!-- Statistics Summary --%>
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-user-group" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Members</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">{length(@members)}</p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-user-group"
+        label="Members"
+        value={to_string(length(@members))}
+      />
 
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-shield-check" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Proxy Users</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">
-              {length(@proxy_users)}
-            </p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-shield-check"
+        label="Proxy Users"
+        value={to_string(length(@proxy_users))}
+      />
 
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-arrow-path" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Requests</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">
-              {@stats.exchange_count}
-            </p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-arrow-path"
+        label="Requests"
+        value={to_string(@stats.exchange_count)}
+      />
 
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-beaker" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Mocks</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">{@stats.mock_count}</p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-beaker"
+        label="Mocks"
+        value={to_string(@stats.mock_count)}
+      />
     </div>
 
     <%!-- Tab Navigation --%>
