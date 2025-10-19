@@ -180,13 +180,6 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   end
 
   @doc """
-  List all active WebSocket sessions.
-  """
-  def list_active_sessions() do
-    WebSocketRecorder.list_active_sessions()
-  end
-
-  @doc """
   Parse a WebSocket frame from binary data.
   """
   def parse_frame(data) do

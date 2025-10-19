@@ -209,19 +209,6 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
     end
   end
 
-  defp get_tenant_active_version(tenant_id) do
-    case Storage.get_active_version(tenant_id) do
-      {:ok, nil} ->
-        {:error, "No active version set for tenant"}
-
-      {:ok, version} ->
-        {:ok, version}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
   defp execute_interpreted_match(tenant_id, _method, _path, _headers) do
     # This would call the existing interpreted rule execution
     # For now, we'll return nil to indicate no match

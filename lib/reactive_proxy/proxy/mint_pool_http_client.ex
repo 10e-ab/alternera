@@ -110,15 +110,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
-  @doc """
-  Pre-create pools for known tenants at startup to avoid lazy creation delays.
-  Note: With per-host pools, this is less useful as we don't know hosts in advance.
-  """
-  def warm_up_tenants(tenant_ids, _opts \\ []) do
-    # Just log that we're ready - pools will be created on demand per host
-    Logger.info("Tenant pool system ready for #{length(tenant_ids)} tenants")
-  end
-
   # Private functions
 
   defp default_port(:http), do: 80

@@ -142,18 +142,6 @@ defmodule ReactiveProxy.DataRedactor do
 
   def redact_body_with_patterns(body, _patterns), do: body
 
-  @doc """
-  Get the redacted value marker.
-  """
-  def redacted_value, do: @redacted_value
-
-  @doc """
-  Check if a value has been redacted.
-  """
-  def is_redacted?(value) when is_binary(value), do: value == @redacted_value
-  def is_redacted?(values) when is_list(values), do: Enum.any?(values, &is_redacted?/1)
-  def is_redacted?(_), do: false
-
   # Private helper functions
 
   defp redact_map_values(data_map, redact_keys) when is_map(data_map) and is_list(redact_keys) do

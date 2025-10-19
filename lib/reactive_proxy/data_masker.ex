@@ -8,16 +8,6 @@ defmodule ReactiveProxy.DataMasker do
   @mask_value Settings.default_mask_value()
 
   @doc """
-  Get the current settings for data masking from cache.
-  Returns empty lists if no settings are configured.
-  Accepts an optional tenant_id for multi-tenant support.
-  """
-  def get_settings(tenant_id \\ nil) do
-    # Get settings from public API
-    Settings.get_settings(tenant_id)
-  end
-
-  @doc """
   Mask headers based on current settings.
 
   ## Examples
@@ -326,13 +316,6 @@ defmodule ReactiveProxy.DataMasker do
   def mask_body_for_search(body), do: body
 
   @doc """
-  Get whether filtering on masked data is allowed based on current settings.
-  """
-  def allow_filter_on_masked_data? do
-    Settings.get_allow_filter_on_masked_data()
-  end
-
-  @doc """
   Get the mask value used for masked data.
   """
   def mask_value, do: @mask_value
@@ -513,7 +496,7 @@ defmodule ReactiveProxy.DataMasker do
   def get_body_for_search(record, tenant_id \\ nil)
 
   def get_body_for_search(record, tenant_id) when is_map(record) do
-    settings = get_settings(tenant_id)
+    settings = Settings.get_settings(tenant_id)
 
     case record.storage_type do
       :inline_text when is_binary(record.text_body) ->
