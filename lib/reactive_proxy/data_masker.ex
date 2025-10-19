@@ -266,36 +266,40 @@ defmodule ReactiveProxy.DataMasker do
   If allow_filter_on_masked_data is true, returns original data.
   If false, returns headers with sensitive values replaced with empty strings to prevent searching.
   """
-  def mask_headers_for_search(headers) when is_map(headers) do
-    if Settings.get_allow_filter_on_masked_data() do
+  def mask_headers_for_search(headers, tenant_id \\ nil)
+
+  def mask_headers_for_search(headers, tenant_id) when is_map(headers) do
+    if Settings.get_allow_filter_on_masked_data(tenant_id) do
       # Return original data for searching
       headers
     else
       # Replace with empty strings for search
-      mask_headers = Settings.get_mask_headers()
+      mask_headers = Settings.get_mask_headers(tenant_id)
       mask_map_values_with_empty_strings(headers, mask_headers)
     end
   end
 
-  def mask_headers_for_search(headers), do: headers
+  def mask_headers_for_search(headers, _tenant_id), do: headers
 
   @doc """
   Conditionally mask query parameters for search/filter operations based on settings.
   If allow_filter_on_masked_data is true, returns original data.
   If false, returns query params with sensitive values replaced with empty strings to prevent searching.
   """
-  def mask_query_params_for_search(query_params) when is_map(query_params) do
-    if Settings.get_allow_filter_on_masked_data() do
+  def mask_query_params_for_search(query_params, tenant_id \\ nil)
+
+  def mask_query_params_for_search(query_params, tenant_id) when is_map(query_params) do
+    if Settings.get_allow_filter_on_masked_data(tenant_id) do
       # Return original data for searching
       query_params
     else
       # Replace with empty strings for search
-      mask_query_params = Settings.get_mask_query_params()
+      mask_query_params = Settings.get_mask_query_params(tenant_id)
       mask_map_values_with_empty_strings(query_params, mask_query_params)
     end
   end
 
-  def mask_query_params_for_search(query_params), do: query_params
+  def mask_query_params_for_search(query_params, _tenant_id), do: query_params
 
   @doc """
   Conditionally mask body content for search/filter operations based on settings.

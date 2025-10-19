@@ -30,14 +30,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Generate a temporary ID for UI tracking
     temp_request_id = Ecto.UUID.generate()
 
-    # Prepare request data for broadcast (minimal fields for UI)
+    # Prepare request data for broadcast (include headers and query_params for filtering)
     request_for_broadcast = %{
       id: temp_request_id,
       method: request_data.method,
       url: clean_url,
       requested_at: DateTime.utc_now(),
       client_ip: request_data.client_ip,
-      client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1")
+      client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
+      # Include tenant_id for filtering support (needed by DataMasker)
+      tenant_id: tenant_id,
+      # Include redacted headers and query params for filter support in LiveView
+      request_headers: redacted_headers,
+      query_params: redacted_query_params
     }
 
     # Broadcast the request for real-time UI updates (tenant-specific)

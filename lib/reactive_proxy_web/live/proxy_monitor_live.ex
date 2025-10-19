@@ -768,6 +768,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               # Include rules_applied field from request or default to false
               rules_applied: Map.get(request, :rules_applied, false),
               applied_rule_ids: Map.get(request, :applied_rule_ids, []),
+              # Include headers, query_params, and tenant_id for filtering support
+              request_headers: Map.get(request, :request_headers),
+              query_params: Map.get(request, :query_params),
+              tenant_id: Map.get(request, :tenant_id),
               # Default to collapsed
               expanded: false
             }
@@ -963,14 +967,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
         # Update the map for tracking
         socket =
-          socket
-          |> assign(
+          assign(
+            socket,
             :passthrough_hosts_map,
             Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
           )
-          |> stream_insert(:passthrough_hosts, host_entry, at: 0, limit: @page_size)
 
-        {:noreply, socket}
+        # Check if host passes filters before streaming
+        host_filter = Map.get(socket.assigns.hosts_data, :host_filter, "")
+        protocol_filter = Map.get(socket.assigns.hosts_data, :protocol_filter, "")
+
+        if passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter) do
+          socket = stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
+          {:noreply, socket}
+        else
+          {:noreply, socket}
+        end
       end
     else
       {:noreply, socket}
@@ -1037,7 +1049,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = update(socket, :new_rules_count, &(&1 + 1))
           {:noreply, socket}
         else
-          # Load the routing_rule relationship for proper display
+          # Load the routing_rule relationship for proper display and filtering
           execution_with_rule =
             case ReactiveProxy.RoutingRules.get_execution(execution.id,
                    actor: %{admin: true},
@@ -1052,11 +1064,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 execution
             end
 
-          socket =
-            socket
-            |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
+          # Check if execution passes filters before streaming
+          if rule_execution_passes_filters?(execution_with_rule, socket.assigns.rules_filters) do
+            socket =
+              socket
+              |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
 
-          {:noreply, socket}
+            {:noreply, socket}
+          else
+            {:noreply, socket}
+          end
         end
       end
     else
@@ -1081,11 +1098,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
 
           if DateTime.compare(session.connected_at, start_time) != :lt do
-            socket =
-              socket
-              |> stream_insert(:websocket_sessions, session, at: 0, limit: @page_size)
+            # Check if session passes filters before streaming
+            if ws_session_passes_filters?(session, socket.assigns.ws_session_filters) do
+              socket =
+                socket
+                |> stream_insert(:websocket_sessions, session, at: 0, limit: @page_size)
 
-            {:noreply, socket}
+              {:noreply, socket}
+            else
+              {:noreply, socket}
+            end
           else
             {:noreply, socket}
           end
@@ -1108,11 +1130,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = update(socket, :new_ws_sessions_count, &(&1 + 1))
           {:noreply, socket}
         else
-          socket =
-            socket
-            |> stream_insert(:websocket_sessions, session, limit: @page_size)
+          # Check if session passes filters before streaming
+          if ws_session_passes_filters?(session, socket.assigns.ws_session_filters) do
+            socket =
+              socket
+              |> stream_insert(:websocket_sessions, session, limit: @page_size)
 
-          {:noreply, socket}
+            {:noreply, socket}
+          else
+            {:noreply, socket}
+          end
         end
       end
     else
@@ -1186,13 +1213,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = update(socket, :new_errors_count, &(&1 + 1))
           {:noreply, socket}
         else
-          socket =
-            socket
-            |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
-            |> update(:errors_displayed_count, &(&1 + 1))
-            |> update(:errors_total_count, &(&1 + 1))
+          # Check if error passes filters before streaming
+          if ssl_error_passes_filters?(error, socket.assigns.error_filters) do
+            socket =
+              socket
+              |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
+              |> update(:errors_displayed_count, &(&1 + 1))
+              |> update(:errors_total_count, &(&1 + 1))
 
-          {:noreply, socket}
+            {:noreply, socket}
+          else
+            {:noreply, socket}
+          end
         end
       end
     else
@@ -4330,20 +4362,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(query_filter)
 
     Enum.filter(exchanges, fn exchange ->
-      search_structured_query_params(Map.get(exchange, :query_params), search_terms)
+      tenant_id = Map.get(exchange, :tenant_id)
+      search_structured_query_params(Map.get(exchange, :query_params), search_terms, tenant_id)
     end)
   end
 
-  defp search_structured_query_params(nil, _search_terms), do: false
-  defp search_structured_query_params(%Ash.NotLoaded{}, _search_terms), do: false
+  defp search_structured_query_params(nil, _search_terms, _tenant_id), do: false
+  defp search_structured_query_params(%Ash.NotLoaded{}, _search_terms, _tenant_id), do: false
 
-  defp search_structured_query_params(query_params, search_terms) when is_map(query_params) do
+  defp search_structured_query_params(query_params, search_terms, tenant_id)
+       when is_map(query_params) do
     # Skip if it's a struct (like Ash.NotLoaded)
     if is_struct(query_params) do
       false
     else
       # Conditionally mask query parameters for search based on settings
-      search_query_params = DataMasker.mask_query_params_for_search(query_params)
+      search_query_params = DataMasker.mask_query_params_for_search(query_params, tenant_id)
 
       # Convert query params map to a searchable string format
       query_text =
@@ -4367,12 +4401,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     search_terms = parse_or_terms(header_search)
 
     Enum.filter(exchanges, fn exchange ->
+      tenant_id = Map.get(exchange, :tenant_id)
+
       request_match =
-        search_headers_map_with_terms(Map.get(exchange, :request_headers), search_terms)
+        search_headers_map_with_terms(
+          Map.get(exchange, :request_headers),
+          search_terms,
+          tenant_id
+        )
 
       response_match =
         if exchange.status_code do
-          search_headers_map_with_terms(Map.get(exchange, :response_headers), search_terms)
+          search_headers_map_with_terms(
+            Map.get(exchange, :response_headers),
+            search_terms,
+            tenant_id
+          )
         else
           false
         end
@@ -4381,16 +4425,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
   end
 
-  defp search_headers_map_with_terms(nil, _search_terms), do: false
-  defp search_headers_map_with_terms(%Ash.NotLoaded{}, _search_terms), do: false
+  defp search_headers_map_with_terms(nil, _search_terms, _tenant_id), do: false
+  defp search_headers_map_with_terms(%Ash.NotLoaded{}, _search_terms, _tenant_id), do: false
 
-  defp search_headers_map_with_terms(headers, search_terms) when is_map(headers) do
+  defp search_headers_map_with_terms(headers, search_terms, tenant_id) when is_map(headers) do
     # Skip if it's a struct (like Ash.NotLoaded)
     if is_struct(headers) do
       false
     else
       # Conditionally mask headers for search based on settings
-      search_headers = DataMasker.mask_headers_for_search(headers)
+      search_headers = DataMasker.mask_headers_for_search(headers, tenant_id)
 
       Enum.any?(search_terms, fn search_term ->
         Enum.any?(search_headers, fn {key, value} ->
@@ -4972,6 +5016,188 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp apply_ws_upstream_host_filter(query, upstream_host) do
     Ash.Query.filter(query, contains(upstream_host, ^upstream_host))
+  end
+
+  # Check if a WebSocket session passes all filters (for broadcast filtering)
+  defp ws_session_passes_filters?(session, filters) do
+    url_match = ws_session_url_matches?(session, filters["url"])
+    status_match = ws_session_status_matches?(session, filters["status"])
+    host_match = ws_session_host_matches?(session, filters["upstream_host"])
+
+    url_match and status_match and host_match
+  end
+
+  defp ws_session_url_matches?(_session, nil), do: true
+  defp ws_session_url_matches?(_session, ""), do: true
+
+  defp ws_session_url_matches?(session, url_filter) do
+    upstream_url = Map.get(session, :upstream_url) || ""
+    String.contains?(String.downcase(upstream_url), String.downcase(url_filter))
+  end
+
+  defp ws_session_status_matches?(_session, nil), do: true
+  defp ws_session_status_matches?(_session, ""), do: true
+  defp ws_session_status_matches?(_session, "all"), do: true
+
+  defp ws_session_status_matches?(session, "active") do
+    status = Map.get(session, :status) || ""
+    status in ["connecting", "connected"]
+  end
+
+  defp ws_session_status_matches?(session, "disconnected") do
+    status = Map.get(session, :status) || ""
+    status == "closed"
+  end
+
+  defp ws_session_status_matches?(_session, _invalid), do: true
+
+  defp ws_session_host_matches?(_session, nil), do: true
+  defp ws_session_host_matches?(_session, ""), do: true
+
+  defp ws_session_host_matches?(session, host_filter) do
+    upstream_host = Map.get(session, :upstream_host) || ""
+    String.contains?(String.downcase(upstream_host), String.downcase(host_filter))
+  end
+
+  # Check if an SSL error passes all filters (for broadcast filtering)
+  defp ssl_error_passes_filters?(error, filters) do
+    host_match = ssl_error_host_matches?(error, filters["host"])
+    message_match = ssl_error_message_matches?(error, filters["message"])
+    direction_match = ssl_error_direction_matches?(error, filters["direction"])
+
+    host_match and message_match and direction_match
+  end
+
+  defp ssl_error_host_matches?(_error, nil), do: true
+  defp ssl_error_host_matches?(_error, ""), do: true
+
+  defp ssl_error_host_matches?(error, host_filter) do
+    host = Map.get(error, :host) || ""
+    String.contains?(String.downcase(host), String.downcase(host_filter))
+  end
+
+  defp ssl_error_message_matches?(_error, nil), do: true
+  defp ssl_error_message_matches?(_error, ""), do: true
+
+  defp ssl_error_message_matches?(error, message_filter) do
+    error_message = Map.get(error, :error_message) || ""
+    String.contains?(String.downcase(error_message), String.downcase(message_filter))
+  end
+
+  defp ssl_error_direction_matches?(_error, nil), do: true
+  defp ssl_error_direction_matches?(_error, ""), do: true
+
+  defp ssl_error_direction_matches?(error, "upstream") do
+    direction = Map.get(error, :error_direction)
+    direction == :upstream
+  end
+
+  defp ssl_error_direction_matches?(error, "client_handshake") do
+    direction = Map.get(error, :error_direction)
+    direction == :client_handshake
+  end
+
+  defp ssl_error_direction_matches?(_error, _invalid), do: true
+
+  # Check if a rule execution passes all filters (for broadcast filtering)
+  defp rule_execution_passes_filters?(execution, filters) do
+    rule_name_match = rule_execution_name_matches?(execution, filters["rule_name"])
+    host_match = rule_execution_host_matches?(execution, filters["host"])
+    method_match = rule_execution_method_matches?(execution, filters["method"])
+    status_match = rule_execution_status_matches?(execution, filters["status"])
+    path_match = rule_execution_path_matches?(execution, filters["path"])
+
+    rule_name_match and host_match and method_match and status_match and path_match
+  end
+
+  defp rule_execution_name_matches?(_execution, nil), do: true
+  defp rule_execution_name_matches?(_execution, ""), do: true
+
+  defp rule_execution_name_matches?(execution, name_filter) do
+    # Check if routing_rule is loaded and has a name
+    case Map.get(execution, :routing_rule) do
+      %{name: rule_name} when is_binary(rule_name) ->
+        String.contains?(String.downcase(rule_name), String.downcase(name_filter))
+
+      _ ->
+        # If rule not loaded, can't filter by name, so pass it through
+        true
+    end
+  end
+
+  defp rule_execution_host_matches?(_execution, nil), do: true
+  defp rule_execution_host_matches?(_execution, ""), do: true
+
+  defp rule_execution_host_matches?(execution, host_filter) do
+    original_url = Map.get(execution, :original_url) || ""
+    String.contains?(String.downcase(original_url), String.downcase(host_filter))
+  end
+
+  defp rule_execution_method_matches?(_execution, nil), do: true
+  defp rule_execution_method_matches?(_execution, ""), do: true
+
+  defp rule_execution_method_matches?(execution, method_filter) do
+    method = Map.get(execution, :method) || ""
+    String.downcase(method) == String.downcase(method_filter)
+  end
+
+  defp rule_execution_status_matches?(_execution, nil), do: true
+  defp rule_execution_status_matches?(_execution, ""), do: true
+  defp rule_execution_status_matches?(_execution, "all"), do: true
+
+  defp rule_execution_status_matches?(execution, "success") do
+    success = Map.get(execution, :success)
+    success == true
+  end
+
+  defp rule_execution_status_matches?(execution, "error") do
+    success = Map.get(execution, :success)
+    success == false
+  end
+
+  defp rule_execution_status_matches?(_execution, _invalid), do: true
+
+  defp rule_execution_path_matches?(_execution, nil), do: true
+  defp rule_execution_path_matches?(_execution, ""), do: true
+
+  defp rule_execution_path_matches?(execution, path_filter) do
+    original_url = Map.get(execution, :original_url) || ""
+    String.contains?(String.downcase(original_url), String.downcase(path_filter))
+  end
+
+  # Check if a passthrough host passes all filters (for broadcast filtering)
+  defp passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter) do
+    host_match = passthrough_host_matches?(host_entry, host_filter)
+    protocol_match = passthrough_protocol_matches?(host_entry, protocol_filter)
+
+    host_match and protocol_match
+  end
+
+  defp passthrough_host_matches?(_host_entry, nil), do: true
+  defp passthrough_host_matches?(_host_entry, ""), do: true
+
+  defp passthrough_host_matches?(host_entry, host_filter) do
+    host = Map.get(host_entry, :host) || ""
+    String.contains?(String.downcase(host), String.downcase(host_filter))
+  end
+
+  defp passthrough_protocol_matches?(_host_entry, nil), do: true
+  defp passthrough_protocol_matches?(_host_entry, ""), do: true
+  defp passthrough_protocol_matches?(_host_entry, "all"), do: true
+
+  defp passthrough_protocol_matches?(host_entry, protocol_filter) do
+    types = Map.get(host_entry, :types, [])
+
+    case String.downcase(protocol_filter) do
+      "http" ->
+        :http_passthrough in types
+
+      "https" ->
+        :https_passthrough in types or :https_fallback in types
+
+      _ ->
+        true
+    end
   end
 
   # Validate row limit is within acceptable range

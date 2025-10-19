@@ -10,12 +10,15 @@
 - [ ] Add more stats to the monitor page
 - [ ] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
 - [ ] Investigate search performance and possibly redesign the table structure
-- [ ] The filters does not work for broadcasted messages in the monitor page (Solution 1 - reload with required fields)
-- [x] Fix pagination + streaming conflict for ALL tabs - messages now only stream on page 1, notification shown on other pages (Solution 2)
+- [x] Fix filters for broadcasted messages - headers and query_params now included in :new_request broadcast ✅
+  - Note: Body filters still require complete exchange (performance consideration)
+- [x] Fix pagination + streaming conflict for ALL tabs - messages now only stream on page 1, notification shown on other pages ✅
   - ✅ Recorded Traffic tab
   - ✅ WebSocket Sessions tab
   - ✅ WebSocket Messages tab
   - ✅ SSL Errors tab
+  - ✅ Passthrough Traffic tab
+  - ✅ Applied Rules tab
 
 ### Components & Code Quality
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
