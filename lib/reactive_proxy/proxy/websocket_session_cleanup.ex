@@ -67,8 +67,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   defp cleanup_for_tenant(tenant_id, stale_after_minutes) do
     stale_cutoff = DateTime.add(DateTime.utc_now(), -stale_after_minutes, :minute)
 
+    # Convert binary UUID to string for logging
+    tenant_id_str = if is_binary(tenant_id), do: Ecto.UUID.cast!(tenant_id), else: tenant_id
+
     Logger.info(
-      "Cleaning up WebSocket sessions for tenant #{tenant_id} that have been connected since before #{stale_cutoff}"
+      "Cleaning up WebSocket sessions for tenant #{tenant_id_str} that have been connected since before #{stale_cutoff}"
     )
 
     # Find sessions that are marked as connected/connecting but haven't been updated recently
