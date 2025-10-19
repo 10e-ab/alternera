@@ -252,7 +252,10 @@
             </div>
 
             <%= if @api_keys == [] do %>
-              <p class="text-gray-500 dark:text-gray-400 text-sm">No API keys created yet.</p>
+              <.reactive_empty_state
+                message="No API keys created yet"
+                variant="compact"
+              />
             <% else %>
               <div class="space-y-2">
                 <%= for key <- @api_keys do %>

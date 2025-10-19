@@ -410,18 +410,11 @@
           <% end %>
         </div>
       <% else %>
-        <div class="text-center py-8">
-          <.icon
-            name="hero-shield-check"
-            class="w-16 h-16 mx-auto text-gray-400 dark:text-gray-600"
-          />
-          <p class="mt-4 text-gray-600 dark:text-gray-400">
-            No certificates configured yet.
-          </p>
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-500">
-            Generate a self-signed certificate or upload your own to get started.
-          </p>
-        </div>
+        <.reactive_empty_state
+          icon="hero-shield-check"
+          message="No certificates configured yet"
+          description="Generate a self-signed certificate or upload your own to get started."
+        />
       <% end %>
     </div>
     
