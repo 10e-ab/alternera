@@ -116,7 +116,46 @@ config :reactive_proxy,
     tunnel_idle: 30_000,
     # Overall connection idle timeout
     connection_idle: 600_000
-  ]
+  ],
+  # StreamBuffer configuration for high-frequency LiveView updates
+  # Batches messages to prevent LiveView mailbox overflow under load
+  stream_buffer: %{
+    # Global enable/disable flag
+    enabled: true,
+    # Per-stream configuration
+    streams: %{
+      # HTTP exchanges (requests/responses) - highest volume stream
+      http_exchanges: %{
+        enabled: true,
+        batch_interval: 100,
+        max_buffer_size: 100
+      },
+      # WebSocket messages - high volume stream
+      websocket_messages: %{
+        enabled: true,
+        batch_interval: 100,
+        max_buffer_size: 100
+      },
+      # SSL certificate errors - low volume stream
+      certificate_errors: %{
+        enabled: true,
+        batch_interval: 200,
+        max_buffer_size: 100
+      },
+      # Routing rule executions - low volume stream
+      rule_executions: %{
+        enabled: true,
+        batch_interval: 200,
+        max_buffer_size: 100
+      },
+      # Passthrough statistics - low volume periodic updates
+      passthrough_stats: %{
+        enabled: true,
+        batch_interval: 1000,
+        max_buffer_size: 100
+      }
+    }
+  }
 
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,

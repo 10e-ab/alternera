@@ -427,10 +427,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp broadcast_message_created(message, tenant_id) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "proxy:#{tenant_id}:websocket_messages",
-      {:websocket_message_created, message}
+    ReactiveProxy.StreamBuffer.add_message(
+      :websocket_messages,
+      {:websocket_message_created, message},
+      %{tenant_id: tenant_id}
     )
   end
 end

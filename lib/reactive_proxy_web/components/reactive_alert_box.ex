@@ -14,7 +14,7 @@ defmodule ReactiveProxyWeb.ReactiveAlertBox do
 
       # Info message with border
       <.reactive_alert_box variant="info" icon="hero-information-circle" border>
-        {@dropped_messages} messages were dropped while paused
+        {@dropped_messages} messages were dropped {if @paused, do: "while paused", else: "(high load)"}
       </.reactive_alert_box>
 
       # Success message

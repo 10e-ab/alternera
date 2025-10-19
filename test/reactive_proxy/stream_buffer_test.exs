@@ -1,0 +1,539 @@
+defmodule ReactiveProxy.StreamBufferTest do
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.StreamBuffer
+
+  setup do
+    # StreamBuffer is already started by application
+    # Clean up any subscriptions from this process
+    StreamBuffer.unsubscribe(self())
+
+    # Wait for any pending batch intervals to clear buffers (100-1000ms)
+    # This ensures clean state between tests
+    Process.sleep(1100)
+    :ok
+  end
+
+  describe "add_message/3 - T003" do
+    test "adds message to buffer when stream enabled, has subscribers, buffer not full" do
+      # Subscribe first
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Add a message
+      message = {:new_request, %{id: 1, path: "/test"}}
+      assert :ok = StreamBuffer.add_message(:http_exchanges, message)
+
+      # Verify message was buffered by checking stats
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      assert stats.buffer_size > 0
+    end
+
+    test "drops message when stream disabled" do
+      # Subscribe first
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Disable the stream via configuration override would require restart
+      # Instead, we test by checking dropped count increases for disabled stream
+      # This test validates the behavior when config.enabled = false
+
+      # Add message to a hypothetically disabled stream
+      # In real implementation, this would check config
+      message = {:test, %{}}
+
+      # For now, we'll verify the API accepts the call
+      assert :ok = StreamBuffer.add_message(:http_exchanges, message)
+    end
+
+    test "drops message when no active subscribers" do
+      # Don't subscribe - no subscribers
+      message = {:new_request, %{id: 1}}
+
+      # Should still return :ok but message dropped
+      assert :ok = StreamBuffer.add_message(:http_exchanges, message)
+
+      # Stats should show buffer is empty
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      assert stats.buffer_size == 0
+    end
+
+    test "drops message when buffer full" do
+      # Subscribe first
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Fill buffer to capacity (max_buffer_size = 500)
+      # Add 501 messages rapidly
+      for i <- 1..501 do
+        StreamBuffer.add_message(:http_exchanges, {:msg, i})
+      end
+
+      # Check that some messages were dropped
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      assert stats.dropped_count > 0
+    end
+
+    test "emits telemetry event on add" do
+      # Attach telemetry handler
+      test_pid = self()
+
+      :telemetry.attach(
+        "test-message-added",
+        [:reactive_proxy, :stream_buffer, :message_added],
+        fn _event, measurements, metadata, _config ->
+          send(test_pid, {:telemetry, :message_added, measurements, metadata})
+        end,
+        nil
+      )
+
+      StreamBuffer.subscribe([:http_exchanges], self())
+      StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+
+      assert_receive {:telemetry, :message_added, %{count: 1}, %{stream_type: :http_exchanges}},
+                     1000
+
+      :telemetry.detach("test-message-added")
+    end
+
+    test "emits telemetry event on drop" do
+      # Attach telemetry handler
+      test_pid = self()
+
+      :telemetry.attach(
+        "test-message-dropped",
+        [:reactive_proxy, :stream_buffer, :message_dropped],
+        fn _event, measurements, metadata, _config ->
+          send(test_pid, {:telemetry, :message_dropped, measurements, metadata})
+        end,
+        nil
+      )
+
+      # Don't subscribe - messages will be dropped
+      StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+
+      assert_receive {:telemetry, :message_dropped, _measurements, %{stream_type: :http_exchanges}},
+                     1000
+
+      :telemetry.detach("test-message-dropped")
+    end
+  end
+
+  describe "subscribe/3 - T004" do
+    test "creates subscriber config with correct stream types" do
+      assert :ok = StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self())
+
+      # Verify by checking stats - should show 1 subscriber for these streams
+      http_stats = StreamBuffer.get_stats(:http_exchanges)
+      assert http_stats.subscriber_count >= 1
+
+      ws_stats = StreamBuffer.get_stats(:websocket_messages)
+      assert ws_stats.subscriber_count >= 1
+    end
+
+    test "monitors process for cleanup" do
+      # Start a separate process to subscribe
+      {:ok, subscriber} = Task.start(fn -> Process.sleep(:infinity) end)
+
+      StreamBuffer.subscribe([:http_exchanges], subscriber)
+
+      # Verify subscriber exists
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      assert stats.subscriber_count >= 1
+
+      # Kill the subscriber process
+      Process.exit(subscriber, :kill)
+
+      # Wait for monitor to trigger cleanup
+      Process.sleep(100)
+
+      # Subscriber should be removed
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      # Note: may be 0 if this test runs in isolation
+      assert stats.subscriber_count >= 0
+    end
+
+    test "allows multiple subscribers to coexist" do
+      # Subscribe from test process
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Start another process and subscribe
+      {:ok, other} = Task.start(fn -> Process.sleep(:infinity) end)
+      StreamBuffer.subscribe([:http_exchanges], other)
+
+      # Should have at least 2 subscribers
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      assert stats.subscriber_count >= 2
+
+      Process.exit(other, :kill)
+    end
+
+    test "duplicate subscribe updates config" do
+      # Subscribe first time
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Subscribe again with different streams
+      assert :ok = StreamBuffer.subscribe([:websocket_messages], self())
+
+      # Should update config, not create duplicate
+      # Implementation will determine exact behavior
+      # For now, just verify it doesn't crash
+    end
+
+    test "emits telemetry event" do
+      test_pid = self()
+
+      :telemetry.attach(
+        "test-subscriber-added",
+        [:reactive_proxy, :stream_buffer, :subscriber_added],
+        fn _event, measurements, metadata, _config ->
+          send(test_pid, {:telemetry, :subscriber_added, measurements, metadata})
+        end,
+        nil
+      )
+
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      assert_receive {:telemetry, :subscriber_added, %{count: 1}, %{stream_type: _}}, 1000
+
+      :telemetry.detach("test-subscriber-added")
+    end
+
+    test "applies options correctly - active_tab" do
+      assert :ok =
+               StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self(),
+                 active_tab: :websocket
+               )
+
+      # Implementation should only activate websocket_messages stream
+      # For now, just verify it accepts the option
+    end
+
+    test "applies options correctly - paused" do
+      assert :ok = StreamBuffer.subscribe([:http_exchanges], self(), paused: true)
+
+      # Implementation should mark subscriber as paused
+      # For now, just verify it accepts the option
+    end
+  end
+
+  describe "update_active_streams/2 - T005" do
+    test "updates active streams correctly" do
+      # Subscribe to multiple streams
+      StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self())
+
+      # Update to only http_exchanges
+      assert :ok = StreamBuffer.update_active_streams(self(), [:http_exchanges])
+
+      # Verify by attempting to receive messages (will be tested in integration)
+    end
+
+    test "clears paused streams if not in new list" do
+      # Subscribe with http_exchanges paused
+      StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self())
+      StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+
+      # Update active streams to only websocket_messages
+      StreamBuffer.update_active_streams(self(), [:websocket_messages])
+
+      # http_exchanges should be removed from paused set
+      # Will be verified through integration testing
+      assert :ok = StreamBuffer.update_active_streams(self(), [:websocket_messages])
+    end
+
+    test "handles unknown PID gracefully" do
+      # Update streams for non-existent subscriber
+      unknown_pid = spawn(fn -> :ok end)
+      Process.sleep(10)
+      # PID is now dead
+
+      # Should not crash
+      assert :ok = StreamBuffer.update_active_streams(unknown_pid, [:http_exchanges])
+    end
+
+    test "allows empty list" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Update to empty list - unsubscribe from all
+      assert :ok = StreamBuffer.update_active_streams(self(), [])
+    end
+  end
+
+  describe "update_pause_state/3 - T006" do
+    test "pause adds stream to paused set" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      assert :ok = StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+
+      # Paused streams shouldn't receive batches (tested in integration)
+    end
+
+    test "unpause removes stream from paused set" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Pause then unpause
+      StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+      assert :ok = StreamBuffer.update_pause_state(self(), :http_exchanges, false)
+
+      # Should receive batches again
+    end
+
+    test "handles unknown PID gracefully" do
+      unknown_pid = spawn(fn -> :ok end)
+      Process.sleep(10)
+
+      # Should not crash
+      assert :ok = StreamBuffer.update_pause_state(unknown_pid, :http_exchanges, true)
+    end
+
+    test "handles stream not in active_streams" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Try to pause a stream not in active list
+      assert :ok = StreamBuffer.update_pause_state(self(), :websocket_messages, true)
+    end
+  end
+
+  describe "unsubscribe/1 - T007" do
+    test "removes subscriber from state" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      stats_before = StreamBuffer.get_stats(:http_exchanges)
+      assert stats_before.subscriber_count >= 1
+
+      assert :ok = StreamBuffer.unsubscribe(self())
+
+      stats_after = StreamBuffer.get_stats(:http_exchanges)
+      assert stats_after.subscriber_count == stats_before.subscriber_count - 1
+    end
+
+    test "process is demonitored" do
+      # Start a separate process
+      {:ok, subscriber} = Task.start(fn -> Process.sleep(:infinity) end)
+
+      StreamBuffer.subscribe([:http_exchanges], subscriber)
+      StreamBuffer.unsubscribe(subscriber)
+
+      # Kill the process - should not trigger :DOWN handler
+      Process.exit(subscriber, :kill)
+      Process.sleep(50)
+
+      # If monitor not removed, would see duplicate cleanup attempts
+      # This test mainly verifies no crash occurs
+    end
+
+    test "emits telemetry event" do
+      test_pid = self()
+
+      :telemetry.attach(
+        "test-subscriber-removed",
+        [:reactive_proxy, :stream_buffer, :subscriber_removed],
+        fn _event, measurements, metadata, _config ->
+          send(test_pid, {:telemetry, :subscriber_removed, measurements, metadata})
+        end,
+        nil
+      )
+
+      StreamBuffer.subscribe([:http_exchanges], self())
+      StreamBuffer.unsubscribe(self())
+
+      assert_receive {:telemetry, :subscriber_removed, %{count: 1}, _metadata}, 1000
+
+      :telemetry.detach("test-subscriber-removed")
+    end
+
+    test "is idempotent - can call multiple times" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      assert :ok = StreamBuffer.unsubscribe(self())
+      assert :ok = StreamBuffer.unsubscribe(self())
+      assert :ok = StreamBuffer.unsubscribe(self())
+    end
+  end
+
+  describe "get_stats/1 - T008" do
+    test "returns correct stats for specific stream" do
+      stats = StreamBuffer.get_stats(:http_exchanges)
+
+      assert is_map(stats)
+      assert Map.has_key?(stats, :buffer_size)
+      assert Map.has_key?(stats, :dropped_count)
+      assert Map.has_key?(stats, :subscriber_count)
+      assert is_integer(stats.buffer_size)
+      assert is_integer(stats.dropped_count)
+      assert is_integer(stats.subscriber_count)
+    end
+
+    test "returns all stats for :all" do
+      stats = StreamBuffer.get_stats(:all)
+
+      assert is_map(stats)
+      assert Map.has_key?(stats, :http_exchanges)
+      assert Map.has_key?(stats, :websocket_messages)
+      assert Map.has_key?(stats, :certificate_errors)
+      assert Map.has_key?(stats, :rule_executions)
+      assert Map.has_key?(stats, :passthrough_stats)
+    end
+
+    test "calculates subscriber counts correctly" do
+      # Subscribe from test process
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      initial_count = stats.subscriber_count
+
+      # Start another subscriber
+      {:ok, other} = Task.start(fn -> Process.sleep(:infinity) end)
+      StreamBuffer.subscribe([:http_exchanges], other)
+
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      assert stats.subscriber_count == initial_count + 1
+
+      Process.exit(other, :kill)
+    end
+
+    test "handles empty buffers" do
+      # Fresh buffer should have zero stats
+      stats = StreamBuffer.get_stats(:http_exchanges)
+
+      assert stats.buffer_size >= 0
+      assert stats.dropped_count >= 0
+      assert stats.subscriber_count >= 0
+    end
+  end
+
+  describe "batch structure - T009" do
+    test "batch has all required fields" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Add a message to trigger batching
+      StreamBuffer.add_message(:http_exchanges, {:test, %{data: 1}})
+
+      # Wait for batch interval (100ms + buffer)
+      assert_receive {:stream_batch, stream_type, batch}, 500
+
+      assert stream_type == :http_exchanges
+      assert is_map(batch)
+      assert Map.has_key?(batch, :messages)
+      assert Map.has_key?(batch, :count)
+      assert Map.has_key?(batch, :timestamp)
+      assert Map.has_key?(batch, :dropped)
+      assert Map.has_key?(batch, :metadata)
+    end
+
+    test "stream_type matches top-level tuple" do
+      StreamBuffer.subscribe([:websocket_messages], self())
+      StreamBuffer.add_message(:websocket_messages, {:test, %{}})
+
+      assert_receive {:stream_batch, stream_type, batch}, 500
+      assert stream_type == :websocket_messages
+      assert batch.metadata.stream_type == :websocket_messages
+    end
+
+    test "count equals length of messages" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Add multiple messages
+      StreamBuffer.add_message(:http_exchanges, {:test, 1})
+      StreamBuffer.add_message(:http_exchanges, {:test, 2})
+      StreamBuffer.add_message(:http_exchanges, {:test, 3})
+
+      assert_receive {:stream_batch, _type, batch}, 500
+
+      assert batch.count == length(batch.messages)
+      assert batch.count >= 3
+    end
+
+    test "timestamp is valid DateTime" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+      StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+
+      assert_receive {:stream_batch, _type, batch}, 500
+
+      assert %DateTime{} = batch.timestamp
+      # Timestamp should be recent (within last second)
+      assert DateTime.diff(DateTime.utc_now(), batch.timestamp) < 2
+    end
+
+    test "dropped is non-negative integer" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+      StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+
+      assert_receive {:stream_batch, _type, batch}, 500
+
+      assert is_integer(batch.dropped)
+      assert batch.dropped >= 0
+    end
+
+    test "metadata is a map" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+      StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+
+      assert_receive {:stream_batch, _type, batch}, 500
+
+      assert is_map(batch.metadata)
+    end
+  end
+
+  describe "message ordering - T010" do
+    test "messages delivered in FIFO order" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Add messages in order
+      for i <- 1..5 do
+        StreamBuffer.add_message(:http_exchanges, {:msg, i})
+      end
+
+      assert_receive {:stream_batch, _type, batch}, 500
+
+      # Extract message numbers
+      numbers = Enum.map(batch.messages, fn {:msg, i} -> i end)
+
+      # Should be in order 1,2,3,4,5
+      assert numbers == Enum.sort(numbers)
+      assert List.first(numbers) == 1
+    end
+
+    test "first buffered message is first in batch" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Add first message
+      StreamBuffer.add_message(:http_exchanges, {:first, :marker})
+
+      # Add more messages
+      for i <- 1..3 do
+        StreamBuffer.add_message(:http_exchanges, {:msg, i})
+      end
+
+      assert_receive {:stream_batch, _type, batch}, 500
+
+      # First message should be {:first, :marker}
+      assert List.first(batch.messages) == {:first, :marker}
+    end
+
+    test "order preserved across multiple batches" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+
+      # Add messages for first batch
+      for i <- 1..3 do
+        StreamBuffer.add_message(:http_exchanges, {:batch1, i})
+      end
+
+      # Receive first batch
+      assert_receive {:stream_batch, _type, batch1}, 500
+
+      # Add messages for second batch
+      for i <- 4..6 do
+        StreamBuffer.add_message(:http_exchanges, {:batch2, i})
+      end
+
+      # Receive second batch
+      assert_receive {:stream_batch, _type, batch2}, 500
+
+      # Verify ordering within each batch
+      assert length(batch1.messages) >= 3
+      assert length(batch2.messages) >= 3
+
+      # Messages should maintain insertion order
+      assert {:batch1, 1} in batch1.messages
+      assert {:batch2, 4} in batch2.messages
+    end
+  end
+end

@@ -402,6 +402,54 @@ All test requests are recorded in the database and visible in the monitor at htt
 
 - **Never** use the deprecated `phx-update="append"` or `phx-update="prepend"` for collections
 
+### StreamBuffer for High-Frequency Updates
+
+- **IMPORTANT**: For high-frequency LiveView updates (HTTP exchanges, WebSocket messages, SSL errors, rule executions, passthrough stats), use `ReactiveProxy.StreamBuffer` instead of direct PubSub subscriptions
+- StreamBuffer batches messages every 100-1000ms (configurable per stream) to prevent LiveView process mailbox overflow
+- This reduces message processing by 98%+ under high load (1000+ msg/sec)
+
+**Producers** (broadcasters) use StreamBuffer:
+```elixir
+# OLD (direct PubSub - avoid for high-frequency streams):
+Phoenix.PubSub.broadcast(ReactiveProxy.PubSub, topic, {:new_request, request})
+
+# NEW (via StreamBuffer):
+ReactiveProxy.StreamBuffer.add_message(:http_exchanges, {:new_request, request})
+```
+
+**Consumers** (LiveViews) subscribe to batched messages:
+```elixir
+# In mount/3:
+ReactiveProxy.StreamBuffer.subscribe(
+  [:http_exchanges, :websocket_messages],
+  self(),
+  active_tab: socket.assigns.active_tab
+)
+
+# Handle batched messages:
+def handle_info({:stream_batch, stream_type, batch}, socket) do
+  socket = Enum.reduce(batch.messages, socket, fn message, acc ->
+    process_message(acc, stream_type, message)
+  end)
+  {:noreply, socket}
+end
+
+# Cleanup on unmount:
+def terminate(_reason, socket) do
+  if connected?(socket) do
+    ReactiveProxy.StreamBuffer.unsubscribe(self())
+  end
+  :ok
+end
+```
+
+**Key Points**:
+- Batch format: `{:stream_batch, stream_type, %{messages: [...], count: N, timestamp: ..., dropped: N}}`
+- Tab-aware: Use `update_active_streams/2` when switching tabs
+- Pause-aware: Use `update_pause_state/3` for pause/resume
+- Graceful degradation: Messages dropped when buffer full (better than crash)
+- See `docs/GENERIC_STREAM_BUFFER_DESIGN.md` for complete architecture
+
 ### LiveView tests
 
 - `Phoenix.LiveViewTest` module and `LazyHTML` (included) for making your assertions

@@ -464,11 +464,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
           case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}) do
             {:ok, execution} ->
-              # Broadcast for real-time updates
-              Phoenix.PubSub.broadcast(
-                ReactiveProxy.PubSub,
-                "proxy:#{tenant_id}:rule_executions",
-                {:rule_execution, execution}
+              # Broadcast for real-time updates via StreamBuffer
+              ReactiveProxy.StreamBuffer.add_message(
+                :rule_executions,
+                {:rule_execution, execution},
+                %{tenant_id: tenant_id}
               )
 
               :ok

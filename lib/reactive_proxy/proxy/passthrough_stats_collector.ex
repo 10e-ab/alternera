@@ -10,7 +10,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   require Logger
 
   alias ReactiveProxy.Proxy.PassthroughStats
-  alias Phoenix.PubSub
 
   @ets_table :passthrough_stats
   @default_flush_interval :timer.minutes(1)
@@ -713,17 +712,17 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp broadcast_stats_update(tenant_id) do
-    # Broadcast aggregated stats for a specific tenant
+    # Broadcast aggregated stats for a specific tenant via StreamBuffer
     stats = get_tenant_stats(tenant_id)
 
-    PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "proxy:#{tenant_id}:passthrough_stats",
+    ReactiveProxy.StreamBuffer.add_message(
+      :passthrough_stats,
       {:passthrough_stats_update,
        %{
          current: stats,
          timestamp: DateTime.utc_now()
-       }}
+       }},
+      %{tenant_id: tenant_id}
     )
   end
 
@@ -732,16 +731,16 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host = Map.get(metrics, :host)
 
     if host do
-      PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        "proxy:#{tenant_id}:passthrough_stats",
+      ReactiveProxy.StreamBuffer.add_message(
+        :passthrough_stats,
         {:passthrough_host_update,
          %{
            host: host,
            stats_type: Map.get(metrics, :type),
            metrics: metrics,
            timestamp: DateTime.utc_now()
-         }}
+         }},
+        %{tenant_id: tenant_id}
       )
     end
   end

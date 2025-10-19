@@ -307,35 +307,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               str when is_binary(str) -> str
             end
 
-          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "proxy:#{tenant_id_str}:requests")
-          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "proxy:#{tenant_id_str}:responses")
-
-          Phoenix.PubSub.subscribe(
-            ReactiveProxy.PubSub,
-            "proxy:#{tenant_id_str}:passthrough_stats"
+          # Subscribe to batched streams via StreamBuffer
+          ReactiveProxy.StreamBuffer.subscribe(
+            [:http_exchanges, :websocket_messages, :certificate_errors, :rule_executions, :passthrough_stats],
+            self(),
+            active_tab: socket.assigns.active_tab,
+            paused: socket.assigns.paused
           )
 
-          Phoenix.PubSub.subscribe(
-            ReactiveProxy.PubSub,
-            "proxy:#{tenant_id_str}:rule_executions"
-          )
-
+          # Keep direct PubSub for websocket_sessions (not part of StreamBuffer)
           Phoenix.PubSub.subscribe(
             ReactiveProxy.PubSub,
             "proxy:#{tenant_id_str}:websocket_sessions"
           )
 
-          Phoenix.PubSub.subscribe(
-            ReactiveProxy.PubSub,
-            "proxy:#{tenant_id_str}:websocket_messages"
-          )
-
-          Phoenix.PubSub.subscribe(
-            ReactiveProxy.PubSub,
-            "proxy:#{tenant_id_str}:certificate_errors"
-          )
-
-          Logger.info("[ProxyMonitor] Subscribed to topics for tenant #{tenant_id_str}")
+          Logger.info("[ProxyMonitor] Subscribed to StreamBuffer and topics for tenant #{tenant_id_str}")
         else
           # Log warning if no tenant_id - this shouldn't happen in production
           Logger.warning(
@@ -365,13 +351,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
             false
           end
-
-        # Subscribe directly to PubSub for simpler debugging (tenant-specific)
-        # Only subscribe if we have a tenant_id
-        if tenant_id do
-          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "proxy:#{tenant_id}:requests")
-          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "proxy:#{tenant_id}:responses")
-        end
 
         # Start health monitoring
         Process.send_after(self(), :monitor_health, @health_check_interval)
@@ -419,6 +398,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     new_time_range = parse_time_range(Map.get(params, "time_range"), 5)
     time_range_changed = new_time_range != socket.assigns.time_range
 
+    # Check for pause parameter change
+    new_paused = parse_pause_param(Map.get(params, "paused"))
+    pause_changed = new_paused != socket.assigns.paused
+
     # Check if filters actually changed to avoid infinite loops
     filters_changed = filters != socket.assigns.filters
 
@@ -427,6 +410,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       params
       |> Map.put("monitor_tab", new_tab)
       |> Map.put("time_range", to_string(new_time_range))
+      |> Map.put("paused", to_string(new_paused))
 
     socket =
       if filters_changed do
@@ -478,6 +462,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # Update active tab, url_params, current_uri, and load data for the tab
         current_uri = build_current_uri(url_params)
 
+        # Update StreamBuffer active streams based on new tab (T030)
+        active_streams = streams_for_tab(new_tab)
+        ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
+
         socket
         |> assign(:active_tab, new_tab)
         |> assign(:url_params, url_params)
@@ -526,6 +514,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:errors_total_count, error_total_count)
         |> stream(:error_exchanges, errors, reset: true)
         |> assign(:errors_displayed_count, length(errors))
+      else
+        socket
+      end
+
+    socket =
+      if pause_changed do
+        # Update pause state and notify StreamBuffer
+        active_streams = streams_for_tab(socket.assigns.active_tab)
+        Enum.each(active_streams, fn stream_type ->
+          ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
+        end)
+
+        socket
+        |> assign(:paused, new_paused)
+        |> assign(:manually_paused, new_paused)
       else
         socket
       end
@@ -684,6 +687,59 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  # Clean up StreamBuffer subscription on disconnect (T032)
+  def terminate(_reason, socket) do
+    if connected?(socket) do
+      ReactiveProxy.StreamBuffer.unsubscribe(self())
+    end
+
+    :ok
+  end
+
+  @impl true
+  # Handle batched messages from StreamBuffer
+  def handle_info({:stream_batch, stream_type, batch}, socket) do
+    # Track dropped messages and show notification at most every 5 seconds
+    socket = if batch.dropped > 0 do
+      Logger.warning(
+        "[ProxyMonitor] StreamBuffer dropped #{batch.dropped} messages for #{stream_type}"
+      )
+
+      # Get last notification time for this stream type
+      last_notified_key = :"last_drop_notification_#{stream_type}"
+      last_notified = Map.get(socket.assigns, last_notified_key, 0)
+      now = System.system_time(:second)
+
+      # Update UI counter immediately (every 100ms is fine for counter)
+      socket = update(socket, :dropped_messages, &(&1 + batch.dropped))
+
+      # Accumulate dropped count for notification
+      dropped_total_key = :"dropped_total_#{stream_type}"
+      current_dropped = Map.get(socket.assigns, dropped_total_key, 0)
+      new_dropped_total = current_dropped + batch.dropped
+
+      # Show notification at most every 600 seconds (10 minutes)
+      if now - last_notified >= 600 do
+        socket
+        |> assign(last_notified_key, now)
+        |> assign(dropped_total_key, 0)
+        |> notify_error(
+          "StreamBuffer dropped #{new_dropped_total} #{stream_type} messages in last minute (high load)"
+        )
+      else
+        # Just accumulate, don't notify yet
+        assign(socket, dropped_total_key, new_dropped_total)
+      end
+    else
+      socket
+    end
+
+    # Process batch by routing to appropriate processor
+    socket = process_stream_batch(socket, stream_type, batch)
+
+    {:noreply, socket}
+  end
+
   def handle_info({:new_request, request_or_id}, socket) do
     # Update message counter for rate calculation
     socket =
@@ -1419,93 +1475,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("toggle_pause", _params, socket) do
     new_paused_state = !socket.assigns.paused
 
-    socket =
-      try do
-        if new_paused_state do
-          # Manual pausing - just update state
-          socket
-          |> assign(:paused, true)
-          |> assign(:manually_paused, true)
-          |> assign(:pending_updates, 0)
-        else
-          # Manual resuming - refresh data based on active tab
-          base_socket =
-            socket
-            |> assign(:paused, false)
-            |> assign(:manually_paused, false)
-            |> assign(:pending_updates, 0)
-            |> assign(:dropped_messages, 0)
+    # Update URL with new pause state - this will trigger handle_params which will:
+    # 1. Update the paused and manually_paused assigns
+    # 2. Notify StreamBuffer of the pause state change
+    url_params = Map.put(socket.assigns.url_params, "paused", to_string(new_paused_state))
+    path = build_current_uri(url_params)
 
-          case socket.assigns.active_tab do
-            "recorded" ->
-              # Reload recorded HTTP exchanges
-              total_count =
-                count_http_exchanges_with_time(
-                  socket.assigns.recorded_time_range,
-                  socket.assigns.current_user
-                )
-
-              exchanges =
-                load_http_exchanges_with_time(
-                  socket.assigns.recorded_time_range,
-                  socket.assigns.filters,
-                  socket.assigns.current_user,
-                  page: socket.assigns.recorded_page,
-                  per_page: socket.assigns.recorded_per_page
-                )
-
-              filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
-
-              base_socket
-              |> assign(:recorded_total_count, total_count)
-              |> stream(:http_exchanges, filtered_exchanges, reset: true)
-              |> assign(:displayed_count, length(filtered_exchanges))
-              |> assign(:total_count, total_count)
-              |> assign(:last_request_id, get_last_request_id(exchanges))
-
-            "passthrough" ->
-              # Reload passthrough stats
-              stats =
-                PassthroughStatsCollector.get_stats_for_time_range(
-                  socket.assigns.current_tenant_id,
-                  socket.assigns.time_range
-                )
-
-              base_socket |> assign(:passthrough_stats, stats)
-
-            "applied_rules" ->
-              # Reload rule executions (loaded via load_tab_data)
-              load_tab_data(base_socket, "applied_rules")
-
-            "websocket" ->
-              # Reload WebSocket sessions
-              load_websocket_data(base_socket)
-
-            "websocket_messages" ->
-              # Reload WebSocket messages
-              load_websocket_messages(
-                base_socket,
-                socket.assigns.ws_message_filters,
-                socket.assigns.current_user
-              )
-
-            _ ->
-              # Unknown tab, just return base socket
-              base_socket
-          end
-        end
-      rescue
-        error ->
-          require Logger
-          Logger.error("Error toggling pause state: #{inspect(error)}")
-          # If there's an error, just toggle the pause state without refreshing
-          socket
-          |> assign(:paused, new_paused_state)
-          |> assign(:manually_paused, new_paused_state)
-          |> assign(:pending_updates, 0)
-      end
-
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: path)}
   end
 
   def handle_event("refresh", _params, socket) do
@@ -4854,6 +4830,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp parse_time_range(value, _default) when is_integer(value) and value > 0, do: value
   defp parse_time_range(_, default), do: default
 
+  # Parse pause param from URL params
+  defp parse_pause_param(nil), do: false
+  defp parse_pause_param(""), do: false
+  defp parse_pause_param("true"), do: true
+  defp parse_pause_param("false"), do: false
+  defp parse_pause_param(value) when is_boolean(value), do: value
+  defp parse_pause_param(_), do: false
+
   # Apply size comparison with tolerance for unit-based equality
   defp apply_size_filter(actual_size, operator, target_size, unit) do
     case operator do
@@ -6215,4 +6199,148 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp strip_query_params(_), do: ""
+
+  # StreamBuffer helper functions
+
+  defp streams_for_tab(tab) do
+    # Map tabs to their relevant stream types
+    case tab do
+      "recorded" -> [:http_exchanges]
+      "websocket" -> [:websocket_messages]
+      "certificates" -> [:certificate_errors]
+      "applied_rules" -> [:rule_executions]
+      "passthrough" -> [:passthrough_stats]
+      _ -> [:http_exchanges]
+    end
+  end
+
+  # StreamBuffer batch processing functions (T029)
+
+  defp process_stream_batch(socket, :http_exchanges, batch) do
+    # Process each message in the batch directly
+    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+      case message do
+        {:new_request, request} ->
+          # Process request directly (extract core logic)
+          process_new_request(acc_socket, request)
+
+        {:new_exchange, temp_request_id, exchange} ->
+          # Process exchange directly
+          process_new_exchange(acc_socket, temp_request_id, exchange)
+
+        _ ->
+          acc_socket
+      end
+    end)
+  end
+
+  # Extract core processing logic for direct calling from batch
+  defp process_new_request(socket, request_or_id) do
+    # Update message counter
+    socket = update(socket, :message_count, &(&1 + 1))
+
+    # Skip if paused, wrong tab, or wrong page
+    cond do
+      socket.assigns.paused ->
+        update(socket, :dropped_messages, &(&1 + 1))
+
+      socket.assigns.active_tab != "recorded" ->
+        socket
+
+      socket.assigns.recorded_page != 1 ->
+        update(socket, :new_messages_count, &(&1 + 1))
+
+      true ->
+        # Process the request - ensure it has all required fields for the template
+        request = case request_or_id do
+          %{id: _id, method: _method, url: _url} = req ->
+            # Full request - ensure status_code exists
+            Map.put_new(req, :status_code, nil)
+          %{id: id} ->
+            # Minimal request - add all required fields
+            %{
+              id: id,
+              method: Map.get(request_or_id, :method, "GET"),
+              url: Map.get(request_or_id, :url, ""),
+              status_code: nil,
+              requested_at: Map.get(request_or_id, :requested_at, DateTime.utc_now()),
+              response_time_ms: nil
+            }
+          _ ->
+            # Unknown format - ensure status_code exists
+            Map.put_new(request_or_id, :status_code, nil)
+        end
+
+        socket
+        |> stream_insert(:http_exchanges, request, at: 0, limit: @page_size)
+        |> update(:displayed_count, &min(&1 + 1, @page_size))
+    end
+  end
+
+  defp process_new_exchange(socket, _temp_request_id, exchange) do
+    # Skip if paused or wrong tab
+    if socket.assigns.paused or socket.assigns.active_tab != "recorded" do
+      socket
+    else
+      # Update the existing stream entry with response data
+      stream_insert(socket, :http_exchanges, exchange, limit: @page_size)
+    end
+  end
+
+  defp process_stream_batch(socket, :websocket_messages, batch) do
+    # Process WebSocket messages - for now queue them since processing logic is complex
+    # TODO: Extract and optimize WebSocket message processing
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:websocket_message_created, ws_message} ->
+          send(self(), {:websocket_message_created, ws_message})
+        _ ->
+          :ok
+      end
+    end)
+    socket
+  end
+
+  defp process_stream_batch(socket, :certificate_errors, batch) do
+    # Process certificate errors - queue for now
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:certificate_error_created, error} ->
+          send(self(), {:certificate_error_created, error})
+        _ ->
+          :ok
+      end
+    end)
+    socket
+  end
+
+  defp process_stream_batch(socket, :rule_executions, batch) do
+    # Process rule executions - queue for now
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:rule_execution, execution} ->
+          send(self(), {:rule_execution, execution})
+        _ ->
+          :ok
+      end
+    end)
+    socket
+  end
+
+  defp process_stream_batch(socket, :passthrough_stats, batch) do
+    # Process passthrough stats - queue for now
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:passthrough_stats_update, stats} ->
+          send(self(), {:passthrough_stats_update, stats})
+
+        {:passthrough_host_update, host_data} ->
+          send(self(), {:passthrough_host_update, host_data})
+
+        _ ->
+          :ok
+      end
+    end)
+    socket
+  end
 end

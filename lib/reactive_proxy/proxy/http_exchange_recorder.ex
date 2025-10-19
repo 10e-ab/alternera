@@ -58,16 +58,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         str when is_binary(str) -> str
       end
 
-    tenant_topic = "proxy:#{tenant_id_str}:requests"
-
     Logger.info(
-      "[HttpExchangeRecorder] Broadcasting :new_request to topic #{tenant_topic} (tenant_id: #{tenant_id_str})"
+      "[HttpExchangeRecorder] Adding :new_request to StreamBuffer (tenant_id: #{tenant_id_str})"
     )
 
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      tenant_topic,
-      {:new_request, request_for_broadcast}
+    ReactiveProxy.StreamBuffer.add_message(
+      :http_exchanges,
+      {:new_request, request_for_broadcast},
+      %{tenant_id: tenant_id_str}
     )
 
     # Return the prepared request data for later use when recording the exchange
@@ -635,12 +633,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         str when is_binary(str) -> str
       end
 
-    tenant_topic = "proxy:#{tenant_id_str}:responses"
-
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      tenant_topic,
-      {:new_exchange, temp_request_id, exchange}
+    ReactiveProxy.StreamBuffer.add_message(
+      :http_exchanges,
+      {:new_exchange, temp_request_id, exchange},
+      %{tenant_id: tenant_id_str}
     )
   end
 

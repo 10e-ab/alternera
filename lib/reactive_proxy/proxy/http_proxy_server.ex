@@ -4437,11 +4437,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
               )
 
-              # Broadcast to LiveView subscribers
-              Phoenix.PubSub.broadcast(
-                ReactiveProxy.PubSub,
-                "proxy:#{tenant_id}:certificate_errors",
-                {:certificate_error_created, error_record}
+              # Broadcast to LiveView subscribers via StreamBuffer
+              ReactiveProxy.StreamBuffer.add_message(
+                :certificate_errors,
+                {:certificate_error_created, error_record},
+                %{tenant_id: tenant_id}
               )
 
               :ok
@@ -5154,11 +5154,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "[SSL Error] Recorded client handshake error for #{host}:#{port} - #{error_type}"
         )
 
-        # Broadcast to LiveView subscribers
-        Phoenix.PubSub.broadcast(
-          ReactiveProxy.PubSub,
-          "proxy:#{tenant_id}:certificate_errors",
-          {:certificate_error_created, error_record}
+        # Broadcast to LiveView subscribers via StreamBuffer
+        ReactiveProxy.StreamBuffer.add_message(
+          :certificate_errors,
+          {:certificate_error_created, error_record},
+          %{tenant_id: tenant_id}
         )
 
         :ok

@@ -29,6 +29,8 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Repo,
         {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: ReactiveProxy.PubSub},
+        # StreamBuffer for batching high-frequency LiveView updates
+        ReactiveProxy.StreamBuffer,
         # Protocol detection and caching
         ReactiveProxy.Proxy.ProtocolCache,
         # Mint-based HTTP client with direct protocol detection
