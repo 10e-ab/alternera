@@ -31,10 +31,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
-  def stop do
-    GenServer.call(__MODULE__, :stop)
-  end
-
   def get_status do
     GenServer.call(__MODULE__, :status)
   end
@@ -99,12 +95,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.error("Failed to start proxy server: #{inspect(reason)}")
         {:stop, reason}
     end
-  end
-
-  @impl true
-  def handle_call(:stop, _from, %{listen_socket: socket} = state) do
-    :gen_tcp.close(socket)
-    {:reply, :ok, state}
   end
 
   @impl true

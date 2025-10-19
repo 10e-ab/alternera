@@ -51,14 +51,6 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   end
 
   @doc """
-  Unloads a compiled module for a tenant version.
-  """
-  @spec unload_module(binary(), integer()) :: :ok | {:error, term()}
-  def unload_module(tenant_id, version) do
-    GenServer.call(__MODULE__, {:unload_module, tenant_id, version}, 10_000)
-  end
-
-  @doc """
   Gets the current active module for a tenant.
 
   Returns the module name if loaded, or nil if using interpreted rules.
@@ -66,14 +58,6 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   @spec get_active_module(binary()) :: atom() | nil
   def get_active_module(tenant_id) do
     GenServer.call(__MODULE__, {:get_active_module, tenant_id})
-  end
-
-  @doc """
-  Lists all loaded modules.
-  """
-  @spec list_loaded_modules() :: [%{tenant_id: binary(), version: integer(), module_name: atom()}]
-  def list_loaded_modules do
-    GenServer.call(__MODULE__, :list_loaded_modules)
   end
 
   @doc """
@@ -119,22 +103,6 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
     end
   end
 
-  @doc """
-  Forces a reload of the active module for a tenant.
-  """
-  @spec reload_module(binary()) :: :ok | {:error, term()}
-  def reload_module(tenant_id) do
-    GenServer.call(__MODULE__, {:reload_module, tenant_id}, 30_000)
-  end
-
-  @doc """
-  Purges all loaded modules (useful for cleanup during shutdown).
-  """
-  @spec purge_all_modules() :: :ok
-  def purge_all_modules do
-    GenServer.call(__MODULE__, :purge_all_modules, 30_000)
-  end
-
   # GenServer Implementation
 
   @impl GenServer
@@ -165,64 +133,9 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   end
 
   @impl GenServer
-  def handle_call({:unload_module, tenant_id, version}, _from, state) do
-    module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
-
-    # do_unload_module always returns {:ok, state}
-    {:ok, new_state} = do_unload_module(tenant_id, version, module_name, state)
-    {:reply, :ok, new_state}
-  end
-
-  @impl GenServer
   def handle_call({:get_active_module, tenant_id}, _from, state) do
     module_name = Map.get(state.active_modules, tenant_id)
     {:reply, module_name, state}
-  end
-
-  @impl GenServer
-  def handle_call(:list_loaded_modules, _from, state) do
-    modules =
-      for {tenant_id, versions} <- state.loaded_modules,
-          {version, module_name} <- versions do
-        %{
-          tenant_id: tenant_id,
-          version: version,
-          module_name: module_name
-        }
-      end
-
-    {:reply, modules, state}
-  end
-
-  @impl GenServer
-  def handle_call({:reload_module, tenant_id}, _from, state) do
-    case get_tenant_active_version(tenant_id) do
-      {:ok, version} ->
-        module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
-
-        case do_load_module(tenant_id, version, module_name, true, state) do
-          {:ok, new_state} ->
-            {:reply, :ok, new_state}
-
-          {:error, _reason} = error ->
-            {:reply, error, state}
-        end
-
-      {:error, _reason} = error ->
-        {:reply, error, state}
-    end
-  end
-
-  @impl GenServer
-  def handle_call(:purge_all_modules, _from, _state) do
-    # Reset state - Erlang will handle purging when needed
-    new_state = %{
-      loaded_modules: %{},
-      active_modules: %{}
-    }
-
-    Logger.info("Reset routing rule module state")
-    {:reply, :ok, new_state}
   end
 
   # Private helper functions
@@ -272,42 +185,6 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
 
           {:error, reason}
       end
-    end
-  end
-
-  defp do_unload_module(tenant_id, version, module_name, state) do
-    tenant_modules = Map.get(state.loaded_modules, tenant_id, %{})
-
-    if Map.has_key?(tenant_modules, version) do
-      # Just update state - let Erlang handle module cleanup when needed
-      # Update state
-      new_tenant_modules = Map.delete(tenant_modules, version)
-
-      new_loaded_modules =
-        if map_size(new_tenant_modules) == 0 do
-          Map.delete(state.loaded_modules, tenant_id)
-        else
-          Map.put(state.loaded_modules, tenant_id, new_tenant_modules)
-        end
-
-      # Clear active module if it was this one
-      new_active_modules =
-        case Map.get(state.active_modules, tenant_id) do
-          ^module_name -> Map.delete(state.active_modules, tenant_id)
-          _ -> state.active_modules
-        end
-
-      new_state = %{
-        state
-        | loaded_modules: new_loaded_modules,
-          active_modules: new_active_modules
-      }
-
-      Logger.info("Successfully unloaded module #{module_name} for tenant #{tenant_id}")
-      {:ok, new_state}
-    else
-      Logger.warning("Module #{module_name} not loaded for tenant #{tenant_id}")
-      {:ok, state}
     end
   end
 

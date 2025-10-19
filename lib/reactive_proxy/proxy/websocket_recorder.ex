@@ -57,13 +57,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   @doc """
-  List all active WebSocket sessions.
-  """
-  def list_active_sessions() do
-    GenServer.call(__MODULE__, :list_active)
-  end
-
-  @doc """
   Update traffic statistics for a session.
   """
   def update_stats(session_id, bytes_sent, bytes_received) do
@@ -111,16 +104,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   def handle_call({:get_stats, session_id}, _from, state) do
     stats = get_in(state, [:stats, session_id]) || %{}
     {:reply, stats, state}
-  end
-
-  @impl true
-  def handle_call(:list_active, _from, state) do
-    active_sessions =
-      state.sessions
-      |> Enum.filter(fn {_, session} -> session.status in ["connecting", "connected"] end)
-      |> Enum.map(fn {_, session} -> session end)
-
-    {:reply, active_sessions, state}
   end
 
   @impl true

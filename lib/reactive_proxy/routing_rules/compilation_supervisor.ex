@@ -91,29 +91,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
     GenServer.call(__MODULE__, {:get_status, tenant_id})
   end
 
-  @doc """
-  Lists all active compilations.
-
-  ## Returns
-  - `{:ok, [tenant_id]}` - List of tenant IDs currently compiling
-  """
-  @spec list_active_compilations() :: {:ok, [binary()]}
-  def list_active_compilations do
-    GenServer.call(__MODULE__, :list_active_compilations)
-  end
-
-  @doc """
-  Cancels compilation for a tenant if in progress.
-
-  ## Returns
-  - `:ok` - Compilation cancelled or wasn't running
-  - `{:error, reason}` - Failed to cancel
-  """
-  @spec cancel_compilation(binary()) :: :ok | {:error, term()}
-  def cancel_compilation(tenant_id) do
-    GenServer.call(__MODULE__, {:cancel_compilation, tenant_id})
-  end
-
   # GenServer Implementation
 
   @impl GenServer
@@ -173,31 +150,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
-    end
-  end
-
-  @impl GenServer
-  def handle_call(:list_active_compilations, _from, state) do
-    tenant_ids = Map.keys(state.active_compilations)
-    {:reply, {:ok, tenant_ids}, state}
-  end
-
-  @impl GenServer
-  def handle_call({:cancel_compilation, tenant_id}, _from, state) do
-    case Map.get(state.active_compilations, tenant_id) do
-      nil ->
-        {:reply, :ok, state}
-
-      %{pid: pid} ->
-        Process.exit(pid, :cancel)
-
-        new_state = %{
-          state
-          | active_compilations: Map.delete(state.active_compilations, tenant_id)
-        }
-
-        Logger.info("Cancelled compilation for tenant #{tenant_id}")
-        {:reply, :ok, new_state}
     end
   end
 
