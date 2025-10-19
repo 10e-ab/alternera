@@ -16,20 +16,37 @@
     </script>
     <script>
       (() => {
+        const getSystemTheme = () => {
+          return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        };
+
         const setTheme = (theme) => {
           if (theme === "system") {
             localStorage.removeItem("phx:theme");
-            document.documentElement.removeAttribute("data-theme");
+            // When system theme is selected, apply the actual system preference
+            // and mark that we're in system mode
+            document.documentElement.setAttribute("data-theme", getSystemTheme());
+            document.documentElement.setAttribute("data-theme-mode", "system");
           } else {
             localStorage.setItem("phx:theme", theme);
             document.documentElement.setAttribute("data-theme", theme);
+            document.documentElement.setAttribute("data-theme-mode", "manual");
           }
         };
+
         if (!document.documentElement.hasAttribute("data-theme")) {
           setTheme(localStorage.getItem("phx:theme") || "system");
         }
+
+        // Listen for system theme changes when using system theme
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+          if (!localStorage.getItem("phx:theme")) {
+            // Update to new system preference
+            document.documentElement.setAttribute("data-theme", getSystemTheme());
+          }
+        });
+
         window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
-        
         window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
       })();
     </script>
