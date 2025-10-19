@@ -71,7 +71,9 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
     default: nil,
     doc: "Submit button label (e.g., 'Search', 'Apply')"
 
-  attr :submit_icon, :string, default: nil, doc: "Submit button icon (e.g., 'hero-magnifying-glass')"
+  attr :submit_icon, :string,
+    default: nil,
+    doc: "Submit button icon (e.g., 'hero-magnifying-glass')"
 
   attr :show_default_buttons, :boolean,
     default: true,
@@ -92,12 +94,12 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
     <div class={["mt-4 flex items-center", justify_class(@justify), @class]}>
       <%= if @left_content != [] do %>
         <div class="text-sm text-gray-600 dark:text-gray-400">
-          <%= render_slot(@left_content) %>
+          {render_slot(@left_content)}
           <%= if @active_filter_count > 0 do %>
             <span class="ml-2 px-2 py-1 text-xs bg-blue-600 text-white rounded-full">
-              {@active_filter_count} <%= if @active_filter_count == 1,
+              {@active_filter_count} {if @active_filter_count == 1,
                 do: "active filter",
-                else: "active filters" %>
+                else: "active filters"}
             </span>
           <% end %>
         </div>
@@ -107,9 +109,9 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
         <%!-- Active filter count badge (when no left content) --%>
         <%= if @left_content == [] && @active_filter_count > 0 do %>
           <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
-            {@active_filter_count} <%= if @active_filter_count == 1,
+            {@active_filter_count} {if @active_filter_count == 1,
               do: "active filter",
-              else: "active filters" %>
+              else: "active filters"}
           </span>
         <% end %>
         <%!-- Pending updates badge --%>
@@ -144,7 +146,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
         <% end %>
         <%!-- Custom action buttons --%>
         <%= for action <- @action do %>
-          <%= render_slot(action) %>
+          {render_slot(action)}
         <% end %>
       </div>
     </div>

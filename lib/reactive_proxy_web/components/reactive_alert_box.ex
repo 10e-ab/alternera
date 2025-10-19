@@ -55,7 +55,7 @@ defmodule ReactiveProxyWeb.ReactiveAlertBox do
             <p class="text-sm">{@message}</p>
           <% else %>
             <div class="text-sm">
-              <%= render_slot(@inner_block) %>
+              {render_slot(@inner_block)}
             </div>
           <% end %>
         </div>

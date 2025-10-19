@@ -89,7 +89,7 @@ defmodule ReactiveProxyWeb.ReactiveEmptyState do
         <% end %>
         <%= if @action != [] do %>
           <div class="mt-6">
-            <%= render_slot(@action) %>
+            {render_slot(@action)}
           </div>
         <% end %>
       </div>

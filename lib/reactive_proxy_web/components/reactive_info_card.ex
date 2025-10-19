@@ -41,7 +41,11 @@ defmodule ReactiveProxyWeb.ReactiveInfoCard do
   attr :icon, :string, required: true, doc: "Hero icon name (e.g., 'hero-users')"
   attr :label, :string, required: true, doc: "Card label/title"
   attr :value, :string, default: nil, doc: "Card value (if not using slot)"
-  attr :color, :string, default: "gray", doc: "Color variant: gray, blue, green, red, purple, indigo"
+
+  attr :color, :string,
+    default: "gray",
+    doc: "Color variant: gray, blue, green, red, purple, indigo"
+
   attr :clickable, :boolean, default: false, doc: "Make the card clickable/hoverable"
   attr :class, :string, default: "", doc: "Additional CSS classes"
   attr :rest, :global, doc: "Additional HTML attributes (phx-click, etc.)"
@@ -79,7 +83,7 @@ defmodule ReactiveProxyWeb.ReactiveInfoCard do
             <%= if @value do %>
               {@value}
             <% else %>
-              <%= render_slot(@inner_block) %>
+              {render_slot(@inner_block)}
             <% end %>
           </p>
         </div>

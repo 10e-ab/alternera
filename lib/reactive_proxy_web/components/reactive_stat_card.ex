@@ -53,7 +53,7 @@ defmodule ReactiveProxyWeb.ReactiveStatCard do
         <%= if @value do %>
           {@value}
         <% else %>
-          <%= render_slot(@inner_block) %>
+          {render_slot(@inner_block)}
         <% end %>
       </div>
       <div class="text-xs text-gray-600 dark:text-gray-400">

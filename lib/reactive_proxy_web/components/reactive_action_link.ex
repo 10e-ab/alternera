@@ -46,8 +46,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
 
   attr :variant, :string,
     default: "default",
-    doc:
-      "Action variant: view, edit, delete, add, cancel, or custom. Determines default colors."
+    doc: "Action variant: view, edit, delete, add, cancel, or custom. Determines default colors."
 
   attr :color, :string,
     default: nil,
@@ -87,7 +86,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
         ]}
         {@rest}
       >
-        <%= render_slot(@inner_block) %>
+        {render_slot(@inner_block)}
       </.link>
     <% else %>
       <%= if @patch do %>
@@ -100,7 +99,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
           ]}
           {@rest}
         >
-          <%= render_slot(@inner_block) %>
+          {render_slot(@inner_block)}
         </.link>
       <% else %>
         <%= if @href do %>
@@ -113,7 +112,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
             ]}
             {@rest}
           >
-            <%= render_slot(@inner_block) %>
+            {render_slot(@inner_block)}
           </.link>
         <% else %>
           <button
@@ -125,7 +124,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
             ]}
             {@rest}
           >
-            <%= render_slot(@inner_block) %>
+            {render_slot(@inner_block)}
           </button>
         <% end %>
       <% end %>

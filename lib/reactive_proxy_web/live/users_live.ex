@@ -403,5 +403,4 @@ defmodule ReactiveProxyWeb.UsersLive do
       _ -> to_string(role)
     end
   end
-
 end
