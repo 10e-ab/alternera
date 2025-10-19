@@ -309,7 +309,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
           # Subscribe to batched streams via StreamBuffer
           ReactiveProxy.StreamBuffer.subscribe(
-            [:http_exchanges, :websocket_messages, :certificate_errors, :rule_executions, :passthrough_stats],
+            [
+              :http_exchanges,
+              :websocket_messages,
+              :certificate_errors,
+              :rule_executions,
+              :passthrough_stats
+            ],
             self(),
             active_tab: socket.assigns.active_tab,
             paused: socket.assigns.paused
@@ -321,7 +327,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             "proxy:#{tenant_id_str}:websocket_sessions"
           )
 
-          Logger.info("[ProxyMonitor] Subscribed to StreamBuffer and topics for tenant #{tenant_id_str}")
+          Logger.info(
+            "[ProxyMonitor] Subscribed to StreamBuffer and topics for tenant #{tenant_id_str}"
+          )
         else
           # Log warning if no tenant_id - this shouldn't happen in production
           Logger.warning(
@@ -522,6 +530,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       if pause_changed do
         # Update pause state and notify StreamBuffer
         active_streams = streams_for_tab(socket.assigns.active_tab)
+
         Enum.each(active_streams, fn stream_type ->
           ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
         end)
@@ -700,39 +709,40 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Handle batched messages from StreamBuffer
   def handle_info({:stream_batch, stream_type, batch}, socket) do
     # Track dropped messages and show notification at most every 5 seconds
-    socket = if batch.dropped > 0 do
-      Logger.warning(
-        "[ProxyMonitor] StreamBuffer dropped #{batch.dropped} messages for #{stream_type}"
-      )
-
-      # Get last notification time for this stream type
-      last_notified_key = :"last_drop_notification_#{stream_type}"
-      last_notified = Map.get(socket.assigns, last_notified_key, 0)
-      now = System.system_time(:second)
-
-      # Update UI counter immediately (every 100ms is fine for counter)
-      socket = update(socket, :dropped_messages, &(&1 + batch.dropped))
-
-      # Accumulate dropped count for notification
-      dropped_total_key = :"dropped_total_#{stream_type}"
-      current_dropped = Map.get(socket.assigns, dropped_total_key, 0)
-      new_dropped_total = current_dropped + batch.dropped
-
-      # Show notification at most every 600 seconds (10 minutes)
-      if now - last_notified >= 600 do
-        socket
-        |> assign(last_notified_key, now)
-        |> assign(dropped_total_key, 0)
-        |> notify_error(
-          "StreamBuffer dropped #{new_dropped_total} #{stream_type} messages in last minute (high load)"
+    socket =
+      if batch.dropped > 0 do
+        Logger.warning(
+          "[ProxyMonitor] StreamBuffer dropped #{batch.dropped} messages for #{stream_type}"
         )
+
+        # Get last notification time for this stream type
+        last_notified_key = :"last_drop_notification_#{stream_type}"
+        last_notified = Map.get(socket.assigns, last_notified_key, 0)
+        now = System.system_time(:second)
+
+        # Update UI counter immediately (every 100ms is fine for counter)
+        socket = update(socket, :dropped_messages, &(&1 + batch.dropped))
+
+        # Accumulate dropped count for notification
+        dropped_total_key = :"dropped_total_#{stream_type}"
+        current_dropped = Map.get(socket.assigns, dropped_total_key, 0)
+        new_dropped_total = current_dropped + batch.dropped
+
+        # Show notification at most every 600 seconds (10 minutes)
+        if now - last_notified >= 600 do
+          socket
+          |> assign(last_notified_key, now)
+          |> assign(dropped_total_key, 0)
+          |> notify_error(
+            "StreamBuffer dropped #{new_dropped_total} #{stream_type} messages in last minute (high load)"
+          )
+        else
+          # Just accumulate, don't notify yet
+          assign(socket, dropped_total_key, new_dropped_total)
+        end
       else
-        # Just accumulate, don't notify yet
-        assign(socket, dropped_total_key, new_dropped_total)
+        socket
       end
-    else
-      socket
-    end
 
     # Process batch by routing to appropriate processor
     socket = process_stream_batch(socket, stream_type, batch)
@@ -6252,36 +6262,40 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       true ->
         # Process the request - ensure it has all required fields for filtering and display
-        request = case request_or_id do
-          %{id: _id, method: _method, url: _url} = req ->
-            # Full request - ensure all required fields exist
-            req
-            |> Map.put_new(:status_code, nil)
-            |> Map.put_new(:expanded, false)
-            |> Map.put_new(:response_time_ms, nil)
-          %{id: id} ->
-            # Minimal request - add all required fields
-            %{
-              id: id,
-              method: Map.get(request_or_id, :method, "GET"),
-              url: Map.get(request_or_id, :url, ""),
-              status_code: nil,
-              requested_at: Map.get(request_or_id, :requested_at, DateTime.utc_now()),
-              response_time_ms: nil,
-              client_ip: Map.get(request_or_id, :client_ip),
-              rules_applied: Map.get(request_or_id, :rules_applied, false),
-              applied_rule_ids: Map.get(request_or_id, :applied_rule_ids, []),
-              request_headers: Map.get(request_or_id, :request_headers),
-              query_params: Map.get(request_or_id, :query_params),
-              tenant_id: Map.get(request_or_id, :tenant_id),
-              expanded: false
-            }
-          _ ->
-            # Unknown format - ensure status_code and expanded exist
-            request_or_id
-            |> Map.put_new(:status_code, nil)
-            |> Map.put_new(:expanded, false)
-        end
+        request =
+          case request_or_id do
+            %{id: _id, method: _method, url: _url} = req ->
+              # Full request - ensure all required fields exist
+              req
+              |> Map.put_new(:status_code, nil)
+              |> Map.put_new(:expanded, false)
+              |> Map.put_new(:response_time_ms, nil)
+              |> Map.put_new(:requested_at, Map.get(req, :timestamp) || DateTime.utc_now())
+
+            %{id: id} ->
+              # Minimal request - add all required fields
+              %{
+                id: id,
+                method: Map.get(request_or_id, :method, "GET"),
+                url: Map.get(request_or_id, :url, ""),
+                status_code: nil,
+                requested_at: Map.get(request_or_id, :requested_at, DateTime.utc_now()),
+                response_time_ms: nil,
+                client_ip: Map.get(request_or_id, :client_ip),
+                rules_applied: Map.get(request_or_id, :rules_applied, false),
+                applied_rule_ids: Map.get(request_or_id, :applied_rule_ids, []),
+                request_headers: Map.get(request_or_id, :request_headers),
+                query_params: Map.get(request_or_id, :query_params),
+                tenant_id: Map.get(request_or_id, :tenant_id),
+                expanded: false
+              }
+
+            _ ->
+              # Unknown format - ensure status_code and expanded exist
+              request_or_id
+              |> Map.put_new(:status_code, nil)
+              |> Map.put_new(:expanded, false)
+          end
 
         # Check if request passes filters before inserting
         if passes_all_filters(request, socket.assigns.filters) do
@@ -6312,7 +6326,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # This prevents duplicates by updating in-place instead of delete+insert
         updated_exchange =
           exchange
-          |> Map.put(:id, temp_request_id)  # Keep the temp ID to update the existing row
+          # Keep the temp ID to update the existing row
+          |> Map.put(:id, temp_request_id)
           |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
 
         # Check filters
@@ -6334,10 +6349,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       case message do
         {:websocket_message_created, ws_message} ->
           send(self(), {:websocket_message_created, ws_message})
+
         _ ->
           :ok
       end
     end)
+
     socket
   end
 
@@ -6347,10 +6364,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       case message do
         {:certificate_error_created, error} ->
           send(self(), {:certificate_error_created, error})
+
         _ ->
           :ok
       end
     end)
+
     socket
   end
 
@@ -6360,10 +6379,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       case message do
         {:rule_execution, execution} ->
           send(self(), {:rule_execution, execution})
+
         _ ->
           :ok
       end
     end)
+
     socket
   end
 
@@ -6381,6 +6402,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           :ok
       end
     end)
+
     socket
   end
 end

@@ -109,7 +109,8 @@ defmodule ReactiveProxy.StreamBufferTest do
       # Don't subscribe - messages will be dropped
       StreamBuffer.add_message(:http_exchanges, {:test, %{}})
 
-      assert_receive {:telemetry, :message_dropped, _measurements, %{stream_type: :http_exchanges}},
+      assert_receive {:telemetry, :message_dropped, _measurements,
+                      %{stream_type: :http_exchanges}},
                      1000
 
       :telemetry.detach("test-message-dropped")

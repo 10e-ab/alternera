@@ -130,7 +130,9 @@
             icon="hero-information-circle"
             border
           >
-            {@dropped_messages} messages were dropped {if @paused, do: "while paused", else: "(high load)"}
+            {@dropped_messages} messages were dropped {if @paused,
+              do: "while paused",
+              else: "(high load)"}
           </.reactive_alert_box>
         </div>
       </div>

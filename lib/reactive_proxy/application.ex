@@ -31,14 +31,14 @@ defmodule ReactiveProxy.Application do
         {Phoenix.PubSub, name: ReactiveProxy.PubSub},
         # StreamBuffer for batching high-frequency LiveView updates
         ReactiveProxy.StreamBuffer,
+        # StreamBuffer telemetry metrics
+        ReactiveProxy.Telemetry.StreamBufferMetrics,
         # Protocol detection and caching
         ReactiveProxy.Proxy.ProtocolCache,
         # Mint-based HTTP client with direct protocol detection
         ReactiveProxy.Proxy.MintPoolHttpClient,
         # Registry to track LiveView pause states
         {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
-        # Proxy message buffer GenServer
-        ReactiveProxy.ProxyMessageBuffer,
         # ProxyMonitor telemetry metrics
         ReactiveProxy.Telemetry.ProxyMonitorMetrics,
         # Socket monitor to detect leaks
