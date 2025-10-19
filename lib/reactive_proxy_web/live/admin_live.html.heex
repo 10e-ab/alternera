@@ -32,12 +32,14 @@
               phx-debounce="300"
             />
           </div>
-          <button
+          <.reactive_button
+            type="button"
+            variant="primary"
             phx-click="show_create_user_modal"
-            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2 self-end"
+            class="self-end"
           >
             <.icon name="hero-plus" class="w-4 h-4" /> Create User
-          </button>
+          </.reactive_button>
         </div>
 
         <.reactive_simple_table
@@ -103,12 +105,14 @@
               phx-debounce="300"
             />
           </div>
-          <button
+          <.reactive_button
+            type="button"
+            variant="success"
             phx-click="show_create_tenant_modal"
-            class="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-md flex items-center gap-2 self-end"
+            class="self-end"
           >
             <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
-          </button>
+          </.reactive_button>
         </div>
 
         <.reactive_simple_table
@@ -163,20 +167,12 @@
       </form>
     </:body>
     <:actions>
-      <button
-        type="submit"
-        form="create-tenant-form"
-        class="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 flex items-center gap-2"
-      >
+      <.reactive_button type="submit" variant="success" form="create-tenant-form">
         <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
-      </button>
-      <button
-        type="button"
-        phx-click="hide_create_tenant_modal"
-        class="px-4 py-2 text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-      >
+      </.reactive_button>
+      <.reactive_button type="button" variant="secondary" phx-click="hide_create_tenant_modal">
         Cancel
-      </button>
+      </.reactive_button>
     </:actions>
   </.reactive_modal>
 
@@ -230,20 +226,12 @@
       </form>
     </:body>
     <:actions>
-      <button
-        type="submit"
-        form="create-user-form"
-        class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 flex items-center gap-2"
-      >
+      <.reactive_button type="submit" variant="primary" form="create-user-form">
         <.icon name="hero-plus" class="w-4 h-4" /> Create User
-      </button>
-      <button
-        type="button"
-        phx-click="hide_create_user_modal"
-        class="px-4 py-2 text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-      >
+      </.reactive_button>
+      <.reactive_button type="button" variant="secondary" phx-click="hide_create_user_modal">
         Cancel
-      </button>
+      </.reactive_button>
     </:actions>
   </.reactive_modal>
 </Layouts.app>

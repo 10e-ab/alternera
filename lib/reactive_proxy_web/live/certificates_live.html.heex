@@ -74,20 +74,12 @@
           SSL Certificates
         </h2>
         <div class="space-x-2">
-          <button
-            type="button"
-            phx-click="show_generate_form"
-            class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-          >
+          <.reactive_button type="button" variant="primary" phx-click="show_generate_form">
             <.icon name="hero-sparkles" class="w-4 h-4 mr-2" /> Generate Self-Signed
-          </button>
-          <button
-            type="button"
-            phx-click="show_upload_form"
-            class="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 transition-colors"
-          >
+          </.reactive_button>
+          <.reactive_button type="button" variant="success" phx-click="show_upload_form">
             <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-2" /> Upload Certificate
-          </button>
+          </.reactive_button>
         </div>
       </div>
       
@@ -203,19 +195,12 @@
               </div>
             </div>
             <div class="flex justify-end space-x-2">
-              <button
-                type="button"
-                phx-click="hide_generate_form"
-                class="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-              >
+              <.reactive_button type="button" variant="secondary" phx-click="hide_generate_form">
                 Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
-              >
+              </.reactive_button>
+              <.reactive_button type="submit">
                 Generate Certificate
-              </button>
+              </.reactive_button>
             </div>
           </.form>
         </div>
@@ -279,19 +264,12 @@
               </p>
             </div>
             <div class="flex justify-end space-x-2">
-              <button
-                type="button"
-                phx-click="hide_upload_form"
-                class="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-              >
+              <.reactive_button type="button" variant="secondary" phx-click="hide_upload_form">
                 Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
-              >
+              </.reactive_button>
+              <.reactive_button type="submit" variant="success">
                 Upload Certificate
-              </button>
+              </.reactive_button>
             </div>
           </.form>
         </div>
@@ -480,13 +458,9 @@
               <% end %>
 
               <div class="mt-6 flex justify-end">
-                <button
-                  type="button"
-                  phx-click="close_details"
-                  class="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-                >
+                <.reactive_button type="button" variant="secondary" phx-click="close_details">
                   Close
-                </button>
+                </.reactive_button>
               </div>
             </div>
           </div>

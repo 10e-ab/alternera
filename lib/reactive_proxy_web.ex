@@ -95,6 +95,7 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.ReactiveActionLink
       import ReactiveProxyWeb.ReactiveInfoCard
       import ReactiveProxyWeb.ReactiveEmptyState
+      import ReactiveProxyWeb.ReactiveButton
       import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
       import ReactiveProxyWeb.Filters.ReactiveFilterSelect
       import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
