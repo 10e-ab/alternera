@@ -30,12 +30,13 @@
 
     <.reactive_simple_table id="tenants-table" rows={@tenants} empty_message="No tenants found">
       <:col :let={tenant_info} label="Tenant">
-        <.link
+        <.reactive_action_link
+          variant="view"
           navigate={"/tenants/#{tenant_info.tenant.id}#{@query_string}"}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 font-medium"
+          class="font-medium"
         >
           {tenant_info.tenant.name}
-        </.link>
+        </.reactive_action_link>
       </:col>
       <:col :let={tenant_info} label="Members">
         {tenant_info.member_count}
@@ -50,21 +51,21 @@
         {Calendar.strftime(tenant_info.tenant.inserted_at, "%b %d, %Y")}
       </:col>
       <:col :let={tenant_info} label="Actions">
-        <.link
+        <.reactive_action_link
+          variant="view"
           navigate={"/tenants/#{tenant_info.tenant.id}#{@query_string}"}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
+          class="mr-3"
         >
           View
-        </.link>
-        <button
-          type="button"
+        </.reactive_action_link>
+        <.reactive_action_link
+          variant="delete"
           phx-click="delete_tenant"
           phx-value-tenant-id={tenant_info.tenant.id}
           onclick="return confirm('Are you sure you want to delete this tenant? This will remove all associated data.')"
-          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
         >
           Delete
-        </button>
+        </.reactive_action_link>
       </:col>
     </.reactive_simple_table>
   </div>

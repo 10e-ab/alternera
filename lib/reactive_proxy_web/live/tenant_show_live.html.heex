@@ -153,13 +153,14 @@
                   </h3>
                 </div>
                 <%= if @editing_section != "basic" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="basic"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -230,13 +231,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "masking" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="masking"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -352,13 +354,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "redaction" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="redaction"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -474,13 +477,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "proxy" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="proxy"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -831,13 +835,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "file_storage" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="file_storage"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
