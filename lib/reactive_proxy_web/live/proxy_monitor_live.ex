@@ -169,7 +169,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           hosts: %{}
         }
       })
-      |> assign(:hosts_data, nil)
+      |> assign(:hosts_data, empty_hosts_data())
       |> assign(:hosts_loading, false)
       |> assign(:hosts_page, 1)
       |> assign(:hosts_per_page, @page_size)
@@ -577,6 +577,103 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket
       end
 
+    # Check for applied rules filter parameter changes
+    rules_filters = %{
+      "rule_name" => Map.get(params, "rule_name", ""),
+      "host" => Map.get(params, "host", ""),
+      "method" => Map.get(params, "method", ""),
+      "status" => Map.get(params, "status", "all"),
+      "path" => Map.get(params, "path", "")
+    }
+
+    rules_filters_changed = rules_filters != socket.assigns.rules_filters
+
+    socket =
+      if rules_filters_changed do
+        # Calculate active filter count
+        active_count = count_active_rules_filters(rules_filters)
+
+        # Update URL params (shared across tabs)
+        url_params =
+          url_params
+          |> Map.put("rule_name", rules_filters["rule_name"])
+          |> Map.put("host", rules_filters["host"])
+          |> Map.put("method", rules_filters["method"])
+          |> Map.put("status", rules_filters["status"])
+          |> Map.put("path", rules_filters["path"])
+
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:rules_filters, rules_filters)
+        |> assign(:filter_form, to_form(rules_filters))
+        |> assign(:rules_active_filter_count, active_count)
+        |> assign(:rules_page, 1)
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> then(fn socket ->
+          # Only load data if we're on the applied_rules tab
+          if socket.assigns.active_tab == "applied_rules" do
+            load_rule_executions(socket)
+          else
+            socket
+          end
+        end)
+      else
+        socket
+      end
+
+    # Check for passthrough filter parameter changes
+    passthrough_host_filter = Map.get(params, "host", "")
+    passthrough_protocol_filter = Map.get(params, "protocol", "")
+
+    # Get current filters from hosts_data
+    current_hosts_data = socket.assigns.hosts_data || %{}
+    current_host_filter = Map.get(current_hosts_data, :host_filter, "")
+    current_protocol_filter = Map.get(current_hosts_data, :protocol_filter, "")
+
+    passthrough_filters_changed =
+      passthrough_host_filter != current_host_filter ||
+        passthrough_protocol_filter != current_protocol_filter
+
+    socket =
+      if passthrough_filters_changed do
+        # Update hosts_data with new filter values, preserving structure
+        updated_hosts_data =
+          merge_hosts_data_filters(
+            current_hosts_data,
+            passthrough_host_filter,
+            passthrough_protocol_filter
+          )
+
+        # Update URL params
+        url_params =
+          url_params
+          |> Map.put("host", passthrough_host_filter)
+          |> Map.put("protocol", passthrough_protocol_filter)
+
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:hosts_data, updated_hosts_data)
+        |> assign(:hosts_page, 1)
+        |> assign(:hosts_loading, true)
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> stream(:passthrough_hosts, [], reset: true)
+        |> then(fn socket ->
+          # Only load data if we're on the passthrough tab
+          if socket.assigns.active_tab == "passthrough" do
+            send(self(), :load_hosts_data)
+            socket
+          else
+            socket
+          end
+        end)
+      else
+        socket
+      end
+
     {:noreply, socket}
   end
 
@@ -844,12 +941,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_info(:load_hosts_data, socket) do
     if socket.assigns.current_tenant_id do
+      # Get current filter values from hosts_data (handle nil case)
+      current_hosts_data = socket.assigns.hosts_data || %{}
+      host_filter = Map.get(current_hosts_data, :host_filter, "")
+      protocol_filter = Map.get(current_hosts_data, :protocol_filter, "")
+
       opts = [
         page: socket.assigns.hosts_page,
         per_page: socket.assigns.hosts_per_page,
         sort_by: socket.assigns.hosts_sort_by,
         sort_order: socket.assigns.hosts_sort_order,
-        filter: socket.assigns.hosts_filter,
+        host_filter: host_filter,
+        protocol_filter: protocol_filter,
         time_range: socket.assigns.time_range
       ]
 
@@ -860,7 +963,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         Map.merge(hosts_data, %{
           sort_by: socket.assigns.hosts_sort_by,
           sort_order: socket.assigns.hosts_sort_order,
-          filter: socket.assigns.hosts_filter
+          host_filter: host_filter,
+          protocol_filter: protocol_filter
         })
 
       # Build the hosts map for tracking
@@ -1439,6 +1543,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Calculate active filter count
     active_count = count_active_rules_filters(filters)
 
+    # Update URL params with filter values (shared across tabs)
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("rule_name", filters["rule_name"])
+      |> Map.put("host", filters["host"])
+      |> Map.put("method", filters["method"])
+      |> Map.put("status", filters["status"])
+      |> Map.put("path", filters["path"])
+
+    current_uri = build_current_uri(url_params)
+
     # Update assigns and reload data
     socket =
       socket
@@ -1446,7 +1561,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:filter_form, to_form(filters))
       |> assign(:rules_active_filter_count, active_count)
       |> assign(:rules_page, 1)
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
       |> load_rule_executions()
+      |> push_patch(to: current_uri)
 
     {:noreply, socket}
   end
@@ -1460,13 +1578,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "path" => ""
     }
 
+    # Update URL params to clear filter values (shared across tabs)
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("rule_name", "")
+      |> Map.put("host", "")
+      |> Map.put("method", "")
+      |> Map.put("status", "all")
+      |> Map.put("path", "")
+
+    current_uri = build_current_uri(url_params)
+
     socket =
       socket
       |> assign(:rules_filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:rules_active_filter_count, 0)
       |> assign(:rules_page, 1)
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
       |> load_rule_executions()
+      |> push_patch(to: current_uri)
 
     {:noreply, socket}
   end
@@ -1690,16 +1822,36 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_event("filter_hosts", params, socket) do
     Logger.debug("Filter hosts called with params: #{inspect(params)}")
-    filter = Map.get(params, "filter", "")
-    Logger.debug("Filter value extracted: #{inspect(filter)}")
+
+    host_filter = Map.get(params, "host_filter", "")
+    protocol_filter = Map.get(params, "protocol_filter", "")
+
+    Logger.debug(
+      "Filter values - host: #{inspect(host_filter)}, protocol: #{inspect(protocol_filter)}"
+    )
+
+    # Update hosts_data with new filter values, preserving structure
+    updated_hosts_data =
+      merge_hosts_data_filters(socket.assigns.hosts_data, host_filter, protocol_filter)
+
+    # Update URL params with filter values (shared across tabs)
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("host", host_filter)
+      |> Map.put("protocol", protocol_filter)
+
+    current_uri = build_current_uri(url_params)
 
     socket =
       socket
-      |> assign(:hosts_filter, filter)
+      |> assign(:hosts_data, updated_hosts_data)
       |> assign(:hosts_page, 1)
       |> assign(:hosts_loading, true)
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
       # Reset stream when filtering
       |> stream(:passthrough_hosts, [], reset: true)
+      |> push_patch(to: current_uri)
 
     send(self(), :load_hosts_data)
     {:noreply, socket}
@@ -2380,12 +2532,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("clear_passthrough_filters", _params, socket) do
+    # Clear filter values in hosts_data, preserving structure
+    updated_hosts_data =
+      merge_hosts_data_filters(socket.assigns.hosts_data, "", "")
+
+    # Update URL params to clear filter values
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("host", "")
+      |> Map.put("protocol", "")
+
+    current_uri = build_current_uri(url_params)
+
     socket =
       socket
-      |> assign(:hosts_filter, "")
+      |> assign(:hosts_data, updated_hosts_data)
       |> assign(:hosts_page, 1)
       |> assign(:hosts_loading, true)
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
       |> stream(:passthrough_hosts, [], reset: true)
+      |> push_patch(to: current_uri)
 
     send(self(), :load_hosts_data)
     {:noreply, socket}
@@ -4822,6 +4989,30 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Build current URI for navbar link preservation
+  defp empty_hosts_data do
+    %{
+      hosts: [],
+      total_count: 0,
+      page: 1,
+      per_page: 20,
+      total_pages: 1,
+      host_filter: "",
+      protocol_filter: ""
+    }
+  end
+
+  defp merge_hosts_data_filters(hosts_data, host_filter, protocol_filter) do
+    # If hosts_data is nil or doesn't have the required structure, use empty defaults
+    base_data =
+      if is_map(hosts_data) && Map.has_key?(hosts_data, :total_count),
+        do: hosts_data,
+        else: empty_hosts_data()
+
+    base_data
+    |> Map.put(:host_filter, host_filter)
+    |> Map.put(:protocol_filter, protocol_filter)
+  end
+
   defp build_current_uri(params) when is_map(params) do
     if map_size(params) > 0 do
       # Convert list values to comma-separated strings for URI encoding

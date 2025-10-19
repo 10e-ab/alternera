@@ -82,112 +82,76 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       <form phx-change="filter_hosts">
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <%!-- Host Filter --%>
-          <div>
-            <label
-              for="host-filter"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-            >
-              Host
-            </label>
-            <input
-              type="text"
-              id="host-filter"
-              name="host_filter"
-              value={Map.get(@hosts_data || %{}, :host_filter, "")}
-              phx-debounce="300"
-              placeholder="Search host..."
-              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
-            />
-          </div>
-
+          <.reactive_filter_text_input
+            label="Host"
+            name="host_filter"
+            value={Map.get(@hosts_data || %{}, :host_filter, "")}
+            placeholder="Search host..."
+            id="host-filter"
+            phx-debounce="300"
+          />
           <%!-- Protocol Filter --%>
-          <div>
-            <label
-              for="protocol-filter"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-            >
-              Type
-            </label>
-            <select
-              id="protocol-filter"
-              name="protocol_filter"
-              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="" selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == ""}>
-                All
-              </option>
-              <option
-                value="https"
-                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "https"}
-              >
-                HTTPS
-              </option>
-              <option
-                value="http"
-                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "http"}
-              >
-                HTTP
-              </option>
-              <option
-                value="fallback"
-                selected={Map.get(@hosts_data || %{}, :protocol_filter, "") == "fallback"}
-              >
-                Fallback
-              </option>
-            </select>
-          </div>
-
+          <.reactive_filter_select
+            label="Type"
+            name="protocol_filter"
+            value={Map.get(@hosts_data || %{}, :protocol_filter, "")}
+            options={[
+              {"All", ""},
+              {"HTTPS", "https"},
+              {"HTTP", "http"},
+              {"Fallback", "fallback"}
+            ]}
+            id="protocol-filter"
+          />
           <%!-- Time Range Filter --%>
-          <div>
-            <label
-              for="time-range"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-            >
-              Time Range
-            </label>
-            <select
-              id="time-range"
-              name="time_range"
-              phx-change="change_time_range"
-              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
-              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
-              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
-              <option value="60" selected={@time_range == 60}>Last hour</option>
-              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
-              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
-              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
-              <option value="20160" selected={@time_range == 20160}>Last 14 days</option>
-              <option value="43200" selected={@time_range == 43200}>Last 30 days</option>
-            </select>
-          </div>
+          <.reactive_filter_select
+            label="Time Range"
+            name="time_range"
+            value={to_string(@time_range)}
+            options={[
+              {"Last 5 minutes", "5"},
+              {"Last 15 minutes", "15"},
+              {"Last 30 minutes", "30"},
+              {"Last hour", "60"},
+              {"Last 6 hours", "360"},
+              {"Last 24 hours", "1440"},
+              {"Last 7 days", "10080"},
+              {"Last 14 days", "20160"},
+              {"Last 30 days", "43200"}
+            ]}
+            id="time-range"
+            phx-change="change_time_range"
+          />
         </div>
 
         <%!-- Filter Actions --%>
-        <div class="flex items-center justify-end gap-2 mt-4">
-          <.button type="button" phx-click="clear_passthrough_filters">
-            Clear Filters
-          </.button>
-          <span
-            :if={@paused && @pending_updates > 0}
-            class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
-          >
-            {@pending_updates} pending
-          </span>
-          <.button
-            type="button"
-            phx-click="toggle_pause"
-            phx-disable-with="Processing..."
-            class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
-          >
-            <%= if @paused do %>
-              <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
-            <% else %>
-              <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
-            <% end %>
-          </.button>
-        </div>
+        <.reactive_filter_action_bar
+          pending_updates={@pending_updates}
+          show_pending={@paused && @pending_updates > 0}
+          show_default_buttons={false}
+          justify="end"
+          class="mt-4"
+        >
+          <:action>
+            <.button type="button" phx-click="clear_passthrough_filters">
+              Clear Filters
+            </.button>
+          </:action>
+          <:action>
+            <.button
+              type="button"
+              phx-click="toggle_pause"
+              phx-disable-with="Processing..."
+              class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+            >
+              <%= if @paused do %>
+                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+              <% else %>
+                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+              <% end %>
+            </.button>
+          </:action>
+        </.reactive_filter_action_bar>
       </form>
     </div>
 

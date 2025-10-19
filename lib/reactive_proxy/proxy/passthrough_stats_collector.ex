@@ -792,7 +792,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     per_page = Keyword.get(opts, :per_page, 20)
     sort_by = Keyword.get(opts, :sort_by, :last_accessed)
     sort_order = Keyword.get(opts, :sort_order, :desc)
-    filter = Keyword.get(opts, :filter, nil)
+    host_filter = Keyword.get(opts, :host_filter, "")
+    protocol_filter = Keyword.get(opts, :protocol_filter, "")
     # Default 5 minutes
     time_range = Keyword.get(opts, :time_range, 5)
 
@@ -809,13 +810,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Merge current and historical data
     all_hosts = merge_host_data(current_hosts, historical_hosts)
 
-    # Apply filter if provided (supports host and protocol filtering)
-    filtered_hosts =
-      if filter && filter != "" do
-        filter_hosts_by_filter(all_hosts, filter)
-      else
-        all_hosts
-      end
+    # Apply filters if provided
+    filtered_hosts = apply_host_filters(all_hosts, host_filter, protocol_filter)
 
     # Sort hosts
     sorted_hosts = sort_hosts(filtered_hosts, sort_by, sort_order)
@@ -828,7 +824,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       total_count: length(sorted_hosts),
       page: page,
       per_page: per_page,
-      total_pages: max(1, ceil(length(sorted_hosts) / per_page))
+      total_pages: max(1, ceil(length(sorted_hosts) / per_page)),
+      host_filter: host_filter,
+      protocol_filter: protocol_filter
     }
   end
 
@@ -1105,50 +1103,70 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     if DateTime.compare(dt1, dt2) == :gt, do: dt1, else: dt2
   end
 
-  defp filter_hosts_by_filter(hosts, filter) do
-    filter_term = String.downcase(filter)
-    Logger.debug("Filtering hosts with filter term: #{inspect(filter_term)}")
-    Logger.debug("Total hosts before filter: #{length(hosts)}")
+  defp apply_host_filters(hosts, host_filter, protocol_filter) do
+    Logger.debug(
+      "Applying filters - host: #{inspect(host_filter)}, protocol: #{inspect(protocol_filter)}"
+    )
 
-    result =
-      Enum.filter(hosts, fn host_data ->
-        # Check if filter matches host name
-        host_matches = String.contains?(String.downcase(host_data.host), filter_term)
+    Logger.debug("Total hosts before filtering: #{length(hosts)}")
 
-        # Check if filter matches any protocol type
-        protocol_matches =
-          Enum.any?(host_data.types, fn type ->
-            match =
-              case {filter_term, type} do
-                {"http", :http_passthrough} -> true
-                {"https", :https_passthrough} -> true
-                {"https", :https_fallback} -> true
-                {"fallback", :https_fallback} -> true
-                _ -> false
-              end
+    filtered =
+      hosts
+      |> apply_host_name_filter(host_filter)
+      |> apply_protocol_filter(protocol_filter)
 
-            if match do
-              Logger.debug(
-                "Protocol match found: filter=#{filter_term}, type=#{type}, host=#{host_data.host}"
-              )
+    Logger.debug("Total hosts after filtering: #{length(filtered)}")
+    filtered
+  end
+
+  defp apply_host_name_filter(hosts, ""), do: hosts
+  defp apply_host_name_filter(hosts, nil), do: hosts
+
+  defp apply_host_name_filter(hosts, host_filter) do
+    filter_term = String.downcase(host_filter)
+    Logger.debug("Filtering by host name: #{inspect(filter_term)}")
+
+    Enum.filter(hosts, fn host_data ->
+      matches = String.contains?(String.downcase(host_data.host), filter_term)
+
+      if matches do
+        Logger.debug("Host name matched: #{host_data.host}")
+      end
+
+      matches
+    end)
+  end
+
+  defp apply_protocol_filter(hosts, ""), do: hosts
+  defp apply_protocol_filter(hosts, nil), do: hosts
+
+  defp apply_protocol_filter(hosts, protocol_filter) do
+    filter_term = String.downcase(protocol_filter)
+    Logger.debug("Filtering by protocol: #{inspect(filter_term)}")
+
+    Enum.filter(hosts, fn host_data ->
+      matches =
+        Enum.any?(host_data.types, fn type ->
+          match =
+            case {filter_term, type} do
+              {"http", :http_passthrough} -> true
+              {"https", :https_passthrough} -> true
+              {"https", :https_fallback} -> true
+              {"fallback", :https_fallback} -> true
+              _ -> false
             end
 
-            match
-          end)
+          if match do
+            Logger.debug(
+              "Protocol match found: filter=#{filter_term}, type=#{type}, host=#{host_data.host}"
+            )
+          end
 
-        matches = host_matches || protocol_matches
+          match
+        end)
 
-        if matches do
-          Logger.debug(
-            "Host matched: #{host_data.host}, host_match=#{host_matches}, protocol_match=#{protocol_matches}, types=#{inspect(host_data.types)}"
-          )
-        end
-
-        matches
-      end)
-
-    Logger.debug("Total hosts after filter: #{length(result)}")
-    result
+      matches
+    end)
   end
 
   defp sort_hosts(hosts, sort_by, sort_order) do
