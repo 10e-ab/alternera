@@ -21,18 +21,20 @@
 <!-- Users Tab -->
     <%= if @active_tab == "users" do %>
       <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div class="mb-4 flex items-center justify-between gap-4">
-          <input
-            type="text"
-            placeholder="Search users by email or name..."
-            value={@user_search}
-            phx-keyup="search_users"
-            phx-debounce="300"
-            class="flex-1 px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
+        <div class="mb-4 flex items-center gap-4">
+          <div class="flex-1">
+            <.reactive_filter_text_input
+              label="Search Users"
+              name="user_search"
+              value={@user_search}
+              placeholder="Search users by email or name..."
+              phx-keyup="search_users"
+              phx-debounce="300"
+            />
+          </div>
           <button
             phx-click="show_create_user_modal"
-            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2 self-end"
           >
             <.icon name="hero-plus" class="w-4 h-4" /> Create User
           </button>
@@ -90,18 +92,20 @@
 <!-- Tenants Tab -->
     <%= if @active_tab == "tenants" do %>
       <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div class="mb-4 flex items-center justify-between gap-4">
-          <input
-            type="text"
-            placeholder="Search tenants by name..."
-            value={@tenant_search}
-            phx-keyup="search_tenants"
-            phx-debounce="300"
-            class="flex-1 px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
+        <div class="mb-4 flex items-center gap-4">
+          <div class="flex-1">
+            <.reactive_filter_text_input
+              label="Search Tenants"
+              name="tenant_search"
+              value={@tenant_search}
+              placeholder="Search tenants by name..."
+              phx-keyup="search_tenants"
+              phx-debounce="300"
+            />
+          </div>
           <button
             phx-click="show_create_tenant_modal"
-            class="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-md flex items-center gap-2"
+            class="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-md flex items-center gap-2 self-end"
           >
             <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
           </button>
@@ -155,11 +159,7 @@
           required
         />
 
-        <%= if @tenant_error do %>
-          <div class="text-red-600 dark:text-red-400 text-sm">
-            {@tenant_error}
-          </div>
-        <% end %>
+        <.reactive_alert_box :if={@tenant_error} variant="error" message={@tenant_error} />
       </form>
     </:body>
     <:actions>
@@ -226,11 +226,7 @@
           required
         />
 
-        <%= if @user_error do %>
-          <div class="text-red-600 dark:text-red-400 text-sm">
-            {@user_error}
-          </div>
-        <% end %>
+        <.reactive_alert_box :if={@user_error} variant="error" message={@user_error} />
       </form>
     </:body>
     <:actions>
