@@ -6251,11 +6251,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         update(socket, :new_messages_count, &(&1 + 1))
 
       true ->
-        # Process the request - ensure it has all required fields for the template
+        # Process the request - ensure it has all required fields for filtering and display
         request = case request_or_id do
           %{id: _id, method: _method, url: _url} = req ->
-            # Full request - ensure status_code exists
-            Map.put_new(req, :status_code, nil)
+            # Full request - ensure all required fields exist
+            req
+            |> Map.put_new(:status_code, nil)
+            |> Map.put_new(:expanded, false)
+            |> Map.put_new(:response_time_ms, nil)
           %{id: id} ->
             # Minimal request - add all required fields
             %{
@@ -6264,26 +6267,63 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               url: Map.get(request_or_id, :url, ""),
               status_code: nil,
               requested_at: Map.get(request_or_id, :requested_at, DateTime.utc_now()),
-              response_time_ms: nil
+              response_time_ms: nil,
+              client_ip: Map.get(request_or_id, :client_ip),
+              rules_applied: Map.get(request_or_id, :rules_applied, false),
+              applied_rule_ids: Map.get(request_or_id, :applied_rule_ids, []),
+              request_headers: Map.get(request_or_id, :request_headers),
+              query_params: Map.get(request_or_id, :query_params),
+              tenant_id: Map.get(request_or_id, :tenant_id),
+              expanded: false
             }
           _ ->
-            # Unknown format - ensure status_code exists
-            Map.put_new(request_or_id, :status_code, nil)
+            # Unknown format - ensure status_code and expanded exist
+            request_or_id
+            |> Map.put_new(:status_code, nil)
+            |> Map.put_new(:expanded, false)
         end
 
-        socket
-        |> stream_insert(:http_exchanges, request, at: 0, limit: @page_size)
-        |> update(:displayed_count, &min(&1 + 1, @page_size))
+        # Check if request passes filters before inserting
+        if passes_all_filters(request, socket.assigns.filters) do
+          socket
+          |> stream_insert(:http_exchanges, request, at: 0, limit: @page_size)
+          |> update(:displayed_count, &min(&1 + 1, @page_size))
+        else
+          # Request filtered out - don't insert
+          socket
+        end
     end
   end
 
-  defp process_new_exchange(socket, _temp_request_id, exchange) do
-    # Skip if paused or wrong tab
-    if socket.assigns.paused or socket.assigns.active_tab != "recorded" do
-      socket
-    else
-      # Update the existing stream entry with response data
-      stream_insert(socket, :http_exchanges, exchange, limit: @page_size)
+  defp process_new_exchange(socket, temp_request_id, exchange) do
+    # Skip if paused, wrong tab, or wrong page
+    cond do
+      socket.assigns.paused ->
+        socket
+
+      socket.assigns.active_tab != "recorded" ->
+        socket
+
+      socket.assigns.recorded_page != 1 ->
+        socket
+
+      true ->
+        # Use the temp_request_id as the ID to update the existing row
+        # This prevents duplicates by updating in-place instead of delete+insert
+        updated_exchange =
+          exchange
+          |> Map.put(:id, temp_request_id)  # Keep the temp ID to update the existing row
+          |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
+
+        # Check filters
+        if passes_all_filters(updated_exchange, socket.assigns.filters) do
+          # Update the existing row (same ID = update, not insert)
+          socket
+          |> stream_insert(:http_exchanges, updated_exchange, limit: @page_size)
+        else
+          # Remove the temporary request since the complete exchange doesn't pass filters
+          stream_delete(socket, :http_exchanges, %{id: temp_request_id})
+        end
     end
   end
 
