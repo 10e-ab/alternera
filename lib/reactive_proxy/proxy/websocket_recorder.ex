@@ -427,10 +427,20 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp broadcast_message_created(message, tenant_id) do
+    # Ensure tenant_id is a string
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Build tenant-specific stream type
+    stream_type = String.to_atom("websocket_messages_tenant_#{tenant_id_str}")
+
     ReactiveProxy.StreamBuffer.add_message(
-      :websocket_messages,
+      stream_type,
       {:websocket_message_created, message},
-      %{tenant_id: tenant_id}
+      %{tenant_id: tenant_id_str}
     )
   end
 end

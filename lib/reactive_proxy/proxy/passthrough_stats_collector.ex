@@ -715,14 +715,24 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Broadcast aggregated stats for a specific tenant via StreamBuffer
     stats = get_tenant_stats(tenant_id)
 
+    # Ensure tenant_id is a string
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Build tenant-specific stream type
+    stream_type = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+
     ReactiveProxy.StreamBuffer.add_message(
-      :passthrough_stats,
+      stream_type,
       {:passthrough_stats_update,
        %{
          current: stats,
          timestamp: DateTime.utc_now()
        }},
-      %{tenant_id: tenant_id}
+      %{tenant_id: tenant_id_str}
     )
   end
 
@@ -731,8 +741,18 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host = Map.get(metrics, :host)
 
     if host do
+      # Ensure tenant_id is a string
+      tenant_id_str =
+        case tenant_id do
+          <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+          str when is_binary(str) -> str
+        end
+
+      # Build tenant-specific stream type
+      stream_type = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+
       ReactiveProxy.StreamBuffer.add_message(
-        :passthrough_stats,
+        stream_type,
         {:passthrough_host_update,
          %{
            host: host,

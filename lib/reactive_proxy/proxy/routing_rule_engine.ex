@@ -465,10 +465,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}) do
             {:ok, execution} ->
               # Broadcast for real-time updates via StreamBuffer
+              # Ensure tenant_id is a string
+              tenant_id_str =
+                case tenant_id do
+                  <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+                  str when is_binary(str) -> str
+                end
+
+              # Build tenant-specific stream type
+              stream_type = String.to_atom("rule_executions_tenant_#{tenant_id_str}")
+
               ReactiveProxy.StreamBuffer.add_message(
-                :rule_executions,
+                stream_type,
                 {:rule_execution, execution},
-                %{tenant_id: tenant_id}
+                %{tenant_id: tenant_id_str}
               )
 
               :ok

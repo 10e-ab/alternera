@@ -4438,10 +4438,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               )
 
               # Broadcast to LiveView subscribers via StreamBuffer
+              # Ensure tenant_id is a string
+              tenant_id_str =
+                case tenant_id do
+                  <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+                  str when is_binary(str) -> str
+                end
+
+              # Build tenant-specific stream type
+              stream_type = String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
+
               ReactiveProxy.StreamBuffer.add_message(
-                :certificate_errors,
+                stream_type,
                 {:certificate_error_created, error_record},
-                %{tenant_id: tenant_id}
+                %{tenant_id: tenant_id_str}
               )
 
               :ok
@@ -5155,10 +5165,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         # Broadcast to LiveView subscribers via StreamBuffer
+        # Ensure tenant_id is a string
+        tenant_id_str =
+          case tenant_id do
+            <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+            str when is_binary(str) -> str
+          end
+
+        # Build tenant-specific stream type
+        stream_type = String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
+
         ReactiveProxy.StreamBuffer.add_message(
-          :certificate_errors,
+          stream_type,
           {:certificate_error_created, error_record},
-          %{tenant_id: tenant_id}
+          %{tenant_id: tenant_id_str}
         )
 
         :ok

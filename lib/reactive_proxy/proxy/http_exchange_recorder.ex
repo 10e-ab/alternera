@@ -58,12 +58,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         str when is_binary(str) -> str
       end
 
+    # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
+    stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+
     Logger.info(
-      "[HttpExchangeRecorder] Adding :new_request to StreamBuffer (tenant_id: #{tenant_id_str})"
+      "[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}"
     )
 
     ReactiveProxy.StreamBuffer.add_message(
-      :http_exchanges,
+      stream_type,
       {:new_request, request_for_broadcast},
       %{tenant_id: tenant_id_str}
     )
@@ -633,8 +636,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         str when is_binary(str) -> str
       end
 
+    # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
+    stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+
     ReactiveProxy.StreamBuffer.add_message(
-      :http_exchanges,
+      stream_type,
       {:new_exchange, temp_request_id, exchange},
       %{tenant_id: tenant_id_str}
     )
