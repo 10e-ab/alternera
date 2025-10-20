@@ -17,6 +17,11 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
     identity_wheres_to_sql unique_active_per_tenant: "active = TRUE"
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   code_interface do
     domain ReactiveProxy.SSL
     define :create

@@ -15,6 +15,11 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
     repo ReactiveProxy.Repo
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   code_interface do
     define :create
     define :update

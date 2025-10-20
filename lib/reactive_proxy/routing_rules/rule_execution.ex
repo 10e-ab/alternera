@@ -20,6 +20,11 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     end
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   actions do
     defaults [:read]
 

@@ -23,6 +23,11 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     end
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   json_api do
     type "routing_rule"
 
