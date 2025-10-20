@@ -74,6 +74,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
+  attr :timezone, :string, default: "UTC"
 
   def passthrough_hosts_table(assigns) do
     ~H"""
@@ -270,7 +271,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             >
               <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
-                  {format_datetime(host.last_seen)}
+                  {format_timestamp(host.last_seen, @timezone)}
                 </div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">
                   {time_ago(host.last_seen)}
@@ -515,10 +516,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
   # Helper functions
 
-  defp format_datetime(nil), do: "Never"
+  defp format_timestamp(nil, _timezone), do: "Never"
 
-  defp format_datetime(datetime) do
-    Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S UTC")
+  defp format_timestamp(timestamp, timezone) do
+    case DateTime.shift_zone(timestamp, timezone) do
+      {:ok, shifted} ->
+        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
+
+      {:error, _} ->
+        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
+    end
   end
 
   defp time_ago(nil), do: ""

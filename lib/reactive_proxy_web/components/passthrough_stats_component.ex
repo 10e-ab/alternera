@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
+  attr :timezone, :string, default: "UTC"
 
   def passthrough_stats_component(assigns) do
     ~H"""
@@ -185,6 +186,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         paused={@paused}
         pending_updates={@pending_updates}
         recording_mode={@recording_mode}
+        timezone={@timezone}
       />
     </div>
     """
