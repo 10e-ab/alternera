@@ -337,11 +337,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            initial_data
          ) do
       {:ok, remaining_data} ->
-        # TODO: Get user_id and auth_info from somewhere (maybe initial HTTP/2 headers)
+        # Hand off to HTTP/2 handler
+        # Note: Authentication and tenant preference checking happens in Http2Handler
+        # after we receive the first HEADERS frame with authentication credentials
         user_id = nil
         auth_info = %{}
 
-        # Hand off to HTTP/2 handler
         ReactiveProxy.Proxy.Http2Handler.handle_connection(
           socket,
           remaining_data,
@@ -1066,8 +1067,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
 
-            # Get tenant_id for fallback handling
+            # Get tenant_id for ALPN protocol selection
             tenant_id = Map.get(auth_info, :tenant_id)
+
+            # Get ALPN protocols based on tenant's client protocol preference
+            alpn_protocols = get_alpn_protocols(tenant_id)
 
             # Detect what protocol the client is actually sending through the tunnel
             # Read 1 byte to peek, then push it back with unrecv
@@ -1092,7 +1096,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                                  mode: :binary,
                                  active: false,
                                  packet: :raw,
-                                 versions: [:"tlsv1.2", :"tlsv1.3"]
+                                 versions: [:"tlsv1.2", :"tlsv1.3"],
+                                 alpn_preferred_protocols: alpn_protocols
                                ],
                                5000
                              ) do
@@ -1241,8 +1246,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :inet.setopts(socket, packet: :raw, active: false)
             :gen_tcp.controlling_process(socket, self())
 
-            # Get tenant_id for fallback handling
+            # Get tenant_id for ALPN protocol selection
             tenant_id = Map.get(auth_info, :tenant_id)
+
+            # Get ALPN protocols based on tenant's client protocol preference
+            alpn_protocols = get_alpn_protocols(tenant_id)
 
             # Detect what protocol the client is actually sending through the tunnel
             # Read 1 byte to peek, then push it back with unrecv
@@ -1267,7 +1275,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                                  mode: :binary,
                                  active: false,
                                  packet: :raw,
-                                 versions: [:"tlsv1.2", :"tlsv1.3"]
+                                 versions: [:"tlsv1.2", :"tlsv1.3"],
+                                 alpn_preferred_protocols: alpn_protocols
                                ],
                                5000
                              ) do
@@ -1591,13 +1600,96 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  # Get ALPN protocols based on tenant's client protocol preference
+  defp get_alpn_protocols(tenant_id) do
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
+
+    alpn_protocols =
+      case client_protocol_preference do
+        :auto -> ["h2", "http/1.1"]
+        :http1_only -> ["http/1.1"]
+      end
+
+    Logger.debug(
+      "[ALPN] Tenant #{tenant_id} client_protocol_preference: #{client_protocol_preference}, ALPN: #{inspect(alpn_protocols)}"
+    )
+
+    alpn_protocols
+  end
+
   # Perform the actual SSL server handshake with multiple approaches
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info) do
-    case parse_ssl_request(ssl_socket, client_ip) do
-      {:ok, request_data} ->
-        # Check for mock/replay header first
-        case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
+    # Check ALPN negotiated protocol FIRST before parsing
+    # Note: In OTP 26+, :ssl.negotiated_protocol/1 returns {:ok, protocol} or :undefined
+    negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
+
+    Logger.debug("[SSL] ALPN negotiated: #{inspect(negotiated_protocol)} for #{host}")
+
+    case negotiated_protocol do
+      {:ok, "h2"} ->
+        # HTTP/2 was negotiated - validate preface and hand off to HTTP/2 handler
+        Logger.info("[SSL] HTTP/2 negotiated via ALPN for #{host}, validating connection preface")
+
+        # IMPORTANT: Set socket to raw mode for reading the HTTP/2 preface
+        # The socket must be in raw mode to read binary data
+        :ssl.setopts(ssl_socket, packet: :raw, active: false)
+
+        # Read and validate the HTTP/2 connection preface (24 bytes)
+        # RFC 7540 Section 3.5: ALL HTTP/2 connections (h2c and h2) MUST send the preface
+        # The preface is: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" (24 bytes)
+        expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+        case :ssl.recv(ssl_socket, 24, 5000) do
+          {:ok, ^expected_preface} ->
+            Logger.info("[SSL] HTTP/2 preface validated for #{host}, starting handler")
+            connection_id = :erlang.unique_integer([:positive])
+
+            ReactiveProxy.Proxy.Http2Handler.handle_connection(
+              ssl_socket,
+              <<>>,  # No additional data after preface
+              connection_id,
+              client_ip,
+              user_id,
+              auth_info,
+              :ssl,  # socket_type
+              false  # settings_sent (HTTP/2 handler will send settings)
+            )
+
+          {:ok, invalid_preface} ->
+            Logger.error(
+              "[SSL] Invalid HTTP/2 preface for #{host}: #{inspect(invalid_preface)}"
+            )
+
+            :ssl.close(ssl_socket)
+
+          {:error, reason} ->
+            Logger.error(
+              "[SSL] Failed to read HTTP/2 preface for #{host}: #{inspect(reason)}"
+            )
+
+            :ssl.close(ssl_socket)
+        end
+
+      _ ->
+        # HTTP/1.1 or no ALPN - parse as HTTP/1.1
+        Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")
+
+        # IMPORTANT: Set socket to http_bin packet mode for HTTP/1.1 parsing
+        # parse_ssl_request expects the socket to be in :http_bin mode to receive
+        # parsed {:http_request, ...} tuples with binary strings (not charlists)
+        :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+
+        case parse_ssl_request(ssl_socket, client_ip) do
+          {:ok, request_data} ->
+            # Add client_protocol to request_data
+            request_data = Map.put(request_data, :client_protocol, "HTTP/1.1")
+
+            Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
+
+            # Check for mock/replay header first
+            case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
           {:mock, mock_id} ->
             Logger.info("🎭 MOCK HTTPS request for mock ID: #{mock_id}")
 
@@ -1838,26 +1930,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # End of if WebSocketHandler.is_websocket_upgrade?
         end
 
-      {:error, :closed} ->
-        Logger.debug("SSL connection closed by client for #{host}")
-        :ssl.close(ssl_socket)
+          {:error, :closed} ->
+            Logger.debug("SSL connection closed by client for #{host}")
+            :ssl.close(ssl_socket)
 
-      {:error, {:invalid_request, raw_data}} ->
-        # Log a sample of the invalid data for debugging (truncate for safety)
-        sample = String.slice(raw_data || "", 0, 200)
+          {:error, {:invalid_request, raw_data}} ->
+            # Log a sample of the invalid data for debugging (truncate for safety)
+            sample = String.slice(raw_data || "", 0, 200)
 
-        Logger.warning(
-          "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}"
-        )
+            Logger.warning(
+              "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}"
+            )
 
-        # Send a 400 Bad Request response before closing
-        send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
-        :ssl.close(ssl_socket)
+            # Send a 400 Bad Request response before closing
+            send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
+            :ssl.close(ssl_socket)
 
-      {:error, reason} ->
-        Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
-        send_ssl_error_response(ssl_socket, 400, "Bad Request")
-        :ssl.close(ssl_socket)
+          {:error, reason} ->
+            Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
+            send_ssl_error_response(ssl_socket, 400, "Bad Request")
+            :ssl.close(ssl_socket)
+        end
     end
   end
 
@@ -3490,6 +3583,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # SSL-specific helper functions
 
+  # Parse SSL request from socket
+  # IMPORTANT: Socket must be in :http_bin packet mode before calling this function
+  # to ensure paths and headers are returned as binaries (not charlists)
   defp parse_ssl_request(ssl_socket, client_ip) do
     initial_timeout = get_timeout(:initial_request, 30_000)
 
@@ -3544,12 +3640,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:ok, {:http_error, raw_request}} ->
         # HTTP parser failed, try to extract basic info from raw request
-        Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_request)}")
-        # For http_error, we should try the complete parser if it looks like a full request
-        if String.contains?(raw_request, "\r\n") do
-          parse_complete_raw_http_request(raw_request, client_ip)
+        # Note: raw_request might be a charlist, convert to binary
+        raw_binary = if is_list(raw_request), do: :erlang.list_to_binary(raw_request), else: raw_request
+
+        # Check if this looks like HTTP/2 preface sent without proper ALPN negotiation
+        # HTTP/2 preface contains "SM\r\n" which would cause http_error
+        if String.starts_with?(raw_binary, "SM") or String.contains?(raw_binary, "PRI * HTTP/2") do
+          Logger.error(
+            "Received HTTP/2 preface data in HTTP/1.1 context - client protocol violation. " <>
+            "ALPN did not negotiate h2 but client sent HTTP/2 data: #{inspect(raw_binary)}"
+          )
+          {:error, {:invalid_request, "HTTP/2 preface without ALPN negotiation"}}
         else
-          parse_raw_http_request(raw_request, client_ip)
+          Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_binary)}")
+          # For http_error, we should try the complete parser if it looks like a full request
+          if String.contains?(raw_binary, "\r\n") do
+            parse_complete_raw_http_request(raw_binary, client_ip)
+          else
+            parse_raw_http_request(raw_binary, client_ip)
+          end
         end
 
       {:ok, raw_data} when is_binary(raw_data) ->

@@ -644,57 +644,78 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Get tenant_id from auth_info
         tenant_id = Map.get(auth_info, :tenant_id)
 
-        # Broadcast request and prepare for recording
-        prepared_request =
-          HttpExchangeRecorder.broadcast_request(
-            request_data,
-            url,
-            user_id,
-            auth_info
-          )
+        # Check tenant's client protocol preference
+        settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+        client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
 
-        # Start timing the upstream request
-        request_start_time = System.monotonic_time(:millisecond)
-
-        # Make upstream request using existing proxy logic
-        case make_upstream_request(request_data, url, tenant_id) do
-          {:ok, response} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
-
-            Logger.info(
-              "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
+        # Enforce tenant's client protocol preference
+        case client_protocol_preference do
+          :http1_only ->
+            # HTTP/2 is not allowed for this tenant
+            Logger.warning(
+              "[HTTP/2] Stream #{stream.id} rejecting HTTP/2 request - tenant #{tenant_id} has client_protocol_preference: http1_only"
             )
 
-            # Record the successful exchange
-            HttpExchangeRecorder.record_exchange_async(
-              prepared_request,
-              response,
-              response_time,
-              # retry_count
-              0
+            {:error, {421, "Misdirected Request - HTTP/2 not allowed for this tenant"}}
+
+          :auto ->
+            # HTTP/2 is allowed, continue processing
+            Logger.debug(
+              "[HTTP/2] Stream #{stream.id} tenant allows HTTP/2 (client_protocol_preference: auto)"
             )
 
-            {:ok, response}
+            # Broadcast request and prepare for recording
+            prepared_request =
+              HttpExchangeRecorder.broadcast_request(
+                request_data,
+                url,
+                user_id,
+                auth_info
+              )
 
-          {:error, reason} ->
-            response_time = System.monotonic_time(:millisecond) - request_start_time
+            # Start timing the upstream request
+            request_start_time = System.monotonic_time(:millisecond)
 
-            Logger.error(
-              "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
-            )
+            # Make upstream request using existing proxy logic
+            case make_upstream_request(request_data, url, tenant_id) do
+              {:ok, response} ->
+                response_time = System.monotonic_time(:millisecond) - request_start_time
 
-            # Record the failed exchange
-            HttpExchangeRecorder.record_failed_exchange_async(
-              prepared_request,
-              reason,
-              response_time,
-              # status_code
-              502,
-              "Bad Gateway: #{inspect(reason)}",
-              "text/plain"
-            )
+                Logger.info(
+                  "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
+                )
 
-            {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
+                # Record the successful exchange
+                HttpExchangeRecorder.record_exchange_async(
+                  prepared_request,
+                  response,
+                  response_time,
+                  # retry_count
+                  0
+                )
+
+                {:ok, response}
+
+              {:error, reason} ->
+                response_time = System.monotonic_time(:millisecond) - request_start_time
+
+                Logger.error(
+                  "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
+                )
+
+                # Record the failed exchange
+                HttpExchangeRecorder.record_failed_exchange_async(
+                  prepared_request,
+                  reason,
+                  response_time,
+                  # status_code
+                  502,
+                  "Bad Gateway: #{inspect(reason)}",
+                  "text/plain"
+                )
+
+                {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
+            end
         end
 
       {:error, reason} ->
