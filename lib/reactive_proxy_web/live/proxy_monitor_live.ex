@@ -307,19 +307,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               str when is_binary(str) -> str
             end
 
-          # Subscribe to batched streams via StreamBuffer
+          # Subscribe to tenant-specific batched streams via StreamBuffer
+          # Build tenant-specific stream types: :http_exchanges_tenant_123, etc.
+          tenant_streams = [
+            String.to_atom("http_exchanges_tenant_#{tenant_id_str}"),
+            String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
+            String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
+            String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
+            String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+          ]
+
           ReactiveProxy.StreamBuffer.subscribe(
-            [
-              :http_exchanges,
-              :websocket_messages,
-              :certificate_errors,
-              :rule_executions,
-              :passthrough_stats
-            ],
+            tenant_streams,
             self(),
             active_tab: socket.assigns.active_tab,
             paused: socket.assigns.paused
           )
+
+          # Monitor StreamBuffer to detect crashes and resubscribe (OTP pattern)
+          stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
 
           # Keep direct PubSub for websocket_sessions (not part of StreamBuffer)
           Phoenix.PubSub.subscribe(
@@ -330,11 +336,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           Logger.info(
             "[ProxyMonitor] Subscribed to StreamBuffer and topics for tenant #{tenant_id_str}"
           )
+
+          assign(socket, :stream_buffer_ref, stream_buffer_ref)
         else
           # Log warning if no tenant_id - this shouldn't happen in production
           Logger.warning(
             "[ProxyMonitor] No tenant_id found for user #{inspect(current_user && current_user.id)} - real-time updates disabled"
           )
+
+          assign(socket, :stream_buffer_ref, nil)
         end
 
         # Check if this is a reconnect by looking for a mount_count in session
@@ -471,7 +481,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         current_uri = build_current_uri(url_params)
 
         # Update StreamBuffer active streams based on new tab (T030)
-        active_streams = streams_for_tab(new_tab)
+        active_streams = streams_for_tab(new_tab, socket)
         ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
 
         socket
@@ -529,7 +539,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       if pause_changed do
         # Update pause state and notify StreamBuffer
-        active_streams = streams_for_tab(socket.assigns.active_tab)
+        active_streams = streams_for_tab(socket.assigns.active_tab, socket)
 
         Enum.each(active_streams, fn stream_type ->
           ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
@@ -746,6 +756,47 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Process batch by routing to appropriate processor
     socket = process_stream_batch(socket, stream_type, batch)
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:DOWN, _ref, :process, _pid, reason}, socket) do
+    Logger.error("[ProxyMonitor] StreamBuffer crashed: #{inspect(reason)} - resubscribing...")
+
+    # Get current tenant_id
+    tenant_id = socket.assigns.current_tenant.id
+
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Build tenant-specific stream types
+    tenant_streams = [
+      String.to_atom("http_exchanges_tenant_#{tenant_id_str}"),
+      String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
+      String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
+      String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
+      String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+    ]
+
+    # Resubscribe to streams
+    ReactiveProxy.StreamBuffer.subscribe(
+      tenant_streams,
+      self(),
+      active_tab: socket.assigns.active_tab,
+      paused: socket.assigns.paused
+    )
+
+    # Set up new monitor
+    stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
+
+    # Notify user
+    socket =
+      socket
+      |> assign(:stream_buffer_ref, stream_buffer_ref)
+      |> notify_info("Streaming reconnected after temporary interruption")
 
     {:noreply, socket}
   end
@@ -1104,8 +1155,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:rule_execution, execution}, socket) do
+    # IMPORTANT: Verify execution belongs to current tenant (tenant isolation)
+    execution_tenant_id = normalize_tenant_id(execution.tenant_id)
+    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+
     # Stream rule execution updates if we're on the applied_rules tab
-    if socket.assigns.active_tab == "applied_rules" and socket.assigns.current_tenant_id do
+    if socket.assigns.active_tab == "applied_rules" and current_tenant_id and
+       execution_tenant_id == current_tenant_id do
       # Don't update if paused
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
@@ -1148,8 +1204,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:websocket_session_created, session}, socket) do
+    # IMPORTANT: Verify session belongs to current tenant (tenant isolation)
+    session_tenant_id = normalize_tenant_id(session.tenant_id)
+    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+
     # Stream WebSocket session updates if we're on the websocket tab
-    if socket.assigns.active_tab == "websocket" and socket.assigns.current_tenant_id do
+    if socket.assigns.active_tab == "websocket" and current_tenant_id and
+       session_tenant_id == current_tenant_id do
       # Don't update if paused
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
@@ -1185,8 +1246,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:websocket_session_updated, session}, socket) do
+    # IMPORTANT: Verify session belongs to current tenant (tenant isolation)
+    session_tenant_id = normalize_tenant_id(session.tenant_id)
+    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+
     # Update WebSocket session if we're on the websocket tab
-    if socket.assigns.active_tab == "websocket" and socket.assigns.current_tenant_id do
+    if socket.assigns.active_tab == "websocket" and current_tenant_id and
+       session_tenant_id == current_tenant_id do
       # Don't update if paused
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
@@ -1234,30 +1300,29 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                (!filters["session_id"] or filters["session_id"] == "") and
                (!filters["url"] or filters["url"] == "") and
                (!filters["payload"] or filters["payload"] == "") do
-            # Load the session relationship for proper display
-            message_with_session =
-              case ReactiveProxy.Proxy.WebSocketMessage
-                   |> Ash.get(message.id,
-                     tenant: socket.assigns.current_tenant_id,
-                     authorize?: false,
-                     load: [:session]
-                   ) do
-                {:ok, loaded_message} ->
-                  loaded_message
+            # IMPORTANT: Load with tenant context to verify message belongs to current tenant
+            # If message belongs to different tenant, Ash.get will fail and we skip it
+            case ReactiveProxy.Proxy.WebSocketMessage
+                 |> Ash.get(message.id,
+                   tenant: socket.assigns.current_tenant_id,
+                   authorize?: false,
+                   load: [:session]
+                 ) do
+              {:ok, message_with_session} ->
+                # Message belongs to this tenant, display it
+                socket =
+                  socket
+                  |> stream_insert(:ws_messages_stream, message_with_session,
+                    at: 0,
+                    limit: @page_size
+                  )
 
-                _ ->
-                  # Fall back to the original message if loading fails
-                  message
-              end
+                {:noreply, socket}
 
-            socket =
-              socket
-              |> stream_insert(:ws_messages_stream, message_with_session,
-                at: 0,
-                limit: @page_size
-              )
-
-            {:noreply, socket}
+              {:error, _} ->
+                # Message doesn't belong to this tenant or doesn't exist, skip it
+                {:noreply, socket}
+            end
           else
             # Filters are active, don't auto-update
             {:noreply, socket}
@@ -1270,7 +1335,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:certificate_error_created, error}, socket) do
-    if socket.assigns.active_tab == "ssl_errors" and socket.assigns.current_tenant_id do
+    # IMPORTANT: Verify error belongs to current tenant (tenant isolation)
+    error_tenant_id = normalize_tenant_id(error.tenant_id)
+    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+
+    if socket.assigns.active_tab == "ssl_errors" and current_tenant_id and
+       error_tenant_id == current_tenant_id do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
       else
@@ -6212,21 +6282,48 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # StreamBuffer helper functions
 
-  defp streams_for_tab(tab) do
-    # Map tabs to their relevant stream types
-    case tab do
-      "recorded" -> [:http_exchanges]
-      "websocket" -> [:websocket_messages]
-      "certificates" -> [:certificate_errors]
-      "applied_rules" -> [:rule_executions]
-      "passthrough" -> [:passthrough_stats]
-      _ -> [:http_exchanges]
-    end
+  defp streams_for_tab(tab, socket) do
+    # Get tenant_id to build tenant-specific stream types
+    tenant_id = socket.assigns.current_tenant.id
+
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Map tabs to their relevant base stream types, then make them tenant-specific
+    base_streams =
+      case tab do
+        "recorded" -> ["http_exchanges"]
+        "websocket" -> ["websocket_messages"]
+        "certificates" -> ["certificate_errors"]
+        "applied_rules" -> ["rule_executions"]
+        "passthrough" -> ["passthrough_stats"]
+        _ -> ["http_exchanges"]
+      end
+
+    # Convert to tenant-specific stream types
+    Enum.map(base_streams, fn base ->
+      String.to_atom("#{base}_tenant_#{tenant_id_str}")
+    end)
   end
 
   # StreamBuffer batch processing functions (T029)
 
-  defp process_stream_batch(socket, :http_exchanges, batch) do
+  # Extract base stream type from tenant-specific stream type for routing
+  defp process_stream_batch(socket, stream_type, batch) when is_atom(stream_type) do
+    base_type =
+      stream_type
+      |> Atom.to_string()
+      |> String.split("_tenant_")
+      |> List.first()
+      |> String.to_atom()
+
+    process_stream_batch_by_type(socket, base_type, batch)
+  end
+
+  defp process_stream_batch_by_type(socket, :http_exchanges, batch) do
     # Process each message in the batch directly
     Enum.reduce(batch.messages, socket, fn message, acc_socket ->
       case message do
@@ -6342,7 +6439,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp process_stream_batch(socket, :websocket_messages, batch) do
+  defp process_stream_batch_by_type(socket, :websocket_messages, batch) do
     # Process WebSocket messages - for now queue them since processing logic is complex
     # TODO: Extract and optimize WebSocket message processing
     Enum.each(batch.messages, fn message ->
@@ -6358,7 +6455,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket
   end
 
-  defp process_stream_batch(socket, :certificate_errors, batch) do
+  defp process_stream_batch_by_type(socket, :certificate_errors, batch) do
     # Process certificate errors - queue for now
     Enum.each(batch.messages, fn message ->
       case message do
@@ -6373,7 +6470,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket
   end
 
-  defp process_stream_batch(socket, :rule_executions, batch) do
+  defp process_stream_batch_by_type(socket, :rule_executions, batch) do
     # Process rule executions - queue for now
     Enum.each(batch.messages, fn message ->
       case message do
@@ -6388,7 +6485,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket
   end
 
-  defp process_stream_batch(socket, :passthrough_stats, batch) do
+  defp process_stream_batch_by_type(socket, :passthrough_stats, batch) do
     # Process passthrough stats - queue for now
     Enum.each(batch.messages, fn message ->
       case message do
@@ -6405,4 +6502,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     socket
   end
+
+  # Helper to normalize tenant_id to string for comparison
+  defp normalize_tenant_id(nil), do: nil
+  defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
+  defp normalize_tenant_id(str) when is_binary(str), do: str
 end
