@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       - Body content (string, supports | for OR)
       - Response time ranges (integers in milliseconds)
       - Body size filters (strings like ">100KB", "<1MB")
+      - Client protocol (string like "HTTP/1.1" or "HTTP/2")
       - All fields search (string, supports | for OR - uses full-text search)
       """
 
@@ -88,6 +89,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       argument :response_body_size, :string do
         description "Filter response body size (e.g., '>100KB', '<1MB')"
+      end
+
+      argument :client_protocol, :string do
+        description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
       end
 
       argument :limit, :integer do
@@ -231,6 +236,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     |> apply_request_body_size_filter(arguments[:request_body_size])
     |> apply_response_body_size_filter(arguments[:response_body_size])
     |> apply_status_filter(arguments[:status])
+    |> apply_client_protocol_filter(arguments[:client_protocol])
     |> apply_all_filter(arguments[:all])
   end
 
@@ -466,6 +472,15 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end
   end
 
+  # Apply client protocol filter
+  defp apply_client_protocol_filter(query, nil), do: query
+  defp apply_client_protocol_filter(query, ""), do: query
+
+  defp apply_client_protocol_filter(query, protocol) do
+    import Ash.Query
+    filter(query, client_protocol == ^protocol)
+  end
+
   # Apply all filter - search across multiple fields
   defp apply_all_filter(query, nil), do: query
   defp apply_all_filter(query, ""), do: query
@@ -560,6 +575,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         headers: masked_headers,
         query_params: masked_query_params,
         client_ip: exchange.client_ip,
+        client_protocol: exchange.client_protocol,
         user_agent: exchange.user_agent
       }
 
