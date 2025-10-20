@@ -3,23 +3,12 @@
 ## UI/Frontend
 
 ### High Priority
-- [ ] Add some sort of rate limiting to the UI
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool
 - [ ] Add more stats to the monitor page
 - [ ] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
 - [ ] Investigate search performance and possibly redesign the table structure
-- [x] Fix filters for broadcasted messages - headers and query_params now included in :new_request broadcast ✅
-  - Note: Body filters still require complete exchange (performance consideration)
-- [x] Fix pagination + streaming conflict for ALL tabs - messages now only stream on page 1, notification shown on other pages ✅
-  - ✅ Recorded Traffic tab
-  - ✅ WebSocket Sessions tab
-  - ✅ WebSocket Messages tab
-  - ✅ SSL Errors tab
-  - ✅ Passthrough Traffic tab
-  - ✅ Applied Rules tab
-
 ### Components & Code Quality
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
 
@@ -35,6 +24,8 @@
 - [ ] Show the username/email and its role in the top right corner when logged in
 
 ## Proxy/Backend
+-  [ ] The http/2 support for client requests is not fully working
+-  [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
 
 ### Performance & Scalability
 - [ ] Add some sort of rate limiting to the Proxy
@@ -61,7 +52,18 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
-- [x] Can we use the table component when creating our custom request/response view?
+- [x] Add some sort of rate limiting to the UI
+- [x] Fix filters for broadcasted messages - headers and query_params now included in :new_request broadcast ✅
+  - Note: Body filters still require complete exchange (performance consideration)
+- [x] Fix pagination + streaming conflict for ALL tabs - messages now only stream on page 1, notification shown on other pages ✅
+  - ✅ Recorded Traffic tab
+  - ✅ WebSocket Sessions tab
+  - ✅ WebSocket Messages tab
+  - ✅ SSL Errors tab
+  - ✅ Passthrough Traffic tab
+  - ✅ Applied Rules tab
+
+ [x] Can we use the table component when creating our custom request/response view?
 - [x] Clean up and remove unused code
 - [x] Use module attributes for the common settings
 - [x] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
