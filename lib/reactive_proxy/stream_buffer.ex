@@ -6,7 +6,44 @@ defmodule ReactiveProxy.StreamBuffer do
   overflow under high load. Reduces message processing by 98%+ by converting
   1000 individual messages/sec into 10 batches/sec (with 100ms batching).
 
-  ## Stream Types
+  ## Multi-Tenant Architecture
+
+  StreamBuffer creates **dynamic per-tenant buffers** for complete tenant isolation.
+  Instead of a single global `:http_exchanges` buffer, each tenant gets their own
+  `:http_exchanges_tenant_<uuid>` buffer. This provides:
+
+  - **O(1) filtering**: No need to filter messages per subscriber
+  - **Complete isolation**: Tenant data never crosses boundaries
+  - **Horizontal scaling**: Each tenant's buffer is independent
+
+  ### How Tenant Isolation Works
+
+  1. **Producers** specify tenant_id in metadata when adding messages:
+     ```elixir
+     StreamBuffer.add_message(
+       String.to_atom("http_exchanges_tenant_\#{tenant_id}"),
+       {:new_request, request},
+       %{tenant_id: tenant_id}
+     )
+     ```
+
+  2. **StreamBuffer** creates buffers dynamically on first message:
+     - Buffer name: `:http_exchanges_tenant_88db662f-f514-439a-b1cc-11c0c67085bb`
+     - Configuration inherited from base type (`:http_exchanges`)
+     - Dedicated batch timer for each tenant buffer
+
+  3. **Consumers** subscribe to tenant-specific streams:
+     ```elixir
+     tenant_streams = [
+       String.to_atom("http_exchanges_tenant_\#{tenant_id}"),
+       String.to_atom("websocket_messages_tenant_\#{tenant_id}")
+     ]
+     StreamBuffer.subscribe(tenant_streams, self(), active_tab: :recorded)
+     ```
+
+  ## Base Stream Types
+
+  Configuration uses base stream types (without tenant suffix):
 
   - `:http_exchanges` - HTTP requests and responses
   - `:websocket_messages` - WebSocket message events
@@ -16,7 +53,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   ## Configuration
 
-  Configuration is loaded from application environment:
+  Configuration is loaded from application environment using base types:
 
       config :reactive_proxy,
         stream_buffer: %{
@@ -30,29 +67,88 @@ defmodule ReactiveProxy.StreamBuffer do
           }
         }
 
-  ## Usage
+  All tenant-specific buffers (e.g., `:http_exchanges_tenant_123`) inherit
+  configuration from their base type (`:http_exchanges`).
 
-  Producers (broadcasters) add messages:
+  ## Usage Example
 
-      StreamBuffer.add_message(:http_exchanges, {:new_request, request}, %{tenant_id: id})
+  ### Producers (broadcasters)
 
-  Consumers (LiveViews) subscribe to batched messages:
+      # Build tenant-specific stream type
+      tenant_id_str = Ecto.UUID.cast!(tenant_id)
+      stream_type = String.to_atom("http_exchanges_tenant_\#{tenant_id_str}")
+
+      # Add message with tenant metadata
+      StreamBuffer.add_message(
+        stream_type,
+        {:new_request, request},
+        %{tenant_id: tenant_id_str}
+      )
+
+  ### Consumers (LiveViews)
 
       # In mount/3:
-      StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self(),
-        active_tab: :recorded,
-        paused: false
-      )
+      def mount(_params, _session, socket) do
+        if connected?(socket) do
+          tenant_id = socket.assigns.current_tenant.id
+          tenant_id_str = Ecto.UUID.cast!(tenant_id)
+
+          # Build tenant-specific stream types
+          tenant_streams = [
+            String.to_atom("http_exchanges_tenant_\#{tenant_id_str}"),
+            String.to_atom("websocket_messages_tenant_\#{tenant_id_str}")
+          ]
+
+          # Subscribe to tenant-specific streams
+          StreamBuffer.subscribe(
+            tenant_streams,
+            self(),
+            active_tab: socket.assigns.active_tab,
+            paused: socket.assigns.paused
+          )
+
+          # Monitor StreamBuffer for crash recovery
+          stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
+          socket = assign(socket, :stream_buffer_ref, stream_buffer_ref)
+        end
+
+        {:ok, socket}
+      end
 
       # In handle_info/2:
       def handle_info({:stream_batch, stream_type, batch}, socket) do
-        # Process batch.messages
+        # Extract base type from tenant-specific stream
+        base_type = stream_type
+          |> Atom.to_string()
+          |> String.split("_tenant_")
+          |> List.first()
+          |> String.to_atom()
+
+        # Process messages based on base type
+        socket = process_messages(socket, base_type, batch.messages)
         {:noreply, socket}
+      end
+
+      # Handle StreamBuffer crashes
+      def handle_info({:DOWN, _ref, :process, _pid, _reason}, socket) do
+        # Resubscribe to all tenant streams
+        tenant_id_str = Ecto.UUID.cast!(socket.assigns.current_tenant.id)
+        tenant_streams = build_tenant_streams(tenant_id_str)
+
+        StreamBuffer.subscribe(tenant_streams, self(),
+          active_tab: socket.assigns.active_tab,
+          paused: socket.assigns.paused
+        )
+
+        stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
+        {:noreply, assign(socket, :stream_buffer_ref, stream_buffer_ref)}
       end
 
       # In terminate/2:
       def terminate(_reason, socket) do
-        StreamBuffer.unsubscribe(self())
+        if connected?(socket) do
+          StreamBuffer.unsubscribe(self())
+        end
         :ok
       end
 
@@ -61,7 +157,8 @@ defmodule ReactiveProxy.StreamBuffer do
   Update active streams when user switches tabs:
 
       def handle_event("change_tab", %{"tab" => new_tab}, socket) do
-        active_streams = streams_for_tab(new_tab)
+        # Build tenant-specific streams for the new tab
+        active_streams = streams_for_tab(new_tab, socket)
         StreamBuffer.update_active_streams(self(), active_streams)
         {:noreply, assign(socket, active_tab: new_tab)}
       end
@@ -70,7 +167,8 @@ defmodule ReactiveProxy.StreamBuffer do
 
   Pause streams to prevent accumulation when UI is hidden:
 
-      StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+      tenant_stream = String.to_atom("http_exchanges_tenant_\#{tenant_id}")
+      StreamBuffer.update_pause_state(self(), tenant_stream, true)
   """
 
   use GenServer
@@ -104,14 +202,19 @@ defmodule ReactiveProxy.StreamBuffer do
 
   ## Parameters
 
-  - `stream_type` - One of #{inspect(@stream_types)}
+  - `stream_type` - Tenant-specific stream atom like `:http_exchanges_tenant_<uuid>`
   - `message` - Any term to buffer (typically a tuple like `{:new_request, data}`)
-  - `metadata` - Optional metadata map (default: `%{}`)
+  - `metadata` - Map with `:tenant_id` key for dynamic buffer creation
 
   ## Examples
 
+      # Tenant-specific stream (recommended)
+      tenant_id_str = Ecto.UUID.cast!(tenant_id)
+      stream_type = String.to_atom("http_exchanges_tenant_\#{tenant_id_str}")
+      StreamBuffer.add_message(stream_type, {:new_request, request}, %{tenant_id: tenant_id_str})
+
+      # Base types also work for backward compatibility
       StreamBuffer.add_message(:http_exchanges, {:new_request, request})
-      StreamBuffer.add_message(:http_exchanges, {:new_exchange, exchange}, %{tenant_id: "123"})
 
   """
   def add_message(stream_type, message, metadata \\ %{}) do
@@ -133,16 +236,21 @@ defmodule ReactiveProxy.StreamBuffer do
 
   ## Parameters
 
-  - `stream_types` - List of stream types to subscribe to
+  - `stream_types` - List of tenant-specific stream atoms (e.g., `[:http_exchanges_tenant_<uuid>]`)
   - `pid` - Process to receive batches (defaults to `self()`)
   - `opts` - Options:
-    - `:active_tab` - Atom indicating which tab is active (for tab-aware filtering)
+    - `:active_tab` - String indicating which tab is active (for tab-aware filtering)
     - `:paused` - Boolean, if true subscriber starts in paused state
 
   ## Examples
 
-      StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self())
-      StreamBuffer.subscribe([:http_exchanges], self(), active_tab: :recorded, paused: false)
+      # Subscribe to tenant-specific streams
+      tenant_id_str = Ecto.UUID.cast!(tenant_id)
+      tenant_streams = [
+        String.to_atom("http_exchanges_tenant_\#{tenant_id_str}"),
+        String.to_atom("websocket_messages_tenant_\#{tenant_id_str}")
+      ]
+      StreamBuffer.subscribe(tenant_streams, self(), active_tab: "recorded", paused: false)
 
   """
   def subscribe(stream_types, pid \\ self(), opts \\ []) do
@@ -158,7 +266,9 @@ defmodule ReactiveProxy.StreamBuffer do
   ## Examples
 
       # User switched to websocket tab
-      StreamBuffer.update_active_streams(self(), [:websocket_messages])
+      tenant_id_str = Ecto.UUID.cast!(tenant_id)
+      websocket_stream = String.to_atom("websocket_messages_tenant_\#{tenant_id_str}")
+      StreamBuffer.update_active_streams(self(), [websocket_stream])
 
   """
   def update_active_streams(pid, stream_types) do
@@ -173,11 +283,13 @@ defmodule ReactiveProxy.StreamBuffer do
 
   ## Examples
 
-      # Pause http_exchanges stream
-      StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+      # Pause tenant-specific http_exchanges stream
+      tenant_id_str = Ecto.UUID.cast!(tenant_id)
+      stream = String.to_atom("http_exchanges_tenant_\#{tenant_id_str}")
+      StreamBuffer.update_pause_state(self(), stream, true)
 
-      # Resume http_exchanges stream
-      StreamBuffer.update_pause_state(self(), :http_exchanges, false)
+      # Resume the stream
+      StreamBuffer.update_pause_state(self(), stream, false)
 
   """
   def update_pause_state(pid, stream_type, paused) do
@@ -245,74 +357,29 @@ defmodule ReactiveProxy.StreamBuffer do
   def init(_opts) do
     # Load configuration
     config = Application.get_env(:reactive_proxy, :stream_buffer, %{})
-    global_enabled = Map.get(config, :enabled, true)
-    stream_configs = Map.get(config, :streams, %{})
 
-    # Initialize state for each stream type
-    buffers =
-      Enum.reduce(@stream_types, %{}, fn stream_type, acc ->
-        stream_config = Map.get(stream_configs, stream_type, %{})
-
-        buffer_state = %{
-          messages: [],
-          count: 0,
-          dropped: 0,
-          enabled: global_enabled && Map.get(stream_config, :enabled, true),
-          batch_interval: Map.get(stream_config, :batch_interval, 100),
-          max_buffer_size: Map.get(stream_config, :max_buffer_size, 500)
-        }
-
-        Map.put(acc, stream_type, buffer_state)
-      end)
-
-    # Schedule initial batch timers
-    batch_timers =
-      Enum.reduce(@stream_types, %{}, fn stream_type, acc ->
-        buffer = Map.get(buffers, stream_type)
-
-        timer_ref =
-          if buffer.enabled do
-            Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
-          else
-            nil
-          end
-
-        Map.put(acc, stream_type, timer_ref)
-      end)
-
+    # Start with empty buffers - they will be created dynamically per tenant
+    # e.g., :http_exchanges_tenant_123, :websocket_messages_tenant_456
     state = %{
-      buffers: buffers,
+      buffers: %{},
       subscribers: %{},
       # pid => %{active_streams: MapSet, paused_streams: MapSet, monitor_ref: ref}
-      batch_timers: batch_timers,
+      batch_timers: %{},
       config: config
     }
 
-    # Log configuration summary
-    enabled_streams =
-      buffers
-      |> Enum.filter(fn {_type, buffer} -> buffer.enabled end)
-      |> Enum.map(fn {type, _buffer} -> type end)
-
-    Logger.info(
-      "[StreamBuffer] Started with #{length(enabled_streams)} enabled streams: #{inspect(enabled_streams)}"
-    )
+    Logger.info("[StreamBuffer] Started with dynamic per-tenant buffer support")
 
     {:ok, state}
   end
 
   @impl true
-  def handle_cast({:add_message, stream_type, message, _metadata}, state) do
-    buffer = Map.get(state.buffers, stream_type)
+  def handle_cast({:add_message, stream_type, message, metadata}, state) do
+    # Get or create buffer for this stream type (tenant-specific)
+    # stream_type should be like :http_exchanges_tenant_123
+    {buffer, state} = ensure_buffer_exists(state, stream_type, metadata)
 
-    # Guard against unknown stream types
-    if is_nil(buffer) do
-      Logger.warning(
-        "[StreamBuffer] Attempted to add message to unknown stream type: #{inspect(stream_type)}"
-      )
-
-      {:noreply, state}
-    else
+    if buffer do
       cond do
         # Stream disabled
         !buffer.enabled ->
@@ -490,8 +557,8 @@ defmodule ReactiveProxy.StreamBuffer do
   def handle_call({:get_stats, stream_type}, _from, state) do
     stats =
       if stream_type == :all do
-        # Return stats for all streams
-        Enum.reduce(@stream_types, %{}, fn type, acc ->
+        # Return stats for all dynamically created streams
+        Enum.reduce(Map.keys(state.buffers), %{}, fn type, acc ->
           Map.put(acc, type, calculate_stream_stats(state, type))
         end)
       else
@@ -516,6 +583,29 @@ defmodule ReactiveProxy.StreamBuffer do
     else
       # Get active subscribers for this stream type
       active_subscribers = get_active_subscribers_for_stream(state, stream_type)
+
+      # Debug logging for troubleshooting
+      if buffer.count > 0 do
+        Logger.debug(
+          "[StreamBuffer] process_batch fired: stream=#{stream_type}, " <>
+            "messages=#{buffer.count}, active_subs=#{length(active_subscribers)}, " <>
+            "total_subs=#{map_size(state.subscribers)}"
+        )
+
+        if length(active_subscribers) == 0 && map_size(state.subscribers) > 0 do
+          # We have subscribers but none are active for this stream - debug this
+          subscriber_info =
+            state.subscribers
+            |> Enum.map(fn {pid, config} ->
+              "#{inspect(pid)}: active=#{inspect(Enum.take(config.active_streams, 3))}, paused=#{MapSet.size(config.paused_streams)}"
+            end)
+            |> Enum.join(", ")
+
+          Logger.warning(
+            "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(state.subscribers)} total: #{subscriber_info}"
+          )
+        end
+      end
 
       # Send batch if messages exist and subscribers are listening
       new_buffer =
@@ -583,7 +673,16 @@ defmodule ReactiveProxy.StreamBuffer do
       # Re-schedule next batch
       new_timer_ref =
         if buffer.enabled do
-          Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+          ref = Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+
+          if buffer.count > 0 do
+            Logger.debug(
+              "[StreamBuffer] Rescheduled batch timer for #{stream_type} " <>
+                "(interval: #{buffer.batch_interval}ms, timer: #{inspect(ref)})"
+            )
+          end
+
+          ref
         else
           nil
         end
@@ -660,20 +759,109 @@ defmodule ReactiveProxy.StreamBuffer do
   end
 
   defp filter_streams_by_tab(stream_types, active_tab) do
-    # Map tabs to their relevant stream types (using string keys to match LiveView)
-    tab_streams = %{
-      "recorded" => [:http_exchanges],
-      "websocket" => [:websocket_messages],
-      "certificates" => [:certificate_errors],
-      "applied_rules" => [:rule_executions],
-      "passthrough" => [:passthrough_stats]
+    # Map tabs to their relevant BASE stream types (using string keys to match LiveView)
+    tab_base_streams = %{
+      "recorded" => ["http_exchanges"],
+      "websocket" => ["websocket_messages"],
+      "certificates" => ["certificate_errors"],
+      "applied_rules" => ["rule_executions"],
+      "passthrough" => ["passthrough_stats"]
     }
 
-    relevant_streams = Map.get(tab_streams, active_tab, stream_types)
+    relevant_base_streams = Map.get(tab_base_streams, active_tab, ["http_exchanges"])
 
+    # Filter stream_types by checking if their base type matches
     stream_types
+    |> Enum.filter(fn stream_type ->
+      base_type =
+        stream_type
+        |> Atom.to_string()
+        |> String.split("_tenant_")
+        |> List.first()
+
+      base_type in relevant_base_streams
+    end)
     |> MapSet.new()
-    |> MapSet.intersection(MapSet.new(relevant_streams))
+  end
+
+  # Ensure buffer exists for stream type, creating it dynamically if needed
+  defp ensure_buffer_exists(state, stream_type, metadata) do
+    case Map.get(state.buffers, stream_type) do
+      nil ->
+        # Buffer doesn't exist - create it dynamically
+        base_type = get_base_stream_type(stream_type)
+
+        if base_type in @stream_types do
+          {buffer, updated_state} = create_buffer(state, stream_type, base_type, metadata)
+          {buffer, updated_state}
+        else
+          # Unknown base stream type
+          Logger.warning(
+            "[StreamBuffer] Unknown base stream type for #{inspect(stream_type)}, ignoring"
+          )
+          {nil, state}
+        end
+
+      buffer ->
+        # Buffer exists
+        {buffer, state}
+    end
+  end
+
+  # Extract base stream type from tenant-specific stream type
+  # :http_exchanges_tenant_123 -> :http_exchanges
+  # :websocket_messages_tenant_456 -> :websocket_messages
+  defp get_base_stream_type(stream_type) do
+    stream_type
+    |> Atom.to_string()
+    |> String.split("_tenant_")
+    |> List.first()
+    |> String.to_atom()
+  end
+
+  # Create a new buffer for a stream type with configuration
+  defp create_buffer(state, stream_type, base_type, metadata) do
+    global_enabled = Map.get(state.config, :enabled, true)
+    stream_configs = Map.get(state.config, :streams, %{})
+    stream_config = Map.get(stream_configs, base_type, %{})
+
+    buffer_state = %{
+      messages: [],
+      count: 0,
+      dropped: 0,
+      enabled: global_enabled && Map.get(stream_config, :enabled, true),
+      batch_interval: Map.get(stream_config, :batch_interval, 100),
+      max_buffer_size: Map.get(stream_config, :max_buffer_size, 500)
+    }
+
+    # Add buffer to state
+    new_buffers = Map.put(state.buffers, stream_type, buffer_state)
+
+    # Schedule batch timer if enabled
+    timer_ref =
+      if buffer_state.enabled do
+        Process.send_after(self(), {:process_batch, stream_type}, buffer_state.batch_interval)
+      else
+        nil
+      end
+
+    new_batch_timers = Map.put(state.batch_timers, stream_type, timer_ref)
+
+    updated_state = %{
+      state
+      | buffers: new_buffers,
+        batch_timers: new_batch_timers
+    }
+
+    tenant_id = Map.get(metadata, :tenant_id, "unknown")
+
+    Logger.debug(
+      "[StreamBuffer] Created buffer for #{base_type} tenant #{tenant_id} " <>
+        "(stream: #{stream_type}, interval: #{buffer_state.batch_interval}ms, " <>
+        "timer: #{inspect(timer_ref)})"
+    )
+
+    {buffer_state, updated_state}
   end
 
   defp emit_telemetry(event, measurements, metadata) do
