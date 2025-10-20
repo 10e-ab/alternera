@@ -4431,7 +4431,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           Logger.debug("[SSL Error Debug] Certificate error attrs: #{inspect(attrs)}")
 
-          case CertificateError.create(attrs, authorize?: false) do
+          case CertificateError.create(attrs, authorize?: false, tenant: tenant_id) do
             {:ok, error_record} ->
               Logger.info(
                 "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
@@ -5158,7 +5158,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       occurred_at: DateTime.utc_now()
     }
 
-    case CertificateError.create(attrs, authorize?: false) do
+    case CertificateError.create(attrs, authorize?: false, tenant: tenant_id) do
       {:ok, error_record} ->
         Logger.info(
           "[SSL Error] Recorded client handshake error for #{host}:#{port} - #{error_type}"
