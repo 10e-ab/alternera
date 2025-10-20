@@ -363,9 +363,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   defp fetch_and_cache_rules(tenant_id, state, timestamp, _cache_hit?) do
     rules =
-      case RoutingRules.list_enabled_rules_by_tenant(tenant_id, actor: %{admin: true}) do
+      case RoutingRules.list_enabled_rules_by_tenant(tenant_id, actor: %{admin: true}, tenant: tenant_id) do
         {:ok, rules} -> rules
-        {:error, _} -> []
+        {:error, error} ->
+          Logger.error("Failed to fetch routing rules for tenant #{tenant_id}: #{inspect(error)}")
+          []
         rules when is_list(rules) -> rules
       end
 
@@ -462,7 +464,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           # Add the exchange_id to the execution data
           execution_attrs = Map.put(execution_data, :exchange_id, exchange_id)
 
-          case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}) do
+          case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}, tenant: tenant_id) do
             {:ok, execution} ->
               # Broadcast for real-time updates via StreamBuffer
               # Ensure tenant_id is a string

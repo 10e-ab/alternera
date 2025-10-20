@@ -653,10 +653,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       if socket.assigns.tenant_id do
         case RoutingRules.list_rules_by_tenant(socket.assigns.tenant_id,
                actor: socket.assigns.current_user,
-               authorize?: false
+               authorize?: false,
+               tenant: socket.assigns.tenant_id
              ) do
           {:ok, rules} -> rules
-          {:error, _} -> []
+          {:error, error} ->
+            Logger.error("Failed to load routing rules: #{inspect(error)}")
+            []
           rules when is_list(rules) -> rules
         end
       else
