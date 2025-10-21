@@ -364,7 +364,6 @@ defmodule ReactiveProxy.StreamBuffer do
       buffers: %{},
       subscribers: %{},
       # pid => %{active_streams: MapSet, paused_streams: MapSet, monitor_ref: ref}
-      batch_timers: %{},
       config: config
     }
 
@@ -392,6 +391,31 @@ defmodule ReactiveProxy.StreamBuffer do
 
         # No active subscribers
         !has_active_subscribers?(state, stream_type) ->
+          # Log periodically to track no-subscriber drops
+          # Use the stream's dropped count if buffer exists, otherwise use a counter
+          drop_count = if buffer, do: buffer.dropped + 1, else: 1
+
+          if rem(drop_count, 100) == 1 do
+            subscriber_info =
+              if map_size(state.subscribers) > 0 do
+                Enum.map(state.subscribers, fn {pid, config} ->
+                  has_stream = MapSet.member?(config.active_streams, stream_type)
+                  is_paused = MapSet.member?(config.paused_streams, stream_type)
+                  active_list = MapSet.to_list(config.active_streams) |> Enum.take(3)
+
+                  "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
+                end)
+                |> Enum.join(", ")
+              else
+                "none"
+              end
+
+            Logger.warning(
+              "[StreamBuffer] No active subscribers for #{stream_type}, dropped #{drop_count} messages. " <>
+                "Subscribers: #{subscriber_info}"
+            )
+          end
+
           emit_telemetry(:message_dropped, %{count: 1}, %{
             stream_type: stream_type,
             reason: :no_subscribers
@@ -406,9 +430,20 @@ defmodule ReactiveProxy.StreamBuffer do
 
           # Log warning every 100 dropped messages to avoid log spam
           if rem(new_buffer.dropped, 100) == 1 do
+            # Get detailed subscriber info to debug active_streams mismatch
+            subscriber_info =
+              Enum.map(state.subscribers, fn {pid, config} ->
+                has_stream = MapSet.member?(config.active_streams, stream_type)
+                is_paused = MapSet.member?(config.paused_streams, stream_type)
+                active_list = MapSet.to_list(config.active_streams) |> Enum.take(3)
+
+                "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
+              end)
+              |> Enum.join(", ")
+
             Logger.warning(
               "[StreamBuffer] Buffer full for #{stream_type}: #{new_buffer.dropped} messages dropped, " <>
-                "#{buffer.count} buffered, #{map_size(state.subscribers)} subscriber(s)"
+                "#{buffer.count} buffered, #{map_size(state.subscribers)} subscriber(s) - #{subscriber_info}"
             )
           end
 
@@ -444,7 +479,35 @@ defmodule ReactiveProxy.StreamBuffer do
         {:noreply, state}
 
       subscriber_config ->
+        old_active = subscriber_config.active_streams
         new_active = MapSet.new(stream_types)
+
+        # Find streams that were removed from active list
+        removed_streams = MapSet.difference(old_active, new_active)
+
+        # Clear buffers for removed streams to prevent memory leak
+        new_buffers =
+          if MapSet.size(removed_streams) > 0 do
+            Enum.reduce(removed_streams, state.buffers, fn stream_type, buffers ->
+              case Map.get(buffers, stream_type) do
+                nil ->
+                  buffers
+
+                buffer when buffer.count > 0 ->
+                  Logger.info(
+                    "[StreamBuffer] Clearing #{buffer.count} stale messages from #{stream_type} " <>
+                      "(#{buffer.dropped} dropped) - stream removed from active_streams for #{inspect(pid)}"
+                  )
+
+                  Map.put(buffers, stream_type, %{buffer | messages: [], count: 0, dropped: 0})
+
+                _buffer ->
+                  buffers
+              end
+            end)
+          else
+            state.buffers
+          end
 
         # Clear paused streams not in new active list
         new_paused =
@@ -459,7 +522,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
         new_subscribers = Map.put(state.subscribers, pid, new_config)
 
-        {:noreply, %{state | subscribers: new_subscribers}}
+        {:noreply, %{state | subscribers: new_subscribers, buffers: new_buffers}}
     end
   end
 
@@ -597,12 +660,22 @@ defmodule ReactiveProxy.StreamBuffer do
           subscriber_info =
             state.subscribers
             |> Enum.map(fn {pid, config} ->
-              "#{inspect(pid)}: active=#{inspect(Enum.take(config.active_streams, 3))}, paused=#{MapSet.size(config.paused_streams)}"
+              has_stream = MapSet.member?(config.active_streams, stream_type)
+              is_paused = MapSet.member?(config.paused_streams, stream_type)
+
+              active_list =
+                config.active_streams |> MapSet.to_list() |> Enum.take(3) |> Enum.map(&inspect/1)
+
+              paused_list =
+                config.paused_streams |> MapSet.to_list() |> Enum.take(3) |> Enum.map(&inspect/1)
+
+              "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}, paused_streams=#{inspect(paused_list)}]"
             end)
             |> Enum.join(", ")
 
           Logger.warning(
-            "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(state.subscribers)} total: #{subscriber_info}"
+            "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(state.subscribers)} total. " <>
+              "Buffer: #{buffer.count} messages. Subscribers: #{subscriber_info}"
           )
         end
       end
@@ -656,12 +729,13 @@ defmodule ReactiveProxy.StreamBuffer do
         else
           # No messages or no subscribers - just clear if needed
           if buffer.count > 0 do
-            # Clear stale messages even if no subscribers
+            # Clear stale messages even if no subscribers, and reset dropped count
             Logger.debug(
-              "[StreamBuffer] Clearing #{buffer.count} stale messages for #{stream_type} (no subscribers)"
+              "[StreamBuffer] Clearing #{buffer.count} stale messages for #{stream_type} (no subscribers), " <>
+                "#{buffer.dropped} messages were dropped before clearing"
             )
 
-            %{buffer | messages: [], count: 0}
+            %{buffer | messages: [], count: 0, dropped: 0}
           else
             buffer
           end
@@ -670,26 +744,18 @@ defmodule ReactiveProxy.StreamBuffer do
       # Update state
       new_buffers = Map.put(state.buffers, stream_type, new_buffer)
 
-      # Re-schedule next batch
-      new_timer_ref =
-        if buffer.enabled do
-          ref = Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+      # Re-schedule next batch (Phoenix pattern: reschedule immediately, no timer ref storage)
+      if buffer.enabled do
+        Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
 
-          if buffer.count > 0 do
-            Logger.debug(
-              "[StreamBuffer] Rescheduled batch timer for #{stream_type} " <>
-                "(interval: #{buffer.batch_interval}ms, timer: #{inspect(ref)})"
-            )
-          end
-
-          ref
-        else
-          nil
+        if buffer.count > 0 do
+          Logger.debug(
+            "[StreamBuffer] Rescheduled batch timer for #{stream_type} (interval: #{buffer.batch_interval}ms)"
+          )
         end
+      end
 
-      new_batch_timers = Map.put(state.batch_timers, stream_type, new_timer_ref)
-
-      {:noreply, %{state | buffers: new_buffers, batch_timers: new_batch_timers}}
+      {:noreply, %{state | buffers: new_buffers}}
     end
   end
 
@@ -846,28 +912,18 @@ defmodule ReactiveProxy.StreamBuffer do
     # Add buffer to state
     new_buffers = Map.put(state.buffers, stream_type, buffer_state)
 
-    # Schedule batch timer if enabled
-    timer_ref =
-      if buffer_state.enabled do
-        Process.send_after(self(), {:process_batch, stream_type}, buffer_state.batch_interval)
-      else
-        nil
-      end
+    # Schedule batch timer if enabled (Phoenix pattern: no timer ref storage)
+    if buffer_state.enabled do
+      Process.send_after(self(), {:process_batch, stream_type}, buffer_state.batch_interval)
+    end
 
-    new_batch_timers = Map.put(state.batch_timers, stream_type, timer_ref)
-
-    updated_state = %{
-      state
-      | buffers: new_buffers,
-        batch_timers: new_batch_timers
-    }
+    updated_state = %{state | buffers: new_buffers}
 
     tenant_id = Map.get(metadata, :tenant_id, "unknown")
 
     Logger.debug(
       "[StreamBuffer] Created buffer for #{base_type} tenant #{tenant_id} " <>
-        "(stream: #{stream_type}, interval: #{buffer_state.batch_interval}ms, " <>
-        "timer: #{inspect(timer_ref)})"
+        "(stream: #{stream_type}, interval: #{buffer_state.batch_interval}ms)"
     )
 
     {buffer_state, updated_state}

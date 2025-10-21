@@ -100,21 +100,21 @@ config :logger, :console,
 config :logger, :debug_log,
   path: "logs/debug.log",
   level: :debug,
-  format: "$time [$level] $message\n",
+  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Info log file configuration
 config :logger, :info_log,
   path: "logs/reactive_proxy.log",
   level: :info,
-  format: "$time [$level] $message\n",
+  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Error log file configuration
 config :logger, :error_log,
   path: "logs/error.log",
   level: :error,
-  format: "$time [$level] $message\n",
+  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Set a higher stacktrace during development. Avoid configuring such
