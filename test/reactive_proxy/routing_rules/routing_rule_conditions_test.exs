@@ -24,9 +24,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert length(rule.conditions) == 1
 
@@ -43,9 +44,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
                   %{"type" => "headers", "name" => "Authorization", "pattern" => "Bearer *"}
                 ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.conditions) == 3
       assert Enum.at(updated_rule.conditions, 0)["type"] == "path"
@@ -69,9 +71,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "method", "value" => "GET"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Modify the conditions
       updated_rule =
@@ -86,9 +89,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "method", "value" => "POST"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.conditions) == 2
       assert Enum.at(updated_rule.conditions, 0)["pattern"] == "/v2/*"
@@ -112,9 +116,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "port", "value" => 8080}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert length(rule.conditions) == 3
 
@@ -129,9 +134,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "method", "value" => "GET"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.conditions) == 2
       assert Enum.all?(updated_rule.conditions, fn c -> c["type"] != "port" end)
@@ -153,9 +159,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "method", "value" => "DELETE"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert length(rule.conditions) == 2
 
@@ -167,9 +174,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
           %{
             conditions: []
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert updated_rule.conditions == []
     end
@@ -204,9 +212,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               }
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Update with different complex structures
       updated_rule =
@@ -237,9 +246,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               }
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.conditions) == 2
       first_condition = Enum.at(updated_rule.conditions, 0)
@@ -272,9 +282,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "headers", "remove" => ["Server"]}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       original_request_transforms = rule.request_transformations
       original_response_transforms = rule.response_transformations
@@ -290,9 +301,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "method", "value" => "PUT"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       # Conditions should be updated
       assert length(updated_rule.conditions) == 2
@@ -318,9 +330,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
             request_transformations: [],
             response_transformations: []
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Update everything at once
       updated_rule =
@@ -339,9 +352,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "headers", "add" => %{"X-Processed" => "true"}}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.conditions) == 2
       assert length(updated_rule.request_transformations) == 1
@@ -365,9 +379,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
             priority: 30,
             conditions: []
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Update with various data structures that should still work
       updated_rule =
@@ -384,9 +399,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
               %{"type" => "nested", "data" => %{"level1" => %{"level2" => "value"}}}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.conditions) == 3
       assert Enum.all?(updated_rule.conditions, fn c -> Map.has_key?(c, "type") end)
@@ -412,9 +428,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
             priority: 20,
             conditions: conditions_ordered
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Verify order is preserved
       assert length(rule.conditions) == 4
@@ -439,9 +456,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
           %{
             conditions: reordered_conditions
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       # Verify new order is preserved
       assert Enum.at(updated_rule.conditions, 0)["type"] == "fourth"

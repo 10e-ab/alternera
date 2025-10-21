@@ -1,6 +1,7 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
+  require Logger
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -656,11 +657,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                authorize?: false,
                tenant: socket.assigns.tenant_id
              ) do
-          {:ok, rules} -> rules
+          {:ok, rules} ->
+            rules
+
           {:error, error} ->
             Logger.error("Failed to load routing rules: #{inspect(error)}")
             []
-          rules when is_list(rules) -> rules
+
+          rules when is_list(rules) ->
+            rules
         end
       else
         []

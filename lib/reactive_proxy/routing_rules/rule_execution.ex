@@ -20,11 +20,6 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     end
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   actions do
     defaults [:read]
 
@@ -120,6 +115,11 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
   validations do
     validate present([:routing_rule_id, :tenant_id])
     validate numericality(:execution_time_ms, greater_than_or_equal_to: 0)
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do

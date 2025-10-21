@@ -107,11 +107,6 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     end
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   code_interface do
     define :create
     define :read
@@ -190,6 +185,11 @@ defmodule ReactiveProxy.Proxy.CertificateError do
         |> Ash.Query.sort(occurred_at: :desc)
       end
     end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do

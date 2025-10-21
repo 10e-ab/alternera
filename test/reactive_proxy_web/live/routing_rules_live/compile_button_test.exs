@@ -93,16 +93,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
     test "compile button is disabled when no enabled rules exist", %{
       conn: conn,
       rule1: rule1,
-      rule2: rule2
+      rule2: rule2,
+      tenant: tenant
     } do
       # Disable all rules
       rule1
-      |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
-      |> Ash.update!()
+      |> Ash.Changeset.for_update(:update, %{enabled: false},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
 
       rule2
-      |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
-      |> Ash.update!()
+      |> Ash.Changeset.for_update(:update, %{enabled: false},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
 
       {:ok, view, _html} = live(conn, "/routing-rules")
 
@@ -174,7 +181,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
       assert true
     end
 
-    test "shows compilation error state", %{conn: conn, rule1: rule1} do
+    test "shows compilation error state", %{conn: conn, rule1: rule1, tenant: tenant} do
       # Create a rule with invalid regex that will cause compilation to fail
       rule1
       |> Ash.Changeset.for_update(
@@ -188,9 +195,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
             }
           ]
         },
-        authorize?: false
+        authorize?: false,
+        tenant: tenant.id
       )
-      |> Ash.update!()
+      |> Ash.update!(tenant: tenant.id)
 
       {:ok, view, _html} = live(conn, "/routing-rules")
 

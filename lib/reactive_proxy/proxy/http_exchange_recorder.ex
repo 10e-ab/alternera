@@ -61,9 +61,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
     stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
 
-    Logger.info(
-      "[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}"
-    )
+    Logger.info("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,

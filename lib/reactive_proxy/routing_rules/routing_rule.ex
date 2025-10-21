@@ -23,11 +23,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     end
   end
 
-  multitenancy do
-    strategy :attribute
-    attribute :tenant_id
-  end
-
   json_api do
     type "routing_rule"
 
@@ -60,6 +55,9 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :response_transformations,
         :metadata
       ]
+
+      # Extract and set tenant from route params for API requests
+      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
 
       change fn changeset, context ->
         if context.actor && context.actor.current_tenant_id do
@@ -112,6 +110,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [priority: :asc, name: :asc])
+      # Extract and set tenant from route params for API requests
+      prepare ReactiveProxy.RoutingRules.Preparations.SetTenantFromRoute
     end
 
     read :enabled_by_tenant do
@@ -135,6 +135,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
     read :read do
       primary? true
+      # Extract and set tenant from route params for API requests
+      prepare ReactiveProxy.RoutingRules.Preparations.SetTenantFromRoute
     end
 
     update :update do
@@ -155,6 +157,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
       require_atomic? false
 
+      # Extract and set tenant from route params for API requests
+      # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
+      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
+
       # Clear routing rule cache after update
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
     end
@@ -162,6 +168,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     destroy :destroy do
       primary? true
       require_atomic? false
+
+      # Extract and set tenant from route params for API requests
+      # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
+      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
 
       # Clear routing rule cache after deletion
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
@@ -197,6 +207,11 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     validate string_length(:description, max: 1000)
     validate string_length(:host_pattern, min: 1, max: 255)
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do

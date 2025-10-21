@@ -557,8 +557,8 @@ defmodule ReactiveProxy.StreamBuffer do
   def handle_call({:get_stats, stream_type}, _from, state) do
     stats =
       if stream_type == :all do
-        # Return stats for all dynamically created streams
-        Enum.reduce(Map.keys(state.buffers), %{}, fn type, acc ->
+        # Return stats for all known stream types (even if they don't have buffers yet)
+        Enum.reduce(@stream_types, %{}, fn type, acc ->
           Map.put(acc, type, calculate_stream_stats(state, type))
         end)
       else
@@ -749,9 +749,17 @@ defmodule ReactiveProxy.StreamBuffer do
 
     paused_subscribers = total_subscribers - active_subscribers
 
+    # Handle case where buffer doesn't exist yet (stream not initialized)
+    {buffer_size, dropped_count} =
+      if buffer do
+        {buffer.count, buffer.dropped}
+      else
+        {0, 0}
+      end
+
     %{
-      buffer_size: buffer.count,
-      dropped_count: buffer.dropped,
+      buffer_size: buffer_size,
+      dropped_count: dropped_count,
       subscriber_count: total_subscribers,
       active_subscriber_count: active_subscribers,
       paused_subscriber_count: paused_subscribers
@@ -799,6 +807,7 @@ defmodule ReactiveProxy.StreamBuffer do
           Logger.warning(
             "[StreamBuffer] Unknown base stream type for #{inspect(stream_type)}, ignoring"
           )
+
           {nil, state}
         end
 

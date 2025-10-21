@@ -121,10 +121,12 @@ defmodule ReactiveProxy.RoutingRuleFactory do
   def insert_routing_rule(attrs \\ %{}) do
     attrs
     |> routing_rule_attrs()
-    |> then(fn attrs ->
+    |> then(fn rule_attrs ->
+      tenant_id = rule_attrs.tenant_id
+
       ReactiveProxy.RoutingRules.RoutingRule
-      |> Ash.Changeset.for_create(:create, attrs, authorize?: false)
-      |> Ash.create!()
+      |> Ash.Changeset.for_create(:create, rule_attrs, authorize?: false, tenant: tenant_id)
+      |> Ash.create!(tenant: tenant_id)
     end)
   end
 
@@ -134,10 +136,12 @@ defmodule ReactiveProxy.RoutingRuleFactory do
   def insert_rule_execution(attrs \\ %{}) do
     attrs
     |> rule_execution_attrs()
-    |> then(fn attrs ->
+    |> then(fn execution_attrs ->
+      tenant_id = execution_attrs.tenant_id
+
       ReactiveProxy.RoutingRules.RuleExecution
-      |> Ash.Changeset.for_create(:create, attrs, authorize?: false)
-      |> Ash.create!()
+      |> Ash.Changeset.for_create(:create, execution_attrs, authorize?: false, tenant: tenant_id)
+      |> Ash.create!(tenant: tenant_id)
     end)
   end
 

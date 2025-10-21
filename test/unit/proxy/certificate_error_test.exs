@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         occurred_at: DateTime.utc_now()
       }
 
-      assert {:ok, error} = CertificateError.create(attrs, authorize?: false)
+      assert {:ok, error} = CertificateError.create(attrs, authorize?: false, tenant: tenant.id)
       assert error.error_direction == :upstream
       assert error.error_type == :unknown_ca
       assert error.host == "api.example.com"
@@ -128,7 +128,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         occurred_at: DateTime.utc_now()
       }
 
-      assert {:ok, error} = CertificateError.create(attrs, authorize?: false)
+      assert {:ok, error} = CertificateError.create(attrs, authorize?: false, tenant: tenant.id)
       assert error.error_direction == :client_handshake
       assert error.error_type == :alert_unknown_ca
       assert error.host == "secure.example.com"
@@ -144,7 +144,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         occurred_at: DateTime.utc_now()
       }
 
-      assert {:ok, error} = CertificateError.create(attrs, authorize?: false)
+      assert {:ok, error} = CertificateError.create(attrs, authorize?: false, tenant: tenant.id)
       assert error.error_direction == :upstream
     end
   end
@@ -174,7 +174,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             error_message: "Unknown CA",
             occurred_at: DateTime.utc_now()
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
 
       error = Ash.load!(error, [:remediation_suggestion])
@@ -196,7 +197,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             error_message: "Client doesn't trust proxy CA",
             occurred_at: DateTime.utc_now()
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
 
       error = Ash.load!(error, [:remediation_suggestion])
@@ -219,7 +221,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             error_message: "SSL handshake timed out",
             occurred_at: DateTime.utc_now()
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
 
       error = Ash.load!(error, [:remediation_suggestion])
@@ -241,7 +244,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             error_message: "Protocol version mismatch",
             occurred_at: DateTime.utc_now()
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
 
       error = Ash.load!(error, [:remediation_suggestion])
@@ -278,7 +282,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
               error_message: "Test error",
               occurred_at: DateTime.utc_now()
             },
-            authorize?: false
+            authorize?: false,
+            tenant: tenant.id
           )
 
         error = Ash.load!(error, [:can_skip_verification])
@@ -297,7 +302,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             error_message: "Certificate revoked",
             occurred_at: DateTime.utc_now()
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
 
       error = Ash.load!(error, [:can_skip_verification])
@@ -317,7 +323,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
               error_message: "Client handshake failed",
               occurred_at: DateTime.utc_now()
             },
-            authorize?: false
+            authorize?: false,
+            tenant: tenant.id
           )
 
         error = Ash.load!(error, [:can_skip_verification])

@@ -41,7 +41,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Apply rules (should cache them internally)
       request = %{
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Apply rules (caches them internally)
       # The helper uses test.example.com which doesn't match api.test.com
@@ -130,7 +130,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Give PubSub time to deliver the message
       Process.sleep(50)
@@ -173,7 +173,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Apply rules (caches them internally)
       request = %{
@@ -199,9 +199,10 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           %{
             name: "Updated Name"
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
-        |> Ash.update()
+        |> Ash.update(tenant: tenant.id)
 
       # Give PubSub time to deliver the message
       Process.sleep(50)
@@ -229,7 +230,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, rule2} =
         RoutingRule
@@ -244,7 +245,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Apply rules to verify both exist (caches them internally)
       request_keep = %{
@@ -262,7 +263,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       assert length(rules_before_keep) == 1
 
       # Delete one rule (should trigger cache invalidation)
-      :ok = Ash.destroy(rule2, authorize?: false)
+      :ok = Ash.destroy(rule2, authorize?: false, tenant: tenant.id)
 
       # Give PubSub time to deliver the message
       Process.sleep(50)
@@ -290,7 +291,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Apply rules twice to test pattern caching
       request = %{
@@ -331,7 +332,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
             },
             authorize?: false
           )
-          |> Ash.create()
+          |> Ash.create(tenant: tenant.id)
       end
 
       # Create a request that will match some rules

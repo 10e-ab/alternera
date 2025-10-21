@@ -33,9 +33,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
               %{"type" => "method", "value" => "GET"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant.id)
 
       conn = log_in_user(conn, user)
 
@@ -54,7 +55,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
     end
 
     @tag :skip
-    test "can add a new condition", %{conn: conn, rule: rule} do
+    test "can add a new condition", %{conn: conn, rule: rule, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
       # Add a new condition using the select dropdown
@@ -74,7 +75,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       |> render_submit()
 
       # Verify the condition was saved
-      updated_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      updated_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
 
       # The rule should now have a headers condition added
       assert length(updated_rule.conditions) >= 2
@@ -89,7 +90,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
     end
 
     @tag :skip
-    test "can remove a condition", %{conn: conn, rule: rule} do
+    test "can remove a condition", %{conn: conn, rule: rule, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
       # Remove the first condition
@@ -109,13 +110,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       |> render_submit()
 
       # Verify the condition was removed
-      updated_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      updated_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
       assert length(updated_rule.conditions) == 1
       assert Enum.at(updated_rule.conditions, 0)["type"] == "method"
     end
 
     @tag :skip
-    test "can update condition values", %{conn: conn, rule: rule} do
+    test "can update condition values", %{conn: conn, rule: rule, tenant: tenant} do
       {:ok, view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
       # Verify initial conditions are shown
@@ -139,14 +140,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       |> render_submit()
 
       # Verify the conditions were updated
-      updated_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      updated_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
 
       # At least one of the conditions should have changed
       assert updated_rule.conditions != rule.conditions
     end
 
     @tag :skip
-    test "conditions persist after save and reload", %{conn: conn, rule: rule} do
+    test "conditions persist after save and reload", %{conn: conn, rule: rule, tenant: tenant} do
       # First update the rule with new conditions
       rule =
         rule
@@ -159,9 +160,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
               %{"type" => "headers", "name" => "X-API-Key", "pattern" => "*"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant.id)
 
       # Load the editor
       {:ok, view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
@@ -184,7 +186,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       |> render_submit()
 
       # Verify in database that conditions persisted
-      saved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      saved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
       assert length(saved_rule.conditions) == 3
 
       # Check specific conditions were saved
