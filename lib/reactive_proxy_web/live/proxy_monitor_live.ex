@@ -6295,12 +6295,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Map tabs to their relevant base stream types, then make them tenant-specific
     base_streams =
       case tab do
-        "recorded" -> ["http_exchanges"]
-        "websocket" -> ["websocket_messages"]
-        "certificates" -> ["certificate_errors"]
-        "applied_rules" -> ["rule_executions"]
-        "passthrough" -> ["passthrough_stats"]
-        _ -> ["http_exchanges"]
+        "recorded" ->
+          ["http_exchanges"]
+
+        "websocket" ->
+          ["websocket_messages"]
+
+        "websocket_messages" ->
+          ["websocket_messages"]
+
+        "ssl_errors" ->
+          ["certificate_errors"]
+
+        "applied_rules" ->
+          ["rule_executions"]
+
+        "passthrough" ->
+          ["passthrough_stats"]
+
+        _ ->
+          Logger.warning("[ProxyMonitor] Unknown tab '#{tab}', not subscribing to any streams")
+          []
       end
 
     # Convert to tenant-specific stream types
