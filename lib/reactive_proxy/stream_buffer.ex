@@ -423,9 +423,22 @@ defmodule ReactiveProxy.StreamBuffer do
 
           {:noreply, state}
 
-        # Buffer full
+        # Buffer full - drop OLDEST message, keep NEW one (circular buffer pattern)
         buffer.count >= buffer.max_buffer_size ->
-          new_buffer = %{buffer | dropped: buffer.dropped + 1}
+          # Remove oldest message from queue (O(1))
+          {{:value, _oldest}, queue_without_oldest} = :queue.out(buffer.messages)
+
+          # Add new message with timestamp to end of queue (O(1))
+          now = System.monotonic_time(:second)
+          new_queue = :queue.in({message, now}, queue_without_oldest)
+
+          new_buffer = %{
+            buffer
+            | messages: new_queue,
+              count: :queue.len(new_queue),
+              dropped: buffer.dropped + 1
+          }
+
           new_buffers = Map.put(state.buffers, stream_type, new_buffer)
 
           # Log warning every 100 dropped messages to avoid log spam
@@ -442,7 +455,7 @@ defmodule ReactiveProxy.StreamBuffer do
               |> Enum.join(", ")
 
             Logger.warning(
-              "[StreamBuffer] Buffer full for #{stream_type}: #{new_buffer.dropped} messages dropped, " <>
+              "[StreamBuffer] Buffer full for #{stream_type}: #{new_buffer.dropped} OLD messages dropped (keeping fresh), " <>
                 "#{buffer.count} buffered, #{map_size(state.subscribers)} subscriber(s) - #{subscriber_info}"
             )
           end
@@ -454,12 +467,15 @@ defmodule ReactiveProxy.StreamBuffer do
 
           {:noreply, %{state | buffers: new_buffers}}
 
-        # Add message to buffer
+        # Add message to buffer with timestamp
         true ->
+          now = System.monotonic_time(:second)
+          new_queue = :queue.in({message, now}, buffer.messages)
+
           new_buffer = %{
             buffer
-            | messages: buffer.messages ++ [message],
-              count: buffer.count + 1
+            | messages: new_queue,
+              count: :queue.len(new_queue)
           }
 
           new_buffers = Map.put(state.buffers, stream_type, new_buffer)
@@ -499,7 +515,12 @@ defmodule ReactiveProxy.StreamBuffer do
                       "(#{buffer.dropped} dropped) - stream removed from active_streams for #{inspect(pid)}"
                   )
 
-                  Map.put(buffers, stream_type, %{buffer | messages: [], count: 0, dropped: 0})
+                  Map.put(buffers, stream_type, %{
+                    buffer
+                    | messages: :queue.new(),
+                      count: 0,
+                      dropped: 0
+                  })
 
                 _buffer ->
                   buffers
@@ -680,15 +701,63 @@ defmodule ReactiveProxy.StreamBuffer do
         end
       end
 
+      # Slow consumer detection
+      utilization = buffer.count / buffer.max_buffer_size
+
+      if utilization >= 0.8 && length(active_subscribers) > 0 do
+        Logger.warning(
+          "[StreamBuffer] Slow consumer detected for #{stream_type}: " <>
+            "buffer #{buffer.count}/#{buffer.max_buffer_size} (#{trunc(utilization * 100)}% full), " <>
+            "#{length(active_subscribers)} subscriber(s)"
+        )
+
+        emit_telemetry(
+          :slow_consumer_detected,
+          %{
+            utilization: utilization,
+            buffer_size: buffer.count,
+            max_size: buffer.max_buffer_size
+          },
+          %{stream_type: stream_type}
+        )
+      end
+
       # Send batch if messages exist and subscribers are listening
       new_buffer =
         if buffer.count > 0 && length(active_subscribers) > 0 do
+          # Expire old messages (time-based eviction)
+          now = System.monotonic_time(:second)
+          max_age = buffer.max_message_age
+
+          # Convert queue to list and filter expired messages
+          fresh_messages =
+            buffer.messages
+            |> :queue.to_list()
+            |> Enum.filter(fn {_msg, ts} -> now - ts < max_age end)
+
+          expired_count = buffer.count - length(fresh_messages)
+
+          if expired_count > 0 do
+            Logger.warning(
+              "[StreamBuffer] Expired #{expired_count} stale messages from #{stream_type} " <>
+                "(older than #{max_age} seconds)"
+            )
+
+            emit_telemetry(:messages_expired, %{count: expired_count}, %{
+              stream_type: stream_type
+            })
+          end
+
+          # Extract just the messages (without timestamps) for the batch
+          batch_messages = Enum.map(fresh_messages, fn {msg, _ts} -> msg end)
+
           # Create batch message
           batch = %{
-            messages: buffer.messages,
-            count: buffer.count,
+            messages: batch_messages,
+            count: length(batch_messages),
             timestamp: DateTime.utc_now(),
             dropped: buffer.dropped,
+            expired: expired_count,
             metadata: %{
               stream_type: stream_type,
               batch_interval: buffer.batch_interval
@@ -710,22 +779,22 @@ defmodule ReactiveProxy.StreamBuffer do
           # Emit telemetry
           emit_telemetry(
             :batch_sent,
-            %{batch_size: buffer.count, subscribers: length(active_subscribers)},
+            %{batch_size: length(batch_messages), subscribers: length(active_subscribers)},
             %{
               stream_type: stream_type
             }
           )
 
           # Log large batches or drops
-          if buffer.count > 50 || buffer.dropped > 0 do
+          if length(batch_messages) > 50 || buffer.dropped > 0 || expired_count > 0 do
             Logger.debug(
-              "[StreamBuffer] Batch sent for #{stream_type}: #{buffer.count} messages, " <>
-                "#{buffer.dropped} dropped, #{length(active_subscribers)} subscriber(s)"
+              "[StreamBuffer] Batch sent for #{stream_type}: #{length(batch_messages)} messages, " <>
+                "#{buffer.dropped} dropped, #{expired_count} expired, #{length(active_subscribers)} subscriber(s)"
             )
           end
 
           # Clear buffer and reset dropped count
-          %{buffer | messages: [], count: 0, dropped: 0}
+          %{buffer | messages: :queue.new(), count: 0, dropped: 0}
         else
           # No messages or no subscribers - just clear if needed
           if buffer.count > 0 do
@@ -735,7 +804,7 @@ defmodule ReactiveProxy.StreamBuffer do
                 "#{buffer.dropped} messages were dropped before clearing"
             )
 
-            %{buffer | messages: [], count: 0, dropped: 0}
+            %{buffer | messages: :queue.new(), count: 0, dropped: 0}
           else
             buffer
           end
@@ -837,12 +906,19 @@ defmodule ReactiveProxy.StreamBuffer do
     tab_base_streams = %{
       "recorded" => ["http_exchanges"],
       "websocket" => ["websocket_messages"],
-      "certificates" => ["certificate_errors"],
+      "websocket_messages" => ["websocket_messages"],
+      "ssl_errors" => ["certificate_errors"],
       "applied_rules" => ["rule_executions"],
       "passthrough" => ["passthrough_stats"]
     }
 
-    relevant_base_streams = Map.get(tab_base_streams, active_tab, ["http_exchanges"])
+    relevant_base_streams = Map.get(tab_base_streams, active_tab, [])
+
+    if relevant_base_streams == [] && active_tab do
+      Logger.warning(
+        "[StreamBuffer] Unknown tab '#{active_tab}' in filter_streams_by_tab, not filtering streams"
+      )
+    end
 
     # Filter stream_types by checking if their base type matches
     stream_types
@@ -901,12 +977,13 @@ defmodule ReactiveProxy.StreamBuffer do
     stream_config = Map.get(stream_configs, base_type, %{})
 
     buffer_state = %{
-      messages: [],
+      messages: :queue.new(),
       count: 0,
       dropped: 0,
       enabled: global_enabled && Map.get(stream_config, :enabled, true),
       batch_interval: Map.get(stream_config, :batch_interval, 100),
-      max_buffer_size: Map.get(stream_config, :max_buffer_size, 500)
+      max_buffer_size: Map.get(stream_config, :max_buffer_size, 500),
+      max_message_age: Map.get(stream_config, :max_message_age, 5)
     }
 
     # Add buffer to state
