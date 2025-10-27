@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Proxy do
 
   use Ash.Domain,
     validate_config_inclusion?: false,
-    extensions: [AshAdmin.Domain]
+    extensions: [AshAdmin.Domain, AshJsonApi.Domain]
 
   admin do
     show? true

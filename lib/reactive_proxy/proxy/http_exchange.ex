@@ -8,11 +8,56 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "http_exchanges"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "http_exchange"
+
+    routes do
+      base "/tenants/:tenant_id/http-exchanges"
+      get :read
+      index :search
+    end
+
+    # Default fields to include in API responses
+    default_fields [
+      :id,
+      :method,
+      :url,
+      :status_code,
+      :request_headers,
+      :response_headers,
+      :query_params,
+      :request_text_body,
+      :response_text_body,
+      :request_content_type,
+      :response_content_type,
+      :request_body_size,
+      :response_body_size,
+      :response_time_ms,
+      :requested_at,
+      :responded_at,
+      :client_ip,
+      :user_agent,
+      :client_protocol,
+      :protocol_version,
+      :http2_stream_id,
+      :http2_multiplexed,
+      :retry_count,
+      :rules_applied,
+      :applied_rule_ids,
+      :request_storage_type,
+      :response_storage_type,
+      :request_is_truncated,
+      :response_is_truncated,
+      :created_at
+    ]
   end
 
   code_interface do
@@ -80,7 +125,326 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       ]
     end
 
+    read :search do
+      description "Search HTTP exchanges with advanced filtering"
+
+      argument :tenant_id, :uuid do
+        allow_nil? false
+        description "Tenant ID to search within"
+      end
+
+      argument :methods, {:array, :string} do
+        description "Filter by HTTP methods (e.g., ['GET', 'POST'])"
+      end
+
+      argument :status, :string do
+        description "Filter by status code or range (e.g., '200', '2xx', '4xx')"
+      end
+
+      argument :url_contains, :string do
+        description "Filter by URL content (case-insensitive partial match)"
+      end
+
+      argument :query_params_contain, :string do
+        description "Filter by query parameters content"
+      end
+
+      argument :headers_contain, :string do
+        description "Filter by headers content (searches both request and response)"
+      end
+
+      argument :body_contains, :string do
+        description "Filter by body content (searches both request and response)"
+      end
+
+      argument :client_protocol, :string do
+        description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+      end
+
+      argument :date_from, :string do
+        description "Filter requests from this date (ISO 8601 format)"
+      end
+
+      argument :date_to, :string do
+        description "Filter requests until this date (ISO 8601 format)"
+      end
+
+      argument :response_time_min, :integer do
+        description "Minimum response time in milliseconds"
+      end
+
+      argument :response_time_max, :integer do
+        description "Maximum response time in milliseconds"
+      end
+
+      argument :request_body_size, :string do
+        description "Filter request body size (e.g., '>100KB', '<1MB')"
+      end
+
+      argument :response_body_size, :string do
+        description "Filter response body size (e.g., '>100KB', '<1MB')"
+      end
+
+      argument :limit, :integer do
+        description "Maximum number of results to return"
+        default 100
+        constraints max: 1000, min: 1
+      end
+
+      # Filter by tenant at action level
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare build(sort: [requested_at: :desc], limit: arg(:limit))
+
+      # Apply custom filters in preparation
+      prepare __MODULE__.PrepareSearchFilters
+    end
+
     # No update action - exchanges are immutable
+  end
+
+  # Custom preparation for applying search filters
+  defmodule PrepareSearchFilters do
+    use Ash.Resource.Preparation
+
+    def prepare(query, _opts, _context) do
+      import Ash.Query
+
+      query
+      |> apply_method_filter(get_argument(query, :methods))
+      |> apply_status_filter(get_argument(query, :status))
+      |> apply_url_filter(get_argument(query, :url_contains))
+      |> apply_query_params_filter(get_argument(query, :query_params_contain))
+      |> apply_headers_filter(get_argument(query, :headers_contain))
+      |> apply_body_filter(get_argument(query, :body_contains))
+      |> apply_client_protocol_filter(get_argument(query, :client_protocol))
+      |> apply_date_range_filter(get_argument(query, :date_from), get_argument(query, :date_to))
+      |> apply_response_time_filter(
+        get_argument(query, :response_time_min),
+        get_argument(query, :response_time_max)
+      )
+      |> apply_request_body_size_filter(get_argument(query, :request_body_size))
+      |> apply_response_body_size_filter(get_argument(query, :response_body_size))
+    end
+
+    defp apply_method_filter(query, nil), do: query
+    defp apply_method_filter(query, []), do: query
+
+    defp apply_method_filter(query, methods) when is_list(methods) do
+      import Ash.Query
+      filter(query, method in ^methods)
+    end
+
+    defp apply_status_filter(query, nil), do: query
+    defp apply_status_filter(query, ""), do: query
+
+    defp apply_status_filter(query, status_filter) do
+      import Ash.Query
+
+      case Integer.parse(status_filter) do
+        {code, ""} ->
+          filter(query, status_code == ^code)
+
+        _ ->
+          case status_filter do
+            "2xx" -> filter(query, status_code >= 200 and status_code < 300)
+            "3xx" -> filter(query, status_code >= 300 and status_code < 400)
+            "4xx" -> filter(query, status_code >= 400 and status_code < 500)
+            "5xx" -> filter(query, status_code >= 500 and status_code < 600)
+            _ -> query
+          end
+      end
+    end
+
+    defp apply_url_filter(query, nil), do: query
+    defp apply_url_filter(query, ""), do: query
+
+    defp apply_url_filter(query, url_filter) do
+      import Ash.Query
+      filter(query, ilike(url, ^"%#{url_filter}%"))
+    end
+
+    defp apply_query_params_filter(query, nil), do: query
+    defp apply_query_params_filter(query, ""), do: query
+
+    defp apply_query_params_filter(query, params_filter) do
+      import Ash.Query
+      pattern = "%#{String.downcase(params_filter)}%"
+      filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    end
+
+    defp apply_headers_filter(query, nil), do: query
+    defp apply_headers_filter(query, ""), do: query
+
+    defp apply_headers_filter(query, headers_filter) do
+      import Ash.Query
+      pattern = "%#{String.downcase(headers_filter)}%"
+
+      filter(
+        query,
+        fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    end
+
+    defp apply_body_filter(query, nil), do: query
+    defp apply_body_filter(query, ""), do: query
+
+    defp apply_body_filter(query, body_filter) do
+      import Ash.Query
+      pattern = "%#{body_filter}%"
+
+      filter(
+        query,
+        fragment(
+          "(? ILIKE ? OR ? ILIKE ?)",
+          request_text_body,
+          ^pattern,
+          response_text_body,
+          ^pattern
+        )
+      )
+    end
+
+    defp apply_client_protocol_filter(query, nil), do: query
+    defp apply_client_protocol_filter(query, ""), do: query
+
+    defp apply_client_protocol_filter(query, protocol) do
+      import Ash.Query
+      filter(query, client_protocol == ^protocol)
+    end
+
+    defp apply_date_range_filter(query, nil, nil), do: query
+
+    defp apply_date_range_filter(query, date_from, date_to) do
+      import Ash.Query
+
+      query =
+        if date_from do
+          case parse_datetime(date_from) do
+            {:ok, from_dt} -> filter(query, requested_at >= ^from_dt)
+            _ -> query
+          end
+        else
+          query
+        end
+
+      if date_to do
+        case parse_datetime(date_to) do
+          {:ok, to_dt} -> filter(query, requested_at <= ^to_dt)
+          _ -> query
+        end
+      else
+        query
+      end
+    end
+
+    defp parse_datetime(nil), do: {:error, nil}
+    defp parse_datetime(""), do: {:error, :empty}
+
+    defp parse_datetime(datetime_str) do
+      case DateTime.from_iso8601(datetime_str) do
+        {:ok, dt, _offset} ->
+          {:ok, dt}
+
+        {:error, _} ->
+          case NaiveDateTime.from_iso8601(datetime_str) do
+            {:ok, naive_dt} -> {:ok, DateTime.from_naive!(naive_dt, "Etc/UTC")}
+            {:error, _} -> {:error, :invalid_format}
+          end
+      end
+    end
+
+    defp apply_response_time_filter(query, nil, nil), do: query
+
+    defp apply_response_time_filter(query, min, max) do
+      import Ash.Query
+
+      query = if min, do: filter(query, response_time_ms >= ^min), else: query
+      if max, do: filter(query, response_time_ms <= ^max), else: query
+    end
+
+    defp apply_request_body_size_filter(query, nil), do: query
+    defp apply_request_body_size_filter(query, ""), do: query
+
+    defp apply_request_body_size_filter(query, size_filter) do
+      case parse_body_size(size_filter) do
+        {:ok, operator, size} ->
+          import Ash.Query
+
+          case operator do
+            :gt -> filter(query, request_body_size > ^size)
+            :lt -> filter(query, request_body_size < ^size)
+            :eq -> filter(query, request_body_size == ^size)
+            _ -> query
+          end
+
+        _ ->
+          query
+      end
+    end
+
+    defp apply_response_body_size_filter(query, nil), do: query
+    defp apply_response_body_size_filter(query, ""), do: query
+
+    defp apply_response_body_size_filter(query, size_filter) do
+      case parse_body_size(size_filter) do
+        {:ok, operator, size} ->
+          import Ash.Query
+
+          case operator do
+            :gt -> filter(query, response_body_size > ^size)
+            :lt -> filter(query, response_body_size < ^size)
+            :eq -> filter(query, response_body_size == ^size)
+            _ -> query
+          end
+
+        _ ->
+          query
+      end
+    end
+
+    defp parse_body_size(nil), do: :error
+    defp parse_body_size(""), do: :error
+
+    defp parse_body_size(size_str) do
+      case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
+        [_, op, num_str, unit] ->
+          case Float.parse(num_str) do
+            {num, _} ->
+              multiplier =
+                case String.upcase(unit || "B") do
+                  "B" -> 1
+                  "KB" -> 1024
+                  "MB" -> 1024 * 1024
+                  "GB" -> 1024 * 1024 * 1024
+                  _ -> 1
+                end
+
+              size_bytes = round(num * multiplier)
+
+              operator =
+                case op do
+                  ">" -> :gt
+                  "<" -> :lt
+                  _ -> :eq
+                end
+
+              {:ok, operator, size_bytes}
+
+            _ ->
+              :error
+          end
+
+        _ ->
+          :error
+      end
+    end
   end
 
   policies do
