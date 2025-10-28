@@ -105,6 +105,35 @@ defmodule ReactiveProxyWeb.Telemetry do
       last_value("reactive_proxy.stream_buffer.subscriber_added.count",
         tags: [:stream_type],
         description: "Current subscriber count per stream type"
+      ),
+
+      # Oban Metrics
+      summary("oban.job.start.system_time",
+        tags: [:worker, :queue],
+        unit: {:native, :millisecond},
+        description: "System time when job execution started"
+      ),
+      summary("oban.job.stop.duration",
+        tags: [:worker, :queue],
+        unit: {:native, :millisecond},
+        description: "Time taken to execute job"
+      ),
+      summary("oban.job.exception.duration",
+        tags: [:worker, :queue],
+        unit: {:native, :millisecond},
+        description: "Time taken before job raised exception"
+      ),
+      counter("oban.job.start.count",
+        tags: [:worker, :queue],
+        description: "Total number of jobs started"
+      ),
+      counter("oban.job.stop.count",
+        tags: [:worker, :queue, :state],
+        description: "Total number of jobs completed (by state: success, failure, cancelled, discard)"
+      ),
+      counter("oban.job.exception.count",
+        tags: [:worker, :queue],
+        description: "Total number of jobs that raised exceptions"
       )
     ]
   end

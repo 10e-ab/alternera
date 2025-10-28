@@ -39,6 +39,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
 
     read :read do
       primary? true
+      pagination keyset?: true, offset?: true, required?: false
     end
 
     read :active_sessions do

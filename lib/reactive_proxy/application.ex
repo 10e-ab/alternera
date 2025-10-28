@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Application do
       [
         ReactiveProxyWeb.Telemetry,
         ReactiveProxy.Repo,
+        {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
         {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: ReactiveProxy.PubSub},
         # StreamBuffer for batching high-frequency LiveView updates

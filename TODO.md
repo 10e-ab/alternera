@@ -23,6 +23,7 @@
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
 - [ ] Show the username/email and its role in the top right corner when logged in
 - [ ] Add support for clean up old data
+- [ ] Support download of all certificates for a tenant. So that a user can import specific certificates into their browser or system
 
 
 ## Proxy/Backend

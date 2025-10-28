@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
     read :read do
       primary? true
+      pagination keyset?: true, offset?: true, required?: false
       prepare build(sort: [timestamp: :desc])
     end
 

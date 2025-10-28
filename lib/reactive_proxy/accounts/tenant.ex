@@ -60,7 +60,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :websocket_enabled,
         :retry_policy,
         :ssl_verification_mode,
-        :ssl_skip_verification_hostnames
+        :ssl_skip_verification_hostnames,
+        :retention_http_exchanges_days,
+        :retention_websocket_sessions_days,
+        :retention_rule_executions_days,
+        :retention_passthrough_stats_days,
+        :retention_certificate_errors_days,
+        :max_http_exchanges_storage_mb,
+        :max_websocket_messages_storage_mb
       ]
     end
 
@@ -87,7 +94,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :websocket_enabled,
         :retry_policy,
         :ssl_verification_mode,
-        :ssl_skip_verification_hostnames
+        :ssl_skip_verification_hostnames,
+        :retention_http_exchanges_days,
+        :retention_websocket_sessions_days,
+        :retention_rule_executions_days,
+        :retention_passthrough_stats_days,
+        :retention_certificate_errors_days,
+        :max_http_exchanges_storage_mb,
+        :max_websocket_messages_storage_mb
       ]
     end
 
@@ -259,6 +273,56 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
       default []
       public? true
+    end
+
+    # Data retention and cleanup settings
+    attribute :retention_http_exchanges_days, :integer do
+      description "Number of days to retain HTTP exchanges (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_websocket_sessions_days, :integer do
+      description "Number of days to retain WebSocket sessions (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_rule_executions_days, :integer do
+      description "Number of days to retain rule executions (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_passthrough_stats_days, :integer do
+      description "Number of days to retain passthrough statistics (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_certificate_errors_days, :integer do
+      description "Number of days to retain certificate errors (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :max_http_exchanges_storage_mb, :integer do
+      description "Maximum storage for HTTP exchanges in MB (0 = disable limit, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :max_websocket_messages_storage_mb, :integer do
+      description "Maximum storage for WebSocket messages in MB (0 = disable limit, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
     end
 
     create_timestamp :inserted_at

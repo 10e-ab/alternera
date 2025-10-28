@@ -183,4 +183,14 @@ defmodule ReactiveProxyWeb.Router do
       ash_admin "/", domains: [ReactiveProxy.Accounts, ReactiveProxy.Proxy]
     end
   end
+
+  if Application.compile_env(:reactive_proxy, :dev_routes) do
+    import Oban.Web.Router
+
+    scope "/dev" do
+      pipe_through :browser
+
+      oban_dashboard "/oban"
+    end
+  end
 end

@@ -1,0 +1,156 @@
+defmodule ReactiveProxy.Monitoring.CleanupStats do
+  @moduledoc """
+  Tracks statistics for data cleanup operations.
+
+  Records information about cleanup runs including what was deleted,
+  storage freed, duration, and any errors encountered.
+  """
+
+  use Ash.Resource,
+    otp_app: :reactive_proxy,
+    domain: ReactiveProxy.Monitoring,
+    data_layer: AshPostgres.DataLayer
+
+  postgres do
+    table "cleanup_stats"
+    repo ReactiveProxy.Repo
+  end
+
+  code_interface do
+    domain ReactiveProxy.Monitoring
+    define :create
+    define :read
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :cleanup_date,
+        :http_exchanges_deleted,
+        :websocket_sessions_deleted,
+        :rule_executions_deleted,
+        :passthrough_stats_deleted,
+        :certificate_errors_deleted,
+        :files_deleted,
+        :storage_freed_mb,
+        :duration_seconds,
+        :status,
+        :error_details
+      ]
+    end
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+      description "Tenant this cleanup ran for"
+    end
+
+    attribute :cleanup_date, :date do
+      allow_nil? false
+      public? true
+      description "Date cleanup was performed (one record per day per tenant)"
+    end
+
+    attribute :http_exchanges_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of HTTP exchange records deleted"
+    end
+
+    attribute :websocket_sessions_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of WebSocket session records deleted"
+    end
+
+    attribute :websocket_messages_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of WebSocket message records deleted"
+    end
+
+    attribute :rule_executions_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of rule execution records deleted"
+    end
+
+    attribute :passthrough_stats_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of passthrough statistics records deleted"
+    end
+
+    attribute :certificate_errors_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of certificate error records deleted"
+    end
+
+    attribute :files_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of body files deleted from disk"
+    end
+
+    attribute :storage_freed_mb, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0.0
+      description "Storage space freed in megabytes"
+    end
+
+    attribute :duration_seconds, :integer do
+      allow_nil? true
+      public? true
+      description "How long cleanup took in seconds"
+    end
+
+    attribute :status, :atom do
+      allow_nil? false
+      default :success
+      public? true
+      constraints one_of: [:success, :partial_failure, :failed]
+      description "Outcome of cleanup operation"
+    end
+
+    attribute :error_details, :map do
+      allow_nil? true
+      public? true
+      description "Error information if status is not success"
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      attribute_writable? true
+    end
+  end
+end

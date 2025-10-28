@@ -77,7 +77,8 @@ config :reactive_proxy,
     ReactiveProxy.Proxy,
     ReactiveProxy.Mcp,
     ReactiveProxy.SSL,
-    ReactiveProxy.RoutingRules
+    ReactiveProxy.RoutingRules,
+    ReactiveProxy.Monitoring
   ],
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
@@ -213,6 +214,19 @@ config :phoenix, :json_library, Jason
 
 # Configure timezone database
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
+
+# Configure Oban for background job processing
+config :reactive_proxy, Oban,
+  repo: ReactiveProxy.Repo,
+  plugins: [
+    {Oban.Plugins.Cron,
+     crontab: [
+       # Run data cleanup every 6 hours (at 00:00, 06:00, 12:00, 18:00 UTC)
+       {"0 */6 * * *", ReactiveProxy.Workers.DataCleanupWorker}
+     ]},
+    {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
+  ],
+  queues: [default: 10, cleanup: 1]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

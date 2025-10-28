@@ -108,6 +108,8 @@ defmodule ReactiveProxy.MixProject do
       {:bandit, "~> 1.5"},
       {:tzdata, "~> 1.1"},
       {:logger_file_backend, "~> 0.0.13"},
+      {:oban, "~> 2.20"},
+      {:oban_web, "~> 2.11", only: [:dev, :test]},
 
       # Test dependencies
       {:ex_machina, "~> 2.7", only: :test},

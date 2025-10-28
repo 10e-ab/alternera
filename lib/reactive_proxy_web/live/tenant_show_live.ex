@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
+  import Ash.Expr
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -103,6 +104,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:add_ip_error, nil)
           |> assign(:show_delete_exchanges_modal, false)
           |> assign(:exchanges_count, 0)
+          |> assign(:data_stats, nil)
           |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
           |> assign(:show_cleanup_confirmation, false)
           |> assign(:certificates, [])
@@ -124,6 +126,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> load_certificates(tenant)
           |> load_storage_stats(tenant)
           |> load_ca_certificates(tenant)
+
+        # Load data stats if starting on data tab
+        socket =
+          if active_tab == "data" do
+            case count_data_stats(tenant) do
+              {:ok, stats} ->
+                assign(socket, :data_stats, stats)
+
+              {:error, _error} ->
+                assign(socket, :data_stats, %{})
+            end
+          else
+            socket
+          end
 
         {:ok, socket}
 
@@ -167,6 +183,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:current_uri, current_uri)
       |> assign(:show_extract_cert_form, show_extract_form)
       |> assign(:extract_form_data, extract_form_data)
+
+    # Load data stats if switching to data tab
+    socket =
+      if active_tab == "data" && socket.assigns[:data_stats] == nil do
+        case count_data_stats(socket.assigns.tenant) do
+          {:ok, stats} ->
+            assign(socket, :data_stats, stats)
+
+          {:error, _error} ->
+            assign(socket, :data_stats, %{})
+        end
+      else
+        socket
+      end
 
     {:noreply, socket}
   end
@@ -899,6 +929,107 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   def handle_event("update_form", %{"form" => form_params}, socket) do
     socket = assign(socket, :form_data, form_params)
     {:noreply, socket}
+  end
+
+  def handle_event("save_retention_policies", params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    update_params = %{
+      retention_http_exchanges_days: parse_integer_field(params["retention_http_exchanges_days"]),
+      retention_websocket_sessions_days:
+        parse_integer_field(params["retention_websocket_sessions_days"]),
+      retention_rule_executions_days: parse_integer_field(params["retention_rule_executions_days"]),
+      retention_passthrough_stats_days:
+        parse_integer_field(params["retention_passthrough_stats_days"]),
+      retention_certificate_errors_days:
+        parse_integer_field(params["retention_certificate_errors_days"]),
+      max_http_exchanges_storage_mb: parse_integer_field(params["max_http_exchanges_storage_mb"]),
+      max_websocket_messages_storage_mb:
+        parse_integer_field(params["max_websocket_messages_storage_mb"])
+    }
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        # Update the settings cache with the new tenant data
+        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:tenant, updated_tenant)
+          |> assign(:editing_section, nil)
+          |> assign(:form_data, %{})
+          |> assign(:error, nil)
+          |> notify_success("Retention policies updated successfully")
+
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        error_message = format_changeset_errors(changeset)
+
+        socket =
+          socket
+          |> assign(:error, error_message)
+          |> notify_error(error_message)
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("trigger_cleanup_job", _params, socket) do
+    tenant = socket.assigns.tenant
+
+    # Enqueue cleanup job for this specific tenant
+    # Add manual_trigger flag to bypass uniqueness constraint for manual triggers
+    case ReactiveProxy.Workers.DataCleanupWorker.new(
+           %{tenant_id: tenant.id, manual_trigger: true},
+           unique: [period: 60]
+         )
+         |> Oban.insert() do
+      {:ok, job} ->
+        Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
+
+        socket =
+          socket
+          |> notify_success(
+            "Cleanup job has been queued and will run shortly. You can monitor progress in the Oban dashboard at /dev/oban"
+          )
+
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        Logger.error("Failed to enqueue cleanup job for tenant #{tenant.id}: #{inspect(changeset)}")
+
+        socket =
+          socket
+          |> notify_error("Failed to queue cleanup job. Please try again.")
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("refresh_data_stats", _params, socket) do
+    tenant = socket.assigns.tenant
+    Logger.info("Refreshing data stats for tenant #{tenant.id}")
+
+    case count_data_stats(tenant) do
+      {:ok, stats} ->
+        Logger.info("Data stats refreshed successfully: #{inspect(stats)}")
+        socket =
+          socket
+          |> assign(:data_stats, stats)
+          |> notify_success("Data statistics refreshed")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to refresh data stats: #{inspect(error)}")
+        socket =
+          socket
+          |> notify_error("Failed to refresh statistics")
+
+        {:noreply, socket}
+    end
   end
 
   def handle_event("save_section", %{"form" => form_params}, socket) do
@@ -1800,6 +1931,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp parse_list_field(_), do: []
 
+  defp parse_integer_field(nil), do: nil
+  defp parse_integer_field(""), do: nil
+
+  defp parse_integer_field(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _} -> int
+      :error -> nil
+    end
+  end
+
+  defp parse_integer_field(value) when is_integer(value), do: value
+
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
     errors
     |> Enum.map(fn error ->
@@ -2108,6 +2251,115 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       "/tenants/#{tenant_id}?" <> URI.encode_query(query_params)
     else
       "/tenants/#{tenant_id}"
+    end
+  end
+
+  # Helper function to count data older than retention policy and total count
+  defp count_data_stats(tenant) do
+    try do
+      stats = %{
+        http_exchanges: count_resource_stats(
+          ReactiveProxy.Proxy.HttpExchange,
+          tenant,
+          tenant.retention_http_exchanges_days,
+          :requested_at
+        ),
+        websocket_sessions: count_resource_stats(
+          ReactiveProxy.Proxy.WebSocketSession,
+          tenant,
+          tenant.retention_websocket_sessions_days,
+          :connected_at
+        ),
+        websocket_messages: count_resource_stats(
+          ReactiveProxy.Proxy.WebSocketMessage,
+          tenant,
+          tenant.retention_websocket_sessions_days,
+          :timestamp
+        ),
+        rule_executions: count_resource_stats(
+          ReactiveProxy.Proxy.RuleExecution,
+          tenant,
+          tenant.retention_rule_executions_days,
+          :inserted_at
+        ),
+        passthrough_stats: count_resource_stats(
+          ReactiveProxy.Proxy.PassthroughStats,
+          tenant,
+          tenant.retention_passthrough_stats_days,
+          :period_start
+        ),
+        certificate_errors: count_resource_stats(
+          ReactiveProxy.SSL.CertificateError,
+          tenant,
+          tenant.retention_certificate_errors_days,
+          :occurred_at
+        )
+      }
+
+      {:ok, stats}
+    rescue
+      error ->
+        Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp count_resource_stats(resource_module, tenant, retention_days, timestamp_field) do
+    try do
+      # Special handling for WebSocketMessage which doesn't have tenant_id
+      # It needs to filter through the session relationship
+      is_websocket_message = resource_module == ReactiveProxy.Proxy.WebSocketMessage
+
+      # Count total records
+      total_query =
+        if is_websocket_message do
+          resource_module
+          |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
+        else
+          resource_module |> Ash.Query.new()
+        end
+
+      total_count =
+        if is_websocket_message do
+          Ash.count!(total_query, authorize?: false)
+        else
+          Ash.count!(total_query, authorize?: false, tenant: tenant.id)
+        end
+
+      # Count old records if retention policy is set
+      old_count =
+        if is_nil(retention_days) || retention_days == 0 do
+          0
+        else
+          # Use midnight cutoff to match cleanup worker behavior
+          cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+
+          old_query =
+            if is_websocket_message do
+              resource_module
+              |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date))
+            else
+              resource_module
+              |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
+            end
+
+          if is_websocket_message do
+            Ash.count!(old_query, authorize?: false)
+          else
+            Ash.count!(old_query, authorize?: false, tenant: tenant.id)
+          end
+        end
+
+      result = %{total: total_count, old: old_count, retention_days: retention_days}
+      Logger.debug("Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}")
+      result
+    rescue
+      error ->
+        Logger.warning(
+          "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
+        )
+
+        %{total: 0, old: 0, retention_days: retention_days}
     end
   end
 
