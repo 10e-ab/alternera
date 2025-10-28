@@ -2323,6 +2323,245 @@
       <%!-- Data Tab --%>
       <%= if @active_tab == "data" do %>
         <div class="space-y-6">
+          <%!-- Manual Cleanup Trigger (Super Admin Only) --%>
+          <%= if @is_super_admin do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                  Manual Cleanup
+                </h3>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                  Trigger an immediate cleanup job for this tenant based on the configured retention policies. The job will run in the background.
+                </p>
+                <div class="flex gap-3">
+                  <button
+                    type="button"
+                    phx-click="trigger_cleanup_job"
+                    class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  >
+                    <.icon name="hero-play" class="w-4 h-4 inline mr-1.5" /> Run Cleanup Now
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="refresh_data_stats"
+                    class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  >
+                    <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
+                  </button>
+                </div>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- Retention Policies Section (Super Admin Only) --%>
+          <%= if @is_super_admin do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Retention Policies
+                  </h3>
+                  <%= if @editing_section == "retention_policies" do %>
+                    <button
+                      type="button"
+                      phx-click="cancel_edit"
+                      class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                    >
+                      Cancel
+                    </button>
+                  <% else %>
+                    <button
+                      type="button"
+                      phx-click="edit_section"
+                      phx-value-section="retention_policies"
+                      class="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-200"
+                    >
+                      <.icon name="hero-pencil" class="w-4 h-4 inline mr-1" /> Edit
+                    </button>
+                  <% end %>
+                </div>
+
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                  Configure automatic data retention policies. Old data will be automatically cleaned up daily at 2:00 AM UTC.
+                  Set to 0 or leave empty to disable automatic cleanup for that data type.
+                </p>
+
+                <%= if @editing_section == "retention_policies" do %>
+                  <form phx-submit="save_retention_policies" class="space-y-4">
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <.reactive_input
+                        label="HTTP Exchanges (days)"
+                        type="number"
+                        name="retention_http_exchanges_days"
+                        value={Map.get(@form_data, "retention_http_exchanges_days", @tenant.retention_http_exchanges_days)}
+                        min="0"
+                      />
+
+                      <.reactive_input
+                        label="WebSocket Sessions & Messages (days)"
+                        type="number"
+                        name="retention_websocket_sessions_days"
+                        value={Map.get(@form_data, "retention_websocket_sessions_days", @tenant.retention_websocket_sessions_days)}
+                        min="0"
+                      />
+
+                      <.reactive_input
+                        label="Rule Executions (days)"
+                        type="number"
+                        name="retention_rule_executions_days"
+                        value={Map.get(@form_data, "retention_rule_executions_days", @tenant.retention_rule_executions_days)}
+                        min="0"
+                      />
+
+                      <.reactive_input
+                        label="Passthrough Stats (days)"
+                        type="number"
+                        name="retention_passthrough_stats_days"
+                        value={Map.get(@form_data, "retention_passthrough_stats_days", @tenant.retention_passthrough_stats_days)}
+                        min="0"
+                      />
+
+                      <.reactive_input
+                        label="Certificate Errors (days)"
+                        type="number"
+                        name="retention_certificate_errors_days"
+                        value={Map.get(@form_data, "retention_certificate_errors_days", @tenant.retention_certificate_errors_days)}
+                        min="0"
+                      />
+
+                      <.reactive_input
+                        label="Max HTTP Exchanges Storage (MB)"
+                        type="number"
+                        name="max_http_exchanges_storage_mb"
+                        value={Map.get(@form_data, "max_http_exchanges_storage_mb", @tenant.max_http_exchanges_storage_mb)}
+                        placeholder="Leave empty for no limit"
+                        min="0"
+                      />
+
+                      <.reactive_input
+                        label="Max WebSocket Messages Storage (MB)"
+                        type="number"
+                        name="max_websocket_messages_storage_mb"
+                        value={Map.get(@form_data, "max_websocket_messages_storage_mb", @tenant.max_websocket_messages_storage_mb)}
+                        placeholder="Leave empty for no limit"
+                        min="0"
+                      />
+                    </div>
+
+                    <div class="flex items-center gap-3 pt-4">
+                      <button
+                        type="submit"
+                        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                      >
+                        <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" /> Save Retention Policies
+                      </button>
+                      <button
+                        type="button"
+                        phx-click="cancel_edit"
+                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                <% else %>
+                  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        HTTP Exchanges
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_http_exchanges_days do %>
+                          {@tenant.retention_http_exchanges_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        WebSocket Sessions & Messages
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_websocket_sessions_days do %>
+                          {@tenant.retention_websocket_sessions_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Rule Executions
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_rule_executions_days do %>
+                          {@tenant.retention_rule_executions_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Passthrough Stats
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_passthrough_stats_days do %>
+                          {@tenant.retention_passthrough_stats_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Certificate Errors
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_certificate_errors_days do %>
+                          {@tenant.retention_certificate_errors_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Max HTTP Exchanges Storage
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.max_http_exchanges_storage_mb do %>
+                          {@tenant.max_http_exchanges_storage_mb} MB
+                        <% else %>
+                          <span class="text-gray-500">No limit</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Max WebSocket Messages Storage
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.max_websocket_messages_storage_mb do %>
+                          {@tenant.max_websocket_messages_storage_mb} MB
+                        <% else %>
+                          <span class="text-gray-500">No limit</span>
+                        <% end %>
+                      </dd>
+                    </div>
+                  </dl>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+
           <%!-- Storage Section --%>
           <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
             <div class="px-4 py-5 sm:p-6">
@@ -2394,6 +2633,36 @@
               <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
                 HTTP Exchanges
               </h3>
+
+              <%= if @data_stats && @data_stats[:http_exchanges] do %>
+                <% stats = @data_stats.http_exchanges %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "exchange", else: "exchanges" %>
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> exchanges older than <%= stats.retention_days %> days.
+                          <% else %>
+                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "exchange is", else: "exchanges are" %> older than <%= stats.retention_days %> days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
                 Delete all HTTP exchange records for this organization. This will remove all request and response data including metadata.
                 This action cannot be undone.
@@ -2404,6 +2673,251 @@
                 class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
               >
                 <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Exchanges
+              </button>
+            </div>
+          </div>
+
+          <%!-- WebSocket Sessions Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                WebSocket Data - Sessions
+              </h3>
+
+              <%= if @data_stats && @data_stats[:websocket_sessions] do %>
+                <% stats = @data_stats.websocket_sessions %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "session", else: "sessions" %>
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> sessions older than <%= stats.retention_days %> days.
+                          <% else %>
+                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "session is", else: "sessions are" %> older than <%= stats.retention_days %> days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all WebSocket session records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_websocket_sessions"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Sessions
+              </button>
+            </div>
+          </div>
+
+          <%!-- WebSocket Messages Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                WebSocket Data - Messages
+              </h3>
+
+              <%= if @data_stats && @data_stats[:websocket_messages] do %>
+                <% stats = @data_stats.websocket_messages %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "message", else: "messages" %>
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> messages older than <%= stats.retention_days %> days.
+                          <% else %>
+                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "message is", else: "messages are" %> older than <%= stats.retention_days %> days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all WebSocket message records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_websocket_messages"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Messages
+              </button>
+            </div>
+          </div>
+
+          <%!-- Rule Executions Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Rule Executions
+              </h3>
+
+              <%= if @data_stats && @data_stats[:rule_executions] do %>
+                <% stats = @data_stats.rule_executions %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "execution", else: "executions" %>
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> executions older than <%= stats.retention_days %> days.
+                          <% else %>
+                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "execution is", else: "executions are" %> older than <%= stats.retention_days %> days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all rule execution records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_rule_executions"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Executions
+              </button>
+            </div>
+          </div>
+
+          <%!-- Passthrough Stats Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Passthrough Statistics
+              </h3>
+
+              <%= if @data_stats && @data_stats[:passthrough_stats] do %>
+                <% stats = @data_stats.passthrough_stats %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "record", else: "records" %>
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> records older than <%= stats.retention_days %> days.
+                          <% else %>
+                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "record is", else: "records are" %> older than <%= stats.retention_days %> days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all passthrough statistics records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_passthrough_stats"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Stats
+              </button>
+            </div>
+          </div>
+
+          <%!-- Certificate Errors Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Certificate Errors
+              </h3>
+
+              <%= if @data_stats && @data_stats[:certificate_errors] do %>
+                <% stats = @data_stats.certificate_errors %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "error", else: "errors" %>
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> errors older than <%= stats.retention_days %> days.
+                          <% else %>
+                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "error is", else: "errors are" %> older than <%= stats.retention_days %> days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all certificate error records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_certificate_errors"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Errors
               </button>
             </div>
           </div>
