@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   @moduledoc """
   Oban worker for periodic data cleanup.
 
-  Runs daily at 2 AM UTC to clean up old data based on tenant retention policies.
+  Runs every 6 hours (00:00, 06:00, 12:00, 18:00 UTC) to clean up old data based on tenant retention policies.
   Supports both time-based (days) and size-based (MB) retention limits.
 
   ## Safety Features
