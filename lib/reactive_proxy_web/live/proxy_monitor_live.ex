@@ -893,7 +893,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               expanded: false
             }
 
-            if passes_all_filters(new_exchange, socket.assigns.filters) do
+            passes_filter = passes_all_filters(new_exchange, socket.assigns.filters)
+
+            require Logger
+            if socket.assigns.filters["methods"] && length(socket.assigns.filters["methods"]) > 0 do
+              Logger.debug(
+                "Broadcast filter check: method=#{new_exchange.method}, filters=#{inspect(socket.assigns.filters["methods"])}, passes=#{passes_filter}"
+              )
+            end
+
+            if passes_filter do
               socket =
                 socket
                 |> stream_insert(:http_exchanges, new_exchange,
@@ -3991,6 +4000,180 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> Ash.Query.limit(per_page)
       |> Ash.Query.select(fields)
 
+    # Apply method filter at database level if provided
+    query =
+      case filters["methods"] do
+        methods when is_list(methods) and length(methods) > 0 ->
+          require Logger
+          Logger.info("Applying database method filter: #{inspect(methods)}")
+          Ash.Query.filter(query, method in ^methods)
+
+        other ->
+          require Logger
+          Logger.info("No method filter applied, got: #{inspect(other)}")
+          query
+      end
+
+    # Apply URL filter at database level if provided
+    query =
+      case filters["url"] do
+        url when is_binary(url) and url != "" ->
+          require Logger
+          Logger.info("Applying database URL filter: #{inspect(url)}")
+          Ash.Query.filter(query, contains(url, ^url))
+
+        _ ->
+          query
+      end
+
+    # Apply status filter at database level if provided
+    query =
+      case filters["status"] do
+        status when is_binary(status) and status != "" ->
+          require Logger
+          Logger.info("Applying database status filter: #{inspect(status)}")
+          # Support comma-separated status codes
+          status_codes =
+            status
+            |> String.split(",")
+            |> Enum.map(&String.trim/1)
+            |> Enum.map(&String.to_integer/1)
+
+          Ash.Query.filter(query, status_code in ^status_codes)
+
+        _ ->
+          query
+      end
+
+    # Apply protocol filter at database level if provided
+    query =
+      case filters["protocol"] do
+        "http1" ->
+          require Logger
+          Logger.info("Applying database protocol filter: HTTP/1.x")
+          Ash.Query.filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
+
+        "http2" ->
+          require Logger
+          Logger.info("Applying database protocol filter: HTTP/2")
+          Ash.Query.filter(query, protocol_version == "HTTP/2")
+
+        "none" ->
+          require Logger
+          Logger.info("Applying database protocol filter: none")
+          Ash.Query.filter(query, is_nil(protocol_version) or protocol_version == "")
+
+        _ ->
+          query
+      end
+
+    # Apply client protocol filter at database level if provided
+    query =
+      case filters["client_protocol"] do
+        "http1" ->
+          require Logger
+          Logger.info("Applying database client protocol filter: HTTP/1.x")
+          Ash.Query.filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
+
+        "http2" ->
+          require Logger
+          Logger.info("Applying database client protocol filter: HTTP/2")
+          Ash.Query.filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
+
+        "none" ->
+          require Logger
+          Logger.info("Applying database client protocol filter: none")
+          Ash.Query.filter(query, is_nil(client_protocol) or client_protocol == "")
+
+        _ ->
+          query
+      end
+
+    # Apply response time filters at database level if provided
+    query =
+      case filters["response_time_min"] do
+        min when is_binary(min) and min != "" ->
+          case Integer.parse(min) do
+            {min_value, ""} ->
+              require Logger
+              Logger.info("Applying database response_time_min filter: >= #{min_value}ms")
+              Ash.Query.filter(query, response_time_ms >= ^min_value)
+
+            _ ->
+              query
+          end
+
+        _ ->
+          query
+      end
+
+    query =
+      case filters["response_time_max"] do
+        max when is_binary(max) and max != "" ->
+          case Integer.parse(max) do
+            {max_value, ""} ->
+              require Logger
+              Logger.info("Applying database response_time_max filter: <= #{max_value}ms")
+              Ash.Query.filter(query, response_time_ms <= ^max_value)
+
+            _ ->
+              query
+          end
+
+        _ ->
+          query
+      end
+
+    # Apply request body size filter at database level if provided
+    query =
+      case filters["request_body_size"] do
+        size when is_binary(size) and size != "" ->
+          case parse_size_filter(size) do
+            {:ok, operator, size_bytes, _unit} ->
+              require Logger
+              Logger.info("Applying database request_body_size filter: #{operator} #{size_bytes} bytes")
+
+              case operator do
+                :>= -> Ash.Query.filter(query, request_body_size >= ^size_bytes)
+                :<= -> Ash.Query.filter(query, request_body_size <= ^size_bytes)
+                :> -> Ash.Query.filter(query, request_body_size > ^size_bytes)
+                :< -> Ash.Query.filter(query, request_body_size < ^size_bytes)
+                :== -> Ash.Query.filter(query, request_body_size == ^size_bytes)
+              end
+
+            :error ->
+              query
+          end
+
+        _ ->
+          query
+      end
+
+    # Apply response body size filter at database level if provided
+    query =
+      case filters["response_body_size"] do
+        size when is_binary(size) and size != "" ->
+          case parse_size_filter(size) do
+            {:ok, operator, size_bytes, _unit} ->
+              require Logger
+              Logger.info("Applying database response_body_size filter: #{operator} #{size_bytes} bytes")
+
+              case operator do
+                :>= -> Ash.Query.filter(query, response_body_size >= ^size_bytes)
+                :<= -> Ash.Query.filter(query, response_body_size <= ^size_bytes)
+                :> -> Ash.Query.filter(query, response_body_size > ^size_bytes)
+                :< -> Ash.Query.filter(query, response_body_size < ^size_bytes)
+                :== -> Ash.Query.filter(query, response_body_size == ^size_bytes)
+              end
+
+            :error ->
+              query
+          end
+
+        _ ->
+          query
+      end
+
     # Set tenant context if user has current_tenant_id
     query =
       if current_user && current_user.current_tenant_id do
@@ -4005,8 +4188,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     case Ash.read(query, actor: actor, authorize?: current_user != nil) do
       {:ok, exchanges} ->
         Logger.info(
-          "Loaded #{length(exchanges)} exchanges (page #{page}, offset #{offset}) from last #{time_range_minutes} minutes"
+          "Loaded #{length(exchanges)} exchanges (page #{page}, offset #{offset}) from last #{time_range_minutes} minutes with filters: #{inspect(filters["methods"])}"
         )
+
+        if length(exchanges) > 0 do
+          Logger.info("First exchange method: #{hd(exchanges).method}")
+        end
 
         # Load proxy_user relationship to show display names
         case Ash.load(exchanges, [:proxy_user],
@@ -4212,23 +4399,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
   end
 
+  # Apply in-memory filters that can't be done at database level
+  # Most filters are now applied at database level in load_http_exchanges_with_time
+  # Only the "all" filter (cross-field search) and query_params/headers/body filters
+  # (which may involve data masking) are kept here
   defp apply_filters(exchanges, filters) do
-    result =
-      exchanges
-      |> filter_by_all(filters["all"])
-      |> filter_by_methods(filters["methods"])
-      |> filter_by_status(filters["status"])
-      |> filter_by_protocol(filters["protocol"])
-      |> filter_by_client_protocol(filters["client_protocol"])
-      |> filter_by_url(filters["url"])
-      |> filter_by_query_params(filters["query_params"])
-      |> filter_by_headers(filters["headers"])
-      |> filter_by_body(filters["body"])
-      |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
-      |> filter_by_request_body_size(filters["request_body_size"])
-      |> filter_by_response_body_size(filters["response_body_size"])
-
-    result
+    exchanges
+    |> filter_by_all(filters["all"])
+    |> filter_by_query_params(filters["query_params"])
+    |> filter_by_headers(filters["headers"])
+    |> filter_by_body(filters["body"])
   end
 
   defp filter_by_all(exchanges, nil), do: exchanges
@@ -4315,10 +4495,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp filter_by_methods(exchanges, nil), do: exchanges
   defp filter_by_methods(exchanges, []), do: exchanges
 
+  # Handle string value (shouldn't happen but be defensive)
+  defp filter_by_methods(exchanges, methods) when is_binary(methods) do
+    require Logger
+    Logger.debug("filter_by_methods received string: #{inspect(methods)}")
+    filter_by_methods(exchanges, String.split(methods, ","))
+  end
+
   defp filter_by_methods(exchanges, methods) when is_list(methods) do
-    Enum.filter(exchanges, fn exchange ->
-      exchange.method in methods
+    require Logger
+    # Normalize methods to uppercase for case-insensitive comparison
+    normalized_methods = Enum.map(methods, &String.upcase/1)
+
+    Logger.debug("Filtering #{length(exchanges)} exchanges by methods: #{inspect(normalized_methods)}")
+
+    result = Enum.filter(exchanges, fn exchange ->
+      String.upcase(exchange.method) in normalized_methods
     end)
+
+    Logger.debug("After method filter: #{length(result)} exchanges remain")
+    result
   end
 
   defp filter_by_status(exchanges, nil), do: exchanges
@@ -5303,10 +5499,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # URL parameter handling functions
   defp load_filters_from_params(params, default_filters) do
+    # Normalize methods - could be from URL as "methods[]" or from form as "methods"
+    methods =
+      cond do
+        # From URL query string: methods[]=POST&methods[]=GET
+        params["methods[]"] && is_list(params["methods[]"]) -> params["methods[]"]
+        # From form or already normalized
+        params["methods"] && is_list(params["methods"]) -> params["methods"]
+        # Comma-separated string (shouldn't happen but handle it)
+        is_binary(params["methods"]) && params["methods"] != "" ->
+          String.split(params["methods"], ",")
+        # Default
+        true -> default_filters["methods"] || []
+      end
+
     default_filters
     |> Map.merge(%{
       "all" => params["all"] || "",
-      "methods" => params["methods"] || [],
+      "methods" => methods,
       "status" => params["status"] || "",
       "protocol" => params["protocol"] || "",
       "client_protocol" => params["client_protocol"] || "",
@@ -5543,11 +5753,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket.assigns.current_user
       )
 
-    # Load first page of recorded exchanges (no filters for recorded tab)
+    # Load first page of recorded exchanges with current filters
     exchanges =
       load_http_exchanges_with_time(
         socket.assigns.recorded_time_range,
-        %{},
+        socket.assigns.filters || %{},
         socket.assigns.current_user,
         page: 1,
         per_page: socket.assigns[:recorded_per_page] || 20
