@@ -155,8 +155,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("update_filters", %{"filters" => filters}, socket) do
+    # Normalize methods: if it's an empty string from hidden input, convert to empty list
+    normalized_filters =
+      case filters["methods"] do
+        "" -> Map.put(filters, "methods", [])
+        methods when is_binary(methods) -> Map.put(filters, "methods", [])
+        _ -> filters
+      end
+
     # Update filter count
-    active_count = count_active_filters(filters)
+    active_count = count_active_filters(normalized_filters)
 
     # Check if page size changed
     old_page_size = @page_size
@@ -164,12 +172,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       socket
-      |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
+      |> assign(:filters, normalized_filters)
+      |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:active_filter_count, active_count)
       |> assign(
         :current_uri,
-        build_uri_with_all_params("/search", socket.assigns.url_params, filters)
+        build_uri_with_all_params("/search", socket.assigns.url_params, normalized_filters)
       )
       |> then(fn s ->
         # Update page size if it changed
@@ -1386,9 +1394,23 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Load filters from URL params
   defp load_filters_from_params(params, default_filters) do
+    # Normalize methods - could be from URL as "methods[]" or from form as "methods"
+    methods =
+      cond do
+        # From URL query string: methods[]=POST&methods[]=GET
+        params["methods[]"] && is_list(params["methods[]"]) -> params["methods[]"]
+        # From form or already normalized
+        params["methods"] && is_list(params["methods"]) -> params["methods"]
+        # Comma-separated string (shouldn't happen but handle it)
+        is_binary(params["methods"]) && params["methods"] != "" ->
+          String.split(params["methods"], ",")
+        # Default
+        true -> default_filters["methods"] || []
+      end
+
     %{
       "all" => params["all"] || default_filters["all"] || "",
-      "methods" => params["methods"] || default_filters["methods"] || [],
+      "methods" => methods,
       "status" => params["status"] || default_filters["status"] || "",
       "protocol" => params["protocol"] || default_filters["protocol"] || "",
       "client_protocol" => params["client_protocol"] || default_filters["client_protocol"] || "",
@@ -1417,8 +1439,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Then override with page-specific filter values
     combined_params = Map.merge(all_params, page_filters)
 
-    # Filter out empty values
-    url_params =
+    # Filter out empty values and convert to query string
+    query_parts =
       combined_params
       |> Enum.filter(fn
         {_key, list} when is_list(list) -> length(list) > 0
@@ -1427,10 +1449,17 @@ defmodule ReactiveProxyWeb.SearchLive do
         {_key, nil} -> false
         {_key, _value} -> true
       end)
-      |> Enum.into(%{})
+      |> Enum.flat_map(fn
+        # Convert list values to multiple key-value pairs (e.g., methods[]=POST&methods[]=GET)
+        {key, list} when is_list(list) ->
+          Enum.map(list, fn value -> {key <> "[]", value} end)
+        # Keep regular key-value pairs as-is
+        {key, value} ->
+          [{key, value}]
+      end)
 
-    if map_size(url_params) > 0 do
-      path <> "?" <> URI.encode_query(url_params)
+    if length(query_parts) > 0 do
+      path <> "?" <> URI.encode_query(query_parts)
     else
       path
     end

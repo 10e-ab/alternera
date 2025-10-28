@@ -53,6 +53,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
         {@label}
       </label>
+      <%!-- Hidden input to ensure empty array is sent when no checkboxes are checked --%>
+      <input type="hidden" name={String.replace(@name, "[]", "")} value="" />
       <div
         class={[
           "space-y-2 overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600"
