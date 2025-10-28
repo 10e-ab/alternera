@@ -22,9 +22,11 @@
 - [ ] Not sure that the resend invite link is working
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
 - [ ] Show the username/email and its role in the top right corner when logged in
+- [ ] Add support for clean up old data
+
 
 ## Proxy/Backend
--  [ ] The http/2 support for client requests is not fully working
+-  [X] The http/2 support for client requests is not fully working
 -  [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
 
 ### Performance & Scalability
