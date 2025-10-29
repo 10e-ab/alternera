@@ -688,21 +688,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
           {:ok, ""}
         else
-          Logger.info("Client using chunked transfer encoding, enabling streaming mode")
-          # Return streaming marker - we'll stream directly from socket
-          {:ok, {:stream, :chunked, socket}}
+          Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
+          # Start collector for chunked data (no content length known)
+          start_streaming_with_collector(socket, :chunked, headers)
         end
 
       true ->
         # Regular content-length based reading
         if content_length > 0 do
           if content_length >= @streaming_threshold do
-            # Stream large bodies (>= 1MB)
+            # Stream large bodies (>= 1MB) with capture
             Logger.info(
-              "Large request body detected (#{content_length} bytes), using streaming mode"
+              "Large request body detected (#{content_length} bytes), using streaming with capture"
             )
 
-            {:ok, {:stream, content_length, socket}}
+            start_streaming_with_collector(socket, content_length, headers)
           else
             # Buffer small bodies (< 1MB) in memory
             :inet.setopts(socket, packet: :raw)
@@ -715,29 +715,86 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # TODO: Capture first 64KB of streaming uploads for monitoring
-  # Currently streaming uploads don't record request bodies to avoid memory issues.
-  # Future enhancement: Modify streaming generator functions to capture first 64KB
-  # into an Agent/buffer, then retrieve after streaming completes.
-  # Implementation requirements:
-  #   1. Pass capture Agent PID to generator functions
-  #   2. Store chunks up to 64KB limit
-  #   3. Mark as truncated if body exceeds 64KB
-  #   4. Retrieve captured data after streaming and include in recording
+  # Start streaming with StreamingBodyCollector for body capture
+  defp start_streaming_with_collector(socket, size_or_chunked, headers) do
+    # Generate unique record ID for this collection
+    record_id = Ecto.UUID.generate()
 
-  # Convert streaming body marker to placeholder for recording
-  # Returns {body, original_size} tuple where original_size is the actual body size (or nil for non-streaming)
-  defp prepare_body_for_recording({:stream, size_or_chunked, _socket}) do
-    case size_or_chunked do
-      :chunked ->
-        {"[Streaming upload - chunked encoding - body not recorded]", nil}
+    # Get content type from headers
+    content_type = get_content_type(headers)
 
-      size when is_integer(size) ->
-        {"[Streaming upload - #{format_bytes(size)} - body not recorded]", size}
+    # Start collector (tenant_id will be nil here, will be set during finalize)
+    collector_opts = [
+      content_type: content_type
+    ]
+
+    collector_opts =
+      case size_or_chunked do
+        size when is_integer(size) ->
+          Keyword.put(collector_opts, :content_length, size)
+
+        _ ->
+          collector_opts
+      end
+
+    collector = ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
+
+    # Create Agent to hold storage result after streaming completes
+    {:ok, result_pid} = Agent.start_link(fn -> nil end)
+
+    # Return streaming marker with collector and result holder
+    {:ok, {:stream, size_or_chunked, socket, collector, result_pid}}
+  end
+
+  defp get_content_type(headers) do
+    Enum.find_value(headers, "application/octet-stream", fn {key, value} ->
+      if String.downcase(key) == "content-type" do
+        value
+      end
+    end)
+  end
+
+  # Convert streaming body marker to storage result for recording
+  # New format: {:stream, size, socket, collector, result_pid} - streaming with capture
+  # Old format: {:stream, size, socket} - streaming without capture (backward compat)
+  # Returns {body_or_storage_result, original_size} tuple
+  defp prepare_body_for_recording({:stream, size_or_chunked, _socket, _collector, result_pid}) do
+    # Retrieve storage result from Agent (set by streaming generator at EOF)
+    storage_result = Agent.get(result_pid, & &1)
+    # Clean up Agent
+    Agent.stop(result_pid)
+
+    case storage_result do
+      nil ->
+        # Streaming failed or was aborted, use placeholder
+        size = if is_integer(size_or_chunked), do: size_or_chunked, else: nil
+        placeholder = create_streaming_placeholder(size_or_chunked)
+        {placeholder, size}
+
+      %{} = result ->
+        # Successfully captured body content
+        {result, result.size}
     end
   end
 
+  # Backward compatibility: old 3-tuple format (streaming without capture)
+  defp prepare_body_for_recording({:stream, size_or_chunked, _socket}) do
+    placeholder = create_streaming_placeholder(size_or_chunked)
+    size = if is_integer(size_or_chunked), do: size_or_chunked, else: nil
+    {placeholder, size}
+  end
+
   defp prepare_body_for_recording(body), do: {body, nil}
+
+  defp create_streaming_placeholder(size_or_chunked) do
+    case size_or_chunked do
+      :chunked ->
+        "[Streaming upload - chunked encoding - body not recorded]"
+
+      size when is_integer(size) ->
+        "[Streaming upload - #{format_bytes(size)} - body not recorded]"
+    end
+  end
 
   defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} bytes"
   defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{div(bytes, 1024)} KB"
@@ -745,17 +802,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Create a streaming function for reading body from socket
   # Returns a generator function that Mint can call repeatedly to get chunks
-  defp create_body_stream_function(socket, size_or_chunked) do
+  # New format: {:stream, size, socket, collector, result_pid} - with capture
+  # Old format: {:stream, size, socket} - without capture
+  defp create_body_stream_function(socket, size_or_chunked, collector \\ nil, result_pid \\ nil)
+
+  defp create_body_stream_function(socket, size_or_chunked, nil, nil) do
+    # Old format: pure streaming without capture
     case size_or_chunked do
       :chunked ->
-        # For chunked encoding, read one chunk at a time
         create_chunked_stream_function(socket)
 
       content_length when is_integer(content_length) ->
-        # For known content length, read in chunks
-        # 64 KB chunks
         chunk_size = 64 * 1024
         create_fixed_size_stream_function(socket, content_length, chunk_size)
+    end
+  end
+
+  defp create_body_stream_function(socket, size_or_chunked, collector, result_pid) do
+    # New format: tee streaming with body capture
+    case size_or_chunked do
+      :chunked ->
+        create_tee_chunked_stream(socket, collector, result_pid)
+
+      content_length when is_integer(content_length) ->
+        chunk_size = 64 * 1024
+        create_tee_fixed_stream(socket, content_length, 0, chunk_size, collector, result_pid)
     end
   end
 
@@ -824,6 +895,168 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             {:error, reason}
         end
       end
+    end
+  end
+
+  # ==============================================================================
+  # TEE STREAM FUNCTIONS - Stream to both upstream AND body collector
+  # ==============================================================================
+
+  # Tee stream for chunked encoding - reads chunks and writes to both collector and upstream
+  defp create_tee_chunked_stream(socket, collector, result_pid) do
+    fn ->
+      is_ssl = is_ssl_socket(socket)
+      set_packet_mode(socket, :line, is_ssl)
+
+      case socket_recv(socket, 0, 30_000, is_ssl) do
+        {:ok, size_line} ->
+          # Parse chunk size (hex number)
+          size_str = String.trim(size_line)
+
+          case Integer.parse(size_str, 16) do
+            {0, _} ->
+              # Last chunk (size 0), finalize collection
+              socket_recv(socket, 2, 1000, is_ssl)
+              finalize_and_store(collector, result_pid)
+              :eof
+
+            {size, _} when size > 0 ->
+              # Read chunk data
+              set_packet_mode(socket, :raw, is_ssl)
+
+              case socket_recv(socket, size, 30_000, is_ssl) do
+                {:ok, chunk} ->
+                  # Read trailing CRLF
+                  socket_recv(socket, 2, 1000, is_ssl)
+
+                  # TEE: Write to collector
+                  case tee_to_collector(collector, chunk) do
+                    {:ok, updated_collector} ->
+                      # Return chunk for upstream + continue with updated collector
+                      next_fn = create_tee_chunked_stream(socket, updated_collector, result_pid)
+                      {:ok, chunk, next_fn}
+
+                    {:stop_collecting, _reason} ->
+                      # Collection stopped/failed, switch to pure streaming
+                      Logger.warning("Body collection stopped, continuing with pure streaming")
+                      Agent.put(result_pid, nil)
+                      next_fn = create_chunked_stream_function(socket)
+                      {:ok, chunk, next_fn}
+                  end
+
+                {:error, reason} ->
+                  ReactiveProxy.StreamingBodyCollector.cancel(collector)
+                  Agent.put(result_pid, nil)
+                  {:error, reason}
+              end
+
+            _ ->
+              ReactiveProxy.StreamingBodyCollector.cancel(collector)
+              Agent.put(result_pid, nil)
+              {:error, :invalid_chunk_size}
+          end
+
+        {:error, reason} ->
+          ReactiveProxy.StreamingBodyCollector.cancel(collector)
+          Agent.put(result_pid, nil)
+          {:error, reason}
+      end
+    end
+  end
+
+  # Tee stream for fixed content-length - reads in chunks and writes to both collector and upstream
+  defp create_tee_fixed_stream(socket, total_size, bytes_read, chunk_size, collector, result_pid) do
+    fn ->
+      if bytes_read >= total_size do
+        # All bytes read, finalize collection
+        finalize_and_store(collector, result_pid)
+        :eof
+      else
+        is_ssl = is_ssl_socket(socket)
+        set_packet_mode(socket, :raw, is_ssl)
+
+        # Read up to chunk_size or remaining bytes
+        to_read = min(total_size - bytes_read, chunk_size)
+
+        case socket_recv(socket, to_read, 30_000, is_ssl) do
+          {:ok, chunk} ->
+            new_bytes_read = bytes_read + byte_size(chunk)
+
+            # TEE: Write to collector
+            case tee_to_collector(collector, chunk) do
+              {:ok, updated_collector} ->
+                # Return chunk for upstream + continue
+                next_fn =
+                  create_tee_fixed_stream(
+                    socket,
+                    total_size,
+                    new_bytes_read,
+                    chunk_size,
+                    updated_collector,
+                    result_pid
+                  )
+
+                {:ok, chunk, next_fn}
+
+              {:stop_collecting, _reason} ->
+                # Collection stopped/failed, switch to pure streaming
+                Logger.warning(
+                  "Body collection stopped at #{new_bytes_read} bytes, continuing with pure streaming"
+                )
+
+                Agent.put(result_pid, nil)
+
+                next_fn =
+                  create_fixed_size_stream_function(
+                    socket,
+                    total_size - new_bytes_read,
+                    chunk_size
+                  )
+
+                {:ok, chunk, next_fn}
+            end
+
+          {:error, reason} ->
+            ReactiveProxy.StreamingBodyCollector.cancel(collector)
+            Agent.put(result_pid, nil)
+            {:error, reason}
+        end
+      end
+    end
+  end
+
+  # Helper: Tee chunk to collector with error handling
+  # Returns {:ok, updated_collector} or {:stop_collecting, reason}
+  defp tee_to_collector(collector, chunk) do
+    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
+      {:ok, updated} ->
+        {:ok, updated}
+
+      {:error, :body_too_large} ->
+        Logger.info("Body exceeded 100MB limit, stopping collection but continuing proxy")
+        ReactiveProxy.StreamingBodyCollector.cancel(collector)
+        {:stop_collecting, :size_limit}
+
+      {:error, reason} ->
+        Logger.error("Body collection error: #{inspect(reason)}, continuing proxy")
+        ReactiveProxy.StreamingBodyCollector.cancel(collector)
+        {:stop_collecting, reason}
+    end
+  end
+
+  # Helper: Finalize collector and store result in Agent
+  defp finalize_and_store(collector, result_pid) do
+    case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
+      {:ok, storage_result} ->
+        Logger.debug(
+          "Body collection completed: #{storage_result.storage_type}, size: #{storage_result.size}"
+        )
+
+        Agent.put(result_pid, storage_result)
+
+      {:error, reason} ->
+        Logger.error("Failed to finalize body collection: #{inspect(reason)}")
+        Agent.put(result_pid, nil)
     end
   end
 
@@ -3144,8 +3377,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Convert streaming body to generator function if needed
     body =
       case request_data.body do
+        {:stream, size_or_chunked, socket, collector, result_pid} ->
+          # New format: streaming with body capture
+          create_body_stream_function(socket, size_or_chunked, collector, result_pid)
+
         {:stream, size_or_chunked, socket} ->
-          # Create streaming function for Mint
+          # Old format: pure streaming without capture
           create_body_stream_function(socket, size_or_chunked)
 
         regular_body ->
