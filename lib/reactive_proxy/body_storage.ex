@@ -80,14 +80,17 @@ defmodule ReactiveProxy.BodyStorage do
         headers,
         url,
         tenant \\ nil,
-        was_decompressed \\ false
+        was_decompressed \\ false,
+        original_body_size \\ nil
       )
       when is_binary(body) and is_binary(url) do
     # Body is already decompressed by caller if needed
     # was_decompressed flag is passed in to track this
     body_to_store = body
 
-    size = byte_size(body_to_store)
+    # Use original_body_size if provided (for streaming uploads where body is a placeholder)
+    # Otherwise calculate from actual body
+    size = original_body_size || byte_size(body_to_store)
 
     cond do
       size > @max_body_size ->

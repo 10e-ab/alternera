@@ -15,8 +15,18 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   @doc """
   Broadcast a request without inserting it into the database.
   Returns request data that will be needed when recording the response.
+
+  ## Parameters
+  - `original_body_size`: The actual body size in bytes (for streaming uploads).
+    When nil, the body size is calculated from the body string.
   """
-  def broadcast_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
+  def broadcast_request(
+        request_data,
+        url,
+        user_id \\ nil,
+        auth_info \\ %{},
+        original_body_size \\ nil
+      ) do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
@@ -96,7 +106,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       rule_evaluation_time_us: Map.get(request_data, :rule_evaluation_time_us),
       rule_evaluation_mode: Map.get(request_data, :rule_evaluation_mode),
       # Flag to control whether to save rule execution records
-      record_execution: Map.get(request_data, :record_execution, false)
+      record_execution: Map.get(request_data, :record_execution, false),
+      # Original body size (for streaming uploads where body is a placeholder)
+      original_body_size: original_body_size
     }
   end
 
@@ -322,6 +334,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         content_type =
           ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
 
+        # Extract original_body_size for streaming uploads (where body is a placeholder)
+        original_body_size = Map.get(prepared_request, :original_body_size)
+
         case BodyStorage.store_body(
                redacted_body,
                content_type,
@@ -330,7 +345,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                prepared_request.headers,
                prepared_request.url,
                tenant,
-               was_decompressed
+               was_decompressed,
+               original_body_size
              ) do
           {:ok, result} ->
             result
@@ -340,7 +356,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
               "Failed to store request body for record #{record_id}: #{inspect(error)}"
             )
 
-            create_empty_storage_result()
+            # Preserve original_body_size even when storage fails (e.g., body too large)
+            %{create_empty_storage_result() | size: original_body_size || 0}
         end
 
       _ ->
