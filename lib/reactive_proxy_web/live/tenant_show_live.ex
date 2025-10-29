@@ -939,7 +939,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       retention_http_exchanges_days: parse_integer_field(params["retention_http_exchanges_days"]),
       retention_websocket_sessions_days:
         parse_integer_field(params["retention_websocket_sessions_days"]),
-      retention_rule_executions_days: parse_integer_field(params["retention_rule_executions_days"]),
+      retention_rule_executions_days:
+        parse_integer_field(params["retention_rule_executions_days"]),
       retention_passthrough_stats_days:
         parse_integer_field(params["retention_passthrough_stats_days"]),
       retention_certificate_errors_days:
@@ -998,7 +999,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:noreply, socket}
 
       {:error, changeset} ->
-        Logger.error("Failed to enqueue cleanup job for tenant #{tenant.id}: #{inspect(changeset)}")
+        Logger.error(
+          "Failed to enqueue cleanup job for tenant #{tenant.id}: #{inspect(changeset)}"
+        )
 
         socket =
           socket
@@ -1015,6 +1018,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     case count_data_stats(tenant) do
       {:ok, stats} ->
         Logger.info("Data stats refreshed successfully: #{inspect(stats)}")
+
         socket =
           socket
           |> assign(:data_stats, stats)
@@ -1024,6 +1028,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
       {:error, error} ->
         Logger.error("Failed to refresh data stats: #{inspect(error)}")
+
         socket =
           socket
           |> notify_error("Failed to refresh statistics")
@@ -2258,42 +2263,48 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp count_data_stats(tenant) do
     try do
       stats = %{
-        http_exchanges: count_resource_stats(
-          ReactiveProxy.Proxy.HttpExchange,
-          tenant,
-          tenant.retention_http_exchanges_days,
-          :requested_at
-        ),
-        websocket_sessions: count_resource_stats(
-          ReactiveProxy.Proxy.WebSocketSession,
-          tenant,
-          tenant.retention_websocket_sessions_days,
-          :connected_at
-        ),
-        websocket_messages: count_resource_stats(
-          ReactiveProxy.Proxy.WebSocketMessage,
-          tenant,
-          tenant.retention_websocket_sessions_days,
-          :timestamp
-        ),
-        rule_executions: count_resource_stats(
-          ReactiveProxy.Proxy.RuleExecution,
-          tenant,
-          tenant.retention_rule_executions_days,
-          :inserted_at
-        ),
-        passthrough_stats: count_resource_stats(
-          ReactiveProxy.Proxy.PassthroughStats,
-          tenant,
-          tenant.retention_passthrough_stats_days,
-          :period_start
-        ),
-        certificate_errors: count_resource_stats(
-          ReactiveProxy.SSL.CertificateError,
-          tenant,
-          tenant.retention_certificate_errors_days,
-          :occurred_at
-        )
+        http_exchanges:
+          count_resource_stats(
+            ReactiveProxy.Proxy.HttpExchange,
+            tenant,
+            tenant.retention_http_exchanges_days,
+            :requested_at
+          ),
+        websocket_sessions:
+          count_resource_stats(
+            ReactiveProxy.Proxy.WebSocketSession,
+            tenant,
+            tenant.retention_websocket_sessions_days,
+            :connected_at
+          ),
+        websocket_messages:
+          count_resource_stats(
+            ReactiveProxy.Proxy.WebSocketMessage,
+            tenant,
+            tenant.retention_websocket_sessions_days,
+            :timestamp
+          ),
+        rule_executions:
+          count_resource_stats(
+            ReactiveProxy.Proxy.RuleExecution,
+            tenant,
+            tenant.retention_rule_executions_days,
+            :inserted_at
+          ),
+        passthrough_stats:
+          count_resource_stats(
+            ReactiveProxy.Proxy.PassthroughStats,
+            tenant,
+            tenant.retention_passthrough_stats_days,
+            :period_start
+          ),
+        certificate_errors:
+          count_resource_stats(
+            ReactiveProxy.SSL.CertificateError,
+            tenant,
+            tenant.retention_certificate_errors_days,
+            :occurred_at
+          )
       }
 
       {:ok, stats}
@@ -2332,12 +2343,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           0
         else
           # Use midnight cutoff to match cleanup worker behavior
-          cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+          cutoff_date =
+            Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
           old_query =
             if is_websocket_message do
               resource_module
-              |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date))
+              |> Ash.Query.filter(
+                expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
+              )
             else
               resource_module
               |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
@@ -2351,7 +2365,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         end
 
       result = %{total: total_count, old: old_count, retention_days: retention_days}
-      Logger.debug("Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}")
+
+      Logger.debug(
+        "Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}"
+      )
+
       result
     rescue
       error ->

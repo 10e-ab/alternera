@@ -2393,7 +2393,13 @@
                         label="HTTP Exchanges (days)"
                         type="number"
                         name="retention_http_exchanges_days"
-                        value={Map.get(@form_data, "retention_http_exchanges_days", @tenant.retention_http_exchanges_days)}
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_http_exchanges_days",
+                            @tenant.retention_http_exchanges_days
+                          )
+                        }
                         min="0"
                       />
 
@@ -2401,7 +2407,13 @@
                         label="WebSocket Sessions & Messages (days)"
                         type="number"
                         name="retention_websocket_sessions_days"
-                        value={Map.get(@form_data, "retention_websocket_sessions_days", @tenant.retention_websocket_sessions_days)}
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_websocket_sessions_days",
+                            @tenant.retention_websocket_sessions_days
+                          )
+                        }
                         min="0"
                       />
 
@@ -2409,7 +2421,13 @@
                         label="Rule Executions (days)"
                         type="number"
                         name="retention_rule_executions_days"
-                        value={Map.get(@form_data, "retention_rule_executions_days", @tenant.retention_rule_executions_days)}
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_rule_executions_days",
+                            @tenant.retention_rule_executions_days
+                          )
+                        }
                         min="0"
                       />
 
@@ -2417,7 +2435,13 @@
                         label="Passthrough Stats (days)"
                         type="number"
                         name="retention_passthrough_stats_days"
-                        value={Map.get(@form_data, "retention_passthrough_stats_days", @tenant.retention_passthrough_stats_days)}
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_passthrough_stats_days",
+                            @tenant.retention_passthrough_stats_days
+                          )
+                        }
                         min="0"
                       />
 
@@ -2425,7 +2449,13 @@
                         label="Certificate Errors (days)"
                         type="number"
                         name="retention_certificate_errors_days"
-                        value={Map.get(@form_data, "retention_certificate_errors_days", @tenant.retention_certificate_errors_days)}
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_certificate_errors_days",
+                            @tenant.retention_certificate_errors_days
+                          )
+                        }
                         min="0"
                       />
 
@@ -2456,7 +2486,8 @@
                         type="submit"
                         class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
                       >
-                        <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" /> Save Retention Policies
+                        <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" />
+                        Save Retention Policies
                       </button>
                       <button
                         type="button"
@@ -2649,14 +2680,17 @@
                     </div>
                     <div class="ml-3 space-y-1">
                       <p class="text-sm text-blue-700 dark:text-blue-300">
-                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "exchange", else: "exchanges" %>
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "exchange", else: "exchanges"}
                       </p>
                       <%= if stats.retention_days && stats.retention_days > 0 do %>
                         <p class="text-sm text-blue-700 dark:text-blue-300">
                           <%= if stats.old == 0 do %>
-                            <strong>0</strong> exchanges older than <%= stats.retention_days %> days.
+                            <strong>0</strong> exchanges older than {stats.retention_days} days.
                           <% else %>
-                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "exchange is", else: "exchanges are" %> older than <%= stats.retention_days %> days.
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "exchange is",
+                              else: "exchanges are"} older than {stats.retention_days} days.
                           <% end %>
                         </p>
                       <% else %>
@@ -2699,14 +2733,17 @@
                     </div>
                     <div class="ml-3 space-y-1">
                       <p class="text-sm text-blue-700 dark:text-blue-300">
-                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "session", else: "sessions" %>
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "session", else: "sessions"}
                       </p>
                       <%= if stats.retention_days && stats.retention_days > 0 do %>
                         <p class="text-sm text-blue-700 dark:text-blue-300">
                           <%= if stats.old == 0 do %>
-                            <strong>0</strong> sessions older than <%= stats.retention_days %> days.
+                            <strong>0</strong> sessions older than {stats.retention_days} days.
                           <% else %>
-                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "session is", else: "sessions are" %> older than <%= stats.retention_days %> days.
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "session is",
+                              else: "sessions are"} older than {stats.retention_days} days.
                           <% end %>
                         </p>
                       <% else %>
@@ -2748,14 +2785,17 @@
                     </div>
                     <div class="ml-3 space-y-1">
                       <p class="text-sm text-blue-700 dark:text-blue-300">
-                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "message", else: "messages" %>
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "message", else: "messages"}
                       </p>
                       <%= if stats.retention_days && stats.retention_days > 0 do %>
                         <p class="text-sm text-blue-700 dark:text-blue-300">
                           <%= if stats.old == 0 do %>
-                            <strong>0</strong> messages older than <%= stats.retention_days %> days.
+                            <strong>0</strong> messages older than {stats.retention_days} days.
                           <% else %>
-                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "message is", else: "messages are" %> older than <%= stats.retention_days %> days.
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "message is",
+                              else: "messages are"} older than {stats.retention_days} days.
                           <% end %>
                         </p>
                       <% else %>
@@ -2797,14 +2837,17 @@
                     </div>
                     <div class="ml-3 space-y-1">
                       <p class="text-sm text-blue-700 dark:text-blue-300">
-                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "execution", else: "executions" %>
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "execution", else: "executions"}
                       </p>
                       <%= if stats.retention_days && stats.retention_days > 0 do %>
                         <p class="text-sm text-blue-700 dark:text-blue-300">
                           <%= if stats.old == 0 do %>
-                            <strong>0</strong> executions older than <%= stats.retention_days %> days.
+                            <strong>0</strong> executions older than {stats.retention_days} days.
                           <% else %>
-                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "execution is", else: "executions are" %> older than <%= stats.retention_days %> days.
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "execution is",
+                              else: "executions are"} older than {stats.retention_days} days.
                           <% end %>
                         </p>
                       <% else %>
@@ -2846,14 +2889,17 @@
                     </div>
                     <div class="ml-3 space-y-1">
                       <p class="text-sm text-blue-700 dark:text-blue-300">
-                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "record", else: "records" %>
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "record", else: "records"}
                       </p>
                       <%= if stats.retention_days && stats.retention_days > 0 do %>
                         <p class="text-sm text-blue-700 dark:text-blue-300">
                           <%= if stats.old == 0 do %>
-                            <strong>0</strong> records older than <%= stats.retention_days %> days.
+                            <strong>0</strong> records older than {stats.retention_days} days.
                           <% else %>
-                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "record is", else: "records are" %> older than <%= stats.retention_days %> days.
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "record is",
+                              else: "records are"} older than {stats.retention_days} days.
                           <% end %>
                         </p>
                       <% else %>
@@ -2895,14 +2941,17 @@
                     </div>
                     <div class="ml-3 space-y-1">
                       <p class="text-sm text-blue-700 dark:text-blue-300">
-                        <strong><%= stats.total %></strong> total <%= if stats.total == 1, do: "error", else: "errors" %>
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "error", else: "errors"}
                       </p>
                       <%= if stats.retention_days && stats.retention_days > 0 do %>
                         <p class="text-sm text-blue-700 dark:text-blue-300">
                           <%= if stats.old == 0 do %>
-                            <strong>0</strong> errors older than <%= stats.retention_days %> days.
+                            <strong>0</strong> errors older than {stats.retention_days} days.
                           <% else %>
-                            <strong><%= stats.old %></strong> <%= if stats.old == 1, do: "error is", else: "errors are" %> older than <%= stats.retention_days %> days.
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "error is",
+                              else: "errors are"} older than {stats.retention_days} days.
                           <% end %>
                         </p>
                       <% else %>

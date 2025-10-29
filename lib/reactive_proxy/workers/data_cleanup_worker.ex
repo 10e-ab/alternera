@@ -23,7 +23,15 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
-  alias ReactiveProxy.Proxy.{HttpExchange, WebSocketSession, WebSocketMessage, Mock, CertificateError}
+
+  alias ReactiveProxy.Proxy.{
+    HttpExchange,
+    WebSocketSession,
+    WebSocketMessage,
+    Mock,
+    CertificateError
+  }
+
   alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Proxy.PassthroughStats
 
@@ -144,7 +152,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       exchange_count = length(exchanges_to_delete)
 
       # Delete the exchange records
-      case Ash.bulk_destroy(exchanges_to_delete, :destroy, %{}, authorize?: false, return_errors?: true, tenant: tenant.id) do
+      case Ash.bulk_destroy(exchanges_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant.id
+           ) do
         %{errors: []} ->
           {:ok,
            Map.merge(stats, %{
@@ -190,7 +202,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
       session_count = length(sessions_to_delete)
 
-      case Ash.bulk_destroy(sessions_to_delete, :destroy, %{}, authorize?: false, return_errors?: true, tenant: tenant.id) do
+      case Ash.bulk_destroy(sessions_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant.id
+           ) do
         %{errors: []} ->
           {:ok, Map.put(stats, :websocket_sessions_deleted, session_count)}
 
@@ -223,7 +239,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
       message_count = length(messages_to_delete)
 
-      case Ash.bulk_destroy(messages_to_delete, :destroy, %{}, authorize?: false, return_errors?: true) do
+      case Ash.bulk_destroy(messages_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true
+           ) do
         %{errors: []} ->
           {:ok, Map.put(stats, :websocket_messages_deleted, message_count)}
 
@@ -252,7 +271,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
       execution_count = length(executions_to_delete)
 
-      case Ash.bulk_destroy(executions_to_delete, :destroy, %{}, authorize?: false, return_errors?: true, tenant: tenant.id) do
+      case Ash.bulk_destroy(executions_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant.id
+           ) do
         %{errors: []} ->
           {:ok, Map.put(stats, :rule_executions_deleted, execution_count)}
 
@@ -281,7 +304,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
       stats_count = length(stats_to_delete)
 
-      case Ash.bulk_destroy(stats_to_delete, :destroy, %{}, authorize?: false, return_errors?: true, tenant: tenant.id) do
+      case Ash.bulk_destroy(stats_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant.id
+           ) do
         %{errors: []} ->
           {:ok, Map.put(stats, :passthrough_stats_deleted, stats_count)}
 
@@ -310,7 +337,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
       error_count = length(errors_to_delete)
 
-      case Ash.bulk_destroy(errors_to_delete, :destroy, %{}, authorize?: false, return_errors?: true, tenant: tenant.id) do
+      case Ash.bulk_destroy(errors_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant.id
+           ) do
         %{errors: []} ->
           {:ok, Map.put(stats, :certificate_errors_deleted, error_count)}
 
@@ -375,7 +406,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
     # Check request body file
     {files_deleted, storage_freed} =
-      if exchange.request_body_file_path && !MapSet.member?(mock_file_paths, exchange.request_body_file_path) do
+      if exchange.request_body_file_path &&
+           !MapSet.member?(mock_file_paths, exchange.request_body_file_path) do
         case delete_file_and_get_size(exchange.request_body_file_path) do
           {:ok, size_mb} -> {files_deleted + 1, storage_freed + size_mb}
           {:error, _} -> {files_deleted, storage_freed}
@@ -386,7 +418,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
     # Check response body file
     {files_deleted, storage_freed} =
-      if exchange.response_body_file_path && !MapSet.member?(mock_file_paths, exchange.response_body_file_path) do
+      if exchange.response_body_file_path &&
+           !MapSet.member?(mock_file_paths, exchange.response_body_file_path) do
         case delete_file_and_get_size(exchange.response_body_file_path) do
           {:ok, size_mb} -> {files_deleted + 1, storage_freed + size_mb}
           {:error, _} -> {files_deleted, storage_freed}
