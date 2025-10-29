@@ -459,7 +459,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
-            <div :if={@request.id}>
+            <div :if={@response && @response.status_code}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange Id:</span>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
@@ -1628,13 +1628,52 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           has_full_details: true
         }
 
-      # Minimal data without body fields
+      # Minimal data without body fields - build minimal request/response from flat fields
       _ ->
+        # Build minimal request from flat exchange fields (for broadcast messages)
+        # Use exchange.id directly, or generate one if missing
+        exchange_id = Map.get(exchange, :id) || Ecto.UUID.generate()
+
+        request = %{
+          id: exchange_id,
+          method: Map.get(exchange, :method, "GET"),
+          url: Map.get(exchange, :url, ""),
+          requested_at: Map.get(exchange, :requested_at),
+          client_ip: Map.get(exchange, :client_ip),
+          user_agent: Map.get(exchange, :user_agent),
+          headers: Map.get(exchange, :request_headers, %{}),
+          query_params: Map.get(exchange, :query_params, %{}),
+          body_size: Map.get(exchange, :request_body_size, 0),
+          storage_type: Map.get(exchange, :request_storage_type),
+          is_truncated: Map.get(exchange, :request_is_truncated, false),
+          proxy_user_name: get_proxy_user_name(exchange),
+          user: Map.get(exchange, :user)
+        }
+
+        # Build minimal response if status_code exists
+        response =
+          if Map.get(exchange, :status_code) do
+            %{
+              id: Map.get(exchange, :id),
+              status_code: Map.get(exchange, :status_code),
+              response_time_ms: Map.get(exchange, :response_time_ms),
+              responded_at: Map.get(exchange, :responded_at),
+              headers: Map.get(exchange, :response_headers, %{}),
+              body_size: Map.get(exchange, :response_body_size, 0),
+              storage_type: Map.get(exchange, :response_storage_type),
+              is_truncated: Map.get(exchange, :response_is_truncated, false),
+              retry_count: Map.get(exchange, :retry_count, 0)
+            }
+          else
+            nil
+          end
+
         %{
-          request: Map.get(exchange, :request, %{}),
-          response: Map.get(exchange, :response),
+          request: request,
+          response: response,
           full_exchange: exchange,
-          has_full_details: false
+          # Broadcast messages have all essential fields
+          has_full_details: true
         }
     end
   end

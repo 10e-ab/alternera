@@ -3,6 +3,7 @@
 ## UI/Frontend
 
 ### High Priority
+- [ ] The exchangeId/reqeustId in the broadcasted message is not correct, it is the temp id created on request, not the real id created when saving the response
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool

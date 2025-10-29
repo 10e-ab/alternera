@@ -159,6 +159,14 @@
               placeholder="Search everything... (use | for OR)"
               id="all-filter"
             />
+            <%!-- ID Filter --%>
+            <.reactive_filter_text_input
+              label="Exchange ID"
+              name="filters[id]"
+              value={@filters["id"] || ""}
+              placeholder="Search by ID... (use | for OR)"
+              id="id-filter"
+            />
             <%!-- URL Filter --%>
             <.reactive_filter_text_input
               label="URL"

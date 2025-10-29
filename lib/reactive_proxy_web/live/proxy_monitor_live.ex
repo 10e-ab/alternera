@@ -64,6 +64,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Initialize filters from URL parameters if present
     initial_filters = %{
       "all" => "",
+      "id" => "",
       "methods" => [],
       "status" => "",
       "protocol" => "",
@@ -126,6 +127,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:url_params, url_params)
       |> assign(:last_request_id, get_last_request_id(exchanges))
       |> assign(:expanded_rows, MapSet.new())
+      |> stream_configure(:http_exchanges,
+        dom_id: fn
+          %{row_id: row_id} when not is_nil(row_id) -> row_id
+          %{id: id} -> id
+        end
+      )
       |> stream(:http_exchanges, filtered_exchanges, reset: true)
       |> assign(:displayed_count, length(filtered_exchanges))
       |> assign(:total_count, total_count)
@@ -896,6 +903,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             passes_filter = passes_all_filters(new_exchange, socket.assigns.filters)
 
             require Logger
+
             if socket.assigns.filters["methods"] && length(socket.assigns.filters["methods"]) > 0 do
               Logger.debug(
                 "Broadcast filter check: method=#{new_exchange.method}, filters=#{inspect(socket.assigns.filters["methods"])}, passes=#{passes_filter}"
@@ -1647,6 +1655,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
       "all" => "",
+      "id" => "",
       "methods" => [],
       "status" => "",
       "protocol" => "",
@@ -3779,6 +3788,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # First remove all HTTP filter keys, then merge the active ones
         http_filter_keys = [
           "all",
+          "id",
           "methods",
           "status",
           "protocol",
@@ -4026,6 +4036,33 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           query
       end
 
+    # Apply ID filter at database level - supports partial UUID matching with OR (|) separator
+    query =
+      case filters["id"] do
+        id_filter when is_binary(id_filter) and id_filter != "" ->
+          # Split by | for OR search
+          id_terms =
+            id_filter
+            |> String.split("|")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+
+          if Enum.empty?(id_terms) do
+            query
+          else
+            require Logger
+            Logger.info("Applying database ID filter: #{inspect(id_terms)}")
+
+            # Build OR conditions for each ID term using fragment for partial UUID matching
+            Enum.reduce(id_terms, query, fn term, acc_query ->
+              Ash.Query.filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
+            end)
+          end
+
+        _ ->
+          query
+      end
+
     # Apply status filter at database level if provided
     query =
       case filters["status"] do
@@ -4131,7 +4168,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           case parse_size_filter(size) do
             {:ok, operator, size_bytes, _unit} ->
               require Logger
-              Logger.info("Applying database request_body_size filter: #{operator} #{size_bytes} bytes")
+
+              Logger.info(
+                "Applying database request_body_size filter: #{operator} #{size_bytes} bytes"
+              )
 
               case operator do
                 :>= -> Ash.Query.filter(query, request_body_size >= ^size_bytes)
@@ -4156,7 +4196,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           case parse_size_filter(size) do
             {:ok, operator, size_bytes, _unit} ->
               require Logger
-              Logger.info("Applying database response_body_size filter: #{operator} #{size_bytes} bytes")
+
+              Logger.info(
+                "Applying database response_body_size filter: #{operator} #{size_bytes} bytes"
+              )
 
               case operator do
                 :>= -> Ash.Query.filter(query, response_body_size >= ^size_bytes)
@@ -4403,12 +4446,31 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Most filters are now applied at database level in load_http_exchanges_with_time
   # Only the "all" filter (cross-field search) and query_params/headers/body filters
   # (which may involve data masking) are kept here
+  # Note: ID filter is now at database level for better performance
   defp apply_filters(exchanges, filters) do
     exchanges
     |> filter_by_all(filters["all"])
     |> filter_by_query_params(filters["query_params"])
     |> filter_by_headers(filters["headers"])
     |> filter_by_body(filters["body"])
+  end
+
+  defp filter_by_id(exchanges, nil), do: exchanges
+  defp filter_by_id(exchanges, ""), do: exchanges
+
+  defp filter_by_id(exchanges, id_filter) do
+    search_terms = parse_or_terms(id_filter)
+
+    exchanges
+    |> Enum.filter(fn exchange ->
+      # exchange.id is always the real database ID (row_id is used for DOM tracking)
+      exchange_id = to_string(exchange.id) |> String.downcase()
+
+      # Check if any search term matches
+      Enum.any?(search_terms, fn term ->
+        String.contains?(exchange_id, String.downcase(term))
+      end)
+    end)
   end
 
   defp filter_by_all(exchanges, nil), do: exchanges
@@ -4507,11 +4569,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Normalize methods to uppercase for case-insensitive comparison
     normalized_methods = Enum.map(methods, &String.upcase/1)
 
-    Logger.debug("Filtering #{length(exchanges)} exchanges by methods: #{inspect(normalized_methods)}")
+    Logger.debug(
+      "Filtering #{length(exchanges)} exchanges by methods: #{inspect(normalized_methods)}"
+    )
 
-    result = Enum.filter(exchanges, fn exchange ->
-      String.upcase(exchange.method) in normalized_methods
-    end)
+    result =
+      Enum.filter(exchanges, fn exchange ->
+        String.upcase(exchange.method) in normalized_methods
+      end)
 
     Logger.debug("After method filter: #{length(result)} exchanges remain")
     result
@@ -5503,19 +5568,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     methods =
       cond do
         # From URL query string: methods[]=POST&methods[]=GET
-        params["methods[]"] && is_list(params["methods[]"]) -> params["methods[]"]
+        params["methods[]"] && is_list(params["methods[]"]) ->
+          params["methods[]"]
+
         # From form or already normalized
-        params["methods"] && is_list(params["methods"]) -> params["methods"]
+        params["methods"] && is_list(params["methods"]) ->
+          params["methods"]
+
         # Comma-separated string (shouldn't happen but handle it)
         is_binary(params["methods"]) && params["methods"] != "" ->
           String.split(params["methods"], ",")
+
         # Default
-        true -> default_filters["methods"] || []
+        true ->
+          default_filters["methods"] || []
       end
 
     default_filters
     |> Map.merge(%{
       "all" => params["all"] || "",
+      "id" => params["id"] || "",
       "methods" => methods,
       "status" => params["status"] || "",
       "protocol" => params["protocol"] || "",
@@ -5965,6 +6037,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Check if an exchange passes all current filters
   defp passes_all_filters(exchange, filters) do
     [exchange]
+    |> filter_by_id(filters["id"])
     |> filter_by_all(filters["all"])
     |> filter_by_methods(filters["methods"])
     |> filter_by_status(filters["status"])
@@ -6586,18 +6659,23 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         # Process the request - ensure it has all required fields for filtering and display
         request =
           case request_or_id do
-            %{id: _id, method: _method, url: _url} = req ->
+            %{id: id, method: _method, url: _url} = req ->
               # Full request - ensure all required fields exist
+              # Add row_id=id so complete exchange can match via row_id
               req
               |> Map.put_new(:status_code, nil)
               |> Map.put_new(:expanded, false)
               |> Map.put_new(:response_time_ms, nil)
               |> Map.put_new(:requested_at, Map.get(req, :timestamp) || DateTime.utc_now())
+              # Set row_id for DOM tracking
+              |> Map.put(:row_id, id)
 
             %{id: id} ->
               # Minimal request - add all required fields
               %{
                 id: id,
+                # Set row_id for DOM tracking
+                row_id: id,
                 method: Map.get(request_or_id, :method, "GET"),
                 url: Map.get(request_or_id, :url, ""),
                 status_code: nil,
@@ -6617,6 +6695,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               request_or_id
               |> Map.put_new(:status_code, nil)
               |> Map.put_new(:expanded, false)
+              # Set row_id for DOM tracking
+              |> Map.put(:row_id, Map.get(request_or_id, :id))
           end
 
         # Check if request passes filters before inserting
@@ -6644,21 +6724,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket
 
       true ->
-        # Use the temp_request_id as the ID to update the existing row
-        # This prevents duplicates by updating in-place instead of delete+insert
+        # Keep exchange.id as the real database ID, add row_id for LiveView DOM tracking
+        # - exchange.id = real database ID (for filtering, display, and API)
+        # - row_id = temp_request_id (for LiveView DOM tracking - prevents flicker)
         updated_exchange =
           exchange
-          # Keep the temp ID to update the existing row
-          |> Map.put(:id, temp_request_id)
+          # Use temp ID for DOM row tracking
+          |> Map.put(:row_id, temp_request_id)
           |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
 
-        # Check filters
+        # Keep exchange.id as the REAL database ID!
+
+        # Check filters against the real database ID (exchange.id)
         if passes_all_filters(updated_exchange, socket.assigns.filters) do
-          # Update the existing row (same ID = update, not insert)
+          # Update the existing row - LiveView uses row_id for DOM matching (via stream_configure)
           socket
           |> stream_insert(:http_exchanges, updated_exchange, limit: @page_size)
         else
           # Remove the temporary request since the complete exchange doesn't pass filters
+          # Note: still need to delete by id since the initial request used id
           stream_delete(socket, :http_exchanges, %{id: temp_request_id})
         end
     end

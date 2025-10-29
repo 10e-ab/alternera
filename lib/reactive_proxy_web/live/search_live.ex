@@ -37,6 +37,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Initialize filters - load from URL params if present
     initial_filters = %{
       "all" => params["all"] || "",
+      "id" => params["id"] || "",
       "methods" => params["methods"] || [],
       "status" => params["status"] || "",
       "protocol" => params["protocol"] || "",
@@ -137,6 +138,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:expanded_rows, MapSet.new())
         |> assign(:current_page, 1)
         |> assign(:current_uri, path)
+        |> assign(:filter_form, to_form(filters))
         |> load_and_filter_data()
         |> push_patch(to: path, replace: true)
 
@@ -195,6 +197,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
       "all" => "",
+      "id" => "",
       "methods" => [],
       "status" => "",
       "protocol" => "",
@@ -817,6 +820,31 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> select(fields)
 
     # Apply database-level filters where possible
+    # Apply ID filter - supports partial UUID matching with OR (|) separator
+    query =
+      case filters["id"] do
+        id_filter when is_binary(id_filter) and id_filter != "" ->
+          # Split by | for OR search
+          id_terms =
+            id_filter
+            |> String.split("|")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+
+          if Enum.empty?(id_terms) do
+            query
+          else
+            # Use Ash's or_where to search for any of the ID terms
+            Enum.reduce(id_terms, query, fn term, acc_query ->
+              # Use fragment to cast UUID to text for partial matching
+              filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
+            end)
+          end
+
+        _ ->
+          query
+      end
+
     query =
       case filters["methods"] do
         methods when is_list(methods) and methods != [] ->
@@ -1398,18 +1426,25 @@ defmodule ReactiveProxyWeb.SearchLive do
     methods =
       cond do
         # From URL query string: methods[]=POST&methods[]=GET
-        params["methods[]"] && is_list(params["methods[]"]) -> params["methods[]"]
+        params["methods[]"] && is_list(params["methods[]"]) ->
+          params["methods[]"]
+
         # From form or already normalized
-        params["methods"] && is_list(params["methods"]) -> params["methods"]
+        params["methods"] && is_list(params["methods"]) ->
+          params["methods"]
+
         # Comma-separated string (shouldn't happen but handle it)
         is_binary(params["methods"]) && params["methods"] != "" ->
           String.split(params["methods"], ",")
+
         # Default
-        true -> default_filters["methods"] || []
+        true ->
+          default_filters["methods"] || []
       end
 
     %{
       "all" => params["all"] || default_filters["all"] || "",
+      "id" => params["id"] || default_filters["id"] || "",
       "methods" => methods,
       "status" => params["status"] || default_filters["status"] || "",
       "protocol" => params["protocol"] || default_filters["protocol"] || "",
@@ -1453,6 +1488,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         # Convert list values to multiple key-value pairs (e.g., methods[]=POST&methods[]=GET)
         {key, list} when is_list(list) ->
           Enum.map(list, fn value -> {key <> "[]", value} end)
+
         # Keep regular key-value pairs as-is
         {key, value} ->
           [{key, value}]
