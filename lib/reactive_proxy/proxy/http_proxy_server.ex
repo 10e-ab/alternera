@@ -19,6 +19,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   @default_max_connections 5000
   @default_accept_workers 10
 
+  # Streaming threshold: only stream request bodies >= 1MB
+  # Smaller bodies are buffered in memory (no issue for small sizes)
+  # Chunked encoding is always streamed regardless of size
+  @streaming_threshold 1 * 1024 * 1024
+
   # Helper to get timeout configuration
   defp get_timeout(key, default) do
     Application.get_env(:reactive_proxy, :timeouts, [])
@@ -652,6 +657,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Methods that typically don't have a body
     no_body_methods = ["GET", "HEAD", "DELETE", "OPTIONS"]
 
+    # Check if client expects 100-continue
+    expects_continue =
+      Enum.any?(headers, fn {key, value} ->
+        String.downcase(key) == "expect" && String.downcase(value) == "100-continue"
+      end)
+
+    # Send 100 Continue if client expects it
+    if expects_continue do
+      Logger.info("Client sent Expect: 100-continue, sending 100 Continue response")
+      :gen_tcp.send(socket, "HTTP/1.1 100 Continue\r\n\r\n")
+    end
+
     # Check for chunked transfer encoding
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
@@ -663,7 +680,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     content_length = get_content_length(headers)
 
     cond do
-      # If Transfer-Encoding: chunked is present
+      # If Transfer-Encoding: chunked is present, use streaming
       transfer_encoding == "chunked" ->
         # For methods that typically don't have a body, don't try to read chunked body
         # This handles the case where clients send Transfer-Encoding header without body
@@ -671,29 +688,160 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
           {:ok, ""}
         else
-          result = read_chunked_body_with_timeout(socket)
-
-          case result do
-            {:ok, _body} ->
-              result
-
-            {:error, reason} ->
-              Logger.error("Failed to read chunked body: #{inspect(reason)}")
-              result
-          end
+          Logger.info("Client using chunked transfer encoding, enabling streaming mode")
+          # Return streaming marker - we'll stream directly from socket
+          {:ok, {:stream, :chunked, socket}}
         end
 
       true ->
         # Regular content-length based reading
         if content_length > 0 do
-          :inet.setopts(socket, packet: :raw)
-          body_timeout = get_timeout(:request_body, 60_000)
-          :gen_tcp.recv(socket, content_length, body_timeout)
+          if content_length >= @streaming_threshold do
+            # Stream large bodies (>= 1MB)
+            Logger.info(
+              "Large request body detected (#{content_length} bytes), using streaming mode"
+            )
+
+            {:ok, {:stream, content_length, socket}}
+          else
+            # Buffer small bodies (< 1MB) in memory
+            :inet.setopts(socket, packet: :raw)
+            body_timeout = get_timeout(:request_body, 60_000)
+            :gen_tcp.recv(socket, content_length, body_timeout)
+          end
         else
           {:ok, ""}
         end
     end
   end
+
+  # TODO: Capture first 64KB of streaming uploads for monitoring
+  # Currently streaming uploads don't record request bodies to avoid memory issues.
+  # Future enhancement: Modify streaming generator functions to capture first 64KB
+  # into an Agent/buffer, then retrieve after streaming completes.
+  # Implementation requirements:
+  #   1. Pass capture Agent PID to generator functions
+  #   2. Store chunks up to 64KB limit
+  #   3. Mark as truncated if body exceeds 64KB
+  #   4. Retrieve captured data after streaming and include in recording
+
+  # Convert streaming body marker to placeholder for recording
+  # Returns {body, original_size} tuple where original_size is the actual body size (or nil for non-streaming)
+  defp prepare_body_for_recording({:stream, size_or_chunked, _socket}) do
+    case size_or_chunked do
+      :chunked ->
+        {"[Streaming upload - chunked encoding - body not recorded]", nil}
+
+      size when is_integer(size) ->
+        {"[Streaming upload - #{format_bytes(size)} - body not recorded]", size}
+    end
+  end
+
+  defp prepare_body_for_recording(body), do: {body, nil}
+
+  defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} bytes"
+  defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{div(bytes, 1024)} KB"
+  defp format_bytes(bytes), do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
+
+  # Create a streaming function for reading body from socket
+  # Returns a generator function that Mint can call repeatedly to get chunks
+  defp create_body_stream_function(socket, size_or_chunked) do
+    case size_or_chunked do
+      :chunked ->
+        # For chunked encoding, read one chunk at a time
+        create_chunked_stream_function(socket)
+
+      content_length when is_integer(content_length) ->
+        # For known content length, read in chunks
+        # 64 KB chunks
+        chunk_size = 64 * 1024
+        create_fixed_size_stream_function(socket, content_length, chunk_size)
+    end
+  end
+
+  # Create streaming function for chunked transfer encoding
+  defp create_chunked_stream_function(socket) do
+    fn ->
+      is_ssl = is_ssl_socket(socket)
+      set_packet_mode(socket, :line, is_ssl)
+
+      case socket_recv(socket, 0, 30_000, is_ssl) do
+        {:ok, size_line} ->
+          # Parse chunk size (hex number)
+          size_str = String.trim(size_line)
+
+          case Integer.parse(size_str, 16) do
+            {0, _} ->
+              # Last chunk (size 0), read trailing CRLF and signal EOF
+              socket_recv(socket, 2, 1000, is_ssl)
+              :eof
+
+            {size, _} when size > 0 ->
+              # Read chunk data
+              set_packet_mode(socket, :raw, is_ssl)
+
+              case socket_recv(socket, size, 30_000, is_ssl) do
+                {:ok, chunk} ->
+                  # Read trailing CRLF
+                  socket_recv(socket, 2, 1000, is_ssl)
+                  # Switch back to line mode for next chunk
+                  set_packet_mode(socket, :line, is_ssl)
+                  # Return chunk and next function
+                  {:ok, chunk, create_chunked_stream_function(socket)}
+
+                {:error, reason} ->
+                  {:error, reason}
+              end
+
+            _ ->
+              {:error, :invalid_chunk_size}
+          end
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  # Create streaming function for fixed content-length
+  defp create_fixed_size_stream_function(socket, remaining, chunk_size) do
+    fn ->
+      if remaining <= 0 do
+        :eof
+      else
+        is_ssl = is_ssl_socket(socket)
+        set_packet_mode(socket, :raw, is_ssl)
+
+        # Read up to chunk_size or remaining bytes, whichever is smaller
+        to_read = min(remaining, chunk_size)
+
+        case socket_recv(socket, to_read, 30_000, is_ssl) do
+          {:ok, chunk} ->
+            new_remaining = remaining - byte_size(chunk)
+            {:ok, chunk, create_fixed_size_stream_function(socket, new_remaining, chunk_size)}
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+      end
+    end
+  end
+
+  # Helper to check if socket is SSL
+  # SSL socket tuple can have 8 elements: {:sslsocket, port, pid, pid, atom, atom, ref, list}
+  defp is_ssl_socket({:sslsocket, _, _, _, _, _, _, _}), do: true
+  defp is_ssl_socket(_), do: false
+
+  # Helper to set packet mode for both TCP and SSL sockets
+  defp set_packet_mode(socket, mode, true = _is_ssl), do: :ssl.setopts(socket, packet: mode)
+  defp set_packet_mode(socket, mode, false = _is_ssl), do: :inet.setopts(socket, packet: mode)
+
+  # Helper to recv from both TCP and SSL sockets
+  defp socket_recv(socket, length, timeout, true = _is_ssl),
+    do: :ssl.recv(socket, length, timeout)
+
+  defp socket_recv(socket, length, timeout, false = _is_ssl),
+    do: :gen_tcp.recv(socket, length, timeout)
 
   defp read_chunked_body_with_timeout(socket) do
     :inet.setopts(socket, packet: :line)
@@ -1782,11 +1930,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     # Only broadcast if recording is enabled
                     prepared_request =
                       if should_record do
+                        # Convert streaming body to placeholder for recording
+                        {recordable_body, original_body_size} =
+                          prepare_body_for_recording(request_data_with_rules.body)
+
+                        recordable_request = %{request_data_with_rules | body: recordable_body}
+
                         HttpExchangeRecorder.broadcast_request(
-                          request_data_with_rules,
+                          recordable_request,
                           url,
                           user_id,
-                          auth_info
+                          auth_info,
+                          original_body_size
                         )
                       else
                         # Return a minimal structure for non-recorded requests
@@ -2292,7 +2447,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       prepared_request =
         if should_record do
-          HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+          # Convert streaming body to placeholder for recording
+          {recordable_body, original_body_size} = prepare_body_for_recording(request_data.body)
+          recordable_request = %{request_data | body: recordable_body}
+
+          HttpExchangeRecorder.broadcast_request(
+            recordable_request,
+            url,
+            user_id,
+            auth_info,
+            original_body_size
+          )
         else
           # Return a minimal structure for non-recorded requests
           %{request_data: request_data, url: url, user_id: user_id}
@@ -2901,7 +3066,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         do: Map.to_list(request_data.headers),
         else: request_data.headers
 
-    # Remove hop-by-hop headers and Transfer-Encoding (since we send the body unchunked)
+    # Check if body is streaming
+    is_streaming = match?({:stream, _size, _socket}, request_data.body)
+
+    # Remove hop-by-hop headers, Transfer-Encoding, and Expect
+    # Also remove Content-Length (we'll add it back for buffered bodies only)
+    # Remove Expect: 100-continue since we handle body streaming ourselves
     headers =
       Enum.reject(headers, fn {key, _value} ->
         String.downcase(key) in [
@@ -2910,13 +3080,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "upgrade",
           "te",
           "transfer-encoding",
-          "content-length"
+          "content-length",
+          "expect"
         ]
       end)
 
-    # Add Content-Length header if we have a body
+    # Add Content-Length header ONLY for buffered bodies
+    # For streaming bodies, Mint will use chunked transfer encoding
     headers =
-      if request_data.body && request_data.body != "" do
+      if !is_streaming && request_data.body && request_data.body != "" do
         body_size = byte_size(request_data.body)
         [{"content-length", Integer.to_string(body_size)} | headers]
       else
@@ -2969,12 +3141,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       |> maybe_add_override(:retry_policy, rule_overrides[:retry_policy])
       |> maybe_add_override(:protocol_preference, rule_overrides[:protocol_preference])
 
+    # Convert streaming body to generator function if needed
+    body =
+      case request_data.body do
+        {:stream, size_or_chunked, socket} ->
+          # Create streaming function for Mint
+          create_body_stream_function(socket, size_or_chunked)
+
+        regular_body ->
+          regular_body
+      end
+
     # Use the adapter to switch between Req and Mint with tenant isolation
     case ReactiveProxy.Proxy.HttpClientAdapter.request(
            String.to_atom(method),
            url,
            headers,
-           request_data.body,
+           body,
            opts
          ) do
       {:ok, %Req.Response{} = response} ->
@@ -3849,6 +4032,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_ssl_body(ssl_socket, headers) do
+    # Check if client expects 100-continue
+    expects_continue =
+      Enum.any?(headers, fn {key, value} ->
+        String.downcase(key) == "expect" && String.downcase(value) == "100-continue"
+      end)
+
+    # Send 100 Continue if client expects it
+    if expects_continue do
+      Logger.info("Client sent Expect: 100-continue, sending 100 Continue response")
+      :ssl.send(ssl_socket, "HTTP/1.1 100 Continue\r\n\r\n")
+    end
+
     # Check for chunked transfer encoding
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
@@ -3857,27 +4052,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
       end)
 
+    content_length = get_content_length(headers)
+
     cond do
+      # If Transfer-Encoding: chunked is present, use streaming
       transfer_encoding == "chunked" ->
-        result = read_ssl_chunked_body(ssl_socket)
-
-        case result do
-          {:ok, _body} ->
-            result
-
-          {:error, reason} ->
-            Logger.error("Failed to read SSL chunked body: #{inspect(reason)}")
-            result
-        end
+        Logger.info("Client using chunked transfer encoding (SSL), enabling streaming mode")
+        {:ok, {:stream, :chunked, ssl_socket}}
 
       true ->
         # Regular content-length based reading
-        content_length = get_content_length(headers)
-
         if content_length > 0 do
-          :ssl.setopts(ssl_socket, packet: :raw)
-          body_timeout = get_timeout(:request_body, 60_000)
-          :ssl.recv(ssl_socket, content_length, body_timeout)
+          if content_length >= @streaming_threshold do
+            # Stream large bodies (>= 1MB)
+            Logger.info(
+              "Large SSL request body detected (#{content_length} bytes), using streaming mode"
+            )
+
+            {:ok, {:stream, content_length, ssl_socket}}
+          else
+            # Buffer small bodies (< 1MB) in memory
+            :ssl.setopts(ssl_socket, packet: :raw)
+            body_timeout = get_timeout(:request_body, 60_000)
+            :ssl.recv(ssl_socket, content_length, body_timeout)
+          end
         else
           {:ok, ""}
         end
@@ -3973,72 +4171,84 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp send_ssl_response_to_client(ssl_socket, %Req.Response{} = response) do
-    # Send status line
-    status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
-    :ssl.send(ssl_socket, status_line)
+    # Handle nil status (connection closed without response)
+    if response.status == nil do
+      Logger.error("Received response with nil status from upstream, returning 502 Bad Gateway")
 
-    # Prepare body
-    body_binary =
-      if response.body do
-        case response.body do
-          binary when is_binary(binary) -> binary
-          other -> Jason.encode!(other)
+      error_response =
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: 84\r\nConnection: close\r\n\r\nBad Gateway\n\nThe upstream server closed the connection without sending a response.\n"
+
+      :ssl.send(ssl_socket, error_response)
+      :ssl.close(ssl_socket)
+      {:error, :no_status_from_upstream}
+    else
+      # Send status line
+      status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
+      :ssl.send(ssl_socket, status_line)
+
+      # Prepare body
+      body_binary =
+        if response.body do
+          case response.body do
+            binary when is_binary(binary) -> binary
+            other -> Jason.encode!(other)
+          end
+        else
+          ""
         end
-      else
-        ""
+
+      # Filter headers and add Content-Length
+      filtered_headers =
+        response.headers
+        |> Enum.reject(fn {key, _values} ->
+          # Remove hop-by-hop headers and headers we'll set ourselves
+          # Keep content-encoding since we're passing compressed body through
+          String.downcase(key) in [
+            # We're not using chunked encoding
+            "transfer-encoding",
+            # We'll add our own calculated length
+            "content-length",
+            # Connection-specific, shouldn't be forwarded
+            "connection",
+            # Connection-specific settings
+            "keep-alive",
+            # Proxy-specific authentication
+            "proxy-authenticate",
+            # Contains proxy credentials
+            "proxy-authorization",
+            # Related to chunked encoding
+            "trailer",
+            # Connection upgrade negotiation
+            "upgrade",
+            # Old HTTP/1.0 proxy header
+            "proxy-connection"
+          ]
+        end)
+
+      # Send filtered headers
+      Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
+        Enum.each(values, fn value ->
+          header_line = "#{key}: #{value}\r\n"
+          :ssl.send(ssl_socket, header_line)
+        end)
+      end)
+
+      # Add Content-Length header
+      content_length = byte_size(body_binary)
+      content_length_line = "Content-Length: #{content_length}\r\n"
+      :ssl.send(ssl_socket, content_length_line)
+
+      # End headers
+      :ssl.send(ssl_socket, "\r\n")
+
+      # Send body
+      if byte_size(body_binary) > 0 do
+        :ssl.send(ssl_socket, body_binary)
       end
 
-    # Filter headers and add Content-Length
-    filtered_headers =
-      response.headers
-      |> Enum.reject(fn {key, _values} ->
-        # Remove hop-by-hop headers and headers we'll set ourselves
-        # Keep content-encoding since we're passing compressed body through
-        String.downcase(key) in [
-          # We're not using chunked encoding
-          "transfer-encoding",
-          # We'll add our own calculated length
-          "content-length",
-          # Connection-specific, shouldn't be forwarded
-          "connection",
-          # Connection-specific settings
-          "keep-alive",
-          # Proxy-specific authentication
-          "proxy-authenticate",
-          # Contains proxy credentials
-          "proxy-authorization",
-          # Related to chunked encoding
-          "trailer",
-          # Connection upgrade negotiation
-          "upgrade",
-          # Old HTTP/1.0 proxy header
-          "proxy-connection"
-        ]
-      end)
-
-    # Send filtered headers
-    Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
-      Enum.each(values, fn value ->
-        header_line = "#{key}: #{value}\r\n"
-        :ssl.send(ssl_socket, header_line)
-      end)
-    end)
-
-    # Add Content-Length header
-    content_length = byte_size(body_binary)
-    content_length_line = "Content-Length: #{content_length}\r\n"
-    :ssl.send(ssl_socket, content_length_line)
-
-    # End headers
-    :ssl.send(ssl_socket, "\r\n")
-
-    # Send body
-    if byte_size(body_binary) > 0 do
-      :ssl.send(ssl_socket, body_binary)
+      # Reset socket to HTTP packet mode for next request
+      :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
     end
-
-    # Reset socket to HTTP packet mode for next request
-    :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
   end
 
   # Legacy function for backward compatibility

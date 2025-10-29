@@ -435,30 +435,103 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
     Logger.debug("Making request: #{method} #{path}")
 
-    # Stay in passive mode and use recv
-    case Mint.HTTP1.request(mint, method, path, headers, body) do
-      {:ok, mint, request_ref} ->
-        Logger.debug("Request sent, waiting for response...")
+    # Check if body is a function (streaming) or regular body
+    case body do
+      stream_fn when is_function(stream_fn, 0) ->
+        make_streaming_request(conn, path, method, headers, stream_fn, timeout)
 
-        case receive_responses(mint, request_ref, timeout, []) do
-          {:ok, mint, responses} ->
-            Logger.debug("Got #{length(responses)} response parts")
-            # Process responses into a single response structure
-            response = process_responses(responses)
-            {:ok, response, %{conn | mint: mint}}
+      regular_body ->
+        # Stay in passive mode and use recv
+        case Mint.HTTP1.request(mint, method, path, headers, regular_body) do
+          {:ok, mint, request_ref} ->
+            Logger.debug("Request sent, waiting for response...")
+
+            case receive_responses(mint, request_ref, timeout, []) do
+              {:ok, mint, responses} ->
+                Logger.debug("Got #{length(responses)} response parts")
+                # Process responses into a single response structure
+                response = process_responses(responses)
+                {:ok, response, %{conn | mint: mint}}
+
+              {:error, mint, reason} ->
+                Logger.error("Failed to receive responses: #{inspect(reason)}")
+                {:error, reason, %{conn | mint: mint}}
+
+              {:error, reason} ->
+                Logger.error("Response error: #{inspect(reason)}")
+                {:error, reason, conn}
+            end
 
           {:error, mint, reason} ->
-            Logger.error("Failed to receive responses: #{inspect(reason)}")
+            Logger.error("Failed to send request: #{inspect(reason)}")
             {:error, reason, %{conn | mint: mint}}
+        end
+    end
+  end
 
-          {:error, reason} ->
-            Logger.error("Response error: #{inspect(reason)}")
-            {:error, reason, conn}
+  # Handle streaming request bodies
+  defp make_streaming_request(conn, path, method, headers, stream_fn, timeout) do
+    mint = conn.mint
+
+    Logger.info("Starting streaming request: #{method} #{path}")
+
+    # Start request with :stream as body
+    case Mint.HTTP1.request(mint, method, path, headers, :stream) do
+      {:ok, mint, request_ref} ->
+        # Stream the body chunks
+        case stream_body_chunks(mint, request_ref, stream_fn) do
+          {:ok, mint} ->
+            Logger.debug("Body streaming complete, waiting for response...")
+
+            # Now receive the response
+            case receive_responses(mint, request_ref, timeout, []) do
+              {:ok, mint, responses} ->
+                Logger.debug("Got #{length(responses)} response parts")
+                response = process_responses(responses)
+                {:ok, response, %{conn | mint: mint}}
+
+              {:error, mint, reason} ->
+                Logger.error("Failed to receive responses after streaming: #{inspect(reason)}")
+                {:error, reason, %{conn | mint: mint}}
+
+              {:error, reason} ->
+                Logger.error("Response error after streaming: #{inspect(reason)}")
+                {:error, reason, conn}
+            end
+
+          {:error, mint, reason} ->
+            Logger.error("Failed to stream body: #{inspect(reason)}")
+            {:error, reason, %{conn | mint: mint}}
         end
 
       {:error, mint, reason} ->
-        Logger.error("Failed to send request: #{inspect(reason)}")
+        Logger.error("Failed to start streaming request: #{inspect(reason)}")
         {:error, reason, %{conn | mint: mint}}
+    end
+  end
+
+  # Stream body chunks from the generator function
+  defp stream_body_chunks(mint, request_ref, stream_fn) do
+    case stream_fn.() do
+      {:ok, chunk, next_fn} when is_binary(chunk) ->
+        # Send this chunk
+        case Mint.HTTP1.stream_request_body(mint, request_ref, chunk) do
+          {:ok, mint} ->
+            # Continue with next chunk
+            stream_body_chunks(mint, request_ref, next_fn)
+
+          {:error, mint, reason} ->
+            Logger.error("Mint.HTTP1.stream_request_body failed: #{inspect(reason)}")
+            {:error, mint, reason}
+        end
+
+      :eof ->
+        # End of stream
+        Mint.HTTP1.stream_request_body(mint, request_ref, :eof)
+
+      {:error, reason} ->
+        Logger.error("Stream function returned error: #{inspect(reason)}")
+        {:error, mint, reason}
     end
   end
 
@@ -522,8 +595,14 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   defp process_responses(responses) do
     Enum.reduce(responses, %{status: nil, headers: [], body: ""}, fn
-      {:status, _ref, status}, acc ->
+      {:status, _ref, status}, acc when status >= 200 ->
+        # Only record final status codes (2xx, 3xx, 4xx, 5xx)
+        # Skip informational status codes like 100 Continue
         %{acc | status: status}
+
+      {:status, _ref, _status}, acc ->
+        # Ignore 1xx informational status codes
+        acc
 
       {:headers, _ref, headers}, acc ->
         %{acc | headers: acc.headers ++ headers}
