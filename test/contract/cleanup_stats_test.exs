@@ -225,11 +225,13 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
       # Query by date range
       stats =
         CleanupStats
-        |> Ash.Query.filter(expr(
-          tenant_id == ^tenant.id and
-            cleanup_date >= ^yesterday and
-            cleanup_date <= ^today
-        ))
+        |> Ash.Query.filter(
+          expr(
+            tenant_id == ^tenant.id and
+              cleanup_date >= ^yesterday and
+              cleanup_date <= ^today
+          )
+        )
         |> Ash.read!(authorize?: false)
 
       assert length(stats) == 1

@@ -50,7 +50,10 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
       assert is_float(stats.storage_freed_mb)
 
       # Verify cleanup stats recorded in database
-      cleanup_stats = CleanupStats |> Ash.Query.filter(expr(tenant_id == ^tenant.id)) |> Ash.read!(authorize?: false)
+      cleanup_stats =
+        CleanupStats
+        |> Ash.Query.filter(expr(tenant_id == ^tenant.id))
+        |> Ash.read!(authorize?: false)
 
       assert length(cleanup_stats) == 1
       cleanup_stat = hd(cleanup_stats)

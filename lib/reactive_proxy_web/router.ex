@@ -190,7 +190,7 @@ defmodule ReactiveProxyWeb.Router do
     scope "/dev" do
       pipe_through :browser
 
-      oban_dashboard "/oban"
+      oban_dashboard("/oban")
     end
   end
 end

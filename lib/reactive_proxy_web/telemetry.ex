@@ -129,7 +129,8 @@ defmodule ReactiveProxyWeb.Telemetry do
       ),
       counter("oban.job.stop.count",
         tags: [:worker, :queue, :state],
-        description: "Total number of jobs completed (by state: success, failure, cancelled, discard)"
+        description:
+          "Total number of jobs completed (by state: success, failure, cancelled, discard)"
       ),
       counter("oban.job.exception.count",
         tags: [:worker, :queue],
