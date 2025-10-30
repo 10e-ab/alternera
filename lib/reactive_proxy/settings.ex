@@ -137,4 +137,13 @@ defmodule ReactiveProxy.Settings do
     settings = get_settings(tenant_id)
     Map.get(settings, :ssl_skip_verification_hostnames, @default_empty_list)
   end
+
+  @doc """
+  Get save_large_payload_to_file_domains list for a tenant.
+  Returns list of domains that are allowed to use file storage for large payloads (>64KB).
+  """
+  def get_save_large_payload_to_file_domains(tenant_id \\ nil) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :save_large_payload_to_file_domains, @default_empty_list)
+  end
 end

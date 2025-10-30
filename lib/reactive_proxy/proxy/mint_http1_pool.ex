@@ -438,6 +438,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     # Check if body is a function (streaming) or regular body
     case body do
       stream_fn when is_function(stream_fn, 0) ->
+        Logger.debug("Handling streaming request body")
         make_streaming_request(conn, path, method, headers, stream_fn, timeout)
 
       regular_body ->

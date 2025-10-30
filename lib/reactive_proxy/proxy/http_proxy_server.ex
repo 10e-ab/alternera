@@ -466,7 +466,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, method, uri, version, remaining} ->
           # Now read headers from socket (they might be in remaining data)
           with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id),
-               {:ok, body} <- read_body(socket, headers, method) do
+               # NOTE: tenant_id and request_host are nil at this parsing stage
+               # Domain filtering will only work for HTTPS requests with full context
+               {:ok, body} <- read_body(socket, headers, method, nil, nil) do
             request_data = %{
               method: method,
               uri: uri,
@@ -500,7 +502,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            :gen_tcp.recv(socket, 0, timeout),
          {:ok, headers} <- read_headers(socket, connection_id),
          method_str = Atom.to_string(method),
-         {:ok, body} <- read_body(socket, headers, method_str) do
+         # NOTE: tenant_id and request_host are nil at this parsing stage
+         # Domain filtering will only work for HTTPS requests with full context
+         {:ok, body} <- read_body(socket, headers, method_str, nil, nil) do
       request_data = %{
         method: method_str,
         uri: uri,
@@ -653,7 +657,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_body(socket, headers, method) do
+  defp read_body(socket, headers, method, tenant_id, request_host) do
     # Methods that typically don't have a body
     no_body_methods = ["GET", "HEAD", "DELETE", "OPTIONS"]
 
@@ -690,7 +694,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         else
           Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
           # Start collector for chunked data (no content length known)
-          start_streaming_with_collector(socket, :chunked, headers)
+          start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
         end
 
       true ->
@@ -702,7 +706,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               "Large request body detected (#{content_length} bytes), using streaming with capture"
             )
 
-            start_streaming_with_collector(socket, content_length, headers)
+            start_streaming_with_collector(
+              socket,
+              content_length,
+              headers,
+              tenant_id,
+              request_host
+            )
           else
             # Buffer small bodies (< 1MB) in memory
             :inet.setopts(socket, packet: :raw)
@@ -716,16 +726,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Start streaming with StreamingBodyCollector for body capture
-  defp start_streaming_with_collector(socket, size_or_chunked, headers) do
+  defp start_streaming_with_collector(socket, size_or_chunked, headers, tenant_id, request_host) do
+    Logger.warning(
+      "🔴 [BODY CAPTURE] Starting streaming with body capture - size: #{inspect(size_or_chunked)}"
+    )
+
+    Logger.info(
+      "[STREAMING] Starting streaming with body capture - size: #{inspect(size_or_chunked)}"
+    )
+
     # Generate unique record ID for this collection
     record_id = Ecto.UUID.generate()
 
     # Get content type from headers
     content_type = get_content_type(headers)
 
-    # Start collector (tenant_id will be nil here, will be set during finalize)
+    # Get tenant's large payload domain configuration
+    save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
+
+    # Start collector with domain filtering configuration
     collector_opts = [
-      content_type: content_type
+      content_type: content_type,
+      tenant_id: tenant_id,
+      request_host: request_host,
+      save_large_payload_domains: save_large_payload_domains
     ]
 
     collector_opts =
@@ -738,11 +762,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
     collector = ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
+    Logger.debug("[STREAMING] Body collector started with domain filtering")
 
     # Create Agent to hold storage result after streaming completes
     {:ok, result_pid} = Agent.start_link(fn -> nil end)
+    Logger.debug("[STREAMING] Result Agent started")
 
     # Return streaming marker with collector and result holder
+    # The generator function will be created later by create_body_stream_function()
+    # when the body is actually needed for the upstream request
     {:ok, {:stream, size_or_chunked, socket, collector, result_pid}}
   end
 
@@ -754,72 +782,67 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end)
   end
 
+  # Fetch tenant's large payload domain configuration
+  defp get_tenant_large_payload_domains(tenant_id) do
+    ReactiveProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
+  end
+
   # Convert streaming body marker to storage result for recording
-  # New format: {:stream, size, socket, collector, result_pid} - streaming with capture
-  # Old format: {:stream, size, socket} - streaming without capture (backward compat)
+  # Format: {:stream, size, socket, collector, result_pid} - streaming with capture
   # Returns {body_or_storage_result, original_size} tuple
-  defp prepare_body_for_recording({:stream, size_or_chunked, _socket, _collector, result_pid}) do
+  # PUBLIC: Called from HttpExchangeRecorder after streaming completes
+  def prepare_body_for_recording({:stream, size_or_chunked, _socket, _collector, result_pid}) do
+    Logger.warning(
+      "🟢 [BODY CAPTURE] Retrieving body capture result from Agent - size: #{inspect(size_or_chunked)}"
+    )
+
     # Retrieve storage result from Agent (set by streaming generator at EOF)
-    storage_result = Agent.get(result_pid, & &1)
-    # Clean up Agent
-    Agent.stop(result_pid)
+    storage_result =
+      try do
+        result = Agent.get(result_pid, & &1)
+        Logger.warning("🟢 [BODY CAPTURE] Retrieved result from Agent: #{inspect(result)}")
+        result
+      rescue
+        error ->
+          Logger.error("Failed to retrieve streaming body result from Agent: #{inspect(error)}")
+          nil
+      end
+
+    # Clean up Agent if still alive
+    try do
+      Agent.stop(result_pid)
+    rescue
+      _ -> :ok
+    end
 
     case storage_result do
       nil ->
-        # Streaming failed or was aborted, use placeholder
-        size = if is_integer(size_or_chunked), do: size_or_chunked, else: nil
-        placeholder = create_streaming_placeholder(size_or_chunked)
-        {placeholder, size}
+        # Streaming failed or was aborted - this should not happen
+        Logger.error(
+          "Body capture failed for streaming upload (size: #{inspect(size_or_chunked)})"
+        )
+
+        size = if is_integer(size_or_chunked), do: size_or_chunked, else: 0
+        # Return empty body with error logged
+        {"", size}
 
       %{} = result ->
         # Successfully captured body content
-        {result, result.size}
+        {result, Map.get(result, :size, 0)}
     end
   end
 
-  # Backward compatibility: old 3-tuple format (streaming without capture)
-  defp prepare_body_for_recording({:stream, size_or_chunked, _socket}) do
-    placeholder = create_streaming_placeholder(size_or_chunked)
-    size = if is_integer(size_or_chunked), do: size_or_chunked, else: nil
-    {placeholder, size}
-  end
-
-  defp prepare_body_for_recording(body), do: {body, nil}
-
-  defp create_streaming_placeholder(size_or_chunked) do
-    case size_or_chunked do
-      :chunked ->
-        "[Streaming upload - chunked encoding - body not recorded]"
-
-      size when is_integer(size) ->
-        "[Streaming upload - #{format_bytes(size)} - body not recorded]"
-    end
-  end
+  def prepare_body_for_recording(body), do: {body, nil}
 
   defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} bytes"
   defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{div(bytes, 1024)} KB"
   defp format_bytes(bytes), do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
 
-  # Create a streaming function for reading body from socket
+  # Create a streaming function for reading body from socket with body capture
   # Returns a generator function that Mint can call repeatedly to get chunks
-  # New format: {:stream, size, socket, collector, result_pid} - with capture
-  # Old format: {:stream, size, socket} - without capture
-  defp create_body_stream_function(socket, size_or_chunked, collector \\ nil, result_pid \\ nil)
-
-  defp create_body_stream_function(socket, size_or_chunked, nil, nil) do
-    # Old format: pure streaming without capture
-    case size_or_chunked do
-      :chunked ->
-        create_chunked_stream_function(socket)
-
-      content_length when is_integer(content_length) ->
-        chunk_size = 64 * 1024
-        create_fixed_size_stream_function(socket, content_length, chunk_size)
-    end
-  end
-
+  # Format: {:stream, size, socket, collector, result_pid} - with capture
   defp create_body_stream_function(socket, size_or_chunked, collector, result_pid) do
-    # New format: tee streaming with body capture
+    # Tee streaming with body capture
     case size_or_chunked do
       :chunked ->
         create_tee_chunked_stream(socket, collector, result_pid)
@@ -899,6 +922,56 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # ==============================================================================
+  # STREAMING CLEANUP HELPER
+  # ==============================================================================
+
+  # Helper: Finalize collector and store partial result when size limit reached
+  # This is used when we stop collecting but want to save what we've collected so far
+  # NOTE: We don't stop the Agent here - it will be stopped by prepare_body_for_recording
+  # after the recording Task retrieves the result
+  defp finalize_and_store_partial(collector, result_pid) do
+    Logger.debug(
+      "Finalizing partial body collection: mode=#{collector.storage_mode}, size=#{collector.current_size}"
+    )
+
+    case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
+      {:ok, result} ->
+        Logger.warning(
+          "[FINALIZE PARTIAL] 🟢 Successfully finalized partial body: #{result.size} bytes, storage_type=#{result.storage_type}, content_type=#{result.content_type}, is_truncated=#{result.is_truncated}"
+        )
+
+        Agent.update(result_pid, fn _ -> result end)
+        Logger.warning("[FINALIZE PARTIAL] 🟢 Stored result in Agent #{inspect(result_pid)}")
+
+      {:error, reason} ->
+        Logger.error(
+          "[FINALIZE PARTIAL] ❌ Failed to finalize partial collector: #{inspect(reason)}, collector was in storage_mode=#{collector.storage_mode} with #{collector.current_size} bytes"
+        )
+
+        Agent.update(result_pid, fn _ -> nil end)
+
+        Logger.error(
+          "[FINALIZE PARTIAL] ❌ Stored nil in Agent #{inspect(result_pid)} due to error"
+        )
+    end
+
+    # Don't stop Agent - let prepare_body_for_recording handle it
+    :ok
+  end
+
+  # Helper: Clean up streaming resources on error or stop
+  # Cancels the collector (if not already cancelled) and stops the Agent process
+  defp cleanup_streaming_resources(collector, result_pid, cancel_collector \\ true) do
+    if cancel_collector do
+      ReactiveProxy.StreamingBodyCollector.cancel(collector)
+    end
+
+    Agent.update(result_pid, fn _ -> nil end)
+    Agent.stop(result_pid)
+    :ok
+  end
+
+  # ==============================================================================
   # TEE STREAM FUNCTIONS - Stream to both upstream AND body collector
   # ==============================================================================
 
@@ -936,29 +1009,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                       next_fn = create_tee_chunked_stream(socket, updated_collector, result_pid)
                       {:ok, chunk, next_fn}
 
-                    {:stop_collecting, _reason} ->
-                      # Collection stopped/failed, switch to pure streaming
-                      Logger.warning("Body collection stopped, continuing with pure streaming")
-                      Agent.put(result_pid, nil)
+                    {:stop_collecting, reason, updated_collector} ->
+                      # Collection stopped (size limit reached), finalize partial and switch to pure streaming
+                      Logger.warning(
+                        "Body collection stopped (#{inspect(reason)}), saving partial (#{updated_collector.current_size} bytes collected) and continuing with pure streaming"
+                      )
+
+                      finalize_and_store_partial(updated_collector, result_pid)
                       next_fn = create_chunked_stream_function(socket)
                       {:ok, chunk, next_fn}
                   end
 
                 {:error, reason} ->
-                  ReactiveProxy.StreamingBodyCollector.cancel(collector)
-                  Agent.put(result_pid, nil)
+                  cleanup_streaming_resources(collector, result_pid)
                   {:error, reason}
               end
 
             _ ->
-              ReactiveProxy.StreamingBodyCollector.cancel(collector)
-              Agent.put(result_pid, nil)
+              cleanup_streaming_resources(collector, result_pid)
               {:error, :invalid_chunk_size}
           end
 
         {:error, reason} ->
-          ReactiveProxy.StreamingBodyCollector.cancel(collector)
-          Agent.put(result_pid, nil)
+          cleanup_streaming_resources(collector, result_pid)
           {:error, reason}
       end
     end
@@ -967,8 +1040,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Tee stream for fixed content-length - reads in chunks and writes to both collector and upstream
   defp create_tee_fixed_stream(socket, total_size, bytes_read, chunk_size, collector, result_pid) do
     fn ->
+      Logger.debug("[TEE] Generator called - bytes_read: #{bytes_read}/#{total_size}")
+
       if bytes_read >= total_size do
         # All bytes read, finalize collection
+        Logger.debug("[TEE] All bytes read, finalizing collection")
         finalize_and_store(collector, result_pid)
         :eof
       else
@@ -978,13 +1054,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Read up to chunk_size or remaining bytes
         to_read = min(total_size - bytes_read, chunk_size)
 
+        Logger.debug(
+          "[TEE] Reading #{to_read} bytes from client socket (#{bytes_read}/#{total_size})"
+        )
+
         case socket_recv(socket, to_read, 30_000, is_ssl) do
           {:ok, chunk} ->
-            new_bytes_read = bytes_read + byte_size(chunk)
+            chunk_size_actual = byte_size(chunk)
+            new_bytes_read = bytes_read + chunk_size_actual
+
+            Logger.debug(
+              "[TEE] Read #{chunk_size_actual} bytes, total: #{new_bytes_read}/#{total_size}"
+            )
 
             # TEE: Write to collector
             case tee_to_collector(collector, chunk) do
               {:ok, updated_collector} ->
+                Logger.debug("[TEE] Chunk written to collector, returning for upstream")
                 # Return chunk for upstream + continue
                 next_fn =
                   create_tee_fixed_stream(
@@ -998,13 +1084,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                 {:ok, chunk, next_fn}
 
-              {:stop_collecting, _reason} ->
-                # Collection stopped/failed, switch to pure streaming
+              {:stop_collecting, reason, updated_collector} ->
+                # Collection stopped (size limit reached), finalize partial and switch to pure streaming
                 Logger.warning(
-                  "Body collection stopped at #{new_bytes_read} bytes, continuing with pure streaming"
+                  "[TEE] Body collection stopped at #{new_bytes_read} bytes: #{inspect(reason)}, saving partial (#{updated_collector.current_size} bytes collected) and switching to pure streaming"
                 )
 
-                Agent.put(result_pid, nil)
+                finalize_and_store_partial(updated_collector, result_pid)
 
                 next_fn =
                   create_fixed_size_stream_function(
@@ -1017,8 +1103,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             end
 
           {:error, reason} ->
-            ReactiveProxy.StreamingBodyCollector.cancel(collector)
-            Agent.put(result_pid, nil)
+            Logger.error("[TEE] Failed to read from client socket: #{inspect(reason)}")
+            cleanup_streaming_resources(collector, result_pid)
             {:error, reason}
         end
       end
@@ -1026,21 +1112,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Helper: Tee chunk to collector with error handling
-  # Returns {:ok, updated_collector} or {:stop_collecting, reason}
+  # Returns {:ok, updated_collector} or {:stop_collecting, reason, collector_with_partial_data}
   defp tee_to_collector(collector, chunk) do
     case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
       {:ok, updated} ->
         {:ok, updated}
 
-      {:error, :body_too_large} ->
-        Logger.info("Body exceeded 100MB limit, stopping collection but continuing proxy")
-        ReactiveProxy.StreamingBodyCollector.cancel(collector)
-        {:stop_collecting, :size_limit}
+      {:stop_collecting, reason, updated_collector} ->
+        # Collector decided to stop (e.g., size limit reached)
+        # Returns the collector with all data collected up to the stopping point
+        # DON'T cancel - the collector contains captured data that finalize_and_store_partial will save
+        {:stop_collecting, reason, updated_collector}
 
       {:error, reason} ->
         Logger.error("Body collection error: #{inspect(reason)}, continuing proxy")
         ReactiveProxy.StreamingBodyCollector.cancel(collector)
-        {:stop_collecting, reason}
+        {:stop_collecting, reason, collector}
     end
   end
 
@@ -1052,11 +1139,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Body collection completed: #{storage_result.storage_type}, size: #{storage_result.size}"
         )
 
-        Agent.put(result_pid, storage_result)
+        Agent.update(result_pid, fn _ -> storage_result end)
 
       {:error, reason} ->
         Logger.error("Failed to finalize body collection: #{inspect(reason)}")
-        Agent.put(result_pid, nil)
+        Agent.update(result_pid, fn _ -> nil end)
     end
   end
 
@@ -2061,7 +2148,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # parsed {:http_request, ...} tuples with binary strings (not charlists)
         :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
 
-        case parse_ssl_request(ssl_socket, client_ip) do
+        # Extract tenant_id from auth_info for domain filtering
+        tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
+
+        case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
           {:ok, request_data} ->
             # Add client_protocol to request_data
             request_data = Map.put(request_data, :client_protocol, "HTTP/1.1")
@@ -2163,14 +2253,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     # Only broadcast if recording is enabled
                     prepared_request =
                       if should_record do
-                        # Convert streaming body to placeholder for recording
-                        {recordable_body, original_body_size} =
-                          prepare_body_for_recording(request_data_with_rules.body)
+                        # For streaming bodies, just pass original size and keep the tuple
+                        # The body will be prepared for recording later, after streaming completes
+                        original_body_size =
+                          case request_data_with_rules.body do
+                            {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
+                              if is_integer(size_or_chunked), do: size_or_chunked, else: nil
 
-                        recordable_request = %{request_data_with_rules | body: recordable_body}
+                            _ ->
+                              nil
+                          end
 
                         HttpExchangeRecorder.broadcast_request(
-                          recordable_request,
+                          request_data_with_rules,
                           url,
                           user_id,
                           auth_info,
@@ -2354,7 +2449,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id) do
-    case parse_ssl_request(ssl_socket, client_ip) do
+    # For fully mocked requests, we don't have tenant_id context available
+    # Domain filtering won't apply here (mocked requests are special case)
+    case parse_ssl_request(ssl_socket, client_ip, nil, host) do
       {:ok, request_data} ->
         Logger.info(
           "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} (using mock ID: #{mock_mock_id})"
@@ -2680,12 +2777,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       prepared_request =
         if should_record do
-          # Convert streaming body to placeholder for recording
-          {recordable_body, original_body_size} = prepare_body_for_recording(request_data.body)
-          recordable_request = %{request_data | body: recordable_body}
+          # For streaming bodies, just pass original size and keep the tuple
+          # The body will be prepared for recording later, after streaming completes
+          original_body_size =
+            case request_data.body do
+              {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
+                if is_integer(size_or_chunked), do: size_or_chunked, else: nil
+
+              _ ->
+                nil
+            end
 
           HttpExchangeRecorder.broadcast_request(
-            recordable_request,
+            request_data,
             url,
             user_id,
             auth_info,
@@ -3299,8 +3403,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         do: Map.to_list(request_data.headers),
         else: request_data.headers
 
-    # Check if body is streaming
-    is_streaming = match?({:stream, _size, _socket}, request_data.body)
+    # Check if body is streaming (both old 3-tuple and new 5-tuple formats)
+    is_streaming = is_tuple(request_data.body) and elem(request_data.body, 0) == :stream
 
     # Remove hop-by-hop headers, Transfer-Encoding, and Expect
     # Also remove Content-Length (we'll add it back for buffered bodies only)
@@ -3378,12 +3482,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     body =
       case request_data.body do
         {:stream, size_or_chunked, socket, collector, result_pid} ->
-          # New format: streaming with body capture
-          create_body_stream_function(socket, size_or_chunked, collector, result_pid)
+          # Streaming with body capture - convert marker to generator function
+          Logger.debug(
+            "Converting streaming marker to generator (size: #{inspect(size_or_chunked)})"
+          )
 
-        {:stream, size_or_chunked, socket} ->
-          # Old format: pure streaming without capture
-          create_body_stream_function(socket, size_or_chunked)
+          create_body_stream_function(socket, size_or_chunked, collector, result_pid)
 
         regular_body ->
           regular_body
@@ -4017,7 +4121,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Parse SSL request from socket
   # IMPORTANT: Socket must be in :http_bin packet mode before calling this function
   # to ensure paths and headers are returned as binaries (not charlists)
-  defp parse_ssl_request(ssl_socket, client_ip) do
+  defp parse_ssl_request(ssl_socket, client_ip, tenant_id, request_host) do
     initial_timeout = get_timeout(:initial_request, 30_000)
 
     case :ssl.recv(ssl_socket, 0, initial_timeout) do
@@ -4027,7 +4131,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case read_ssl_headers(ssl_socket) do
           {:ok, headers} ->
-            case read_ssl_body(ssl_socket, headers) do
+            case read_ssl_body(ssl_socket, headers, tenant_id, request_host) do
               {:ok, body} ->
                 request_data = %{
                   method: to_string(method),
@@ -4268,7 +4372,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_ssl_body(ssl_socket, headers) do
+  defp read_ssl_body(ssl_socket, headers, tenant_id, request_host) do
     # Check if client expects 100-continue
     expects_continue =
       Enum.any?(headers, fn {key, value} ->
@@ -4292,21 +4396,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     content_length = get_content_length(headers)
 
     cond do
-      # If Transfer-Encoding: chunked is present, use streaming
+      # If Transfer-Encoding: chunked is present, use streaming with body capture
       transfer_encoding == "chunked" ->
-        Logger.info("Client using chunked transfer encoding (SSL), enabling streaming mode")
-        {:ok, {:stream, :chunked, ssl_socket}}
+        Logger.info(
+          "Client using chunked transfer encoding (SSL), enabling streaming with capture"
+        )
+
+        start_streaming_with_collector(ssl_socket, :chunked, headers, tenant_id, request_host)
 
       true ->
         # Regular content-length based reading
         if content_length > 0 do
           if content_length >= @streaming_threshold do
-            # Stream large bodies (>= 1MB)
+            # Stream large bodies (>= 1MB) with body capture
             Logger.info(
-              "Large SSL request body detected (#{content_length} bytes), using streaming mode"
+              "Large SSL request body detected (#{content_length} bytes), using streaming with capture"
             )
 
-            {:ok, {:stream, content_length, ssl_socket}}
+            start_streaming_with_collector(
+              ssl_socket,
+              content_length,
+              headers,
+              tenant_id,
+              request_host
+            )
           else
             # Buffer small bodies (< 1MB) in memory
             :ssl.setopts(ssl_socket, packet: :raw)

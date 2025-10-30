@@ -123,6 +123,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       rescue
         error ->
           Logger.error("Error recording HTTP exchange: #{inspect(error)}")
+          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
       end
     end)
   end
@@ -323,6 +324,49 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       "" ->
         create_empty_storage_result()
+
+      {:stream, _size_or_chunked, _socket, _collector, _result_pid} = streaming_tuple ->
+        # Streaming upload with body capture - extract captured body from Agent
+        {body_or_storage, original_body_size} =
+          ReactiveProxy.Proxy.HttpProxyServer.prepare_body_for_recording(streaming_tuple)
+
+        # If we got a storage result map (file-based storage), use it directly
+        case body_or_storage do
+          %{file_path: _} = storage_result ->
+            storage_result
+
+          # Binary body that was captured - store it
+          body when is_binary(body) ->
+            {decompressed_body, was_decompressed} =
+              BodyStorage.decompress_response_body(body, prepared_request.headers)
+
+            redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+
+            content_type =
+              ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+
+            case BodyStorage.store_body(
+                   redacted_body,
+                   content_type,
+                   record_id,
+                   tenant_id,
+                   prepared_request.headers,
+                   prepared_request.url,
+                   tenant,
+                   was_decompressed,
+                   original_body_size
+                 ) do
+              {:ok, result} ->
+                result
+
+              {:error, error} ->
+                Logger.error(
+                  "Failed to store request body for record #{record_id}: #{inspect(error)}"
+                )
+
+                %{create_empty_storage_result() | size: original_body_size || 0}
+            end
+        end
 
       body when is_binary(body) ->
         # Decompress request body if compressed (for consistency with response handling)

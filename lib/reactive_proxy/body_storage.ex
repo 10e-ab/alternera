@@ -114,7 +114,9 @@ defmodule ReactiveProxy.BodyStorage do
 
       true ->
         # Large payload from non-listed domain - truncate to 64KB and store inline
-        truncated_body = binary_part(body_to_store, 0, @inline_threshold)
+        # Use min to handle cases where body is smaller than threshold (e.g., streaming placeholders)
+        truncate_size = min(byte_size(body_to_store), @inline_threshold)
+        truncated_body = binary_part(body_to_store, 0, truncate_size)
         # Pass original size and mark as truncated
         store_inline(truncated_body, content_type, size, headers, true, was_decompressed)
     end
@@ -344,12 +346,20 @@ defmodule ReactiveProxy.BodyStorage do
 
     storage_type =
       cond do
-        # Check if it's binary content by type or content inspection
-        is_binary_content?(body, content_type) ->
+        # CRITICAL: Check for null bytes FIRST to prevent PostgreSQL database errors
+        # PostgreSQL text columns cannot store null bytes (0x00) even though they're valid UTF-8
+        # This must come before content_type checks because the actual byte content
+        # takes precedence over the Content-Type header
+        # (e.g., null bytes with Content-Type: application/x-www-form-urlencoded)
+        has_null_bytes?(body) ->
           :inline_binary
 
-        # Also check if the content isn't valid UTF-8 (would cause database errors)
+        # Check for invalid UTF-8 (would cause database errors)
         not String.valid?(body) ->
+          :inline_binary
+
+        # Check if it's binary content by type or content inspection
+        is_binary_content?(body, content_type) ->
           :inline_binary
 
         true ->
@@ -364,12 +374,18 @@ defmodule ReactiveProxy.BodyStorage do
       was_truncated_from_large ||
         (storage_type == :inline_binary && byte_size(body) > 4 * 1024)
 
+    # CRITICAL: Always use original_size - this represents the actual payload size
+    # sent over the wire (from Content-Length header or actual bytes for chunked).
+    # The body content may be truncated to 64KB for storage, but the size field
+    # should always reflect the true payload size for accurate metrics.
+    actual_size = original_size
+
     result = %{
       storage_type: storage_type,
       content: body,
       file_path: nil,
       content_type: content_type,
-      size: original_size,
+      size: actual_size,
       is_truncated: is_truncated,
       was_decompressed: was_decompressed
     }

@@ -58,6 +58,8 @@ defmodule ReactiveProxy.Application do
         ReactiveProxy.Proxy.WebSocketRecorder,
         # WebSocket session cleanup worker for periodic stale session removal
         ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
+        # Temp file cleanup worker for removing orphaned streaming body files
+        ReactiveProxy.TempFileCleanup,
         # Start settings cache before proxy server
         ReactiveProxy.SettingsCache,
         # Start a worker by calling: ReactiveProxy.Worker.start_link(arg)
