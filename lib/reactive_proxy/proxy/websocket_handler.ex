@@ -395,7 +395,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     # Encode and send to client socket
     case WebSocket.encode(session.websocket, frame) do
       {:ok, websocket, data} ->
-        :gen_tcp.send(session.client_socket, data)
+        send_to_socket(session.client_socket, data)
         %{session | websocket: websocket}
 
       {:error, websocket, reason} ->
@@ -509,19 +509,9 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     :gen_tcp.send(socket, data)
   end
 
-  defp send_to_socket({:sslsocket, _, _} = socket, data) do
+  defp send_to_socket(socket, data) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
     # SSL socket (tuple with :sslsocket tag)
     :ssl.send(socket, data)
-  end
-
-  defp send_to_socket(socket, data) do
-    # Try to detect socket type and send
-    try do
-      :ssl.send(socket, data)
-    rescue
-      _ ->
-        :gen_tcp.send(socket, data)
-    end
   end
 
   defp parse_frame_simple(data) do
