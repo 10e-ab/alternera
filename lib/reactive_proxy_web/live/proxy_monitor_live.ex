@@ -155,7 +155,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:recorded_total_count, total_count)
       |> assign(:recorded_time_range, time_range)
       |> assign(:new_messages_count, 0)
-      |> assign(:message_buffer, {[], []})
       |> assign(:circuit_breaker_open, false)
       |> assign(:message_count, 0)
       |> assign(:mount_time, System.system_time(:millisecond))
@@ -695,6 +694,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:hosts_loading, true)
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
+        |> assign(:passthrough_hosts_map, %{})
         |> stream(:passthrough_hosts, [], reset: true)
         |> then(fn socket ->
           # Only load data if we're on the passthrough tab
@@ -2026,7 +2026,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_loading, true)
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
-      # Reset stream when filtering
+      # Reset stream when filtering (also clear map to prevent memory leak)
+      |> assign(:passthrough_hosts_map, %{})
       |> stream(:passthrough_hosts, [], reset: true)
       |> push_patch(to: current_uri)
 
@@ -2049,7 +2050,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_sort_by, new_sort_by)
       |> assign(:hosts_sort_order, new_sort_order)
       |> assign(:hosts_loading, true)
-      # Reset stream when sorting changes
+      # Reset stream when sorting changes (also clear map to prevent memory leak)
+      |> assign(:passthrough_hosts_map, %{})
       |> stream(:passthrough_hosts, [], reset: true)
 
     send(self(), :load_hosts_data)
@@ -2776,6 +2778,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:hosts_loading, true)
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
+      |> assign(:passthrough_hosts_map, %{})
       |> stream(:passthrough_hosts, [], reset: true)
       |> push_patch(to: current_uri)
 
@@ -4074,9 +4077,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             status
             |> String.split(",")
             |> Enum.map(&String.trim/1)
-            |> Enum.map(&String.to_integer/1)
+            |> Enum.flat_map(fn code ->
+              case Integer.parse(code) do
+                {int, ""} ->
+                  [int]
 
-          Ash.Query.filter(query, status_code in ^status_codes)
+                {_int, _remainder} ->
+                  Logger.warning("Invalid status code format, ignoring: #{inspect(code)}")
+                  []
+
+                :error ->
+                  Logger.warning("Invalid status code format, ignoring: #{inspect(code)}")
+                  []
+              end
+            end)
+
+          if status_codes == [] do
+            query
+          else
+            Ash.Query.filter(query, status_code in ^status_codes)
+          end
 
         _ ->
           query
@@ -5178,6 +5198,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp parse_pause_param("false"), do: false
   defp parse_pause_param(value) when is_boolean(value), do: value
   defp parse_pause_param(_), do: false
+
+  # Safely parse an integer from a string, returning default on error
+  defp safe_parse_integer(value, default) when is_integer(value), do: value
+
+  defp safe_parse_integer(value, default) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> default
+    end
+  end
+
+  defp safe_parse_integer(_, default), do: default
 
   # Apply size comparison with tolerance for unit-based equality
   defp apply_size_filter(actual_size, operator, target_size, unit) do
