@@ -1307,10 +1307,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "[Conn #{connection_id}] Headers provided: #{inspect(Map.keys(request_data.headers))}"
         )
 
+        # Record authentication failure (tenant_id will be nil since auth failed)
+        # This is important for security auditing and debugging auth issues
+        url = build_url(request_data)
+
+        # Create minimal auth_info for unauthenticated requests
+        auth_info = %{
+          ip: request_data.client_ip,
+          method: "none",
+          tenant_id: nil
+        }
+
+        # Always record authentication failures for security auditing
+        # We don't check should_record_exchange since this is a security event
+        prepared_request =
+          HttpExchangeRecorder.broadcast_request(
+            request_data,
+            url,
+            nil,
+            # user_id
+            auth_info,
+            nil
+          )
+
+        error_reason = "Authentication failed: #{inspect(reason)}"
+
+        HttpExchangeRecorder.record_failed_exchange_async(
+          prepared_request,
+          error_reason,
+          0,
+          407,
+          "Proxy Authentication Required",
+          "text/plain"
+        )
+
         # Send 407 Proxy Authentication Required
         response = ReactiveProxy.Proxy.Authenticator.build_auth_required_response()
-        :gen_tcp.send(socket, response)
-        :gen_tcp.close(socket)
+        send_to_socket(socket, response)
+        close_socket(socket)
     end
   end
 
@@ -2699,6 +2733,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.info("[HTTP/2] Allowing h2c upgrade for tenant #{tenant_id}")
         # TODO: Implement actual h2c upgrade handling
         # For now, reject with 501 Not Implemented
+
+        # Record this limitation rejection
+        url = build_url(request_data)
+        auth_info = Map.get(request_data, :auth_info, %{})
+        user_id = Map.get(request_data, :user_id)
+
+        should_record = should_record_exchange(request_data, tenant_id)
+
+        if should_record do
+          prepared_request =
+            HttpExchangeRecorder.broadcast_request(
+              request_data,
+              url,
+              user_id,
+              auth_info,
+              nil
+            )
+
+          error_reason = "HTTP/2 cleartext (h2c) upgrade not yet implemented"
+
+          HttpExchangeRecorder.record_failed_exchange_async(
+            prepared_request,
+            error_reason,
+            0,
+            501,
+            "HTTP/2 upgrade not yet implemented",
+            "text/plain"
+          )
+        end
+
         response = """
         HTTP/1.1 501 Not Implemented\r
         Content-Type: text/plain\r
@@ -2707,7 +2771,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         HTTP/2 upgrade not yet implemented
         """
 
-        :gen_tcp.send(socket, response)
+        send_to_socket(socket, response)
 
       _ ->
         # Reject HTTP/2 upgrade, strip headers and process as HTTP/1.1
@@ -3047,6 +3111,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         "[WebSocket] WebSocket support is disabled for tenant #{tenant_id}, rejecting upgrade"
       )
 
+      # Build URL for recording
+      url = build_websocket_url(request_data)
+
+      # Record this rejection if recording is enabled
+      should_record = should_record_exchange(request_data, tenant_id)
+
+      Logger.debug(
+        "[WebSocket] Recording enabled: #{should_record} for tenant #{tenant_id}, will #{if should_record, do: "record", else: "skip"} rejection"
+      )
+
+      if should_record do
+        Logger.info("[WebSocket] Recording rejected upgrade for #{url}")
+
+        # Broadcast the request
+        prepared_request =
+          HttpExchangeRecorder.broadcast_request(
+            request_data,
+            url,
+            user_id,
+            auth_info,
+            nil
+          )
+
+        # Record as a failed exchange with 403 status
+        error_reason = "WebSocket support is disabled for this tenant"
+
+        HttpExchangeRecorder.record_failed_exchange_async(
+          prepared_request,
+          error_reason,
+          0,
+          403,
+          error_reason,
+          "text/plain"
+        )
+
+        Logger.info("[WebSocket] Rejected upgrade recorded to database")
+      end
+
       response = """
       HTTP/1.1 403 Forbidden\r
       Content-Type: text/plain\r
@@ -3056,8 +3158,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       WebSocket support is disabled for this tenant.
       """
 
-      :gen_tcp.send(socket, response)
-      :gen_tcp.close(socket)
+      send_to_socket(socket, response)
+      close_socket(socket)
       :ok
     else
       # Build the upstream WebSocket URL
@@ -3357,8 +3459,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :gen_tcp.send(socket, data)
   end
 
-  defp send_to_socket({:sslsocket, _, _} = socket, data) do
+  defp send_to_socket(socket, data) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
     :ssl.send(socket, data)
+  end
+
+  defp close_socket(socket) when is_port(socket) do
+    :gen_tcp.close(socket)
+  end
+
+  defp close_socket(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
+    :ssl.close(socket)
   end
 
   defp generate_session_id do

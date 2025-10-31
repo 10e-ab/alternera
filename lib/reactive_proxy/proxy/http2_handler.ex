@@ -656,6 +656,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               "[HTTP/2] Stream #{stream.id} rejecting HTTP/2 request - tenant #{tenant_id} has client_protocol_preference: http1_only"
             )
 
+            # Record this policy enforcement rejection
+            prepared_request =
+              HttpExchangeRecorder.broadcast_request(
+                request_data,
+                url,
+                user_id,
+                auth_info
+              )
+
+            error_reason =
+              "HTTP/2 not allowed - tenant has client_protocol_preference: http1_only"
+
+            HttpExchangeRecorder.record_failed_exchange_async(
+              prepared_request,
+              error_reason,
+              0,
+              421,
+              "Misdirected Request - HTTP/2 not allowed for this tenant",
+              "text/plain"
+            )
+
             {:error, {421, "Misdirected Request - HTTP/2 not allowed for this tenant"}}
 
           :auto ->
