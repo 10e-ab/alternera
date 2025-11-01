@@ -2865,7 +2865,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       # Make upstream request with tenant isolation
-      case make_upstream_request(request_data, url, tenant_id) do
+      # Pass client socket to enable response streaming for large/chunked responses
+      case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
         {:ok, {response, retry_count}} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -2917,6 +2918,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               response_with_content_length
             end
 
+          # Check if response was already streamed to client
+          was_streamed = Map.has_key?(final_response, :streamed_bytes)
+
           # Only record if recording is enabled
           if should_record do
             HttpExchangeRecorder.record_exchange_async(
@@ -2927,8 +2931,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
           end
 
-          # Send response back to client
-          send_response_to_client(socket, final_response)
+          # Send response back to client (unless already streamed)
+          if was_streamed do
+            Logger.debug(
+              "Response already streamed to client (#{final_response.streamed_bytes} bytes), skipping send"
+            )
+          else
+            send_response_to_client(socket, final_response)
+          end
 
         {:error, reason} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -2996,8 +3006,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Make upstream request without recording (with tenant isolation)
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    case make_upstream_request(request_data, url, tenant_id) do
+    # Enable response streaming for passthrough as well
+    case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
       {:ok, {response, _retry_count}} ->
+        # Check if response was streamed
+        was_streamed = Map.has_key?(response, :streamed_bytes)
         # Track successful HTTP passthrough
         if tenant_id && request_start_time do
           response_time_ms = System.monotonic_time(:millisecond) - request_start_time
@@ -3054,8 +3067,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             response
           end
 
-        # Send response back to client without recording
-        send_response_to_client(socket, final_response)
+        # Send response back to client without recording (unless already streamed)
+        if was_streamed do
+          Logger.debug(
+            "Passthrough response already streamed to client (#{final_response.streamed_bytes} bytes)"
+          )
+        else
+          send_response_to_client(socket, final_response)
+        end
 
       {:error, reason} ->
         Logger.error("Failed to make passthrough request: #{inspect(reason)}")
@@ -3506,7 +3525,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_request(request_data, url, tenant_id) do
+  defp make_upstream_request(request_data, url, tenant_id, opts \\ []) do
+    client_socket = Keyword.get(opts, :client_socket)
+
     # Headers can be either a map (HTTP/1) or list of tuples (HTTP/2)
     headers =
       if is_map(request_data.headers),
@@ -3603,22 +3624,169 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           regular_body
       end
 
-    # Use the adapter to switch between Req and Mint with tenant isolation
-    case ReactiveProxy.Proxy.HttpClientAdapter.request(
-           String.to_atom(method),
-           url,
-           headers,
-           body,
-           opts
-         ) do
-      {:ok, %Req.Response{} = response} ->
-        # Extract retry_count from response private metadata
-        retry_count = get_in(response.private, [:retry_count]) || 0
-        {:ok, {response, retry_count}}
+    # Setup response streaming callback if client_socket provided
+    # This will stream large/chunked responses directly to client
+    {opts, streaming_state} =
+      if client_socket do
+        # Create streaming state to track headers and streaming status
+        streaming_state = %{
+          socket: client_socket,
+          headers_sent: false,
+          bytes_received: 0,
+          status: nil,
+          response_headers: []
+        }
 
-      {:error, reason} ->
-        {:error, reason}
+        # Create callback that streams response chunks
+        callback = fn message ->
+          send(self(), {:streaming_response, message})
+          :ok
+        end
+
+        {Keyword.put(opts, :response_callback, callback), streaming_state}
+      else
+        {opts, nil}
+      end
+
+    # Use the adapter to switch between Req and Mint with tenant isolation
+    result =
+      case ReactiveProxy.Proxy.HttpClientAdapter.request(
+             String.to_atom(method),
+             url,
+             headers,
+             body,
+             opts
+           ) do
+        {:ok, %Req.Response{} = response} ->
+          # If we were streaming, collect the chunks
+          final_response =
+            if streaming_state do
+              # Process any queued streaming messages
+              {final_state, chunks_count} = process_streaming_messages(streaming_state, response)
+
+              Logger.debug(
+                "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
+              )
+
+              # Return response with metadata but no body (already streamed)
+              Map.put(response, :streamed_bytes, final_state.bytes_received)
+            else
+              response
+            end
+
+          # Extract retry_count from response private metadata
+          retry_count = get_in(final_response.private, [:retry_count]) || 0
+          {:ok, {final_response, retry_count}}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+
+    result
+  end
+
+  # Process streaming response messages
+  defp process_streaming_messages(state, response) do
+    process_streaming_loop(state, response, 0)
+  end
+
+  defp process_streaming_loop(state, response, chunks_count) do
+    receive do
+      {:streaming_response, {:headers, headers}} ->
+        Logger.debug("Received response headers via streaming callback")
+
+        # Send status line and headers with chunked encoding if this is a large/chunked response
+        new_state =
+          if should_stream_response?(headers) do
+            Logger.info(
+              "Streaming response (chunked or large), sending headers with Transfer-Encoding: chunked"
+            )
+
+            send_streaming_response_headers(state.socket, response.status, headers)
+            %{state | headers_sent: true, response_headers: headers}
+          else
+            %{state | response_headers: headers}
+          end
+
+        process_streaming_loop(new_state, response, chunks_count)
+
+      {:streaming_response, {:data, chunk}} ->
+        # Stream chunk to client if headers were sent (streaming mode)
+        new_state =
+          if state.headers_sent do
+            send_chunked_data(state.socket, chunk)
+            %{state | bytes_received: state.bytes_received + byte_size(chunk)}
+          else
+            # Buffering mode - chunks will be in response.body
+            %{state | bytes_received: state.bytes_received + byte_size(chunk)}
+          end
+
+        process_streaming_loop(new_state, response, chunks_count + 1)
+    after
+      0 ->
+        # No more messages, streaming complete
+        if state.headers_sent do
+          # Send final chunk to signal end
+          send_chunked_terminator(state.socket)
+        end
+
+        {state, chunks_count}
     end
+  end
+
+  # Send response headers with Transfer-Encoding: chunked
+  defp send_streaming_response_headers(socket, status, headers) do
+    # Send status line
+    status_line = "HTTP/1.1 #{status} #{get_status_text(status)}\r\n"
+    send_to_socket(socket, status_line)
+
+    # Filter headers and add Transfer-Encoding: chunked
+    filtered_headers =
+      headers
+      |> Enum.reject(fn {key, _values} ->
+        # Remove headers we'll set ourselves
+        String.downcase(key) in [
+          "transfer-encoding",
+          "content-length",
+          "connection",
+          "keep-alive",
+          "proxy-authenticate",
+          "proxy-authorization",
+          "trailer",
+          "upgrade",
+          "proxy-connection"
+        ]
+      end)
+
+    # Send filtered headers
+    Enum.each(filtered_headers, fn {key, values} ->
+      Enum.each(List.wrap(values), fn value ->
+        header_line = "#{key}: #{value}\r\n"
+        send_to_socket(socket, header_line)
+      end)
+    end)
+
+    # Add Transfer-Encoding: chunked
+    send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
+
+    # End headers
+    send_to_socket(socket, "\r\n")
+  end
+
+  # Send a data chunk in chunked transfer encoding format
+  defp send_chunked_data(socket, data) do
+    chunk_size = byte_size(data)
+
+    # Format: <size in hex>\r\n<data>\r\n
+    chunk_header = Integer.to_string(chunk_size, 16) <> "\r\n"
+    send_to_socket(socket, chunk_header)
+    send_to_socket(socket, data)
+    send_to_socket(socket, "\r\n")
+  end
+
+  # Send final 0-size chunk to signal end of chunked response
+  defp send_chunked_terminator(socket) do
+    send_to_socket(socket, "0\r\n\r\n")
   end
 
   defp send_response_to_client(socket, %Req.Response{} = response) do

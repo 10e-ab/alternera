@@ -435,7 +435,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     ]
   end
 
-  defp make_request(conn, path, method, headers, body, timeout, response_callback \\ nil) do
+  defp make_request(conn, path, method, headers, body, timeout, response_callback) do
     mint = conn.mint
     method = normalize_method(method)
 
@@ -504,7 +504,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
          headers,
          stream_fn,
          timeout,
-         response_callback \\ nil
+         response_callback
        ) do
     mint = conn.mint
 
