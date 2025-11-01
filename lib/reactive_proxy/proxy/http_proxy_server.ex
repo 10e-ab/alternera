@@ -3624,7 +3624,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp send_response_to_client(socket, %Req.Response{} = response) do
     # Send status line
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
-    :gen_tcp.send(socket, status_line)
+    send_to_socket(socket, status_line)
 
     # Prepare body
     body_binary =
@@ -3669,21 +3669,53 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
       Enum.each(values, fn value ->
         header_line = "#{key}: #{value}\r\n"
-        :gen_tcp.send(socket, header_line)
+        send_to_socket(socket, header_line)
       end)
     end)
 
     # Add Content-Length header
     content_length_line = "Content-Length: #{byte_size(body_binary)}\r\n"
-    :gen_tcp.send(socket, content_length_line)
+    send_to_socket(socket, content_length_line)
 
     # End headers
-    :gen_tcp.send(socket, "\r\n")
+    send_to_socket(socket, "\r\n")
 
     # Send body
     if byte_size(body_binary) > 0 do
-      :gen_tcp.send(socket, body_binary)
+      send_to_socket(socket, body_binary)
     end
+  end
+
+  # Helper to determine if a response should be streamed
+  defp should_stream_response?(headers) do
+    # Check for Transfer-Encoding: chunked
+    chunked? =
+      Enum.any?(headers, fn {key, values} ->
+        String.downcase(key) == "transfer-encoding" &&
+          Enum.any?(List.wrap(values), fn v -> String.downcase(v) =~ "chunked" end)
+      end)
+
+    # Check for large Content-Length (>= 1MB threshold)
+    large_content? =
+      Enum.any?(headers, fn {key, values} ->
+        if String.downcase(key) == "content-length" do
+          case List.wrap(values) do
+            [value | _] ->
+              case Integer.parse(value) do
+                # 1MB
+                {size, _} -> size >= 1_048_576
+                :error -> false
+              end
+
+            _ ->
+              false
+          end
+        else
+          false
+        end
+      end)
+
+    chunked? || large_content?
   end
 
   # Legacy function for backward compatibility

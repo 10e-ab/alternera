@@ -49,15 +49,21 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   @doc """
   Make an HTTP request using the pool.
+
+  Options:
+    * `:response_callback` - Optional function called for each response chunk.
+      Function receives `{:headers, headers}` or `{:data, chunk}` and must return `:ok`.
+      When provided, response body will not be buffered.
   """
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     pool_timeout = Keyword.get(opts, :pool_timeout, 5_000)
     receive_timeout = Keyword.get(opts, :timeout, 30_000)
     conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 10_000)
     tenant_id = Keyword.get(opts, :tenant_id, "default")
+    response_callback = Keyword.get(opts, :response_callback)
 
     Logger.debug(
-      "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}"
+      "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}, streaming: #{inspect(response_callback != nil)}"
     )
 
     NimblePool.checkout!(
@@ -109,7 +115,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
             end
 
           # Make the request
-          case make_request(conn, path, method, headers, body, receive_timeout) do
+          case make_request(conn, path, method, headers, body, receive_timeout, response_callback) do
             {:ok, response, conn} ->
               duration = System.monotonic_time(:millisecond) - start_time
               Logger.debug("HTTP/1.1 request completed in #{duration}ms")
@@ -429,17 +435,19 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     ]
   end
 
-  defp make_request(conn, path, method, headers, body, timeout) do
+  defp make_request(conn, path, method, headers, body, timeout, response_callback \\ nil) do
     mint = conn.mint
     method = normalize_method(method)
 
-    Logger.debug("Making request: #{method} #{path}")
+    Logger.debug(
+      "Making request: #{method} #{path}, response streaming: #{inspect(response_callback != nil)}"
+    )
 
     # Check if body is a function (streaming) or regular body
     case body do
       stream_fn when is_function(stream_fn, 0) ->
         Logger.debug("Handling streaming request body")
-        make_streaming_request(conn, path, method, headers, stream_fn, timeout)
+        make_streaming_request(conn, path, method, headers, stream_fn, timeout, response_callback)
 
       regular_body ->
         # Stay in passive mode and use recv
@@ -447,20 +455,38 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           {:ok, mint, request_ref} ->
             Logger.debug("Request sent, waiting for response...")
 
-            case receive_responses(mint, request_ref, timeout, []) do
-              {:ok, mint, responses} ->
-                Logger.debug("Got #{length(responses)} response parts")
-                # Process responses into a single response structure
-                response = process_responses(responses)
-                {:ok, response, %{conn | mint: mint}}
+            # If we have a response callback, stream the response
+            # Otherwise buffer it
+            if response_callback do
+              case receive_streaming_responses(mint, request_ref, timeout, response_callback) do
+                {:ok, mint, response_summary} ->
+                  Logger.debug("Streaming response complete")
+                  {:ok, response_summary, %{conn | mint: mint}}
 
-              {:error, mint, reason} ->
-                Logger.error("Failed to receive responses: #{inspect(reason)}")
-                {:error, reason, %{conn | mint: mint}}
+                {:error, mint, reason} ->
+                  Logger.error("Failed to stream responses: #{inspect(reason)}")
+                  {:error, reason, %{conn | mint: mint}}
 
-              {:error, reason} ->
-                Logger.error("Response error: #{inspect(reason)}")
-                {:error, reason, conn}
+                {:error, reason} ->
+                  Logger.error("Streaming response error: #{inspect(reason)}")
+                  {:error, reason, conn}
+              end
+            else
+              case receive_responses(mint, request_ref, timeout, []) do
+                {:ok, mint, responses} ->
+                  Logger.debug("Got #{length(responses)} response parts")
+                  # Process responses into a single response structure
+                  response = process_responses(responses)
+                  {:ok, response, %{conn | mint: mint}}
+
+                {:error, mint, reason} ->
+                  Logger.error("Failed to receive responses: #{inspect(reason)}")
+                  {:error, reason, %{conn | mint: mint}}
+
+                {:error, reason} ->
+                  Logger.error("Response error: #{inspect(reason)}")
+                  {:error, reason, conn}
+              end
             end
 
           {:error, mint, reason} ->
@@ -471,7 +497,15 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   # Handle streaming request bodies
-  defp make_streaming_request(conn, path, method, headers, stream_fn, timeout) do
+  defp make_streaming_request(
+         conn,
+         path,
+         method,
+         headers,
+         stream_fn,
+         timeout,
+         response_callback \\ nil
+       ) do
     mint = conn.mint
 
     Logger.info("Starting streaming request: #{method} #{path}")
@@ -484,20 +518,36 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           {:ok, mint} ->
             Logger.debug("Body streaming complete, waiting for response...")
 
-            # Now receive the response
-            case receive_responses(mint, request_ref, timeout, []) do
-              {:ok, mint, responses} ->
-                Logger.debug("Got #{length(responses)} response parts")
-                response = process_responses(responses)
-                {:ok, response, %{conn | mint: mint}}
+            # Now receive the response (streaming or buffered)
+            if response_callback do
+              case receive_streaming_responses(mint, request_ref, timeout, response_callback) do
+                {:ok, mint, response_summary} ->
+                  Logger.debug("Streaming response complete")
+                  {:ok, response_summary, %{conn | mint: mint}}
 
-              {:error, mint, reason} ->
-                Logger.error("Failed to receive responses after streaming: #{inspect(reason)}")
-                {:error, reason, %{conn | mint: mint}}
+                {:error, mint, reason} ->
+                  Logger.error("Failed to stream responses after request: #{inspect(reason)}")
+                  {:error, reason, %{conn | mint: mint}}
 
-              {:error, reason} ->
-                Logger.error("Response error after streaming: #{inspect(reason)}")
-                {:error, reason, conn}
+                {:error, reason} ->
+                  Logger.error("Streaming response error after request: #{inspect(reason)}")
+                  {:error, reason, conn}
+              end
+            else
+              case receive_responses(mint, request_ref, timeout, []) do
+                {:ok, mint, responses} ->
+                  Logger.debug("Got #{length(responses)} response parts")
+                  response = process_responses(responses)
+                  {:ok, response, %{conn | mint: mint}}
+
+                {:error, mint, reason} ->
+                  Logger.error("Failed to receive responses after streaming: #{inspect(reason)}")
+                  {:error, reason, %{conn | mint: mint}}
+
+                {:error, reason} ->
+                  Logger.error("Response error after streaming: #{inspect(reason)}")
+                  {:error, reason, conn}
+              end
             end
 
           {:error, mint, reason} ->
@@ -594,29 +644,124 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     end)
   end
 
+  # Receive responses with streaming callback
+  # Calls callback for each chunk instead of buffering
+  defp receive_streaming_responses(mint, ref, timeout, callback) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    initial_state = %{status: nil, headers: [], bytes_received: 0}
+    receive_streaming_loop(mint, ref, deadline, callback, initial_state)
+  end
+
+  defp receive_streaming_loop(mint, ref, deadline, callback, state) do
+    now = System.monotonic_time(:millisecond)
+    remaining = max(0, deadline - now)
+
+    if remaining == 0 do
+      Logger.warning("Response streaming timeout")
+      {:error, mint, :timeout}
+    else
+      case Mint.HTTP1.recv(mint, 0, remaining) do
+        {:ok, mint, responses} ->
+          # Filter responses for our request ref
+          ref_responses =
+            Enum.filter(responses, fn
+              {_type, ^ref, _data} -> true
+              {_type, ^ref} -> true
+              _ -> false
+            end)
+
+          # Process each response part
+          {new_state, continue?} =
+            Enum.reduce(ref_responses, {state, true}, fn response, {acc, cont} ->
+              case response do
+                {:status, _ref, status} when status >= 200 ->
+                  # Store final status (skip 1xx informational)
+                  {%{acc | status: status}, cont}
+
+                {:status, _ref, _status} ->
+                  # Ignore 1xx informational status codes
+                  {acc, cont}
+
+                {:headers, _ref, headers} ->
+                  # Store headers and notify callback
+                  new_state = %{acc | headers: acc.headers ++ headers}
+                  callback.({:headers, headers})
+                  {new_state, cont}
+
+                {:data, _ref, data} ->
+                  # Stream data chunk via callback
+                  callback.({:data, data})
+                  {%{acc | bytes_received: acc.bytes_received + byte_size(data)}, cont}
+
+                {:done, _ref} ->
+                  # Response complete
+                  {acc, false}
+
+                _ ->
+                  {acc, cont}
+              end
+            end)
+
+          if continue? do
+            # Continue receiving
+            receive_streaming_loop(mint, ref, deadline, callback, new_state)
+          else
+            # Done - return summary without body
+            Logger.debug(
+              "Streaming response complete, #{new_state.bytes_received} bytes received"
+            )
+
+            response_summary = %{
+              status: new_state.status,
+              headers: new_state.headers,
+              # No body - streamed via callback
+              body: "",
+              bytes_received: new_state.bytes_received
+            }
+
+            {:ok, mint, response_summary}
+          end
+
+        {:error, mint, %Mint.TransportError{reason: :timeout}, _responses} ->
+          Logger.error("Response streaming transport timeout")
+          {:error, mint, %Mint.TransportError{reason: :timeout}}
+
+        {:error, mint, reason, _responses} ->
+          Logger.error("Response streaming error: #{inspect(reason)}")
+          {:error, mint, reason}
+      end
+    end
+  end
+
   defp process_responses(responses) do
-    Enum.reduce(responses, %{status: nil, headers: [], body: ""}, fn
-      {:status, _ref, status}, acc when status >= 200 ->
-        # Only record final status codes (2xx, 3xx, 4xx, 5xx)
-        # Skip informational status codes like 100 Continue
-        %{acc | status: status}
+    # Use iodata list for O(n) performance instead of O(n²) binary concatenation
+    result =
+      Enum.reduce(responses, %{status: nil, headers: [], body: []}, fn
+        {:status, _ref, status}, acc when status >= 200 ->
+          # Only record final status codes (2xx, 3xx, 4xx, 5xx)
+          # Skip informational status codes like 100 Continue
+          %{acc | status: status}
 
-      {:status, _ref, _status}, acc ->
-        # Ignore 1xx informational status codes
-        acc
+        {:status, _ref, _status}, acc ->
+          # Ignore 1xx informational status codes
+          acc
 
-      {:headers, _ref, headers}, acc ->
-        %{acc | headers: acc.headers ++ headers}
+        {:headers, _ref, headers}, acc ->
+          %{acc | headers: acc.headers ++ headers}
 
-      {:data, _ref, data}, acc ->
-        %{acc | body: acc.body <> data}
+        {:data, _ref, data}, acc ->
+          # Accumulate as iodata list for O(n) performance
+          %{acc | body: [acc.body, data]}
 
-      {:done, _ref}, acc ->
-        acc
+        {:done, _ref}, acc ->
+          acc
 
-      _, acc ->
-        acc
-    end)
+        _, acc ->
+          acc
+      end)
+
+    # Convert iodata to binary at the end (single operation)
+    %{result | body: IO.iodata_to_binary(result.body)}
   end
 
   defp normalize_method(method) when is_binary(method), do: String.upcase(method)
