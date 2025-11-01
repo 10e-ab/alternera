@@ -6170,36 +6170,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                load_opts
              ) do
           {:ok, loaded_exchange} ->
-            # Debug logging to see what's actually loaded
-            require Logger
-
-            req_body = Map.get(loaded_exchange, :request_text_body)
-
-            req_body_preview =
-              if is_binary(req_body), do: String.slice(req_body, 0, 100), else: inspect(req_body)
-
-            resp_body = Map.get(loaded_exchange, :response_text_body)
-
-            resp_body_preview =
-              if is_binary(resp_body),
-                do: String.slice(resp_body, 0, 100),
-                else: inspect(resp_body)
-
-            Logger.debug("""
-            [ProxyMonitor] Loaded exchange #{loaded_exchange.id}:
-              request_text_body: #{req_body_preview}
-              request_storage_type: #{inspect(loaded_exchange.request_storage_type)}
-              request_body_decompressed: #{inspect(Map.get(loaded_exchange, :request_body_decompressed))}
-              response_text_body: #{resp_body_preview}
-              response_storage_type: #{inspect(loaded_exchange.response_storage_type)}
-              response_body_decompressed: #{inspect(Map.get(loaded_exchange, :response_body_decompressed))}
-            """)
-
             # Pass the exchange directly, just add expanded state
+            # CRITICAL: Preserve the row_id for broadcast exchanges
+            # For broadcast exchanges, row_id != exchange.id (it's temp_request_id)
+            # We must preserve it so LiveView can find the DOM element
             detailed_exchange =
               loaded_exchange
               |> Map.put(:expanded, true)
               |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+              |> Map.put(:row_id, row_id)
 
             # Update the stream item with the detailed data
             socket

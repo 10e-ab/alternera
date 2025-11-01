@@ -210,7 +210,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <tr
               :for={{dom_id, exchange} <- @stream}
               id={dom_id}
-              data-row-id={exchange.id}
+              data-row-id={Map.get(exchange, :row_id, exchange.id)}
               class={[
                 "group transition-all duration-150",
                 if(Map.get(exchange, :expanded, false),
@@ -984,8 +984,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         ><%= @content %></pre>
       </div>
 
-      <div :if={@storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-        Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+      <div :if={@storage_type == :file} class="mt-2 flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+        </span>
+        <button
+          phx-click="download_body"
+          phx-value-record-id={@record_id}
+          phx-value-type={@record_type}
+          class="text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+        >
+          Download
+        </button>
       </div>
     </div>
     """
@@ -1574,6 +1584,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp is_json_content?(_, _), do: false
 
+  # Helper to check if body fields are loaded (not NotLoaded structs)
+  defp has_body_fields_loaded?(exchange) do
+    # Check if at least one body field exists and is not NotLoaded
+    # Check both request AND response body fields
+    (Map.has_key?(exchange, :request_text_body) and
+       not match?(%Ash.NotLoaded{}, Map.get(exchange, :request_text_body))) or
+      (Map.has_key?(exchange, :request_binary_body) and
+         not match?(%Ash.NotLoaded{}, Map.get(exchange, :request_binary_body))) or
+      (Map.has_key?(exchange, :response_text_body) and
+         not match?(%Ash.NotLoaded{}, Map.get(exchange, :response_text_body))) or
+      (Map.has_key?(exchange, :response_binary_body) and
+         not match?(%Ash.NotLoaded{}, Map.get(exchange, :response_binary_body)))
+  end
+
   # Helper function to normalize exchange data structure
   defp normalize_exchange_data(exchange) do
     case exchange do
@@ -1583,11 +1607,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           request: request,
           response: response,
           full_exchange: full_exchange,
-          has_full_details: match?(%{request_text_body: _}, full_exchange)
+          has_full_details: has_body_fields_loaded?(full_exchange)
         }
 
       # Direct HttpExchange struct - need to build request/response maps
-      %{method: _, url: _, request_text_body: _} = full_exchange ->
+      # Check for either text_body OR binary_body field (not NotLoaded)
+      %{method: _, url: _} = full_exchange
+      when is_map_key(full_exchange, :request_text_body) or
+             is_map_key(full_exchange, :request_binary_body) ->
         request = %{
           id: full_exchange.id,
           method: full_exchange.method,
@@ -1913,19 +1940,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   # Helper functions to check for body content in HttpExchange
+  # Note: We check metadata fields (storage_type and body_size) which are always loaded,
+  # instead of the actual body content which may not be loaded in initial queries.
   defp has_request_body?(exchange) when is_map(exchange) do
-    case Map.get(exchange, :request_storage_type) do
-      :inline_text ->
-        is_binary(Map.get(exchange, :request_text_body)) and
-          byte_size(Map.get(exchange, :request_text_body, "")) > 0
+    storage_type = Map.get(exchange, :request_storage_type)
+    body_size = Map.get(exchange, :request_body_size, 0) || 0
 
-      :inline_binary ->
-        is_binary(Map.get(exchange, :request_binary_body)) and
-          byte_size(Map.get(exchange, :request_binary_body, "")) > 0
+    case storage_type do
+      type when type in [:inline_text, :inline_binary] ->
+        body_size > 0
 
       :file ->
-        is_binary(Map.get(exchange, :request_body_file_path)) and
-          (Map.get(exchange, :request_body_size, 0) || 0) > 0
+        is_binary(Map.get(exchange, :request_body_file_path)) and body_size > 0
 
       _ ->
         false
@@ -1935,22 +1961,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp has_request_body?(_), do: false
 
   defp has_response_body?(exchange) when is_map(exchange) do
-    case Map.get(exchange, :response_storage_type) do
-      :inline_text ->
-        is_binary(Map.get(exchange, :response_text_body)) and
-          byte_size(Map.get(exchange, :response_text_body, "")) > 0
+    storage_type = Map.get(exchange, :response_storage_type)
+    body_size = Map.get(exchange, :response_body_size, 0) || 0
 
-      :inline_binary ->
-        is_binary(Map.get(exchange, :response_binary_body)) and
-          byte_size(Map.get(exchange, :response_binary_body, "")) > 0
+    result =
+      case storage_type do
+        type when type in [:inline_text, :inline_binary] ->
+          body_size > 0
 
-      :file ->
-        is_binary(Map.get(exchange, :response_body_file_path)) and
-          (Map.get(exchange, :response_body_size, 0) || 0) > 0
+        :file ->
+          is_binary(Map.get(exchange, :response_body_file_path)) and body_size > 0
 
-      _ ->
-        false
-    end
+        _ ->
+          false
+      end
   end
 
   defp has_response_body?(_), do: false

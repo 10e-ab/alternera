@@ -219,8 +219,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           end
         end
 
-        # Broadcast the complete exchange
-        broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
+        # CRITICAL: Ash.create doesn't return lazy fields by default!
+        # We need to manually set the body fields from attrs so broadcast can display them
+        exchange_with_bodies =
+          exchange
+          |> Map.put(:request_binary_body, Map.get(attrs, :request_binary_body))
+          |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
+          |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
+          |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
+
+        # Broadcast the complete exchange with body fields populated
+        broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
 
       {:error, reason} ->
         Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
@@ -309,8 +318,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           end
         end
 
-        # Broadcast the failed exchange
-        broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
+        # CRITICAL: Ash.create doesn't return lazy fields by default!
+        # We need to manually set the body fields from attrs so broadcast can display them
+        exchange_with_bodies =
+          exchange
+          |> Map.put(:request_binary_body, Map.get(attrs, :request_binary_body))
+          |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
+          |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
+          |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
+
+        # Broadcast the failed exchange with body fields populated
+        broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
 
       {:error, reason} ->
         Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")
@@ -414,45 +432,75 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
-    case response.body do
+    # Check if this was a streamed response with body capture
+    case Map.get(response, :body_capture_result_pid) do
       nil ->
-        create_empty_storage_result()
+        # Regular response body handling
+        case response.body do
+          nil ->
+            create_empty_storage_result()
 
-      "" ->
-        create_empty_storage_result()
+          "" ->
+            create_empty_storage_result()
 
-      body when is_binary(body) ->
-        # Decompress the response body for database storage and broadcasting
-        # The client receives the original compressed response
-        {decompressed_body, was_decompressed} =
-          BodyStorage.decompress_response_body(body, normalized_headers)
+          body when is_binary(body) ->
+            # Decompress the response body for database storage and broadcasting
+            # The client receives the original compressed response
+            {decompressed_body, was_decompressed} =
+              BodyStorage.decompress_response_body(body, normalized_headers)
 
-        redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
-        content_type = ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+            redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
 
-        case BodyStorage.store_body(
-               redacted_body,
-               content_type,
-               record_id,
-               tenant_id,
-               redacted_headers,
-               url,
-               tenant,
-               was_decompressed
-             ) do
-          {:ok, result} ->
-            result
+            content_type =
+              ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
 
-          {:error, error} ->
-            Logger.error(
-              "Failed to store response body for record #{record_id}: #{inspect(error)}"
-            )
+            case BodyStorage.store_body(
+                   redacted_body,
+                   content_type,
+                   record_id,
+                   tenant_id,
+                   redacted_headers,
+                   url,
+                   tenant,
+                   was_decompressed
+                 ) do
+              {:ok, result} ->
+                result
 
+              {:error, error} ->
+                Logger.error(
+                  "Failed to store response body for record #{record_id}: #{inspect(error)}"
+                )
+
+                create_empty_storage_result()
+            end
+
+          _ ->
             create_empty_storage_result()
         end
 
-      _ ->
-        create_empty_storage_result()
+      result_pid ->
+        # Streamed response with body capture
+        storage_result =
+          try do
+            Agent.get(result_pid, & &1)
+          rescue
+            error ->
+              Logger.error(
+                "Failed to retrieve response body result from Agent: #{inspect(error)}"
+              )
+
+              nil
+          end
+
+        case storage_result do
+          nil ->
+            Logger.warning("[RESPONSE STREAMING] No storage result available")
+            create_empty_storage_result()
+
+          result ->
+            result
+        end
     end
   end
 

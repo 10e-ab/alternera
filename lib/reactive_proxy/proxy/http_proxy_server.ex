@@ -699,7 +699,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       true ->
         # Regular content-length based reading
-        if content_length > 0 do
+        if is_integer(content_length) and content_length > 0 do
           if content_length >= @streaming_threshold do
             # Stream large bodies (>= 1MB) with capture
             Logger.info(
@@ -782,7 +782,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end)
   end
 
+  defp get_content_length(headers) do
+    Enum.find_value(headers, nil, fn {key, value} ->
+      if String.downcase(key) == "content-length" do
+        case Integer.parse(to_string(value)) do
+          {length, _} -> length
+          :error -> nil
+        end
+      end
+    end)
+  end
+
   # Fetch tenant's large payload domain configuration
+  defp get_tenant_large_payload_domains(nil), do: []
+
   defp get_tenant_large_payload_domains(tenant_id) do
     ReactiveProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
   end
@@ -2321,7 +2334,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         request_data_with_rules,
                         final_host,
                         final_port,
-                        tenant_id
+                        tenant_id,
+                        client_socket: ssl_socket
                       )
 
                     Logger.debug("Upstream request result: #{inspect(upstream_result)}")
@@ -2329,6 +2343,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     case upstream_result do
                       {:ok, {response, retry_count}} ->
                         response_time = System.monotonic_time(:millisecond) - request_start_time
+
+                        # CRITICAL: Normalize headers format from Mint
+                        # Mint returns headers as list of tuples: [{"key", "value"}, ...]
+                        # But we need map with list values: %{"key" => ["value"]}
+                        response =
+                          if is_list(response.headers) do
+                            headers_map =
+                              response.headers
+                              |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
+
+                            %{response | headers: headers_map}
+                          else
+                            response
+                          end
 
                         # Enhanced logging for redirects
                         if response.status in [301, 302, 303, 307, 308] do
@@ -2346,18 +2374,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                         # Add Content-Length to response headers for recording
                         # (we remove Transfer-Encoding and add Content-Length when forwarding)
+                        # Don't modify headers for streamed responses
+                        # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
                         response_with_content_length =
-                          if response.body do
-                            content_length = byte_size(response.body)
-
-                            updated_headers =
-                              response.headers
-                              |> Map.delete("transfer-encoding")
-                              |> Map.put("content-length", [Integer.to_string(content_length)])
-
-                            %{response | headers: updated_headers}
-                          else
+                          if Map.has_key?(response, :body_capture_result_pid) do
                             response
+                          else
+                            if response.body do
+                              content_length = byte_size(response.body)
+
+                              updated_headers =
+                                response.headers
+                                |> Map.delete("transfer-encoding")
+                                |> Map.put("content-length", [Integer.to_string(content_length)])
+
+                              %{response | headers: updated_headers}
+                            else
+                              response
+                            end
                           end
 
                         # Apply response transformations if rules were applied
@@ -2400,7 +2434,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         end
 
                         # Send the response back to client through SSL
-                        send_ssl_response_to_client(ssl_socket, final_response)
+                        # Skip ONLY if headers_sent=true (response was actually streamed)
+                        # headers_sent is only true when should_stream_response? returned true
+                        if Map.get(final_response, :headers_sent, false) do
+                          # Response was already streamed to client, nothing to do
+                          :ok
+                        else
+                          # For responses that went through streaming setup but weren't actually streamed,
+                          # we need to retrieve the body from the body_capture_result_pid Agent
+                          response_to_send =
+                            if Map.has_key?(final_response, :body_capture_result_pid) &&
+                                 (is_nil(final_response.body) || final_response.body == "") do
+                              # Retrieve the captured body from the Agent
+                              storage_result =
+                                Agent.get(final_response.body_capture_result_pid, & &1)
+
+                              body =
+                                case storage_result do
+                                  %{storage_type: :inline_text, content: text_content}
+                                  when is_binary(text_content) ->
+                                    text_content
+
+                                  %{storage_type: :inline_binary, content: binary_content}
+                                  when is_binary(binary_content) ->
+                                    binary_content
+
+                                  _ ->
+                                    ""
+                                end
+
+                              %{final_response | body: body}
+                            else
+                              final_response
+                            end
+
+                          send_ssl_response_to_client(ssl_socket, response_to_send)
+                        end
 
                         # Continue handling more requests on this SSL connection
                         handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
@@ -2870,6 +2939,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, {response, retry_count}} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
 
+          # CRITICAL: Normalize headers format from Mint
+          # Mint returns headers as list of tuples: [{"key", "value"}, ...]
+          # But we need map with list values: %{"key" => ["value"]}
+          response =
+            if is_list(response.headers) do
+              headers_map =
+                response.headers
+                |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
+
+              %{response | headers: headers_map}
+            else
+              response
+            end
+
           # Enhanced logging for redirects
           if response.status in [301, 302, 303, 307, 308] do
             location = get_header_value(response.headers, "location")
@@ -2882,18 +2965,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           # Add Content-Length to response headers for recording
           # (we remove Transfer-Encoding and add Content-Length when forwarding)
+          # Don't modify headers for streamed responses
+          # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
           response_with_content_length =
-            if response.body do
-              content_length = byte_size(response.body)
-
-              updated_headers =
-                response.headers
-                |> Map.delete("transfer-encoding")
-                |> Map.put("content-length", [Integer.to_string(content_length)])
-
-              %{response | headers: updated_headers}
-            else
+            if Map.has_key?(response, :body_capture_result_pid) do
               response
+            else
+              if response.body do
+                content_length = byte_size(response.body)
+
+                updated_headers =
+                  response.headers
+                  |> Map.delete("transfer-encoding")
+                  |> Map.put("content-length", [Integer.to_string(content_length)])
+
+                %{response | headers: updated_headers}
+              else
+                response
+              end
             end
 
           # Apply response transformations if we have a tenant_id and rules were applied
@@ -2975,7 +3064,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id) do
     # Forward HTTPS request to upstream without recording
-    case make_upstream_https_request(request_data, host, port, tenant_id) do
+    case make_upstream_https_request(request_data, host, port, tenant_id,
+           client_socket: ssl_socket
+         ) do
       {:ok, {response, _retry_count}} ->
         # Send response back to client through SSL
         send_ssl_response_to_client(ssl_socket, response)
@@ -3628,13 +3719,37 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # This will stream large/chunked responses directly to client
     {opts, streaming_state} =
       if client_socket do
+        # Parse host from URL for domain-based whitelisting
+        request_host = extract_host_from_url(url)
+
+        # Generate unique record ID for response body collection
+        record_id = Ecto.UUID.generate()
+
+        # Get tenant's large payload domain configuration
+        save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
+
+        # Start response body collector
+        collector_opts = [
+          tenant_id: tenant_id,
+          request_host: request_host,
+          save_large_payload_domains: save_large_payload_domains
+        ]
+
+        collector =
+          ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
+
+        # Create Agent to hold storage result after streaming completes
+        {:ok, result_pid} = Agent.start_link(fn -> nil end)
+
         # Create streaming state to track headers and streaming status
         streaming_state = %{
           socket: client_socket,
           headers_sent: false,
           bytes_received: 0,
           status: nil,
-          response_headers: []
+          response_headers: [],
+          collector: collector,
+          result_pid: result_pid
         }
 
         # Create callback that streams response chunks
@@ -3669,7 +3784,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               )
 
               # Return response with metadata but no body (already streamed)
-              Map.put(response, :streamed_bytes, final_state.bytes_received)
+              # Include result_pid so HttpExchangeRecorder can retrieve the captured body
+              # Include headers_sent to indicate if response was actually sent during streaming
+              response
+              |> Map.put(:streamed_bytes, final_state.bytes_received)
+              |> Map.put(:body_capture_result_pid, final_state.result_pid)
+              |> Map.put(:headers_sent, final_state.headers_sent)
             else
               response
             end
@@ -3695,6 +3815,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:streaming_response, {:headers, headers}} ->
         Logger.debug("Received response headers via streaming callback")
 
+        # Extract content-type and content-length from headers for collector
+        content_type = get_content_type(headers)
+        content_length = get_content_length(headers)
+
+        # Update collector with content-type and expected size
+        updated_collector =
+          state.collector
+          |> Map.put(:content_type, content_type)
+          |> Map.put(:expected_size, content_length)
+
         # Send status line and headers with chunked encoding if this is a large/chunked response
         new_state =
           if should_stream_response?(headers) do
@@ -3703,22 +3833,58 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
 
             send_streaming_response_headers(state.socket, response.status, headers)
-            %{state | headers_sent: true, response_headers: headers}
+
+            %{
+              state
+              | headers_sent: true,
+                response_headers: headers,
+                collector: updated_collector
+            }
           else
-            %{state | response_headers: headers}
+            %{state | response_headers: headers, collector: updated_collector}
           end
 
         process_streaming_loop(new_state, response, chunks_count)
 
       {:streaming_response, {:data, chunk}} ->
+        # Add chunk to collector for body capture
+        updated_collector =
+          case ReactiveProxy.StreamingBodyCollector.add_chunk(state.collector, chunk) do
+            {:ok, updated_collector} ->
+              updated_collector
+
+            {:stop_collecting, reason, partial_collector} ->
+              Logger.info(
+                "[RESPONSE STREAMING] Stopped collecting response body: #{inspect(reason)}"
+              )
+
+              partial_collector
+
+            {:error, reason} ->
+              Logger.error(
+                "[RESPONSE STREAMING] Error adding chunk to collector: #{inspect(reason)}"
+              )
+
+              state.collector
+          end
+
         # Stream chunk to client if headers were sent (streaming mode)
         new_state =
           if state.headers_sent do
             send_chunked_data(state.socket, chunk)
-            %{state | bytes_received: state.bytes_received + byte_size(chunk)}
+
+            %{
+              state
+              | bytes_received: state.bytes_received + byte_size(chunk),
+                collector: updated_collector
+            }
           else
             # Buffering mode - chunks will be in response.body
-            %{state | bytes_received: state.bytes_received + byte_size(chunk)}
+            %{
+              state
+              | bytes_received: state.bytes_received + byte_size(chunk),
+                collector: updated_collector
+            }
           end
 
         process_streaming_loop(new_state, response, chunks_count + 1)
@@ -3730,7 +3896,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           send_chunked_terminator(state.socket)
         end
 
+        # Update collector's expected_size with total bytes received
+        # This ensures we record the actual response size, not just what we captured
+        updated_collector = %{state.collector | expected_size: state.bytes_received}
+
+        # Finalize collector and store result in Agent
+        finalize_and_store_response_body(updated_collector, state.result_pid)
+
         {state, chunks_count}
+    end
+  end
+
+  # Finalize response body collector and store result in Agent
+  defp finalize_and_store_response_body(collector, result_pid) do
+    case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
+      {:ok, storage_result} ->
+        # Store result in Agent for later retrieval by HttpExchangeRecorder
+        Agent.update(result_pid, fn _ -> storage_result end)
+
+      {:error, reason} ->
+        Logger.error("[RESPONSE STREAMING] Failed to finalize collector: #{inspect(reason)}")
+        # Store nil to indicate failure
+        Agent.update(result_pid, fn _ -> nil end)
     end
   end
 
@@ -3778,10 +3965,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     chunk_size = byte_size(data)
 
     # Format: <size in hex>\r\n<data>\r\n
-    chunk_header = Integer.to_string(chunk_size, 16) <> "\r\n"
-    send_to_socket(socket, chunk_header)
-    send_to_socket(socket, data)
-    send_to_socket(socket, "\r\n")
+    # Use iolist to avoid copying data into a single binary
+    chunk = [Integer.to_string(chunk_size, 16), "\r\n", data, "\r\n"]
+    send_to_socket(socket, chunk)
   end
 
   # Send final 0-size chunk to signal end of chunked response
@@ -4419,13 +4605,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp get_content_length(headers) do
-    case get_header_value(headers, "Content-Length") do
-      nil -> 0
-      value -> String.to_integer(value)
-    end
-  end
-
   # SSL-specific helper functions
 
   # Parse SSL request from socket
@@ -4716,7 +4895,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       true ->
         # Regular content-length based reading
-        if content_length > 0 do
+        if is_integer(content_length) and content_length > 0 do
           if content_length >= @streaming_threshold do
             # Stream large bodies (>= 1MB) with body capture
             Logger.info(
@@ -4788,7 +4967,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_https_request(request_data, host, port, tenant_id) do
+  defp make_upstream_https_request(request_data, host, port, tenant_id, opts \\ []) do
     # Build the full URL for the upstream request - handle URI tuple properly
     path =
       case request_data.uri do
@@ -4813,8 +4992,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "Making upstream HTTPS request to: #{url} (URI was: #{inspect(request_data.uri)})"
     )
 
-    # Use our existing make_upstream_request function
-    make_upstream_request(request_data, url, tenant_id)
+    # Use our existing make_upstream_request function, passing through client_socket if provided
+    make_upstream_request(request_data, url, tenant_id, opts)
   end
 
   defp build_url_from_request(request_data, host, port) do
