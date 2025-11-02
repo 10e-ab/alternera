@@ -802,13 +802,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Handle stream completion - send final DATA frame with END_STREAM
   defp handle_stream_complete(state, stream_id, result) do
+    # IMPORTANT: Get stream_data and immediately delete it from state to prevent
+    # race condition where stream ID gets reused before we finish recording
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
+    state_with_deleted_stream = %{
+      state
+      | streaming_responses: Map.delete(state.streaming_responses, stream_id)
+    }
 
     case result do
       {:ok, response} ->
         # Success - send empty DATA frame with END_STREAM flag
         data_frame = build_frame(@frame_type_data, 0x01, stream_id, "")
-        socket_send(state, data_frame)
+        socket_send(state_with_deleted_stream, data_frame)
 
         total_bytes = Map.get(stream_data, :bytes_sent, 0)
 
@@ -862,29 +868,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           Logger.debug("[HTTP/2] Stream #{stream_id} exchange recorded")
         end
 
-        # Clean up streaming response tracking
-        %{state | streaming_responses: Map.delete(state.streaming_responses, stream_id)}
+        # Return state with stream already deleted (done at the start of function)
+        state_with_deleted_stream
 
       {:error, {status_code, message}} ->
         # Error - send error response if headers haven't been sent yet
-        headers_sent? = get_in(state.streaming_responses, [stream_id, :headers_sent])
+        headers_sent? = Map.get(stream_data, :headers_sent)
 
         if headers_sent? do
           # Headers already sent, just send RST_STREAM
           Logger.error("[HTTP/2] Stream #{stream_id} failed after headers sent: #{message}")
-          send_rst_stream(state, stream_id, 0x02)
+          send_rst_stream(state_with_deleted_stream, stream_id, 0x02)
           # INTERNAL_ERROR
-          %{state | streaming_responses: Map.delete(state.streaming_responses, stream_id)}
+          # Return state with stream already deleted
+          state_with_deleted_stream
         else
           # Headers not sent yet, can send proper error response
           Logger.error("[HTTP/2] Stream #{stream_id} failed before headers sent: #{message}")
-          updated_hpack_state = send_simple_error_response(state, stream_id, status_code, message)
+          updated_hpack_state =
+            send_simple_error_response(state_with_deleted_stream, stream_id, status_code, message)
 
-          %{
-            state
-            | send_hpack_state: updated_hpack_state,
-              streaming_responses: Map.delete(state.streaming_responses, stream_id)
-          }
+          # Return state with updated HPACK and stream already deleted
+          %{state_with_deleted_stream | send_hpack_state: updated_hpack_state}
         end
     end
   end
