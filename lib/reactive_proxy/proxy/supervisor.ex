@@ -35,36 +35,37 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   @impl true
   def init(_init_arg) do
-    children = [
-      # StreamBuffer for batching high-frequency LiveView updates
-      ReactiveProxy.StreamBuffer,
-      # StreamBuffer telemetry metrics
-      ReactiveProxy.Telemetry.StreamBufferMetrics,
-      # Protocol detection and caching
-      ReactiveProxy.Proxy.ProtocolCache,
-      # Mint-based HTTP client with direct protocol detection
-      ReactiveProxy.Proxy.MintPoolHttpClient,
-      # Socket monitor to detect leaks
-      ReactiveProxy.Proxy.SocketMonitor,
-      # Passthrough stats collector for aggregating proxy statistics
-      ReactiveProxy.Proxy.PassthroughStatsCollector,
-      # Passthrough stats aggregator for hourly/daily rollups and cleanup
-      ReactiveProxy.Proxy.PassthroughStatsAggregator,
-      # Routing rule engine for processing request transformations
-      ReactiveProxy.Proxy.RoutingRuleEngine,
-      # Compiled rules runtime manager for hot-code reloading
-      ReactiveProxy.RoutingRules.Runtime,
-      # Compilation supervisor for managing rule compilation
-      ReactiveProxy.RoutingRules.CompilationSupervisor,
-      # WebSocket recorder for tracking WebSocket sessions and messages
-      ReactiveProxy.Proxy.WebSocketRecorder,
-      # WebSocket session cleanup worker for periodic stale session removal
-      ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
-      # Temp file cleanup worker for removing orphaned streaming body files
-      ReactiveProxy.TempFileCleanup,
-      # Settings cache MUST come before proxy server (server depends on it)
-      ReactiveProxy.SettingsCache
-    ] ++ proxy_server_child()
+    children =
+      [
+        # StreamBuffer for batching high-frequency LiveView updates
+        ReactiveProxy.StreamBuffer,
+        # StreamBuffer telemetry metrics
+        ReactiveProxy.Telemetry.StreamBufferMetrics,
+        # Protocol detection and caching
+        ReactiveProxy.Proxy.ProtocolCache,
+        # Mint-based HTTP client with direct protocol detection
+        ReactiveProxy.Proxy.MintPoolHttpClient,
+        # Socket monitor to detect leaks
+        ReactiveProxy.Proxy.SocketMonitor,
+        # Passthrough stats collector for aggregating proxy statistics
+        ReactiveProxy.Proxy.PassthroughStatsCollector,
+        # Passthrough stats aggregator for hourly/daily rollups and cleanup
+        ReactiveProxy.Proxy.PassthroughStatsAggregator,
+        # Routing rule engine for processing request transformations
+        ReactiveProxy.Proxy.RoutingRuleEngine,
+        # Compiled rules runtime manager for hot-code reloading
+        ReactiveProxy.RoutingRules.Runtime,
+        # Compilation supervisor for managing rule compilation
+        ReactiveProxy.RoutingRules.CompilationSupervisor,
+        # WebSocket recorder for tracking WebSocket sessions and messages
+        ReactiveProxy.Proxy.WebSocketRecorder,
+        # WebSocket session cleanup worker for periodic stale session removal
+        ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
+        # Temp file cleanup worker for removing orphaned streaming body files
+        ReactiveProxy.TempFileCleanup,
+        # Settings cache MUST come before proxy server (server depends on it)
+        ReactiveProxy.SettingsCache
+      ] ++ proxy_server_child()
 
     # Use :rest_for_one strategy:
     # If SettingsCache (or any earlier child) crashes and restarts,

@@ -4729,7 +4729,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-
   defp filter_by_headers(exchanges, nil), do: exchanges
   defp filter_by_headers(exchanges, ""), do: exchanges
 
@@ -4781,7 +4780,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end)
     end
   end
-
 
   defp filter_by_body(exchanges, nil), do: exchanges
   defp filter_by_body(exchanges, ""), do: exchanges
@@ -5196,7 +5194,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp parse_pause_param("false"), do: false
   defp parse_pause_param(value) when is_boolean(value), do: value
   defp parse_pause_param(_), do: false
-
 
   # Apply size comparison with tolerance for unit-based equality
   defp apply_size_filter(actual_size, operator, target_size, unit) do

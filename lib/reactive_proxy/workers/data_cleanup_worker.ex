@@ -479,9 +479,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         {:ok, cleanup_stat}
 
       {:error, error} ->
-        Logger.error(
-          "Failed to record cleanup stats for tenant #{tenant_id}: #{inspect(error)}"
-        )
+        Logger.error("Failed to record cleanup stats for tenant #{tenant_id}: #{inspect(error)}")
 
         {:error, error}
     end
