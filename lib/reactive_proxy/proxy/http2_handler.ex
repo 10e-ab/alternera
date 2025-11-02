@@ -1094,14 +1094,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
                 )
 
-                # Record the successful exchange
-                HttpExchangeRecorder.record_exchange_async(
-                  prepared_request,
-                  response,
-                  response_time,
-                  # retry_count
-                  0
-                )
+                # Record the successful exchange ONLY if NOT streaming
+                # (streaming path records in handle_stream_complete with captured body)
+                if stream_callback == nil do
+                  HttpExchangeRecorder.record_exchange_async(
+                    prepared_request,
+                    response,
+                    response_time,
+                    # retry_count
+                    0
+                  )
+                end
 
                 {:ok, response}
 
@@ -1112,16 +1115,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
                 )
 
-                # Record the failed exchange
-                HttpExchangeRecorder.record_failed_exchange_async(
-                  prepared_request,
-                  reason,
-                  response_time,
-                  # status_code
-                  502,
-                  "Bad Gateway: #{inspect(reason)}",
-                  "text/plain"
-                )
+                # Record the failed exchange ONLY if NOT streaming
+                # (streaming path records in handle_stream_complete)
+                if stream_callback == nil do
+                  HttpExchangeRecorder.record_failed_exchange_async(
+                    prepared_request,
+                    reason,
+                    response_time,
+                    # status_code
+                    502,
+                    "Bad Gateway: #{inspect(reason)}",
+                    "text/plain"
+                  )
+                end
 
                 {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
             end
