@@ -3,7 +3,6 @@
 ## UI/Frontend
 
 ### High Priority
-- [ ] The exchangeId/reqeustId in the broadcasted message is not correct, it is the temp id created on request, not the real id created when saving the response
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool
@@ -23,19 +22,16 @@
 - [ ] Not sure that the resend invite link is working
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
 - [ ] Show the username/email and its role in the top right corner when logged in
-- [ ] Add support for clean up old data
 - [ ] Support download of all certificates for a tenant. So that a user can import specific certificates into their browser or system
 
 
 ## Proxy/Backend
--  [X] The http/2 support for client requests is not fully working
 -  [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
 
 ### Performance & Scalability
 - [ ] Add some sort of rate limiting to the Proxy
 - [ ] Add fallback to pass through mode if the proxy is receiving too many requests
 - [ ] Investigate live view memory usage, it seems too high
-- [ ] We should support chunked responses from the proxy
 
 ### Features
 
@@ -53,9 +49,14 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
 - [ ] Add an admin dashboard with stats and graphs
 - [ ] Add support running request again in the UI
+- [ ] Remove app level certificate and use per tenant certificates only
 
 ## Completed Items
 
+- [x] The exchangeId/reqeustId in the broadcasted message is not correct, it is the temp id created on request, not the real id created when saving the response
+- [X] The http/2 support for client requests is not fully working
+- [x] Add support for clean up old data
+- [x] We should support chunked responses from the proxy
 - [x] Add some sort of rate limiting to the UI
 - [x] Fix filters for broadcasted messages - headers and query_params now included in :new_request broadcast ✅
   - Note: Body filters still require complete exchange (performance consideration)
@@ -67,7 +68,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - ✅ Passthrough Traffic tab
   - ✅ Applied Rules tab
 
- [x] Can we use the table component when creating our custom request/response view?
+- [x] Can we use the table component when creating our custom request/response view?
 - [x] Clean up and remove unused code
 - [x] Use module attributes for the common settings
 - [x] When a user enables "Enable permanent data redaction" we should show the input fields for the redaction parameters immediately, not after save settings and reload
