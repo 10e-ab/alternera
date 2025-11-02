@@ -577,28 +577,27 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp perform_flush do
     try do
-      # Get all current stats from ETS
-      all_stats = :ets.tab2list(@ets_table)
+      # Get current minute - we only flush COMPLETED minutes (older than current)
+      cutoff_time = get_current_minute()
+
+      # Get only completed stats from ETS (older than current minute)
+      completed_stats =
+        :ets.tab2list(@ets_table)
+        |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
+          # Only flush entries that are older than current minute
+          DateTime.compare(period_minute, cutoff_time) == :lt
+        end)
 
       # Group by tenant and flush each
-      all_stats
+      completed_stats
       |> Enum.group_by(fn {{tenant_id, _}, _} -> tenant_id end)
       |> Enum.each(fn {tenant_id, tenant_stats} ->
         flush_tenant_stats(tenant_id, tenant_stats)
       end)
 
-      # Clear flushed entries older than current minute
-      cutoff_time = get_current_minute()
+      # Delete the entries we just flushed
+      to_delete = Enum.map(completed_stats, fn {key, _stats} -> key end)
 
-      # Get all entries and filter manually, then delete
-      to_delete =
-        :ets.tab2list(@ets_table)
-        |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
-          DateTime.compare(period_minute, cutoff_time) == :lt
-        end)
-        |> Enum.map(fn {key, _stats} -> key end)
-
-      # Delete each old entry
       Enum.each(to_delete, fn key ->
         :ets.delete(@ets_table, key)
       end)
