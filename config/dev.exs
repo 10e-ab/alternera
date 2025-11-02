@@ -68,13 +68,7 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     patterns: [
       ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"priv/gettext/.*(po)$",
-      ~r"lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
-      # Add patterns to watch all lib files including proxy code
-      ~r"lib/reactive_proxy/.*(ex)$",
-      # Watch config files
-      ~r"config/.*(exs)$",
-      # Watch mix files
-      ~r"mix\.exs$"
+      ~r"lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
     ]
   ]
 
