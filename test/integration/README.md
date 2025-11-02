@@ -6,6 +6,22 @@ This directory contains end-to-end integration tests for the ReactiveProxy serve
 
 **IMPORTANT**: These tests require a running instance of ReactiveProxy with authentication configured.
 
+### ⚠️ Current Limitation
+
+**These tests currently have a database environment mismatch issue:**
+- Tests run in TEST environment → query `reactive_proxy_test` database
+- Proxy runs in DEV environment → writes to `reactive_proxy_dev` database
+- **Result**: Tests can't find the exchanges the proxy recorded
+
+**Workaround options:**
+1. **Manual verification**: Run the proxy, make requests, check the dev database manually
+2. **Use the web UI**: View exchanges at http://localhost:4000/monitor
+3. **Query dev database**: Use `psql` to verify recordings in `reactive_proxy_dev`
+
+**TODO**: Refactor tests to either:
+- Start the proxy programmatically in test environment, OR
+- Configure tests to query the dev database instead
+
 ### Setup Steps
 
 1. **Start the proxy server** (in terminal 1):
