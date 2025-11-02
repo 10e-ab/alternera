@@ -80,24 +80,24 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
       # Message lifecycle events
       {
         [:reactive_proxy, :stream_buffer, :message_added],
-        &handle_message_added/4
+        &__MODULE__.handle_message_added/4
       },
       {
         [:reactive_proxy, :stream_buffer, :message_dropped],
-        &handle_message_dropped/4
+        &__MODULE__.handle_message_dropped/4
       },
       {
         [:reactive_proxy, :stream_buffer, :batch_sent],
-        &handle_batch_sent/4
+        &__MODULE__.handle_batch_sent/4
       },
       # Subscriber lifecycle events
       {
         [:reactive_proxy, :stream_buffer, :subscriber_added],
-        &handle_subscriber_added/4
+        &__MODULE__.handle_subscriber_added/4
       },
       {
         [:reactive_proxy, :stream_buffer, :subscriber_removed],
-        &handle_subscriber_removed/4
+        &__MODULE__.handle_subscriber_removed/4
       }
     ]
 
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     Logger.info("[StreamBufferMetrics] Telemetry handlers attached")
   end
 
-  defp handle_message_added(_event_name, measurements, metadata, _config) do
+  def handle_message_added(_event_name, measurements, metadata, _config) do
     stream_type = metadata.stream_type
 
     # Update counters
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     update_stream_metric(stream_type, :messages_added_count, measurements.count)
   end
 
-  defp handle_message_dropped(_event_name, measurements, metadata, _config) do
+  def handle_message_dropped(_event_name, measurements, metadata, _config) do
     stream_type = metadata.stream_type
     reason = metadata.reason
 
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     end
   end
 
-  defp handle_batch_sent(_event_name, measurements, metadata, _config) do
+  def handle_batch_sent(_event_name, measurements, metadata, _config) do
     stream_type = metadata.stream_type
 
     # Update batch counters
@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     end
   end
 
-  defp handle_subscriber_added(_event_name, measurements, metadata, _config) do
+  def handle_subscriber_added(_event_name, measurements, metadata, _config) do
     stream_type = metadata.stream_type
 
     # Update subscriber counters
@@ -182,7 +182,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     )
   end
 
-  defp handle_subscriber_removed(_event_name, measurements, metadata, _config) do
+  def handle_subscriber_removed(_event_name, measurements, metadata, _config) do
     # Update global counter
     update_counter(:total_subscriber_removals, measurements.count)
 

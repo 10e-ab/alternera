@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Telemetry.RoutingRulesHandler do
     :telemetry.attach_many(
       "reactive-proxy-routing-rules-handler",
       events,
-      &handle_event/4,
+      &__MODULE__.handle_event/4,
       nil
     )
   end

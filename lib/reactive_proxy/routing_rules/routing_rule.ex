@@ -10,7 +10,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     domain: ReactiveProxy.RoutingRules,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    primary_read_warning?: false
 
   alias ReactiveProxy.RoutingRules.{Condition, Transformation}
 

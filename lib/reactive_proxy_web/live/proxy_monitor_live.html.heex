@@ -440,7 +440,6 @@
           paused={@paused}
           pending_updates={@pending_updates}
           timezone={@timezone}
-          new_hosts_count={Map.get(assigns, :new_hosts_count, 0)}
         />
       </div>
 
@@ -460,7 +459,6 @@
           rules_filters={Map.get(assigns, :rules_filters, %{})}
           filter_form={Map.get(assigns, :filter_form)}
           rules_active_filter_count={Map.get(assigns, :rules_active_filter_count, 0)}
-          new_rules_count={Map.get(assigns, :new_rules_count, 0)}
         />
       </div>
 

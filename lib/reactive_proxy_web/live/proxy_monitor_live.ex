@@ -4729,7 +4729,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp search_structured_query_params(_query_params, _search_terms), do: false
 
   defp filter_by_headers(exchanges, nil), do: exchanges
   defp filter_by_headers(exchanges, ""), do: exchanges
@@ -4783,7 +4782,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp search_headers_map_with_terms(_, _search_terms), do: false
 
   defp filter_by_body(exchanges, nil), do: exchanges
   defp filter_by_body(exchanges, ""), do: exchanges
@@ -5199,17 +5197,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp parse_pause_param(value) when is_boolean(value), do: value
   defp parse_pause_param(_), do: false
 
-  # Safely parse an integer from a string, returning default on error
-  defp safe_parse_integer(value, default) when is_integer(value), do: value
-
-  defp safe_parse_integer(value, default) when is_binary(value) do
-    case Integer.parse(value) do
-      {int, ""} -> int
-      _ -> default
-    end
-  end
-
-  defp safe_parse_integer(_, default), do: default
 
   # Apply size comparison with tolerance for unit-based equality
   defp apply_size_filter(actual_size, operator, target_size, unit) do
@@ -6650,6 +6637,70 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
   end
 
+  defp process_stream_batch_by_type(socket, :websocket_messages, batch) do
+    # Process WebSocket messages - for now queue them since processing logic is complex
+    # TODO: Extract and optimize WebSocket message processing
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:websocket_message_created, ws_message} ->
+          send(self(), {:websocket_message_created, ws_message})
+
+        _ ->
+          :ok
+      end
+    end)
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :certificate_errors, batch) do
+    # Process certificate errors - queue for now
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:certificate_error_created, error} ->
+          send(self(), {:certificate_error_created, error})
+
+        _ ->
+          :ok
+      end
+    end)
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :rule_executions, batch) do
+    # Process rule executions - queue for now
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:rule_execution, execution} ->
+          send(self(), {:rule_execution, execution})
+
+        _ ->
+          :ok
+      end
+    end)
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :passthrough_stats, batch) do
+    # Process passthrough stats - queue for now
+    Enum.each(batch.messages, fn message ->
+      case message do
+        {:passthrough_stats_update, stats} ->
+          send(self(), {:passthrough_stats_update, stats})
+
+        {:passthrough_host_update, host_data} ->
+          send(self(), {:passthrough_host_update, host_data})
+
+        _ ->
+          :ok
+      end
+    end)
+
+    socket
+  end
+
   # Extract core processing logic for direct calling from batch
   defp process_new_request(socket, request_or_id) do
     # Update message counter
@@ -6757,70 +6808,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           stream_delete(socket, :http_exchanges, %{id: temp_request_id})
         end
     end
-  end
-
-  defp process_stream_batch_by_type(socket, :websocket_messages, batch) do
-    # Process WebSocket messages - for now queue them since processing logic is complex
-    # TODO: Extract and optimize WebSocket message processing
-    Enum.each(batch.messages, fn message ->
-      case message do
-        {:websocket_message_created, ws_message} ->
-          send(self(), {:websocket_message_created, ws_message})
-
-        _ ->
-          :ok
-      end
-    end)
-
-    socket
-  end
-
-  defp process_stream_batch_by_type(socket, :certificate_errors, batch) do
-    # Process certificate errors - queue for now
-    Enum.each(batch.messages, fn message ->
-      case message do
-        {:certificate_error_created, error} ->
-          send(self(), {:certificate_error_created, error})
-
-        _ ->
-          :ok
-      end
-    end)
-
-    socket
-  end
-
-  defp process_stream_batch_by_type(socket, :rule_executions, batch) do
-    # Process rule executions - queue for now
-    Enum.each(batch.messages, fn message ->
-      case message do
-        {:rule_execution, execution} ->
-          send(self(), {:rule_execution, execution})
-
-        _ ->
-          :ok
-      end
-    end)
-
-    socket
-  end
-
-  defp process_stream_batch_by_type(socket, :passthrough_stats, batch) do
-    # Process passthrough stats - queue for now
-    Enum.each(batch.messages, fn message ->
-      case message do
-        {:passthrough_stats_update, stats} ->
-          send(self(), {:passthrough_stats_update, stats})
-
-        {:passthrough_host_update, host_data} ->
-          send(self(), {:passthrough_host_update, host_data})
-
-        _ ->
-          :ok
-      end
-    end)
-
-    socket
   end
 
   # Helper to normalize tenant_id to string for comparison

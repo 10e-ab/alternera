@@ -2400,7 +2400,6 @@
                             @tenant.retention_http_exchanges_days
                           )
                         }
-                        min="0"
                       />
 
                       <.reactive_input
@@ -2414,7 +2413,6 @@
                             @tenant.retention_websocket_sessions_days
                           )
                         }
-                        min="0"
                       />
 
                       <.reactive_input
@@ -2428,7 +2426,6 @@
                             @tenant.retention_rule_executions_days
                           )
                         }
-                        min="0"
                       />
 
                       <.reactive_input
@@ -2442,7 +2439,6 @@
                             @tenant.retention_passthrough_stats_days
                           )
                         }
-                        min="0"
                       />
 
                       <.reactive_input
@@ -2456,7 +2452,6 @@
                             @tenant.retention_certificate_errors_days
                           )
                         }
-                        min="0"
                       />
 
                       <%!-- Storage limits not yet implemented - hidden for now --%>
@@ -2467,7 +2462,6 @@
                         name="max_http_exchanges_storage_mb"
                         value={Map.get(@form_data, "max_http_exchanges_storage_mb", @tenant.max_http_exchanges_storage_mb)}
                         placeholder="Leave empty for no limit"
-                        min="0"
                       />
 
                       <.reactive_input
@@ -2476,7 +2470,6 @@
                         name="max_websocket_messages_storage_mb"
                         value={Map.get(@form_data, "max_websocket_messages_storage_mb", @tenant.max_websocket_messages_storage_mb)}
                         placeholder="Leave empty for no limit"
-                        min="0"
                       />
                       --%>
                     </div>

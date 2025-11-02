@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            keepalive: true
          ]) do
       {:ok, listen_socket} ->
-        Logger.info("🚀 HTTP Proxy server started on port #{port}")
+        Logger.info("🚀 HTTP Proxy server listening on port #{port} (will accept connections shortly)")
 
         Logger.info(
           "Configuration: backlog=#{backlog}, max_connections=#{max_connections}, workers=#{accept_workers}"
@@ -77,29 +77,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Initialize connection tracking
         :ets.new(:proxy_connections, [:named_table, :public, :set, {:write_concurrency, true}])
 
-        # Start connection cleanup timer
-        schedule_connection_cleanup()
+        state = %{
+          port: port,
+          listen_socket: listen_socket,
+          max_connections: max_connections,
+          active_connections: 0,
+          accept_workers: accept_workers
+        }
 
-        # Start multiple accept workers for better concurrency
-        for i <- 1..accept_workers do
-          spawn_link(fn ->
-            Logger.info("Starting accept worker #{i}")
-            accept_loop(listen_socket, max_connections, i)
-          end)
-        end
-
-        {:ok,
-         %{
-           port: port,
-           listen_socket: listen_socket,
-           max_connections: max_connections,
-           active_connections: 0
-         }}
+        # Use handle_continue to defer accept worker spawn until after
+        # all dependencies in the supervision tree have initialized.
+        # This prevents race conditions where workers try to access
+        # Repo, SettingsCache, or Endpoint before they're ready.
+        {:ok, state, {:continue, :start_accepting}}
 
       {:error, reason} ->
         Logger.error("Failed to start proxy server: #{inspect(reason)}")
         {:stop, reason}
     end
+  end
+
+  @impl true
+  def handle_continue(:start_accepting, state) do
+    Logger.info("✅ Dependencies ready, starting to accept proxy connections")
+
+    # Start connection cleanup timer
+    schedule_connection_cleanup()
+
+    # NOW spawn accept workers - all dependencies in supervision tree are ready
+    for i <- 1..state.accept_workers do
+      spawn_link(fn ->
+        Logger.info("Starting accept worker #{i}")
+        accept_loop(state.listen_socket, state.max_connections, i)
+      end)
+    end
+
+    {:noreply, state}
   end
 
   @impl true
@@ -847,9 +860,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   def prepare_body_for_recording(body), do: {body, nil}
 
-  defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} bytes"
-  defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{div(bytes, 1024)} KB"
-  defp format_bytes(bytes), do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
 
   # Create a streaming function for reading body from socket with body capture
   # Returns a generator function that Mint can call repeatedly to get chunks
@@ -1176,103 +1186,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp socket_recv(socket, length, timeout, false = _is_ssl),
     do: :gen_tcp.recv(socket, length, timeout)
 
-  defp read_chunked_body_with_timeout(socket) do
-    :inet.setopts(socket, packet: :line)
-
-    # Use a very short timeout first to check if there's actually chunked data
-    case :gen_tcp.recv(socket, 0, 100) do
-      {:ok, "0\r\n"} ->
-        # Empty chunked body (just the terminator)
-        # Read trailing headers if any
-        :gen_tcp.recv(socket, 0, 100)
-        {:ok, ""}
-
-      {:ok, size_line} ->
-        # There's actual chunked data, read it properly
-        read_chunked_body_from_first_line(socket, size_line, [])
-
-      {:error, :timeout} ->
-        # No chunked data available, treat as empty body
-        Logger.debug("Transfer-Encoding: chunked header present but no body data")
-        {:ok, ""}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp read_chunked_body_from_first_line(socket, size_line, acc) do
-    # Parse chunk size (hex number)
-    size_str = String.trim(size_line)
-
-    case Integer.parse(size_str, 16) do
-      {0, _} ->
-        # Last chunk, read trailing headers if any
-        :gen_tcp.recv(socket, 0, 1000)
-        {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
-
-      {size, _} ->
-        # Read chunk data
-        :inet.setopts(socket, packet: :raw)
-        chunk_timeout = get_timeout(:request_chunk, 30_000)
-
-        case :gen_tcp.recv(socket, size, chunk_timeout) do
-          {:ok, chunk} ->
-            # Read trailing CRLF
-            :gen_tcp.recv(socket, 2, 1000)
-            # Switch back to line mode for next chunk size
-            :inet.setopts(socket, packet: :line)
-            read_chunked_body_parts(socket, [chunk | acc])
-
-          error ->
-            error
-        end
-
-      _ ->
-        {:error, :invalid_chunk_size}
-    end
-  end
-
-  defp read_chunked_body_parts(socket, acc) do
-    chunk_timeout = get_timeout(:request_chunk, 30_000)
-
-    case :gen_tcp.recv(socket, 0, chunk_timeout) do
-      {:ok, size_line} ->
-        # Parse chunk size (hex number)
-        size_str = String.trim(size_line)
-
-        case Integer.parse(size_str, 16) do
-          {0, _} ->
-            # Last chunk, read trailing headers if any
-            :gen_tcp.recv(socket, 0, 1000)
-            {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
-
-          {size, _} ->
-            # Read chunk data
-            :inet.setopts(socket, packet: :raw)
-
-            chunk_timeout = get_timeout(:request_chunk, 30_000)
-
-            case :gen_tcp.recv(socket, size, chunk_timeout) do
-              {:ok, chunk} ->
-                # Read trailing CRLF
-                :gen_tcp.recv(socket, 2, 1000)
-                # Switch back to line mode for next chunk size
-                :inet.setopts(socket, packet: :line)
-                read_chunked_body_parts(socket, [chunk | acc])
-
-              error ->
-                error
-            end
-
-          _ ->
-            {:error, :invalid_chunk_size}
-        end
-
-      error ->
-        error
-    end
-  end
 
   # Unused function - kept for potential future use
   # defp parse_request_line({:http_request, method, uri, version}) do
@@ -3616,7 +3529,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp make_upstream_request(request_data, url, tenant_id, opts \\ []) do
+  defp make_upstream_request(request_data, url, tenant_id, opts) do
     client_socket = Keyword.get(opts, :client_socket)
 
     # Headers can be either a map (HTTP/1) or list of tuples (HTTP/2)
@@ -4921,53 +4834,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_ssl_chunked_body(ssl_socket) do
-    :ssl.setopts(ssl_socket, packet: :line)
-    read_ssl_chunked_body_parts(ssl_socket, [])
-  end
 
-  defp read_ssl_chunked_body_parts(ssl_socket, acc) do
-    chunk_timeout = get_timeout(:request_chunk, 30_000)
-
-    case :ssl.recv(ssl_socket, 0, chunk_timeout) do
-      {:ok, size_line} ->
-        # Parse chunk size (hex number)
-        size_str = String.trim(size_line)
-
-        case Integer.parse(size_str, 16) do
-          {0, _} ->
-            # Last chunk, read trailing headers if any
-            :ssl.recv(ssl_socket, 0, 1000)
-            {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
-
-          {size, _} ->
-            # Read chunk data
-            :ssl.setopts(ssl_socket, packet: :raw)
-
-            chunk_timeout = get_timeout(:request_chunk, 30_000)
-
-            case :ssl.recv(ssl_socket, size, chunk_timeout) do
-              {:ok, chunk} ->
-                # Read trailing CRLF
-                :ssl.recv(ssl_socket, 2, 1000)
-                # Switch back to line mode for next chunk size
-                :ssl.setopts(ssl_socket, packet: :line)
-                read_ssl_chunked_body_parts(ssl_socket, [chunk | acc])
-
-              error ->
-                error
-            end
-
-          _ ->
-            {:error, :invalid_chunk_size}
-        end
-
-      error ->
-        error
-    end
-  end
-
-  defp make_upstream_https_request(request_data, host, port, tenant_id, opts \\ []) do
+  defp make_upstream_https_request(request_data, host, port, tenant_id, opts) do
     # Build the full URL for the upstream request - handle URI tuple properly
     path =
       case request_data.uri do

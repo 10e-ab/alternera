@@ -68,27 +68,27 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
       # LiveView lifecycle events
       {
         [:reactive_proxy, :live_view, :proxy_monitor, :mount],
-        &handle_mount/4
+        &__MODULE__.handle_mount/4
       },
       {
         [:reactive_proxy, :live_view, :proxy_monitor, :reconnect],
-        &handle_reconnect/4
+        &__MODULE__.handle_reconnect/4
       },
       {
         [:reactive_proxy, :live_view, :proxy_monitor, :health],
-        &handle_health/4
+        &__MODULE__.handle_health/4
       },
       {
         [:reactive_proxy, :live_view, :proxy_monitor, :request_received],
-        &handle_request_received/4
+        &__MODULE__.handle_request_received/4
       },
       {
         [:reactive_proxy, :live_view, :proxy_monitor, :message_dropped],
-        &handle_message_dropped/4
+        &__MODULE__.handle_message_dropped/4
       },
       {
         [:reactive_proxy, :live_view, :proxy_monitor, :queue_overflow],
-        &handle_queue_overflow/4
+        &__MODULE__.handle_queue_overflow/4
       }
     ]
 
@@ -104,7 +104,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     Logger.info("[ProxyMonitorMetrics] Telemetry handlers attached")
   end
 
-  defp handle_mount(_event_name, _measurements, metadata, _config) do
+  def handle_mount(_event_name, _measurements, metadata, _config) do
     connection_type = if metadata.connected, do: :connected, else: :static
 
     # Update mount counter
@@ -116,7 +116,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     )
   end
 
-  defp handle_reconnect(_event_name, measurements, metadata, _config) do
+  def handle_reconnect(_event_name, measurements, metadata, _config) do
     # Update reconnect counter
     update_counter(:reconnect_count, measurements.count)
 
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     end
   end
 
-  defp handle_health(_event_name, measurements, metadata, _config) do
+  def handle_health(_event_name, measurements, metadata, _config) do
     # Store current health metrics
     health_data = %{
       message_queue_len: measurements.message_queue_len,
@@ -167,7 +167,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     end
   end
 
-  defp handle_request_received(_event_name, measurements, metadata, _config) do
+  def handle_request_received(_event_name, measurements, metadata, _config) do
     # Update request counters
     update_counter(:total_requests_received, measurements.count)
 
@@ -178,13 +178,13 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     end
   end
 
-  defp handle_message_dropped(_event_name, measurements, metadata, _config) do
+  def handle_message_dropped(_event_name, measurements, metadata, _config) do
     # Update dropped message counters
     update_counter(:total_messages_dropped, measurements.count)
     update_counter(:"messages_dropped_#{metadata.reason}", measurements.count)
   end
 
-  defp handle_queue_overflow(_event_name, measurements, _metadata, _config) do
+  def handle_queue_overflow(_event_name, measurements, _metadata, _config) do
     # Log and track overflow events
     update_counter(:queue_overflow_events, 1)
 
