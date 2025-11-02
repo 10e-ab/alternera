@@ -23,7 +23,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :connecting_from,
     :buffer,
     :protocol,
-    :last_used_at
+    :last_used_at,
+    :timeout
   ]
 
   @default_timeout 30_000
@@ -47,14 +48,25 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   @doc """
   Make an HTTP request using the HTTP/2 connection.
+
+  ## Options
+
+  - `:timeout` - Request timeout in milliseconds (default: 30000)
+  - `:tenant_id` - Tenant ID for certificate verification
+  - `:response_callback` - Callback function for streaming responses. When provided,
+    the function will be called with `{:status, status}`, `{:headers, headers}`, and
+    `{:data, chunk}` tuples as the response streams in. Returns a summary with
+    `:bytes_received` instead of buffering the full body.
   """
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     tenant_id = Keyword.get(opts, :tenant_id, "default")
+    response_callback = Keyword.get(opts, :response_callback)
 
     case :gen_statem.call(
            pool,
-           {:request, scheme, host, port, path, method, headers, body, tenant_id},
+           {:request, scheme, host, port, path, method, headers, body, tenant_id,
+            response_callback},
            timeout + 1000
          ) do
       {:ok, response} -> {:ok, response}
@@ -79,7 +91,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       connecting_from: nil,
       buffer: [],
       protocol: nil,
-      last_used_at: nil
+      last_used_at: nil,
+      timeout: @default_timeout
     }
 
     {:ok, :disconnected, state}
@@ -89,7 +102,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   def disconnected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body, tenant_id},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
         state
       ) do
     # Need to establish connection
@@ -120,11 +133,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         case make_request(conn, path, method, headers, body) do
           {:ok, conn, ref} ->
-            # Track the request
+            # Track the request with callback info
+            request_state = %{
+              from: from,
+              meta: %{},
+              responses: [],
+              callback: response_callback,
+              bytes_received: 0
+            }
+
             new_state = %{
               new_state
               | conn: conn,
-                requests: Map.put(new_state.requests, ref, {from, %{}, []})
+                requests: Map.put(new_state.requests, ref, request_state)
             }
 
             {:next_state, :connected, new_state}
@@ -151,7 +172,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   def connected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body, tenant_id},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
         state
       ) do
     # Verify we're connected to the right host
@@ -172,11 +193,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           # Make request on existing connection
           case make_request(state.conn, path, method, headers, body) do
             {:ok, conn, ref} ->
-              # Track the request and update last used time
+              # Track the request with callback info and update last used time
+              request_state = %{
+                from: from,
+                meta: %{},
+                responses: [],
+                callback: response_callback,
+                bytes_received: 0
+              }
+
               new_state = %{
                 state
                 | conn: conn,
-                  requests: Map.put(state.requests, ref, {from, %{}, []}),
+                  requests: Map.put(state.requests, ref, request_state),
                   last_used_at: System.monotonic_time()
               }
 
@@ -192,11 +221,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
                 {:ok, new_conn, protocol} ->
                   case make_request(new_conn, path, method, headers, body) do
                     {:ok, new_conn2, ref} ->
+                      request_state = %{
+                        from: from,
+                        meta: %{},
+                        responses: [],
+                        callback: response_callback,
+                        bytes_received: 0
+                      }
+
                       new_state = %{
                         state
                         | conn: new_conn2,
                           protocol: protocol,
-                          requests: %{ref => {from, %{}, []}},
+                          requests: %{ref => request_state},
                           last_used_at: System.monotonic_time()
                       }
 
@@ -224,7 +261,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         disconnected(
           {:call, from},
-          {:request, scheme, host, port, path, method, headers, body, tenant_id},
+          {:request, scheme, host, port, path, method, headers, body, tenant_id,
+           response_callback},
           new_state
         )
       end
@@ -236,7 +274,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       disconnected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body, tenant_id},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
         new_state
       )
     end
@@ -259,8 +297,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         # Reply to all pending requests with error
         replies =
-          Enum.map(new_state.requests, fn {_ref, {from, _, _}} ->
-            {:reply, from, {:error, reason}}
+          Enum.map(new_state.requests, fn {_ref, request_state} ->
+            {:reply, request_state.from, {:error, reason}}
           end)
 
         {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}, replies}
@@ -401,8 +439,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     # Check for completed requests and send replies
     {completed, pending} =
-      Map.split_with(new_state.requests, fn {_ref, {_from, _meta, responses}} ->
-        Enum.any?(responses, fn
+      Map.split_with(new_state.requests, fn {_ref, request_state} ->
+        Enum.any?(request_state.responses, fn
           {:done, _} -> true
           _ -> false
         end)
@@ -410,9 +448,27 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     # Send replies for completed requests
     replies =
-      Enum.map(completed, fn {_ref, {from, meta, responses}} ->
-        response = build_response(meta, responses, state.protocol, state.host)
-        {:reply, from, {:ok, response}}
+      Enum.map(completed, fn {_ref, request_state} ->
+        response =
+          if request_state.callback do
+            # Streaming mode - return summary without body
+            build_streaming_response_summary(
+              request_state.meta,
+              request_state.bytes_received,
+              state.protocol,
+              state.host
+            )
+          else
+            # Buffered mode - return full response
+            build_response(
+              request_state.meta,
+              request_state.responses,
+              state.protocol,
+              state.host
+            )
+          end
+
+        {:reply, request_state.from, {:ok, response}}
       end)
 
     {:keep_state, %{new_state | requests: pending}, replies}
@@ -422,33 +478,62 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     Enum.reduce(responses, state, fn response, acc_state ->
       case response do
         {:status, ref, status} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            {from, Map.put(meta, :status, status), resps ++ [{:status, status}]}
+          update_request(acc_state, ref, fn request_state ->
+            # Call callback if present
+            if request_state.callback do
+              request_state.callback.({:status, status})
+            end
+
+            %{
+              request_state
+              | meta: Map.put(request_state.meta, :status, status),
+                responses: request_state.responses ++ [{:status, status}]
+            }
           end)
 
         {:headers, ref, headers} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            existing_headers = Map.get(meta, :headers, [])
+          update_request(acc_state, ref, fn request_state ->
+            # Call callback if present
+            if request_state.callback do
+              request_state.callback.({:headers, headers})
+            end
 
-            {from, Map.put(meta, :headers, existing_headers ++ headers),
-             resps ++ [{:headers, headers}]}
+            existing_headers = Map.get(request_state.meta, :headers, [])
+
+            %{
+              request_state
+              | meta: Map.put(request_state.meta, :headers, existing_headers ++ headers),
+                responses: request_state.responses ++ [{:headers, headers}]
+            }
           end)
 
         {:data, ref, data} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            {from, meta, resps ++ [{:data, data}]}
+          update_request(acc_state, ref, fn request_state ->
+            # Call callback if present
+            if request_state.callback do
+              request_state.callback.({:data, data})
+            end
+
+            %{
+              request_state
+              | responses: request_state.responses ++ [{:data, data}],
+                bytes_received: request_state.bytes_received + byte_size(data)
+            }
           end)
 
         {:done, ref} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            {from, meta, resps ++ [{:done, ref}]}
+          update_request(acc_state, ref, fn request_state ->
+            %{request_state | responses: request_state.responses ++ [{:done, ref}]}
           end)
 
         {:error, ref, error} ->
           # Error response means the request is done - complete it immediately
-          update_request(acc_state, ref, fn {from, meta, resps} ->
+          update_request(acc_state, ref, fn request_state ->
             # Add both the error and a synthetic done marker to complete the request
-            {from, meta, resps ++ [{:error, error}, {:done, ref}]}
+            %{
+              request_state
+              | responses: request_state.responses ++ [{:error, error}, {:done, ref}]
+            }
           end)
 
         _ ->
@@ -528,5 +613,32 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           }
         }
     end
+  end
+
+  defp build_streaming_response_summary(meta, bytes_received, protocol, host) do
+    # Convert headers to map format
+    headers_map =
+      Map.get(meta, :headers, [])
+      |> Enum.reduce(%{}, fn {key, value}, acc ->
+        key_lower = String.downcase(key)
+        Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
+      end)
+
+    %Req.Response{
+      status: Map.get(meta, :status, 200),
+      headers: headers_map,
+      # Empty body for streaming - body was sent via callback
+      body: "",
+      private: %{
+        protocol_version: protocol,
+        mint_detected: true,
+        connection_type: :multiplexed,
+        host: host,
+        http2_multiplexed: protocol == "HTTP/2",
+        # Include streaming metadata
+        streaming: true,
+        bytes_received: bytes_received
+      }
+    }
   end
 end

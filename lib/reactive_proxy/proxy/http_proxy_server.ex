@@ -68,7 +68,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            keepalive: true
          ]) do
       {:ok, listen_socket} ->
-        Logger.info("🚀 HTTP Proxy server listening on port #{port} (will accept connections shortly)")
+        Logger.info(
+          "🚀 HTTP Proxy server listening on port #{port} (will accept connections shortly)"
+        )
 
         Logger.info(
           "Configuration: backlog=#{backlog}, max_connections=#{max_connections}, workers=#{accept_workers}"
@@ -860,7 +862,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   def prepare_body_for_recording(body), do: {body, nil}
 
-
   # Create a streaming function for reading body from socket with body capture
   # Returns a generator function that Mint can call repeatedly to get chunks
   # Format: {:stream, size, socket, collector, result_pid} - with capture
@@ -1185,7 +1186,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp socket_recv(socket, length, timeout, false = _is_ssl),
     do: :gen_tcp.recv(socket, length, timeout)
-
 
   # Unused function - kept for potential future use
   # defp parse_request_line({:http_request, method, uri, version}) do
@@ -4833,7 +4833,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
     end
   end
-
 
   defp make_upstream_https_request(request_data, host, port, tenant_id, opts) do
     # Build the full URL for the upstream request - handle URI tuple properly

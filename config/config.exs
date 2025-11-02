@@ -206,7 +206,8 @@ config :tailwind,
 
 # Configures Elixir's Logger
 config :logger,
-  utc_log: false  # Use local timezone instead of UTC
+  # Use local timezone instead of UTC
+  utc_log: false
 
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",

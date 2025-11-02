@@ -79,7 +79,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       goaway_sent: false,
       # HPACK compression/decompression tables (RFC 7541)
       send_hpack_state: nil,
-      recv_hpack_state: nil
+      recv_hpack_state: nil,
+      # Track streaming responses (stream_id => %{status: ..., headers: ..., bytes_sent: ...})
+      streaming_responses: %{}
     ]
   end
 
@@ -94,7 +96,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       :authority,
       :scheme,
       headers: [],
-      request_body: <<>>,
+      # Changed to IOList for O(1) appends instead of O(n²) binary concatenation
+      request_body: [],
+      # StreamingBodyCollector for efficient request body capture
+      request_collector: nil,
+      # StreamingBodyCollector for efficient response body capture
+      response_collector: nil,
+      # HttpExchangeRecorder prepared request for recording
+      prepared_request: nil,
+      # Timestamp when upstream request started
+      request_start_time: nil,
       response_headers: [],
       response_body: <<>>,
       window_size: 65535
@@ -169,8 +180,89 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # First, check for any async stream response messages
     receive do
       {:stream_response, stream_id, result} ->
-        # Handle async stream response
+        # Handle async stream response (legacy non-streaming path)
         updated_state = handle_stream_response(state, stream_id, result)
+        process_frames(updated_state)
+
+      {:stream_status, stream_id, status} ->
+        # Handle streaming status - start response collector and prepare for recording
+        Logger.debug("[HTTP/2] Stream #{stream_id} received status: #{status}")
+
+        # Get the stream to access request info for recording
+        stream = Map.get(state.streams, stream_id)
+
+        # Get existing stream_data (may already have prepared_request from recording_info message)
+        existing_stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+        # Initialize response collector and recording if we have stream info
+        new_data =
+          if stream do
+            # Generate record ID for this exchange
+            record_id = Ecto.UUID.generate()
+
+            # Start response body collector
+            response_collector =
+              ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
+                # Will be updated when headers arrive
+                content_type: "application/octet-stream",
+                # Will be known from prepared_request
+                tenant_id: "unknown",
+                request_host: stream.authority
+              )
+
+            %{
+              status: status,
+              response_collector: response_collector,
+              record_id: record_id
+            }
+          else
+            %{status: status}
+          end
+
+        # IMPORTANT: Merge with existing data to preserve prepared_request if already set
+        updated_stream_data = Map.merge(existing_stream_data, new_data)
+
+        updated_state = %{
+          state
+          | streaming_responses:
+              Map.put(state.streaming_responses, stream_id, updated_stream_data)
+        }
+
+        process_frames(updated_state)
+
+      {:stream_recording_info, stream_id, prepared_request, request_start_time} ->
+        # Store recording info for later use in handle_stream_complete
+        stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+        updated_stream_data =
+          stream_data
+          |> Map.put(:prepared_request, prepared_request)
+          |> Map.put(:request_start_time, request_start_time)
+
+        updated_state = %{
+          state
+          | streaming_responses:
+              Map.put(state.streaming_responses, stream_id, updated_stream_data)
+        }
+
+        process_frames(updated_state)
+
+      {:stream_headers, stream_id, headers} ->
+        # Handle streaming headers - send HEADERS frame to client immediately
+        Logger.debug("[HTTP/2] Stream #{stream_id} received #{length(headers)} headers")
+        updated_state = handle_stream_headers(state, stream_id, headers)
+        process_frames(updated_state)
+
+      {:stream_data, stream_id, chunk} ->
+        # Handle streaming data - send DATA frame to client immediately
+        Logger.debug("[HTTP/2] Stream #{stream_id} received #{byte_size(chunk)} bytes")
+        updated_state = handle_stream_data(state, stream_id, chunk)
+        process_frames(updated_state)
+
+      {:stream_complete, stream_id, result} ->
+        # Handle stream completion - send final DATA frame with END_STREAM
+        Logger.debug("[HTTP/2] Stream #{stream_id} complete: #{inspect(result)}")
+        updated_state = handle_stream_complete(state, stream_id, result)
         process_frames(updated_state)
     after
       0 ->
@@ -381,6 +473,35 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Check if END_STREAM flag is set (0x01)
         end_stream = (flags &&& 0x01) == 0x01
 
+        # Extract content-type from headers for collector
+        content_type =
+          regular_headers
+          |> Enum.find(fn {key, _value} -> String.downcase(key) == "content-type" end)
+          |> case do
+            {_key, value} -> value
+            nil -> "application/octet-stream"
+          end
+
+        # Start StreamingBodyCollector for request body capture
+        # Note: We don't have tenant_id yet (requires authentication), so we'll use "unknown" for now
+        # The collector will still work, but domain filtering won't be applied until we know the tenant
+        record_id = Ecto.UUID.generate()
+
+        request_collector =
+          if !end_stream do
+            # Only start collector if more DATA frames are expected
+            collector_opts = [
+              content_type: content_type,
+              tenant_id: "unknown",
+              # Will be updated after authentication
+              request_host: authority
+            ]
+
+            ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
+          else
+            nil
+          end
+
         # Create or update stream
         stream = %Stream{
           id: stream_id,
@@ -389,7 +510,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           path: path,
           authority: authority,
           scheme: scheme,
-          headers: regular_headers
+          headers: regular_headers,
+          request_collector: request_collector
         }
 
         new_state = %{
@@ -454,8 +576,23 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         {:continue, state}
 
       stream ->
-        # Append data to stream's request body
-        updated_stream = %{stream | request_body: stream.request_body <> data}
+        # Append data to stream's request body using IOList (O(1) instead of O(n²))
+        updated_stream = %{stream | request_body: [stream.request_body, data]}
+
+        # Add chunk to request collector if present
+        updated_stream =
+          if stream.request_collector do
+            case ReactiveProxy.StreamingBodyCollector.add_chunk(stream.request_collector, data) do
+              {:ok, updated_collector} ->
+                %{updated_stream | request_collector: updated_collector}
+
+              {:stop_collecting, _reason, collector_with_partial} ->
+                Logger.debug("[HTTP/2] Request collector stopped for stream #{stream_id}")
+                %{updated_stream | request_collector: collector_with_partial}
+            end
+          else
+            updated_stream
+          end
 
         # Check if END_STREAM flag is set (0x01)
         end_stream = (flags &&& 0x01) == 0x01
@@ -536,6 +673,230 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  # Handle streaming headers - send HEADERS frame immediately
+  defp handle_stream_headers(state, stream_id, headers) do
+    # Get status from streaming_responses state
+    status = get_in(state.streaming_responses, [stream_id, :status]) || 200
+
+    # Build response headers (including pseudo-headers)
+    response_headers = [
+      {:store, ":status", to_string(status)}
+    ]
+
+    # Filter and add regular headers
+    filtered_headers =
+      headers
+      |> Enum.reject(fn {key, _value} ->
+        String.downcase(key) in [
+          "transfer-encoding",
+          "connection",
+          "keep-alive",
+          "proxy-authenticate",
+          "proxy-authorization",
+          "trailer",
+          "upgrade",
+          "proxy-connection"
+        ]
+      end)
+      |> Enum.map(fn {key, value} -> {:store, String.downcase(key), value} end)
+
+    response_headers = response_headers ++ filtered_headers
+
+    # Encode headers using HPACK
+    {encoded_headers, new_send_hpack_state} =
+      HPAX.encode(response_headers, state.send_hpack_state)
+
+    # Send HEADERS frame with END_HEADERS flag only (0x04)
+    # No END_STREAM yet - data will follow
+    headers_frame =
+      build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
+
+    socket_send(state, headers_frame)
+
+    Logger.debug("[HTTP/2] Sent HEADERS frame for stream #{stream_id} (status: #{status})")
+
+    # Update state with new HPACK state and mark headers sent
+    stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    updated_stream_data =
+      stream_data
+      |> Map.put(:headers_sent, true)
+      |> Map.put(:bytes_sent, 0)
+
+    state
+    |> Map.put(:send_hpack_state, new_send_hpack_state)
+    |> Map.put(
+      :streaming_responses,
+      Map.put(state.streaming_responses, stream_id, updated_stream_data)
+    )
+  end
+
+  # Handle streaming data - send DATA frame immediately and capture body
+  defp handle_stream_data(state, stream_id, chunk) do
+    # Send DATA frame without END_STREAM flag (more data may follow)
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16384)
+
+    # If chunk is larger than max_frame_size, need to split it
+    if byte_size(chunk) <= max_frame_size do
+      # Fits in one frame
+      data_frame = build_frame(@frame_type_data, 0x00, stream_id, chunk)
+      socket_send(state, data_frame)
+    else
+      # Need to split into multiple frames
+      send_data_chunks_no_end_stream(state, stream_id, chunk, max_frame_size, 0)
+    end
+
+    # Add chunk to response collector if present
+    stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    updated_stream_data =
+      if Map.has_key?(stream_data, :response_collector) do
+        case ReactiveProxy.StreamingBodyCollector.add_chunk(stream_data.response_collector, chunk) do
+          {:ok, updated_collector} ->
+            Map.put(stream_data, :response_collector, updated_collector)
+
+          {:stop_collecting, _reason, collector_with_partial} ->
+            Logger.debug("[HTTP/2] Response collector stopped for stream #{stream_id}")
+            Map.put(stream_data, :response_collector, collector_with_partial)
+        end
+      else
+        stream_data
+      end
+
+    # Update bytes sent counter
+    current_bytes = Map.get(updated_stream_data, :bytes_sent, 0)
+
+    updated_stream_data =
+      Map.put(updated_stream_data, :bytes_sent, current_bytes + byte_size(chunk))
+
+    %{
+      state
+      | streaming_responses: Map.put(state.streaming_responses, stream_id, updated_stream_data)
+    }
+  end
+
+  # Send DATA chunks without END_STREAM flag
+  defp send_data_chunks_no_end_stream(state, stream_id, data, max_frame_size, offset)
+       when offset + max_frame_size >= byte_size(data) do
+    # Last chunk, but still no END_STREAM (will be sent in handle_stream_complete)
+    remaining = byte_size(data) - offset
+    chunk = binary_part(data, offset, remaining)
+    data_frame = build_frame(@frame_type_data, 0x00, stream_id, chunk)
+    socket_send(state, data_frame)
+  end
+
+  defp send_data_chunks_no_end_stream(state, stream_id, data, max_frame_size, offset) do
+    # Send one chunk and continue
+    chunk = binary_part(data, offset, max_frame_size)
+    data_frame = build_frame(@frame_type_data, 0x00, stream_id, chunk)
+    socket_send(state, data_frame)
+
+    send_data_chunks_no_end_stream(
+      state,
+      stream_id,
+      data,
+      max_frame_size,
+      offset + max_frame_size
+    )
+  end
+
+  # Handle stream completion - send final DATA frame with END_STREAM
+  defp handle_stream_complete(state, stream_id, result) do
+    stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    case result do
+      {:ok, response} ->
+        # Success - send empty DATA frame with END_STREAM flag
+        data_frame = build_frame(@frame_type_data, 0x01, stream_id, "")
+        socket_send(state, data_frame)
+
+        total_bytes = Map.get(stream_data, :bytes_sent, 0)
+
+        Logger.info(
+          "[HTTP/2] Stream #{stream_id} completed successfully, #{total_bytes} bytes sent"
+        )
+
+        # Finalize response collector and record exchange if we have recording info
+        if Map.has_key?(stream_data, :prepared_request) do
+          # Finalize collector
+          storage_result =
+            if Map.has_key?(stream_data, :response_collector) do
+              ReactiveProxy.StreamingBodyCollector.finalize(stream_data.response_collector)
+            else
+              {:no_collector, nil}
+            end
+
+          # Calculate response time
+          request_start_time = Map.get(stream_data, :request_start_time)
+
+          response_time =
+            if request_start_time do
+              System.monotonic_time(:millisecond) - request_start_time
+            else
+              0
+            end
+
+          # Build response with storage result for recording
+          # IMPORTANT: Populate response.body with content from collector so HttpExchangeRecorder can save it
+          response_with_storage =
+            case storage_result do
+              {:ok, %{content: content}} ->
+                # Put content in response.body AND keep storage_info for metadata
+                response
+                |> Map.put(:body, content)
+                |> Map.put(:body_storage, storage_result)
+
+              _ ->
+                response
+            end
+
+          # Record the exchange
+          HttpExchangeRecorder.record_exchange_async(
+            stream_data.prepared_request,
+            response_with_storage,
+            response_time,
+            # retry_count
+            0
+          )
+
+          Logger.debug("[HTTP/2] Stream #{stream_id} exchange recorded")
+        end
+
+        # Clean up streaming response tracking
+        %{state | streaming_responses: Map.delete(state.streaming_responses, stream_id)}
+
+      {:error, {status_code, message}} ->
+        # Error - send error response if headers haven't been sent yet
+        headers_sent? = get_in(state.streaming_responses, [stream_id, :headers_sent])
+
+        if headers_sent? do
+          # Headers already sent, just send RST_STREAM
+          Logger.error("[HTTP/2] Stream #{stream_id} failed after headers sent: #{message}")
+          send_rst_stream(state, stream_id, 0x02)
+          # INTERNAL_ERROR
+          %{state | streaming_responses: Map.delete(state.streaming_responses, stream_id)}
+        else
+          # Headers not sent yet, can send proper error response
+          Logger.error("[HTTP/2] Stream #{stream_id} failed before headers sent: #{message}")
+          updated_hpack_state = send_simple_error_response(state, stream_id, status_code, message)
+
+          %{
+            state
+            | send_hpack_state: updated_hpack_state,
+              streaming_responses: Map.delete(state.streaming_responses, stream_id)
+          }
+        end
+    end
+  end
+
+  # Send RST_STREAM frame
+  defp send_rst_stream(state, stream_id, error_code) do
+    payload = <<error_code::32>>
+    frame = build_frame(@frame_type_rst_stream, 0x00, stream_id, payload)
+    socket_send(state, frame)
+    Logger.debug("[HTTP/2] Sent RST_STREAM for stream #{stream_id}, error: #{error_code}")
+  end
+
   defp send_goaway(state, error_code, debug_data) when is_binary(debug_data) do
     # We haven't processed any streams successfully yet
     last_stream_id = 0
@@ -553,11 +914,29 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     client_ip = state.client_ip
 
     Task.start(fn ->
-      result = process_http2_request_sync(client_ip, stream)
+      # Create streaming callback that sends messages back to handler
+      stream_callback = fn
+        {:status, status} ->
+          send(parent_pid, {:stream_status, stream.id, status})
 
-      # Send result back to main process for HPACK encoding and sending
-      # HPACK state must be managed by the main process to avoid race conditions
-      send(parent_pid, {:stream_response, stream.id, result})
+        {:headers, headers} ->
+          send(parent_pid, {:stream_headers, stream.id, headers})
+
+        {:data, chunk} ->
+          send(parent_pid, {:stream_data, stream.id, chunk})
+
+        {:recording_info, prepared_request, request_start_time} ->
+          # Send recording info back to handler so it can record the exchange
+          send(
+            parent_pid,
+            {:stream_recording_info, stream.id, prepared_request, request_start_time}
+          )
+      end
+
+      result = process_http2_request_sync(client_ip, stream, stream_callback)
+
+      # Send completion message (either success or error)
+      send(parent_pid, {:stream_complete, stream.id, result})
     end)
 
     # Return state immediately - response will be sent when we receive the message
@@ -566,7 +945,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Synchronous version for processing within a task
   # Returns {:ok, response} or {:error, reason}
-  defp process_http2_request_sync(client_ip, stream) do
+  # stream_callback is optional - if provided, enables streaming mode
+  defp process_http2_request_sync(client_ip, stream, stream_callback) do
     # For HTTP/2 proxy requests, the :path pseudo-header may contain either:
     # 1. A full URL: "http://example.com/path" (common for proxies)
     # 2. Just a path: "/path" (direct HTTP/2 connections)
@@ -620,11 +1000,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end)
       |> Map.put("Host", stream.authority)
 
+    # Convert IOList to binary for request body
+    request_body_binary = IO.iodata_to_binary(stream.request_body)
+
     request_data = %{
       method: stream.method,
       uri: uri_path,
       headers: headers_with_host,
-      body: stream.request_body,
+      body: request_body_binary,
       client_ip: client_ip,
       client_protocol: "HTTP/2"
     }
@@ -697,8 +1080,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             # Start timing the upstream request
             request_start_time = System.monotonic_time(:millisecond)
 
+            # If streaming, send recording info back to handler via callback
+            if stream_callback do
+              stream_callback.({:recording_info, prepared_request, request_start_time})
+            end
+
             # Make upstream request using existing proxy logic
-            case make_upstream_request(request_data, url, tenant_id) do
+            case make_upstream_request(request_data, url, tenant_id, stream_callback) do
               {:ok, response} ->
                 response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -754,7 +1142,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   #   |> Enum.into(%{})
   # end
 
-  defp make_upstream_request(request_data, url, tenant_id) do
+  defp make_upstream_request(request_data, url, tenant_id, response_callback) do
     headers = Map.to_list(request_data.headers)
 
     # Remove hop-by-hop headers and accept-encoding to prevent compressed responses
@@ -782,6 +1170,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     method = String.downcase(request_data.method)
 
+    # Build options - add response_callback if provided for streaming
+    opts = [
+      tenant_id: tenant_id || "default",
+      timeout: 60_000,
+      follow_redirects: false,
+      decode_body: false
+    ]
+
+    opts =
+      if response_callback do
+        Keyword.put(opts, :response_callback, response_callback)
+      else
+        opts
+      end
+
     # Use HttpClientAdapter to make the request
     # decode_body: false - keep original compressed response for client forwarding
     # We'll decompress separately for database storage and broadcasting
@@ -790,10 +1193,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            url,
            headers,
            request_data.body,
-           tenant_id: tenant_id || "default",
-           timeout: 60_000,
-           follow_redirects: false,
-           decode_body: false
+           opts
          ) do
       {:ok, %Req.Response{} = response} ->
         {:ok, response}
