@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
         :cleanup_date,
         :http_exchanges_deleted,
         :websocket_sessions_deleted,
+        :websocket_messages_deleted,
         :rule_executions_deleted,
         :passthrough_stats_deleted,
         :certificate_errors_deleted,

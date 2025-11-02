@@ -455,22 +455,35 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp record_cleanup_stats(tenant_id, stats, duration, status, error_details \\ nil) do
-    CleanupStats
-    |> Ash.Changeset.for_create(:create, %{
-      tenant_id: tenant_id,
-      cleanup_date: Date.utc_today(),
-      http_exchanges_deleted: Map.get(stats, :http_exchanges_deleted, 0),
-      websocket_sessions_deleted: Map.get(stats, :websocket_sessions_deleted, 0),
-      websocket_messages_deleted: Map.get(stats, :websocket_messages_deleted, 0),
-      rule_executions_deleted: Map.get(stats, :rule_executions_deleted, 0),
-      passthrough_stats_deleted: Map.get(stats, :passthrough_stats_deleted, 0),
-      certificate_errors_deleted: Map.get(stats, :certificate_errors_deleted, 0),
-      files_deleted: Map.get(stats, :files_deleted, 0),
-      storage_freed_mb: Map.get(stats, :storage_freed_mb, 0.0),
-      duration_seconds: duration,
-      status: status,
-      error_details: error_details
-    })
-    |> Ash.create(authorize?: false)
+    result =
+      CleanupStats
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant_id,
+        cleanup_date: Date.utc_today(),
+        http_exchanges_deleted: Map.get(stats, :http_exchanges_deleted, 0),
+        websocket_sessions_deleted: Map.get(stats, :websocket_sessions_deleted, 0),
+        websocket_messages_deleted: Map.get(stats, :websocket_messages_deleted, 0),
+        rule_executions_deleted: Map.get(stats, :rule_executions_deleted, 0),
+        passthrough_stats_deleted: Map.get(stats, :passthrough_stats_deleted, 0),
+        certificate_errors_deleted: Map.get(stats, :certificate_errors_deleted, 0),
+        files_deleted: Map.get(stats, :files_deleted, 0),
+        storage_freed_mb: Map.get(stats, :storage_freed_mb, 0.0),
+        duration_seconds: duration,
+        status: status,
+        error_details: error_details
+      })
+      |> Ash.create(authorize?: false)
+
+    case result do
+      {:ok, cleanup_stat} ->
+        {:ok, cleanup_stat}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to record cleanup stats for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
   end
 end
