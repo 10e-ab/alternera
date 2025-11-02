@@ -81,7 +81,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
                   type="checkbox"
                   name={@name}
                   value={value}
-                  checked={value in @selected}
+                  checked={is_list(@selected) && value in @selected}
                   class="rounded text-blue-600 focus:ring-blue-500"
                 />
                 <span class="text-gray-700 dark:text-gray-300">{value}</span>

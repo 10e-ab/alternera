@@ -1964,17 +1964,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     storage_type = Map.get(exchange, :response_storage_type)
     body_size = Map.get(exchange, :response_body_size, 0) || 0
 
-    result =
-      case storage_type do
-        type when type in [:inline_text, :inline_binary] ->
-          body_size > 0
+    case storage_type do
+      type when type in [:inline_text, :inline_binary] ->
+        body_size > 0
 
-        :file ->
-          is_binary(Map.get(exchange, :response_body_file_path)) and body_size > 0
+      :file ->
+        is_binary(Map.get(exchange, :response_body_file_path)) and body_size > 0
 
-        _ ->
-          false
-      end
+      _ ->
+        false
+    end
   end
 
   defp has_response_body?(_), do: false
