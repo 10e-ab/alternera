@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Status
               </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Protocol
               </th>
               <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
@@ -249,8 +249,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       Pending
                     </span>
                   </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
-                    <.protocol_badge protocol={Map.get(exchange, :protocol_version, "HTTP/1.1")} />
+                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap align-middle">
+                    <div class="flex items-center gap-1">
+                      <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
+                      <span
+                        :if={Map.get(exchange, :protocol_version)}
+                        class="text-xs text-gray-400 dark:text-gray-500"
+                      >
+                        →
+                      </span>
+                      <.protocol_badge
+                        :if={Map.get(exchange, :protocol_version)}
+                        protocol={Map.get(exchange, :protocol_version)}
+                      />
+                    </div>
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                     <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
@@ -425,14 +437,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <div :if={
               Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
             }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocols:</span>
-              <div class="mt-1 flex items-center gap-4">
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
+              <div class="mt-1 flex items-center gap-2">
                 <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
                   <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
                   <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
                 </div>
+                <span
+                  :if={
+                    Map.get(@full_exchange, :client_protocol) &&
+                      Map.get(@full_exchange, :protocol_version)
+                  }
+                  class="text-xs text-gray-400 dark:text-gray-500"
+                >
+                  →
+                </span>
                 <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
-                  <span class="text-xs text-gray-500 dark:text-gray-400">Upstream →</span>
+                  <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
                   <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
                 </div>
               </div>
