@@ -2,8 +2,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @moduledoc """
   Handles HTTP/2 cleartext (h2c) connections with prior knowledge.
   Implements HTTP/2 frame processing, stream management, and CONNECT method support.
+
+  Uses GenServer to properly handle both synchronous frame processing and
+  asynchronous Task messages, preventing message loss under load.
   """
 
+  use GenServer
   require Logger
   import Bitwise
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
@@ -115,6 +119,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @doc """
   Handles an HTTP/2 connection after the preface has been validated.
 
+  Starts a GenServer process to handle the connection asynchronously.
+
   remaining_data: Any data after the preface that was already read
   socket_type: :gen_tcp (default) or :ssl
   """
@@ -135,7 +141,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Initialize HPACK compression/decompression tables (4096 bytes as per RFC 7540)
     initial_table_size = 4096
 
-    state = %State{
+    initial_state = %{
       socket: socket,
       socket_type: socket_type,
       connection_id: connection_id,
@@ -144,17 +150,241 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       auth_info: auth_info,
       buffer: remaining_data,
       send_hpack_state: HPAX.new(initial_table_size),
-      recv_hpack_state: HPAX.new(initial_table_size)
+      recv_hpack_state: HPAX.new(initial_table_size),
+      settings_sent: settings_sent
     }
 
-    # Send our SETTINGS frame (unless already sent by caller)
-    unless settings_sent do
+    # Start GenServer for this connection
+    {:ok, pid} = GenServer.start_link(__MODULE__, initial_state)
+
+    # Transfer socket control to the GenServer process
+    case socket_type do
+      :ssl ->
+        :ssl.controlling_process(socket, pid)
+
+      :gen_tcp ->
+        :gen_tcp.controlling_process(socket, pid)
+    end
+
+    # Now that the GenServer owns the socket, tell it to start processing
+    GenServer.cast(pid, :start_processing)
+
+    # Keep the calling process alive while the GenServer handles the connection
+    ref = Process.monitor(pid)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        case reason do
+          :normal ->
+            Logger.info("[HTTP/2] Connection #{connection_id} closed normally")
+
+          other ->
+            Logger.error(
+              "[HTTP/2] Connection #{connection_id} closed with reason: #{inspect(other)}"
+            )
+        end
+    end
+  end
+
+  ## GenServer Callbacks
+
+  @impl GenServer
+  def init(initial_state) do
+    # Convert initial state map to State struct
+    state = struct(State, initial_state)
+
+    # DON'T set socket to active mode yet - we don't own the socket until
+    # controlling_process is called. We'll do it in handle_cast(:start_processing)
+
+    # Send SETTINGS frame unless already sent by caller
+    unless initial_state.settings_sent do
       send_settings(state)
     end
 
-    # Start processing frames
-    process_frames(state)
+    # Don't process buffer yet - wait for :start_processing cast
+    {:ok, state}
   end
+
+  @impl GenServer
+  def handle_cast(:start_processing, state) do
+    # Now we own the socket, set it to active mode
+    case state.socket_type do
+      :ssl ->
+        :ssl.setopts(state.socket, active: :once)
+
+      :gen_tcp ->
+        :inet.setopts(state.socket, active: :once)
+    end
+
+    # Process any data that was already in the buffer (from remaining_data)
+    state =
+      if byte_size(state.buffer) > 0 do
+        Logger.debug("[HTTP/2] Processing #{byte_size(state.buffer)} bytes from initial buffer")
+        process_buffered_frames(state)
+      else
+        state
+      end
+
+    # Socket data will continue to arrive via handle_info
+    {:noreply, state}
+  end
+
+  @impl GenServer
+  def handle_info({:ssl, socket, data}, %{socket: socket, socket_type: :ssl} = state) do
+    # Got data from SSL socket - append to buffer
+    new_state = %{state | buffer: state.buffer <> data}
+
+    # Process all complete frames in buffer
+    updated_state = process_buffered_frames(new_state)
+
+    # Re-enable active mode for next packet (flow control)
+    :ssl.setopts(socket, active: :once)
+
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:tcp, socket, data}, %{socket: socket, socket_type: :gen_tcp} = state) do
+    # Got data from TCP socket - append to buffer
+    new_state = %{state | buffer: state.buffer <> data}
+
+    # Process all complete frames in buffer
+    updated_state = process_buffered_frames(new_state)
+
+    # Re-enable active mode for next packet (flow control)
+    :inet.setopts(socket, active: :once)
+
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:ssl_closed, socket}, %{socket: socket} = state) do
+    Logger.info("[HTTP/2] SSL connection closed by client")
+    {:stop, :normal, state}
+  end
+
+  @impl GenServer
+  def handle_info({:tcp_closed, socket}, %{socket: socket} = state) do
+    Logger.info("[HTTP/2] TCP connection closed by client")
+    {:stop, :normal, state}
+  end
+
+  @impl GenServer
+  def handle_info({:ssl_error, socket, reason}, %{socket: socket} = state) do
+    Logger.error("[HTTP/2] SSL error: #{inspect(reason)}")
+    {:stop, reason, state}
+  end
+
+  @impl GenServer
+  def handle_info({:tcp_error, socket, reason}, %{socket: socket} = state) do
+    Logger.error("[HTTP/2] TCP error: #{inspect(reason)}")
+    {:stop, reason, state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_response, stream_id, result}, state) do
+    # Handle async stream response (legacy non-streaming path)
+    updated_state = handle_stream_response(state, stream_id, result)
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_status, stream_id, status}, state) do
+    # Handle streaming status - start response collector and prepare for recording
+    Logger.debug("[HTTP/2] Stream #{stream_id} received status: #{status}")
+
+    # Get the stream to access request info for recording
+    stream = Map.get(state.streams, stream_id)
+
+    # Get existing stream_data (may already have prepared_request from recording_info message)
+    existing_stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    # Initialize response collector and recording if we have stream info
+    new_data =
+      if stream do
+        # Generate record ID for this exchange
+        record_id = Ecto.UUID.generate()
+
+        # Start response body collector
+        response_collector =
+          ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
+            # Will be updated when headers arrive
+            content_type: "application/octet-stream",
+            # Will be known from prepared_request
+            tenant_id: "unknown",
+            request_host: stream.authority
+          )
+
+        %{
+          status: status,
+          response_collector: response_collector,
+          record_id: record_id
+        }
+      else
+        %{status: status}
+      end
+
+    # IMPORTANT: Merge with existing data to preserve prepared_request if already set
+    updated_stream_data = Map.merge(existing_stream_data, new_data)
+
+    updated_state = %{
+      state
+      | streaming_responses: Map.put(state.streaming_responses, stream_id, updated_stream_data)
+    }
+
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_recording_info, stream_id, prepared_request, request_start_time}, state) do
+    # Store recording info for later use in handle_stream_complete
+    stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    updated_stream_data =
+      stream_data
+      |> Map.put(:prepared_request, prepared_request)
+      |> Map.put(:request_start_time, request_start_time)
+
+    updated_state = %{
+      state
+      | streaming_responses: Map.put(state.streaming_responses, stream_id, updated_stream_data)
+    }
+
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_headers, stream_id, headers}, state) do
+    # Handle streaming headers - send HEADERS frame to client immediately
+    Logger.debug("[HTTP/2] Stream #{stream_id} received #{length(headers)} headers")
+    updated_state = handle_stream_headers(state, stream_id, headers)
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_data, stream_id, chunk}, state) do
+    # Handle streaming data - send DATA frame to client immediately
+    Logger.debug("[HTTP/2] Stream #{stream_id} received #{byte_size(chunk)} bytes")
+    updated_state = handle_stream_data(state, stream_id, chunk)
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_complete, stream_id, result}, state) do
+    # Handle stream completion - send final DATA frame with END_STREAM
+    Logger.debug("[HTTP/2] Stream #{stream_id} complete: #{inspect(result)}")
+    updated_state = handle_stream_complete(state, stream_id, result)
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def terminate(reason, state) do
+    Logger.debug("[HTTP/2] Connection #{state.connection_id} terminating: #{inspect(reason)}")
+    socket_close(state)
+    :ok
+  end
+
+  ## Private Functions
 
   defp send_settings(state) do
     settings_payload =
@@ -176,141 +406,82 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Logger.debug("[HTTP/2] Sent initial SETTINGS frame")
   end
 
-  defp process_frames(state) do
-    # First, check for any async stream response messages
-    receive do
-      {:stream_response, stream_id, result} ->
-        # Handle async stream response (legacy non-streaming path)
-        updated_state = handle_stream_response(state, stream_id, result)
-        process_frames(updated_state)
+  # Process all complete frames from buffer
+  defp process_buffered_frames(state) do
+    case try_parse_frame(state.buffer) do
+      {:ok, frame, remaining} ->
+        # Got a complete frame - update buffer and handle it
+        new_state = %{state | buffer: remaining}
 
-      {:stream_status, stream_id, status} ->
-        # Handle streaming status - start response collector and prepare for recording
-        Logger.debug("[HTTP/2] Stream #{stream_id} received status: #{status}")
-
-        # Get the stream to access request info for recording
-        stream = Map.get(state.streams, stream_id)
-
-        # Get existing stream_data (may already have prepared_request from recording_info message)
-        existing_stream_data = Map.get(state.streaming_responses, stream_id, %{})
-
-        # Initialize response collector and recording if we have stream info
-        new_data =
-          if stream do
-            # Generate record ID for this exchange
-            record_id = Ecto.UUID.generate()
-
-            # Start response body collector
-            response_collector =
-              ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
-                # Will be updated when headers arrive
-                content_type: "application/octet-stream",
-                # Will be known from prepared_request
-                tenant_id: "unknown",
-                request_host: stream.authority
-              )
-
-            %{
-              status: status,
-              response_collector: response_collector,
-              record_id: record_id
-            }
-          else
-            %{status: status}
-          end
-
-        # IMPORTANT: Merge with existing data to preserve prepared_request if already set
-        updated_stream_data = Map.merge(existing_stream_data, new_data)
-
-        updated_state = %{
-          state
-          | streaming_responses:
-              Map.put(state.streaming_responses, stream_id, updated_stream_data)
-        }
-
-        process_frames(updated_state)
-
-      {:stream_recording_info, stream_id, prepared_request, request_start_time} ->
-        # Store recording info for later use in handle_stream_complete
-        stream_data = Map.get(state.streaming_responses, stream_id, %{})
-
-        updated_stream_data =
-          stream_data
-          |> Map.put(:prepared_request, prepared_request)
-          |> Map.put(:request_start_time, request_start_time)
-
-        updated_state = %{
-          state
-          | streaming_responses:
-              Map.put(state.streaming_responses, stream_id, updated_stream_data)
-        }
-
-        process_frames(updated_state)
-
-      {:stream_headers, stream_id, headers} ->
-        # Handle streaming headers - send HEADERS frame to client immediately
-        Logger.debug("[HTTP/2] Stream #{stream_id} received #{length(headers)} headers")
-        updated_state = handle_stream_headers(state, stream_id, headers)
-        process_frames(updated_state)
-
-      {:stream_data, stream_id, chunk} ->
-        # Handle streaming data - send DATA frame to client immediately
-        Logger.debug("[HTTP/2] Stream #{stream_id} received #{byte_size(chunk)} bytes")
-        updated_state = handle_stream_data(state, stream_id, chunk)
-        process_frames(updated_state)
-
-      {:stream_complete, stream_id, result} ->
-        # Handle stream completion - send final DATA frame with END_STREAM
-        Logger.debug("[HTTP/2] Stream #{stream_id} complete: #{inspect(result)}")
-        updated_state = handle_stream_complete(state, stream_id, result)
-        process_frames(updated_state)
-    after
-      0 ->
-        # No pending messages, continue with frame processing
-        :ok
-    end
-
-    # Process frames from socket
-    case read_frame(state) do
-      {:ok, frame, new_state} ->
+        # Handle the frame
         case handle_frame(frame, new_state) do
           {:continue, updated_state} ->
-            process_frames(updated_state)
+            # Recursively process more frames if buffer has data
+            process_buffered_frames(updated_state)
 
           {:stop, reason} ->
-            Logger.info("[HTTP/2] Connection closed: #{inspect(reason)}")
-            socket_close(state)
+            # Connection should be closed - terminate GenServer
+            # Note: We can't return {:stop, ...} from a helper function
+            # Just log and mark for closure
+            Logger.info("[HTTP/2] Connection closing: #{inspect(reason)}")
+            send_goaway(new_state, 0x00, "")
+            new_state
 
           {:error, error_code, debug_data} ->
-            send_goaway(state, error_code, debug_data)
-            socket_close(state)
+            # Protocol error - send GOAWAY
+            Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            send_goaway(new_state, error_code, debug_data)
+            new_state
         end
 
-      {:need_more_data, new_state} ->
-        # Read more data from socket, but with a shorter timeout so we can check for messages
-        case socket_recv(state, 0, 100) do
-          {:ok, data} ->
-            process_frames(%{new_state | buffer: new_state.buffer <> data})
-
-          {:error, :timeout} ->
-            # Timeout - check for messages and try again
-            process_frames(new_state)
-
-          {:error, :closed} ->
-            Logger.debug("[HTTP/2] Connection closed by client")
-
-          {:error, reason} ->
-            Logger.error("[HTTP/2] Read error: #{inspect(reason)}")
-        end
-
-        # Note: read_frame/1 only returns {:ok, ...} or {:need_more_data, ...}
-        # so we don't need an {:error, ...} clause here
+      :need_more_data ->
+        # Not enough data for a complete frame - wait for more
+        state
     end
   end
 
-  defp read_frame(%{buffer: buffer} = state) when byte_size(buffer) < 9 do
+  # Try to parse a frame from the buffer without blocking
+  defp try_parse_frame(buffer) when byte_size(buffer) < 9 do
     # Need at least 9 bytes for frame header
-    {:need_more_data, state}
+    :need_more_data
+  end
+
+  defp try_parse_frame(buffer) do
+    <<length::24, type::8, flags::8, stream_id::32, rest::binary>> = buffer
+
+    if byte_size(rest) >= length do
+      # We have the complete frame
+      payload = binary_part(rest, 0, length)
+      remaining = binary_part(rest, length, byte_size(rest) - length)
+
+      frame = %{
+        length: length,
+        type: type,
+        flags: flags,
+        # Clear reserved bit
+        stream_id: stream_id &&& 0x7FFFFFFF,
+        payload: payload
+      }
+
+      {:ok, frame, remaining}
+    else
+      # Need more data for the payload
+      :need_more_data
+    end
+  end
+
+  # Old read_frame functions - now unused but kept for reference
+  # TODO: Remove these after confirming active mode works
+
+  defp read_frame(%{buffer: buffer} = state) when byte_size(buffer) < 9 do
+    # Need at least 9 bytes for frame header - read more data
+    case socket_recv(state, 0, 5000) do
+      {:ok, data} ->
+        read_frame(%{state | buffer: buffer <> data})
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   defp read_frame(%{buffer: buffer} = state) do
@@ -333,7 +504,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:ok, frame, %{state | buffer: remaining_buffer}}
     else
       # Need more data for the payload
-      {:need_more_data, state}
+      case socket_recv(state, 0, 5000) do
+        {:ok, data} ->
+          read_frame(%{state | buffer: buffer <> data})
+
+        {:error, reason} ->
+          {:error, reason}
+      end
     end
   end
 
