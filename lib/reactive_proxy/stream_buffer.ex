@@ -410,7 +410,7 @@ defmodule ReactiveProxy.StreamBuffer do
                 "none"
               end
 
-            Logger.warning(
+            Logger.info(
               "[StreamBuffer] No active subscribers for #{stream_type}, dropped #{drop_count} messages. " <>
                 "Subscribers: #{subscriber_info}"
             )
@@ -694,7 +694,7 @@ defmodule ReactiveProxy.StreamBuffer do
             end)
             |> Enum.join(", ")
 
-          Logger.warning(
+          Logger.info(
             "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(state.subscribers)} total. " <>
               "Buffer: #{buffer.count} messages. Subscribers: #{subscriber_info}"
           )
@@ -738,7 +738,7 @@ defmodule ReactiveProxy.StreamBuffer do
           expired_count = buffer.count - length(fresh_messages)
 
           if expired_count > 0 do
-            Logger.warning(
+            Logger.info(
               "[StreamBuffer] Expired #{expired_count} stale messages from #{stream_type} " <>
                 "(older than #{max_age} seconds)"
             )
