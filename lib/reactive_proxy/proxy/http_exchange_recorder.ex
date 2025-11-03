@@ -212,11 +212,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             tenant_id
           )
         else
-          if !should_record do
-            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
-          else
-            Logger.debug("No matching_rules found, skipping RuleExecution creation")
-          end
+          # Skip RuleExecution creation when no rules matched or recording disabled
+          :ok
         end
 
         # CRITICAL: Ash.create doesn't return lazy fields by default!
@@ -311,11 +308,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             tenant_id
           )
         else
-          if !should_record do
-            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
-          else
-            Logger.debug("No matching_rules found, skipping RuleExecution creation")
-          end
+          # Skip RuleExecution creation when no rules matched or recording disabled
+          :ok
         end
 
         # CRITICAL: Ash.create doesn't return lazy fields by default!
@@ -783,12 +777,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       end)
       |> Enum.reject(&is_nil/1)
 
-    Logger.debug("Extracted rule IDs: #{inspect(rule_ids)} from #{length(matching_rules)} rules")
     rule_ids
   end
 
-  defp extract_rule_ids(other) do
-    Logger.debug("extract_rule_ids called with non-list: #{inspect(other)}")
+  defp extract_rule_ids(_other) do
     []
   end
 

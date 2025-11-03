@@ -2792,7 +2792,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Apply routing rules if tenant_id is available
     request_data =
       if tenant_id do
-        Logger.debug("Applying routing rules for HTTP request to #{url} (tenant: #{tenant_id})")
         result = apply_routing_rules(request_data, url, tenant_id)
 
         if result[:transformed_url] do
@@ -2801,7 +2800,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         result
       else
-        Logger.debug("No tenant_id, skipping routing rules for #{url}")
         request_data
       end
 
@@ -6120,10 +6118,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         %{}
 
       rule ->
-        require Logger
-        Logger.debug("Extracting overrides from rule: #{inspect(rule)}")
         metadata = Map.get(rule, :metadata, %{})
-        Logger.debug("Metadata extracted: #{inspect(metadata)}")
 
         %{}
         |> maybe_put(:retry_policy, parse_retry_policy(metadata["retry_policy"]))
