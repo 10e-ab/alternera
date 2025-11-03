@@ -432,74 +432,82 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
-    # Check if this was a streamed response with body capture
-    case Map.get(response, :body_capture_result_pid) do
-      nil ->
-        # Regular response body handling
-        case response.body do
+    # Check if response has pre-collected body storage (HTTP/2 streaming)
+    case Map.get(response, :body_storage) do
+      {:ok, storage_info} ->
+        # HTTP/2 streaming already collected the body
+        storage_info
+
+      _ ->
+        # Check if this was a streamed response with body capture (HTTP/1.1)
+        case Map.get(response, :body_capture_result_pid) do
           nil ->
-            create_empty_storage_result()
+            # Regular response body handling
+            case response.body do
+              nil ->
+                create_empty_storage_result()
 
-          "" ->
-            create_empty_storage_result()
+              "" ->
+                create_empty_storage_result()
 
-          body when is_binary(body) ->
-            # Decompress the response body for database storage and broadcasting
-            # The client receives the original compressed response
-            {decompressed_body, was_decompressed} =
-              BodyStorage.decompress_response_body(body, normalized_headers)
+              body when is_binary(body) ->
+                # Decompress the response body for database storage and broadcasting
+                # The client receives the original compressed response
+                {decompressed_body, was_decompressed} =
+                  BodyStorage.decompress_response_body(body, normalized_headers)
 
-            redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+                redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
 
-            content_type =
-              ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+                content_type =
+                  ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
 
-            case BodyStorage.store_body(
-                   redacted_body,
-                   content_type,
-                   record_id,
-                   tenant_id,
-                   redacted_headers,
-                   url,
-                   tenant,
-                   was_decompressed
-                 ) do
-              {:ok, result} ->
-                result
+                case BodyStorage.store_body(
+                       redacted_body,
+                       content_type,
+                       record_id,
+                       tenant_id,
+                       redacted_headers,
+                       url,
+                       tenant,
+                       was_decompressed
+                     ) do
+                  {:ok, result} ->
+                    result
 
-              {:error, error} ->
-                Logger.error(
-                  "Failed to store response body for record #{record_id}: #{inspect(error)}"
-                )
+                  {:error, error} ->
+                    Logger.error(
+                      "Failed to store response body for record #{record_id}: #{inspect(error)}"
+                    )
 
+                    create_empty_storage_result()
+                end
+
+              _ ->
                 create_empty_storage_result()
             end
 
-          _ ->
-            create_empty_storage_result()
-        end
+          result_pid ->
+            # Streamed response with body capture
+            storage_result =
+              try do
+                Agent.get(result_pid, & &1)
+              rescue
+                error ->
+                  Logger.error(
+                    "Failed to retrieve response body result from Agent: #{inspect(error)}"
+                  )
 
-      result_pid ->
-        # Streamed response with body capture
-        storage_result =
-          try do
-            Agent.get(result_pid, & &1)
-          rescue
-            error ->
-              Logger.error(
-                "Failed to retrieve response body result from Agent: #{inspect(error)}"
-              )
+                  nil
+              end
 
-              nil
-          end
+            case storage_result do
+              nil ->
+                Logger.warning("[RESPONSE STREAMING] No storage result available")
+                create_empty_storage_result()
 
-        case storage_result do
-          nil ->
-            Logger.warning("[RESPONSE STREAMING] No storage result available")
-            create_empty_storage_result()
-
-          result ->
-            result
+              result ->
+                result
+            end
         end
     end
   end

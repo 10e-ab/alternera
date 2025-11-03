@@ -99,7 +99,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
         "Body size #{new_total_size} exceeds limit #{@max_body_size}, stopping collection but continuing proxy"
       )
 
-      {:stop_collecting, :size_limit_reached}
+      {:stop_collecting, :size_limit_reached, collector}
     else
       # Analyze first chunk for content type detection if needed
       collector = maybe_analyze_first_chunk(collector, chunk)

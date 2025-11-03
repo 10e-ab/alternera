@@ -291,7 +291,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_connection(socket, connection_id) do
     # Reset socket options after accept to ensure clean state
     # The listen socket has packet: :http_bin, but we need to reset it
-    with :ok <- :inet.setopts(socket, packet: :raw, active: false, mode: :binary) do
+    with :ok <- :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do
       # Check if PROXY protocol is enabled via configuration
       real_client_ip =
         if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
@@ -384,7 +384,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # First, set to http_bin for HTTP parsing
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
-    :ok = :inet.setopts(socket, packet: :http_bin, packet_size: 65536, active: false)
+    :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65536}, {:active, false}])
 
     Logger.debug("[Conn #{connection_id}] New HTTP/1.1 connection from #{real_client_ip}")
 
@@ -511,7 +511,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     timeout = get_timeout(:initial_request, 30_000)
 
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
-    :inet.setopts(socket, packet_size: 65536)
+    :inet.setopts(socket, [{:packet_size, 65536}])
 
     with {:ok, {:http_request, method, uri, version}} <-
            :gen_tcp.recv(socket, 0, timeout),
@@ -613,7 +613,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp read_remaining_headers(socket, connection_id) do
     # Set socket to header reading mode and continue
     # Increase packet size limit for long header values (cookies, auth tokens, etc.)
-    :inet.setopts(socket, packet: :httph_bin, packet_size: 65536)
+    :inet.setopts(socket, [{:packet, :httph_bin}, {:packet_size, 65536}])
     read_headers(socket, connection_id)
   end
 
@@ -730,7 +730,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
           else
             # Buffer small bodies (< 1MB) in memory
-            :inet.setopts(socket, packet: :raw)
+            :inet.setopts(socket, [{:packet, :raw}])
             body_timeout = get_timeout(:request_body, 60_000)
             :gen_tcp.recv(socket, content_length, body_timeout)
           end
@@ -1172,13 +1172,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Helper to check if socket is SSL
-  # SSL socket tuple can have 8 elements: {:sslsocket, port, pid, pid, atom, atom, ref, list}
+  # SSL socket tuple can have different formats:
+  # - 3 elements: {:sslsocket, gen_tcp_info, pids}
+  # - 8 elements: {:sslsocket, port, pid, pid, atom, atom, ref, list}
+  defp is_ssl_socket({:sslsocket, _, _}), do: true
   defp is_ssl_socket({:sslsocket, _, _, _, _, _, _, _}), do: true
   defp is_ssl_socket(_), do: false
 
   # Helper to set packet mode for both TCP and SSL sockets
-  defp set_packet_mode(socket, mode, true = _is_ssl), do: :ssl.setopts(socket, packet: mode)
-  defp set_packet_mode(socket, mode, false = _is_ssl), do: :inet.setopts(socket, packet: mode)
+  defp set_packet_mode(socket, mode, true = _is_ssl), do: :ssl.setopts(socket, [{:packet, mode}])
+
+  defp set_packet_mode(socket, mode, false = _is_ssl),
+    do: :inet.setopts(socket, [{:packet, mode}])
 
   # Helper to recv from both TCP and SSL sockets
   defp socket_recv(socket, length, timeout, true = _is_ssl),
@@ -1437,7 +1442,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           :ok ->
             Logger.info("[CONNECT] Response sent successfully, starting tunnel")
             # Set client socket to raw mode for tunneling
-            :inet.setopts(socket, packet: :raw, active: false)
+            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             # Simple tunnel without recording or decryption
             tunnel_data(socket, upstream_socket, tenant_id, host)
 
@@ -1492,7 +1497,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
             # Set socket to raw mode and ensure we control it
-            :inet.setopts(socket, packet: :raw, active: false)
+            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             :gen_tcp.controlling_process(socket, self())
 
             # Get tenant_id for ALPN protocol selection
@@ -1531,7 +1536,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                              ) do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
                             handle_ssl_requests(
                               ssl_socket,
@@ -1605,7 +1610,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                              ) do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
                             handle_ssl_requests(
                               ssl_socket,
@@ -1671,7 +1676,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
             # Set socket to raw mode and ensure we control it
-            :inet.setopts(socket, packet: :raw, active: false)
+            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             :gen_tcp.controlling_process(socket, self())
 
             # Get tenant_id for ALPN protocol selection
@@ -1710,7 +1715,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                              ) do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
                             handle_ssl_requests(
                               ssl_socket,
@@ -1784,7 +1789,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                              ) do
                           {:ok, ssl_socket} ->
                             Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
                             handle_ssl_requests(
                               ssl_socket,
@@ -1889,7 +1894,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.info("[CONNECT] Response sent successfully for mocked connection")
 
             # Set socket to raw mode for SSL
-            :inet.setopts(socket, packet: :raw, active: false)
+            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             :gen_tcp.controlling_process(socket, self())
 
             # Get certificate files
@@ -1968,7 +1973,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     try do
       # Ensure socket is in the right state for SSL
-      :inet.setopts(client_socket, active: false, mode: :binary, packet: :raw)
+      :inet.setopts(client_socket, [{:active, false}, {:mode, :binary}, {:packet, :raw}])
 
       # Try SSL handshake with client
       case :ssl.handshake(client_socket, ssl_opts, 10_000) do
@@ -1991,7 +1996,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               )
 
               # Set up for HTTP packet parsing
-              :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+              :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
               # Handle all SSL requests as mocked - never connect to upstream
               handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
@@ -2001,7 +2006,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               Logger.info("[SSL MOCK] Using HTTP/1.1 handler for mocked #{host}")
 
               # Set up for HTTP packet parsing
-              :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+              :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
               # Handle all SSL requests as mocked - never connect to upstream
               handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
@@ -2062,7 +2067,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # IMPORTANT: Set socket to raw mode for reading the HTTP/2 preface
         # The socket must be in raw mode to read binary data
-        :ssl.setopts(ssl_socket, packet: :raw, active: false)
+        :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
 
         # Read and validate the HTTP/2 connection preface (24 bytes)
         # RFC 7540 Section 3.5: ALL HTTP/2 connections (h2c and h2) MUST send the preface
@@ -2106,7 +2111,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # IMPORTANT: Set socket to http_bin packet mode for HTTP/1.1 parsing
         # parse_ssl_request expects the socket to be in :http_bin mode to receive
         # parsed {:http_request, ...} tuples with binary strings (not charlists)
-        :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+        :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
         # Extract tenant_id from auth_info for domain filtering
         tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
@@ -3303,14 +3308,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Set upstream socket to active mode (handle both TCP and SSL)
     case upstream_socket do
       {:sslsocket, _, _} ->
-        :ssl.setopts(upstream_socket, active: true, packet: :raw)
+        :ssl.setopts(upstream_socket, [{:active, true}, {:packet, :raw}])
 
       port when is_port(port) ->
-        :inet.setopts(upstream_socket, active: true, packet: :raw)
+        :inet.setopts(upstream_socket, [{:active, true}, {:packet, :raw}])
     end
 
     # Set client socket to active mode
-    :inet.setopts(client_socket, packet: :raw, active: true)
+    :inet.setopts(client_socket, [{:packet, :raw}, {:active, true}])
 
     Logger.debug(
       "WebSocket connection established - parsing and recording frames bidirectionally"
@@ -3666,8 +3671,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         }
 
         # Create callback that streams response chunks
+        # Capture target PID before creating callback to ensure messages go to correct process
+        target_pid = self()
+
         callback = fn message ->
-          send(self(), {:streaming_response, message})
+          send(target_pid, {:streaming_response, message})
           :ok
         end
 
@@ -3803,7 +3811,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         process_streaming_loop(new_state, response, chunks_count + 1)
     after
       0 ->
-        # No more messages, streaming complete
+        # No more messages in mailbox, streaming complete
         if state.headers_sent do
           # Send final chunk to signal end
           send_chunked_terminator(state.socket)
@@ -4529,7 +4537,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case :ssl.recv(ssl_socket, 0, initial_timeout) do
       {:ok, {:http_request, method, uri, version}} ->
         # Set socket to read headers
-        :ssl.setopts(ssl_socket, packet: :httph_bin)
+        :ssl.setopts(ssl_socket, [{:packet, :httph_bin}])
 
         case read_ssl_headers(ssl_socket) do
           {:ok, headers} ->
@@ -4560,7 +4568,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # This happens when the socket state is out of sync
         # Reset socket to raw mode and try to read the next request
         Logger.warning("Received header instead of request line, resetting socket state")
-        :ssl.setopts(ssl_socket, packet: :raw)
+        :ssl.setopts(ssl_socket, [{:packet, :raw}])
 
         # Try to read raw data for the next request
         case :ssl.recv(ssl_socket, 0, 1_000) do
@@ -4824,7 +4832,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             )
           else
             # Buffer small bodies (< 1MB) in memory
-            :ssl.setopts(ssl_socket, packet: :raw)
+            :ssl.setopts(ssl_socket, [{:packet, :raw}])
             body_timeout = get_timeout(:request_body, 60_000)
             :ssl.recv(ssl_socket, content_length, body_timeout)
           end
@@ -4953,7 +4961,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
       # Reset socket to HTTP packet mode for next request
-      :ssl.setopts(ssl_socket, packet: :http_bin, active: false)
+      :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
     end
   end
 
