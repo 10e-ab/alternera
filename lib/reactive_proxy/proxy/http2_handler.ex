@@ -336,7 +336,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @impl GenServer
-  def handle_info({:stream_recording_info, stream_id, prepared_request, request_start_time}, state) do
+  def handle_info(
+        {:stream_recording_info, stream_id, prepared_request, request_start_time},
+        state
+      ) do
     # Store recording info for later use in handle_stream_complete
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
 
@@ -982,6 +985,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # IMPORTANT: Get stream_data and immediately delete it from state to prevent
     # race condition where stream ID gets reused before we finish recording
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
     state_with_deleted_stream = %{
       state
       | streaming_responses: Map.delete(state.streaming_responses, stream_id)
@@ -1023,13 +1027,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           # IMPORTANT: Populate response.body with content from collector so HttpExchangeRecorder can save it
           response_with_storage =
             case storage_result do
-              {:ok, %{content: content}} ->
-                # Put content in response.body AND keep storage_info for metadata
+              {:ok, storage_info} ->
+                # Put content in response.body (may be nil for file storage) AND keep storage_info for metadata
                 response
-                |> Map.put(:body, content)
+                |> Map.put(:body, storage_info.content)
                 |> Map.put(:body_storage, storage_result)
 
+              {:no_collector, nil} ->
+                # No collector, keep response as is
+                response
+
               _ ->
+                # Other cases, keep response as is
                 response
             end
 
@@ -1062,8 +1071,34 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         else
           # Headers not sent yet, can send proper error response
           Logger.error("[HTTP/2] Stream #{stream_id} failed before headers sent: #{message}")
+
           updated_hpack_state =
             send_simple_error_response(state_with_deleted_stream, stream_id, status_code, message)
+
+          # Record the failed exchange if we have recording info
+          if Map.has_key?(stream_data, :prepared_request) do
+            # Calculate response time
+            request_start_time = Map.get(stream_data, :request_start_time)
+
+            response_time =
+              if request_start_time do
+                System.monotonic_time(:millisecond) - request_start_time
+              else
+                0
+              end
+
+            # Record the failed exchange
+            HttpExchangeRecorder.record_failed_exchange_async(
+              stream_data.prepared_request,
+              message,
+              response_time,
+              status_code,
+              message,
+              "text/plain"
+            )
+
+            Logger.debug("[HTTP/2] Stream #{stream_id} failed exchange recorded")
+          end
 
           # Return state with updated HPACK and stream already deleted
           %{state_with_deleted_stream | send_hpack_state: updated_hpack_state}
