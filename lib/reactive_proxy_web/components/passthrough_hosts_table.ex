@@ -104,6 +104,18 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             ]}
             id="protocol-filter"
           />
+          <%!-- Reason Filter --%>
+          <.reactive_filter_select
+            label="Reason"
+            name="reason_filter"
+            value={Map.get(@hosts_data || %{}, :reason_filter, "")}
+            options={[
+              {"All", ""},
+              {"Rate Limited", "rate_limited_http"},
+              {"Normal", "normal"}
+            ]}
+            id="reason-filter"
+          />
           <%!-- Time Range Filter --%>
           <.reactive_filter_select
             label="Time Range"

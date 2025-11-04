@@ -58,6 +58,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         :record_all
       end
 
+    # Load rate limit stats
+    rate_limit_stats =
+      if tenant_id do
+        http_stats = ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :http)
+        websocket_stats = ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :websocket)
+        http_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :http)
+        websocket_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :websocket)
+
+        %{
+          http: http_stats,
+          websocket: websocket_stats,
+          http_mode: http_mode,
+          websocket_mode: websocket_mode
+        }
+      else
+        %{http: %{}, websocket: %{}, http_mode: :recording, websocket_mode: :recording}
+      end
+
     mask_headers = Settings.get_mask_headers(tenant_id)
     mask_query_params = Settings.get_mask_query_params(tenant_id)
 
@@ -123,6 +141,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:recording_mode, recording_mode)
+      |> assign(:rate_limit_stats, rate_limit_stats)
       |> assign(:current_uri, current_uri)
       |> assign(:url_params, url_params)
       |> assign(:last_request_id, get_last_request_id(exchanges))
@@ -1129,6 +1148,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       current_hosts_data = socket.assigns.hosts_data || %{}
       host_filter = Map.get(current_hosts_data, :host_filter, "")
       protocol_filter = Map.get(current_hosts_data, :protocol_filter, "")
+      reason_filter = Map.get(current_hosts_data, :reason_filter, "")
 
       opts = [
         page: socket.assigns.hosts_page,
@@ -1137,6 +1157,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         sort_order: socket.assigns.hosts_sort_order,
         host_filter: host_filter,
         protocol_filter: protocol_filter,
+        reason_filter: reason_filter,
         time_range: socket.assigns.time_range
       ]
 
@@ -1148,7 +1169,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           sort_by: socket.assigns.hosts_sort_by,
           sort_order: socket.assigns.hosts_sort_order,
           host_filter: host_filter,
-          protocol_filter: protocol_filter
+          protocol_filter: protocol_filter,
+          reason_filter: reason_filter
         })
 
       # Build the hosts map for tracking
@@ -1460,6 +1482,32 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       )
     end
 
+    # Update rate limit stats
+    tenant_id = socket.assigns.current_user && socket.assigns.current_user.current_tenant_id
+
+    rate_limit_stats =
+      if tenant_id do
+        http_stats =
+          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :http)
+
+        websocket_stats =
+          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :websocket)
+
+        http_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :http)
+
+        websocket_mode =
+          ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :websocket)
+
+        %{
+          http: http_stats,
+          websocket: websocket_stats,
+          http_mode: http_mode,
+          websocket_mode: websocket_mode
+        }
+      else
+        socket.assigns.rate_limit_stats
+      end
+
     # Update socket with current stats for UI display
     # Reset message count for next period measurement
     {:noreply,
@@ -1467,6 +1515,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
      |> assign(:message_rate, rate)
      |> assign(:message_queue_len, queue_len)
      |> assign(:memory_usage, format_memory(memory))
+     |> assign(:rate_limit_stats, rate_limit_stats)
      # Reset counter for next period
      |> assign(:message_count, 0)
      # Track when we last checked
@@ -2002,20 +2051,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     host_filter = Map.get(params, "host_filter", "")
     protocol_filter = Map.get(params, "protocol_filter", "")
+    reason_filter = Map.get(params, "reason_filter", "")
 
     Logger.debug(
-      "Filter values - host: #{inspect(host_filter)}, protocol: #{inspect(protocol_filter)}"
+      "Filter values - host: #{inspect(host_filter)}, protocol: #{inspect(protocol_filter)}, reason: #{inspect(reason_filter)}"
     )
 
     # Update hosts_data with new filter values, preserving structure
     updated_hosts_data =
-      merge_hosts_data_filters(socket.assigns.hosts_data, host_filter, protocol_filter)
+      merge_hosts_data_filters(socket.assigns.hosts_data, host_filter, protocol_filter, reason_filter)
 
     # Update URL params with filter values (shared across tabs)
     url_params =
       socket.assigns.url_params
       |> Map.put("host", host_filter)
       |> Map.put("protocol", protocol_filter)
+      |> Map.put("reason", reason_filter)
 
     current_uri = build_current_uri(url_params)
 
@@ -5708,7 +5759,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     }
   end
 
-  defp merge_hosts_data_filters(hosts_data, host_filter, protocol_filter) do
+  defp merge_hosts_data_filters(hosts_data, host_filter, protocol_filter, reason_filter \\ "") do
     # If hosts_data is nil or doesn't have the required structure, use empty defaults
     base_data =
       if is_map(hosts_data) && Map.has_key?(hosts_data, :total_count),
@@ -5718,6 +5769,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     base_data
     |> Map.put(:host_filter, host_filter)
     |> Map.put(:protocol_filter, protocol_filter)
+    |> Map.put(:reason_filter, reason_filter)
   end
 
   defp build_current_uri(params) when is_map(params) do

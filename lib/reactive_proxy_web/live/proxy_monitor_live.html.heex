@@ -96,16 +96,33 @@
           <%!-- Circuit Breaker Status --%>
           <.reactive_stat_card
             label="Protection"
-            unit="circuit"
-            color={if @circuit_breaker_open, do: "red", else: "green"}
+            unit="status"
+            color={
+              cond do
+                @circuit_breaker_open -> "red"
+                @rate_limit_stats.http_mode == :passthrough or @rate_limit_stats.websocket_mode == :passthrough -> "amber"
+                true -> "green"
+              end
+            }
           >
-            {if @circuit_breaker_open, do: "Active", else: "Normal"}
+            <%= cond do %>
+              <% @circuit_breaker_open -> %>
+                Circuit Active
+              <% @rate_limit_stats.http_mode == :passthrough and @rate_limit_stats.websocket_mode == :passthrough -> %>
+                Rate Limited (Both)
+              <% @rate_limit_stats.http_mode == :passthrough -> %>
+                Rate Limited (HTTP)
+              <% @rate_limit_stats.websocket_mode == :passthrough -> %>
+                Rate Limited (WS)
+              <% true -> %>
+                Normal
+            <% end %>
           </.reactive_stat_card>
         </div>
 
         <%!-- Warnings/Alerts --%>
         <div
-          :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open}
+          :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open || @rate_limit_stats.http_mode == :passthrough || @rate_limit_stats.websocket_mode == :passthrough}
           class="mt-4 space-y-2"
         >
           <.reactive_alert_box
@@ -115,6 +132,38 @@
             border
           >
             Circuit breaker activated - system is under heavy load
+          </.reactive_alert_box>
+          <.reactive_alert_box
+            :if={@rate_limit_stats.http_mode == :passthrough}
+            variant="warning"
+            icon="hero-shield-exclamation"
+            border
+          >
+            <strong>HTTP rate limit exceeded</strong>
+            - Recording paused, traffic still proxied.
+            <%= if map_size(@rate_limit_stats.http) > 0 do %>
+              Current: <%= Enum.map_join(@rate_limit_stats.http, ", ", fn {window, stats} ->
+                if stats.count && stats.threshold do
+                  "#{window}: #{stats.count}/#{stats.threshold}"
+                end
+              end) %>
+            <% end %>
+          </.reactive_alert_box>
+          <.reactive_alert_box
+            :if={@rate_limit_stats.websocket_mode == :passthrough}
+            variant="warning"
+            icon="hero-shield-exclamation"
+            border
+          >
+            <strong>WebSocket rate limit exceeded</strong>
+            - Recording paused, traffic still proxied.
+            <%= if map_size(@rate_limit_stats.websocket) > 0 do %>
+              Current: <%= Enum.map_join(@rate_limit_stats.websocket, ", ", fn {window, stats} ->
+                if stats.count && stats.threshold do
+                  "#{window}: #{stats.count}/#{stats.threshold}"
+                end
+              end) %>
+            <% end %>
           </.reactive_alert_box>
           <.reactive_alert_box
             :if={@message_queue_len > 1000}
