@@ -2212,8 +2212,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         {host, port}
                       end
 
-                    # Check if recording is enabled based on compiler options
-                    should_record = should_record_exchange(request_data_with_rules, tenant_id)
+                    # Check if recording is enabled based on compiler options and rate limiting
+                    should_record =
+                      should_record_exchange(request_data_with_rules, tenant_id) &&
+                        should_record_based_on_rate_limit(tenant_id)
 
                     # Only broadcast if recording is enabled
                     prepared_request =
@@ -2348,6 +2350,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                             final_response,
                             response_time,
                             retry_count
+                          )
+                        else
+                          # Not recording - log to passthrough stats (e.g., rate limited)
+                          record_passthrough_stats(
+                            tenant_id,
+                            prepared_request,
+                            final_response,
+                            response_time,
+                            "rate_limited_http"
                           )
                         end
 
@@ -2826,8 +2837,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # For ignored hosts, just forward the request without recording
       handle_passthrough_http(socket, request_data, url, auth_info)
     else
-      # Check if recording is enabled based on compiler options
-      should_record = should_record_exchange(request_data, tenant_id)
+      # Check if recording is enabled based on compiler options and rate limiting
+      should_record =
+        should_record_exchange(request_data, tenant_id) &&
+          should_record_based_on_rate_limit(tenant_id)
 
       # Normal processing with conditional recording
       request_start_time = System.monotonic_time(:millisecond)
@@ -2944,6 +2957,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               final_response,
               response_time,
               retry_count
+            )
+          else
+            # Not recording - log to passthrough stats (e.g., rate limited)
+            record_passthrough_stats(
+              tenant_id,
+              prepared_request,
+              final_response,
+              response_time,
+              "rate_limited_http"
             )
           end
 
@@ -5897,6 +5919,49 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> String.replace("'", "&apos;")
   end
 
+  defp record_passthrough_stats(tenant_id, prepared_request, response, response_time_ms, reason) do
+    # Extract host from URL
+    host =
+      case URI.parse(prepared_request.url) do
+        %URI{host: host} when is_binary(host) -> host
+        _ -> "unknown"
+      end
+
+    # Calculate bytes
+    request_body = Map.get(prepared_request, :body, "")
+    response_body = Map.get(response, :body, "")
+
+    bytes_sent =
+      byte_size(prepared_request.method <> " " <> prepared_request.url <> " HTTP/1.1\r\n") +
+        estimate_headers_size(prepared_request.headers) +
+        byte_size(request_body || "")
+
+    bytes_received =
+      byte_size("HTTP/1.1 #{response.status}\r\n") +
+        estimate_headers_size(response.headers) +
+        byte_size(response_body || "")
+
+    # Record to passthrough stats
+    ReactiveProxy.Proxy.PassthroughStatsCollector.record_passthrough_request(
+      tenant_id,
+      %{
+        type: :http_passthrough,
+        host: host,
+        status_code: response.status,
+        bytes_sent: bytes_sent,
+        bytes_received: bytes_received,
+        response_time_ms: response_time_ms,
+        request_count: 1,
+        reason: reason
+      }
+    )
+  rescue
+    error ->
+      Logger.error(
+        "[HttpProxyServer] Failed to record passthrough stats: #{inspect(error)}"
+      )
+  end
+
   defp estimate_headers_size(headers) when is_map(headers) do
     headers
     |> Enum.reduce(0, fn {key, value}, acc ->
@@ -6014,6 +6079,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       :interpreted ->
         # For interpreted mode, always record
         true
+    end
+  end
+
+  defp should_record_based_on_rate_limit(nil), do: true
+
+  defp should_record_based_on_rate_limit(tenant_id) do
+    # Check rate limit - returns true if recording is allowed, false if rate limited
+    case ReactiveProxy.RateLimiting.RateLimitChecker.check_http_limit(tenant_id) do
+      {:ok, :record} -> true
+      {:error, :rate_limited, _reason} -> false
     end
   end
 

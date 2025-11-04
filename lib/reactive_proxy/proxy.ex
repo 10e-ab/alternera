@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy do
     resource ReactiveProxy.Proxy.Settings
     resource ReactiveProxy.Proxy.Mock
     resource ReactiveProxy.Proxy.CertificateError
+    resource ReactiveProxy.RateLimiting.RateLimitEvent
 
     resource ReactiveProxy.Proxy.PassthroughStats do
       define :by_hosts, action: :by_hosts

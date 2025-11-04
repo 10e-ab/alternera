@@ -117,6 +117,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   This is called when the response is received.
   """
   def record_exchange_async(prepared_request, response, response_time_ms, retry_count \\ 0) do
+    # Rate limit check is now done earlier in the request flow (before broadcast)
+    # This function is only called when recording is allowed
     Task.start(fn ->
       try do
         record_exchange(prepared_request, response, response_time_ms, retry_count)

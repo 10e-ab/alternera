@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   require Logger
 
   alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
+  alias ReactiveProxy.RateLimiting.RateLimitChecker
 
   use GenServer
 
@@ -126,14 +127,17 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @impl true
   def handle_cast({:record_message, session_id, direction, message_type, payload}, state) do
     if session = get_in(state, [:sessions, session_id]) do
-      # Get and increment message counter
-      counter = get_in(state, [:message_counters, session_id]) || 0
-      new_counter = counter + 1
-      state = put_in(state, [:message_counters, session_id], new_counter)
+      # Check rate limit BEFORE recording
+      case RateLimitChecker.check_websocket_limit(session.tenant_id) do
+        {:ok, :record} ->
+          # Get and increment message counter
+          counter = get_in(state, [:message_counters, session_id]) || 0
+          new_counter = counter + 1
+          state = put_in(state, [:message_counters, session_id], new_counter)
 
-      # Update stats
-      payload_size = byte_size(payload)
-      stats = get_in(state, [:stats, session_id]) || %{}
+          # Update stats
+          payload_size = byte_size(payload)
+          stats = get_in(state, [:stats, session_id]) || %{}
 
       updated_stats =
         case direction do
@@ -182,14 +186,41 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         )
       end)
 
-      # Periodically update session stats in database
-      if rem(new_counter, 10) == 0 do
-        Task.start(fn ->
-          update_session_stats(session, updated_stats)
-        end)
-      end
+          # Periodically update session stats in database
+          if rem(new_counter, 10) == 0 do
+            Task.start(fn ->
+              update_session_stats(session, updated_stats)
+            end)
+          end
 
-      {:noreply, state}
+          {:noreply, state}
+
+        {:error, :rate_limited, reason} ->
+          # Rate limited - don't record message
+          Logger.warning(
+            "[WebSocketRecorder] Rate limited for tenant #{session.tenant_id}: #{reason}"
+          )
+
+          # Still update in-memory stats for monitoring
+          payload_size = byte_size(payload)
+          stats = get_in(state, [:stats, session_id]) || %{}
+
+          updated_stats =
+            case direction do
+              :client_to_server ->
+                %{stats | bytes_received: (stats[:bytes_received] || 0) + payload_size}
+
+              :server_to_client ->
+                %{stats | bytes_sent: (stats[:bytes_sent] || 0) + payload_size}
+
+              _ ->
+                stats
+            end
+
+          state = put_in(state, [:stats, session_id], updated_stats)
+
+          {:noreply, state}
+      end
     else
       {:noreply, state}
     end
