@@ -885,6 +885,306 @@
               <% end %>
             </div>
           </div>
+
+          <%!-- Rate Limiting Settings --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <div class="flex items-center justify-between mb-4">
+                <div>
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Rate Limiting
+                  </h3>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    Configure rate limits for HTTP and WebSocket traffic. When limits are exceeded, recording automatically switches to passthrough mode.
+                  </p>
+                </div>
+                <%= if @editing_section != "rate_limits" do %>
+                  <.reactive_action_link
+                    variant="edit"
+                    phx-click="edit_section"
+                    phx-value-section="rate_limits"
+                    class="text-sm"
+                  >
+                    Edit
+                  </.reactive_action_link>
+                <% end %>
+              </div>
+
+              <%= if @editing_section == "rate_limits" do %>
+                <form phx-submit="save_section" phx-change="update_form">
+                  <div class="space-y-6">
+                    <%!-- Enable Rate Limiting --%>
+                    <div>
+                      <label class="flex items-center">
+                        <input
+                          type="checkbox"
+                          name="form[rate_limit_enabled]"
+                          value="true"
+                          checked={@form_data["rate_limit_enabled"] == "true"}
+                          class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                        />
+                        <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Enable Rate Limiting
+                        </span>
+                      </label>
+                    </div>
+
+                    <%!-- HTTP Rate Limits --%>
+                    <div>
+                      <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                        HTTP Traffic Limits
+                      </h4>
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Second
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_second]"
+                            value={@form_data["rate_limit_http_per_second"]}
+                            placeholder="e.g., 100"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Minute
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_minute]"
+                            value={@form_data["rate_limit_http_per_minute"]}
+                            placeholder="e.g., 1000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Hour
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_hour]"
+                            value={@form_data["rate_limit_http_per_hour"]}
+                            placeholder="e.g., 10000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Day
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_day]"
+                            value={@form_data["rate_limit_http_per_day"]}
+                            placeholder="e.g., 100000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Week
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_week]"
+                            value={@form_data["rate_limit_http_per_week"]}
+                            placeholder="e.g., 500000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Month
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_month]"
+                            value={@form_data["rate_limit_http_per_month"]}
+                            placeholder="e.g., 2000000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <%!-- WebSocket Rate Limits --%>
+                    <div>
+                      <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                        WebSocket Traffic Limits
+                      </h4>
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Second
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_second]"
+                            value={@form_data["rate_limit_websocket_per_second"]}
+                            placeholder="e.g., 200"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Minute
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_minute]"
+                            value={@form_data["rate_limit_websocket_per_minute"]}
+                            placeholder="e.g., 2000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Hour
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_hour]"
+                            value={@form_data["rate_limit_websocket_per_hour"]}
+                            placeholder="e.g., 20000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Day
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_day]"
+                            value={@form_data["rate_limit_websocket_per_day"]}
+                            placeholder="e.g., 200000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Week
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_week]"
+                            value={@form_data["rate_limit_websocket_per_week"]}
+                            placeholder="e.g., 1000000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Month
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_month]"
+                            value={@form_data["rate_limit_websocket_per_month"]}
+                            placeholder="e.g., 4000000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <%= if @error do %>
+                      <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                        <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+                      </div>
+                    <% end %>
+
+                    <div class="flex justify-end space-x-3">
+                      <button
+                        type="button"
+                        phx-click="cancel_edit"
+                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              <% else %>
+                <.reactive_detail_list>
+                  <:item label="Rate Limiting">
+                    {if @tenant.rate_limit_enabled, do: "Enabled", else: "Disabled"}
+                  </:item>
+                  <:item label="HTTP Limits">
+                    <div class="space-y-1 text-sm">
+                      <%= if @tenant.rate_limit_http_per_second do %>
+                        <div>Per Second: {@tenant.rate_limit_http_per_second}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_minute do %>
+                        <div>Per Minute: {@tenant.rate_limit_http_per_minute}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_hour do %>
+                        <div>Per Hour: {@tenant.rate_limit_http_per_hour}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_day do %>
+                        <div>Per Day: {@tenant.rate_limit_http_per_day}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_week do %>
+                        <div>Per Week: {@tenant.rate_limit_http_per_week}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_month do %>
+                        <div>Per Month: {@tenant.rate_limit_http_per_month}</div>
+                      <% end %>
+                      <%= if !@tenant.rate_limit_http_per_second && !@tenant.rate_limit_http_per_minute && !@tenant.rate_limit_http_per_hour && !@tenant.rate_limit_http_per_day && !@tenant.rate_limit_http_per_week && !@tenant.rate_limit_http_per_month do %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">No limits set</span>
+                      <% end %>
+                    </div>
+                  </:item>
+                  <:item label="WebSocket Limits">
+                    <div class="space-y-1 text-sm">
+                      <%= if @tenant.rate_limit_websocket_per_second do %>
+                        <div>Per Second: {@tenant.rate_limit_websocket_per_second}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_minute do %>
+                        <div>Per Minute: {@tenant.rate_limit_websocket_per_minute}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_hour do %>
+                        <div>Per Hour: {@tenant.rate_limit_websocket_per_hour}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_day do %>
+                        <div>Per Day: {@tenant.rate_limit_websocket_per_day}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_week do %>
+                        <div>Per Week: {@tenant.rate_limit_websocket_per_week}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_month do %>
+                        <div>Per Month: {@tenant.rate_limit_websocket_per_month}</div>
+                      <% end %>
+                      <%= if !@tenant.rate_limit_websocket_per_second && !@tenant.rate_limit_websocket_per_minute && !@tenant.rate_limit_websocket_per_hour && !@tenant.rate_limit_websocket_per_day && !@tenant.rate_limit_websocket_per_week && !@tenant.rate_limit_websocket_per_month do %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">No limits set</span>
+                      <% end %>
+                    </div>
+                  </:item>
+                </.reactive_detail_list>
+              <% end %>
+            </div>
+          </div>
         </div>
       <% end %>
 

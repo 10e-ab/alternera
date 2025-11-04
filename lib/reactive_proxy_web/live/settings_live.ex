@@ -47,6 +47,28 @@ defmodule ReactiveProxyWeb.SettingsLive do
     url_params = Map.put(params, "settings_tab", active_tab)
     current_uri = build_settings_uri(url_params)
 
+    # Build tabs list (conditionally include rate limits for super admins)
+    base_tabs = [
+      %{id: "user", label: "Personal Settings"},
+      %{id: "security", label: "Security"},
+      %{id: "api", label: "API & Integration"}
+    ]
+
+    tabs =
+      if current_user.is_super_admin do
+        base_tabs ++ [%{id: "rate_limits", label: "Rate Limiting"}]
+      else
+        base_tabs
+      end
+
+    # Load rate limit settings if super admin
+    rate_limit_form_data =
+      if current_user.is_super_admin && tenant do
+        load_rate_limit_settings(tenant)
+      else
+        %{}
+      end
+
     socket =
       socket
       |> assign(:page_title, "Settings")
@@ -56,8 +78,10 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:current_uri, current_uri)
       |> assign(:current_tenant, tenant)
       |> assign(:current_membership, membership)
+      |> assign(:tabs, tabs)
       |> assign(:user_form, to_form(user_form_data))
       |> assign(:password_form, to_form(password_form_data))
+      |> assign(:rate_limit_form, to_form(rate_limit_form_data))
       |> assign(:saved, false)
       |> assign(:api_keys, api_keys)
       |> assign(:new_api_key, nil)
@@ -239,6 +263,62 @@ defmodule ReactiveProxyWeb.SettingsLive do
   @impl true
   def handle_event("close_new_api_key", _params, socket) do
     {:noreply, assign(socket, :new_api_key, nil)}
+  end
+
+  @impl true
+  def handle_event("save_rate_limits", params, socket) do
+    current_tenant = socket.assigns.current_tenant
+    current_user = socket.assigns.current_user
+
+    # Only allow super admins to update rate limits
+    if current_user.is_super_admin do
+      # Convert string values to integers, handling empty strings as nil
+      rate_limit_params = %{
+        rate_limit_enabled: params["rate_limit_enabled"] == "true",
+        rate_limit_http_per_second: parse_int_or_nil(params["rate_limit_http_per_second"]),
+        rate_limit_http_per_minute: parse_int_or_nil(params["rate_limit_http_per_minute"]),
+        rate_limit_http_per_hour: parse_int_or_nil(params["rate_limit_http_per_hour"]),
+        rate_limit_http_per_day: parse_int_or_nil(params["rate_limit_http_per_day"]),
+        rate_limit_http_per_week: parse_int_or_nil(params["rate_limit_http_per_week"]),
+        rate_limit_http_per_month: parse_int_or_nil(params["rate_limit_http_per_month"]),
+        rate_limit_websocket_per_second:
+          parse_int_or_nil(params["rate_limit_websocket_per_second"]),
+        rate_limit_websocket_per_minute:
+          parse_int_or_nil(params["rate_limit_websocket_per_minute"]),
+        rate_limit_websocket_per_hour: parse_int_or_nil(params["rate_limit_websocket_per_hour"]),
+        rate_limit_websocket_per_day: parse_int_or_nil(params["rate_limit_websocket_per_day"]),
+        rate_limit_websocket_per_week: parse_int_or_nil(params["rate_limit_websocket_per_week"]),
+        rate_limit_websocket_per_month:
+          parse_int_or_nil(params["rate_limit_websocket_per_month"]),
+        rate_limit_persist_second: params["rate_limit_persist_second"] == "true",
+        rate_limit_persist_minute: params["rate_limit_persist_minute"] == "true",
+        rate_limit_persist_hour: params["rate_limit_persist_hour"] == "true",
+        rate_limit_persist_day: params["rate_limit_persist_day"] == "true",
+        rate_limit_persist_week: params["rate_limit_persist_week"] == "true",
+        rate_limit_persist_month: params["rate_limit_persist_month"] == "true"
+      }
+
+      case Ash.update(current_tenant, rate_limit_params, action: :update, authorize?: false) do
+        {:ok, updated_tenant} ->
+          # Refresh the settings cache
+          ReactiveProxy.SettingsCache.update_tenant_settings(
+            updated_tenant.id,
+            updated_tenant
+          )
+
+          {:noreply,
+           socket
+           |> assign(:current_tenant, updated_tenant)
+           |> assign(:rate_limit_form, to_form(load_rate_limit_settings(updated_tenant)))
+           |> notify_success("Rate limit settings updated successfully")}
+
+        {:error, error} ->
+          Logger.error("Failed to update rate limit settings: #{inspect(error)}")
+          {:noreply, notify_error(socket, "Failed to update rate limit settings")}
+      end
+    else
+      {:noreply, notify_error(socket, "Unauthorized: Super admin access required")}
+    end
   end
 
   # Private helper functions
@@ -449,6 +529,42 @@ defmodule ReactiveProxyWeb.SettingsLive do
       "/settings"
     end
   end
+
+  defp load_rate_limit_settings(tenant) do
+    %{
+      "rate_limit_enabled" => tenant.rate_limit_enabled || false,
+      "rate_limit_http_per_second" => tenant.rate_limit_http_per_second,
+      "rate_limit_http_per_minute" => tenant.rate_limit_http_per_minute,
+      "rate_limit_http_per_hour" => tenant.rate_limit_http_per_hour,
+      "rate_limit_http_per_day" => tenant.rate_limit_http_per_day,
+      "rate_limit_http_per_week" => tenant.rate_limit_http_per_week,
+      "rate_limit_http_per_month" => tenant.rate_limit_http_per_month,
+      "rate_limit_websocket_per_second" => tenant.rate_limit_websocket_per_second,
+      "rate_limit_websocket_per_minute" => tenant.rate_limit_websocket_per_minute,
+      "rate_limit_websocket_per_hour" => tenant.rate_limit_websocket_per_hour,
+      "rate_limit_websocket_per_day" => tenant.rate_limit_websocket_per_day,
+      "rate_limit_websocket_per_week" => tenant.rate_limit_websocket_per_week,
+      "rate_limit_websocket_per_month" => tenant.rate_limit_websocket_per_month,
+      "rate_limit_persist_second" => tenant.rate_limit_persist_second || false,
+      "rate_limit_persist_minute" => tenant.rate_limit_persist_minute || false,
+      "rate_limit_persist_hour" => tenant.rate_limit_persist_hour || true,
+      "rate_limit_persist_day" => tenant.rate_limit_persist_day || true,
+      "rate_limit_persist_week" => tenant.rate_limit_persist_week || true,
+      "rate_limit_persist_month" => tenant.rate_limit_persist_month || true
+    }
+  end
+
+  defp parse_int_or_nil(""), do: nil
+  defp parse_int_or_nil(nil), do: nil
+
+  defp parse_int_or_nil(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> nil
+    end
+  end
+
+  defp parse_int_or_nil(value) when is_integer(value), do: value
 
   @impl true
 end

@@ -903,6 +903,29 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
           }
 
+        "rate_limits" ->
+          %{
+            "rate_limit_enabled" => to_string(tenant.rate_limit_enabled || false),
+            "rate_limit_http_per_second" => to_string(tenant.rate_limit_http_per_second || ""),
+            "rate_limit_http_per_minute" => to_string(tenant.rate_limit_http_per_minute || ""),
+            "rate_limit_http_per_hour" => to_string(tenant.rate_limit_http_per_hour || ""),
+            "rate_limit_http_per_day" => to_string(tenant.rate_limit_http_per_day || ""),
+            "rate_limit_http_per_week" => to_string(tenant.rate_limit_http_per_week || ""),
+            "rate_limit_http_per_month" => to_string(tenant.rate_limit_http_per_month || ""),
+            "rate_limit_websocket_per_second" =>
+              to_string(tenant.rate_limit_websocket_per_second || ""),
+            "rate_limit_websocket_per_minute" =>
+              to_string(tenant.rate_limit_websocket_per_minute || ""),
+            "rate_limit_websocket_per_hour" =>
+              to_string(tenant.rate_limit_websocket_per_hour || ""),
+            "rate_limit_websocket_per_day" =>
+              to_string(tenant.rate_limit_websocket_per_day || ""),
+            "rate_limit_websocket_per_week" =>
+              to_string(tenant.rate_limit_websocket_per_week || ""),
+            "rate_limit_websocket_per_month" =>
+              to_string(tenant.rate_limit_websocket_per_month || "")
+          }
+
         _ ->
           %{}
       end
@@ -1077,6 +1100,29 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             save_large_payload_to_file_domains:
               parse_list_field(form_params["save_large_payload_to_file_domains"])
+          }
+
+        "rate_limits" ->
+          %{
+            rate_limit_enabled: form_params["rate_limit_enabled"] == "true",
+            rate_limit_http_per_second: parse_integer_field(form_params["rate_limit_http_per_second"]),
+            rate_limit_http_per_minute: parse_integer_field(form_params["rate_limit_http_per_minute"]),
+            rate_limit_http_per_hour: parse_integer_field(form_params["rate_limit_http_per_hour"]),
+            rate_limit_http_per_day: parse_integer_field(form_params["rate_limit_http_per_day"]),
+            rate_limit_http_per_week: parse_integer_field(form_params["rate_limit_http_per_week"]),
+            rate_limit_http_per_month: parse_integer_field(form_params["rate_limit_http_per_month"]),
+            rate_limit_websocket_per_second:
+              parse_integer_field(form_params["rate_limit_websocket_per_second"]),
+            rate_limit_websocket_per_minute:
+              parse_integer_field(form_params["rate_limit_websocket_per_minute"]),
+            rate_limit_websocket_per_hour:
+              parse_integer_field(form_params["rate_limit_websocket_per_hour"]),
+            rate_limit_websocket_per_day:
+              parse_integer_field(form_params["rate_limit_websocket_per_day"]),
+            rate_limit_websocket_per_week:
+              parse_integer_field(form_params["rate_limit_websocket_per_week"]),
+            rate_limit_websocket_per_month:
+              parse_integer_field(form_params["rate_limit_websocket_per_month"])
           }
 
         _ ->
