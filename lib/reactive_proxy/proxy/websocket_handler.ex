@@ -218,7 +218,14 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     scheme = if uri.scheme == "wss", do: :https, else: :http
     port = uri.port || if scheme == :https, do: 443, else: 80
 
-    HTTP.connect(scheme, uri.host, port, transport_opts: [timeout: 5000])
+    # Note: We force HTTP/1.1 for WebSocket connections because our current
+    # websocket_loop implementation expects raw WebSocket frames, not HTTP/2 frames.
+    # To support HTTP/2, we would need to rewrite the loop to use Mint.WebSocket.stream/2
+    # instead of receiving raw socket messages. This is a future enhancement.
+    HTTP.connect(scheme, uri.host, port,
+      protocols: [:http1],
+      transport_opts: [timeout: 15000]
+    )
   end
 
   defp send_upgrade_request(conn, uri, headers) do
@@ -254,7 +261,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
   defp wait_for_upgrade(conn, ref, socket, timeout) do
     # Set socket to active mode to receive data
-    :inet.setopts(socket, active: :once)
+    set_socket_opts(socket, active: :once)
 
     receive do
       {tag, ^socket, data} when tag in [:tcp, :ssl] ->
@@ -501,6 +508,17 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     # See RFC 6455 Section 1.3
     magic_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     :crypto.hash(:sha, client_key <> magic_guid) |> Base.encode64()
+  end
+
+  # Helper to set socket options for either TCP or SSL socket
+  defp set_socket_opts(socket, opts) when is_port(socket) do
+    # Regular TCP socket (port)
+    :inet.setopts(socket, opts)
+  end
+
+  defp set_socket_opts(socket, opts) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
+    # SSL socket (tuple with :sslsocket tag)
+    :ssl.setopts(socket, opts)
   end
 
   # Helper to send data through either TCP or SSL socket

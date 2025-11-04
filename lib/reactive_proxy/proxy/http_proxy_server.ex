@@ -326,12 +326,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # For now, we don't support direct TLS connections
           Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
 
-          :gen_tcp.send(
+          send_to_socket(
             socket,
             "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n"
           )
 
-          :gen_tcp.close(socket)
+          close_socket(socket)
 
         {:ok, :http1, initial_data} ->
           # Regular HTTP/1.1 connection
@@ -685,7 +685,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Send 100 Continue if client expects it
     if expects_continue do
       Logger.info("Client sent Expect: 100-continue, sending 100 Continue response")
-      :gen_tcp.send(socket, "HTTP/1.1 100 Continue\r\n\r\n")
+      send_to_socket(socket, "HTTP/1.1 100 Continue\r\n\r\n")
     end
 
     # Check for chunked transfer encoding
@@ -1438,7 +1438,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
         Logger.info("[CONNECT] Sending response: 200 Connection established")
 
-        case :gen_tcp.send(socket, response) do
+        case send_to_socket(socket, response) do
           :ok ->
             Logger.info("[CONNECT] Response sent successfully, starting tunnel")
             # Set client socket to raw mode for tunneling
@@ -1492,7 +1492,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
         Logger.info("[CONNECT] Sending response: 200 Connection established")
 
-        case :gen_tcp.send(socket, response) do
+        case send_to_socket(socket, response) do
           :ok ->
             Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
@@ -1671,7 +1671,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
         Logger.info("[CONNECT] Sending response: 200 Connection established")
 
-        case :gen_tcp.send(socket, response) do
+        case send_to_socket(socket, response) do
           :ok ->
             Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
@@ -1889,7 +1889,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
         Logger.info("[CONNECT] Sending response: 200 Connection established (mock)")
 
-        case :gen_tcp.send(socket, response) do
+        case send_to_socket(socket, response) do
           :ok ->
             Logger.info("[CONNECT] Response sent successfully for mocked connection")
 
@@ -2449,6 +2449,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.debug("SSL connection closed by client for #{host}")
             :ssl.close(ssl_socket)
 
+          {:error, :timeout} ->
+            # Idle connection timeout - browser opened connection but never sent a request
+            # This is normal browser connection pooling behavior, not an error
+            Logger.debug("SSL connection idle timeout for #{host} (browser connection pool)")
+            :ssl.close(ssl_socket)
+
           {:error, {:invalid_request, raw_data}} ->
             # Log a sample of the invalid data for debugging (truncate for safety)
             sample = String.slice(raw_data || "", 0, 200)
@@ -2484,6 +2490,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, :closed} ->
         Logger.debug("SSL connection closed by client for mocked #{host}")
+        :ssl.close(ssl_socket)
+
+      {:error, :timeout} ->
+        # Idle connection timeout - browser connection pooling
+        Logger.debug("SSL connection idle timeout for mocked #{host} (browser connection pool)")
         :ssl.close(ssl_socket)
 
       {:error, {:invalid_request, raw_data}} ->
@@ -3120,6 +3131,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_websocket_upgrade(socket, request_data) do
     Logger.info("🔌 WebSocket upgrade request detected")
 
+    # Detect if client connected via SSL/TLS
+    is_ssl = is_ssl_socket(socket)
+
     # Get tenant_id from auth_info
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
@@ -3189,13 +3203,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       :ok
     else
       # Build the upstream WebSocket URL
-      url = build_websocket_url(request_data)
+      url = build_websocket_url(request_data, is_ssl)
 
       Logger.info("WebSocket upgrade to: #{url}")
 
       # Get client port from socket
       client_port =
-        case :inet.peername(socket) do
+        case get_socket_peername(socket) do
           {:ok, {_ip, port}} -> port
           # Default if we can't get the port
           _ -> 8888
@@ -3293,7 +3307,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     full_response = response <> header_lines <> "\r\n\r\n"
 
-    :gen_tcp.send(socket, full_response)
+    send_to_socket(socket, full_response)
   end
 
   defp handle_websocket_connection(client_socket, ws_session, session) do
@@ -3312,8 +3326,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :inet.setopts(upstream_socket, [{:active, true}, {:packet, :raw}])
     end
 
-    # Set client socket to active mode
-    :inet.setopts(client_socket, [{:packet, :raw}, {:active, true}])
+    # Set client socket to active mode (handle both TCP and SSL)
+    case client_socket do
+      {:sslsocket, _, _} ->
+        :ssl.setopts(client_socket, [{:packet, :raw}, {:active, true}])
+
+      port when is_port(port) ->
+        :inet.setopts(client_socket, [{:packet, :raw}, {:active, true}])
+    end
 
     Logger.debug(
       "WebSocket connection established - parsing and recording frames bidirectionally"
@@ -3331,7 +3351,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     receive do
-      {:tcp, ^client_socket, data} ->
+      {tag, ^client_socket, data} when tag in [:tcp, :ssl] ->
         # Received raw bytes from client
         Logger.debug("[WS #{session_id}] Client -> Upstream: #{byte_size(data)} bytes")
 
@@ -3355,7 +3375,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 {:close, code, reason} ->
                   Logger.info("[WS #{session_id}] Client sent close frame: code=#{code}")
                   WebSocketHandler.close_connection(ws_session, code, reason)
-                  :gen_tcp.close(client_socket)
+                  close_socket(client_socket)
 
                 {:ping, payload} ->
                   WebSocketRecorder.record_message(session_id, :client_to_server, :ping, payload)
@@ -3379,7 +3399,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {:error, _websocket, reason} ->
             Logger.error("[WS #{session_id}] Error decoding client data: #{inspect(reason)}")
             WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
-            :gen_tcp.close(client_socket)
+            close_socket(client_socket)
         end
 
       {tag, ^upstream_socket, data} when tag in [:tcp, :ssl] ->
@@ -3406,7 +3426,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 {:close, code, reason} ->
                   Logger.info("[WS #{session_id}] Upstream sent close frame: code=#{code}")
                   WebSocketHandler.close_connection(ws_session, code, reason)
-                  :gen_tcp.close(client_socket)
+                  close_socket(client_socket)
 
                 {:ping, payload} ->
                   WebSocketRecorder.record_message(session_id, :server_to_client, :ping, payload)
@@ -3420,7 +3440,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             end)
 
             # Forward the RAW bytes unchanged to client (server-to-client frames are unmasked)
-            :gen_tcp.send(client_socket, data)
+            send_to_socket(client_socket, data)
 
             # Continue loop with updated websocket state
             updated_session = %{ws_session | websocket: websocket}
@@ -3429,7 +3449,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {:error, _websocket, reason} ->
             Logger.error("[WS #{session_id}] Error decoding upstream data: #{inspect(reason)}")
             WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
-            :gen_tcp.close(client_socket)
+            close_socket(client_socket)
         end
 
       {tag, socket} when tag in [:tcp_closed, :ssl_closed] ->
@@ -3438,7 +3458,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         WebSocketHandler.close_connection(ws_session, 1001, "Connection Closed")
-        :gen_tcp.close(client_socket)
+        close_socket(client_socket)
 
       {tag, socket, reason} when tag in [:tcp_error, :ssl_error] ->
         Logger.error(
@@ -3446,7 +3466,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         WebSocketHandler.close_connection(ws_session, 1002, "Connection Error")
-        :gen_tcp.close(client_socket)
+        close_socket(client_socket)
 
       msg ->
         Logger.warning("[WS #{session_id}] Unexpected message in WebSocket loop: #{inspect(msg)}")
@@ -3454,9 +3474,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp build_websocket_url(request_data) do
+  defp build_websocket_url(request_data, is_ssl \\ false) do
     # Convert HTTP URL to WebSocket URL
-    url = build_url(request_data)
+    url = build_url(request_data, is_ssl)
 
     cond do
       String.starts_with?(url, "https://") ->
@@ -3497,11 +3517,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :ssl.close(socket)
   end
 
+  # Get peername from either TCP or SSL socket
+  defp get_socket_peername(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
+    :ssl.peername(socket)
+  end
+
+  defp get_socket_peername(socket) do
+    :inet.peername(socket)
+  end
+
   defp generate_session_id do
     :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
   end
 
-  defp build_url(request_data) do
+  defp build_url(request_data, is_ssl \\ false) do
     case request_data.uri do
       {:absoluteURI, scheme, host, port, path} ->
         port_str = if port == :undefined, do: "", else: ":#{port}"
@@ -3509,7 +3538,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:abs_path, path} ->
         host = get_header_value(request_data.headers, "Host") || "localhost"
-        "http://#{host}#{path}"
+        # Use https:// if client connected via SSL, otherwise http://
+        scheme = if is_ssl, do: "https", else: "http"
+        "#{scheme}://#{host}#{path}"
 
       # Handle CONNECT request tuple format
       {:scheme, host, port} ->
@@ -3527,7 +3558,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           uri_str
         else
           host = get_header_value(request_data.headers, "Host") || "localhost"
-          "http://#{host}#{uri_str}"
+          # Use https:// if client connected via SSL, otherwise http://
+          scheme = if is_ssl, do: "https", else: "http"
+          "#{scheme}://#{host}#{uri_str}"
         end
     end
   end
@@ -4019,7 +4052,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "\r\n" <>
           body
 
-      :gen_tcp.send(socket, response)
+      send_to_socket(socket, response)
     else
       # No error details or unsupported code, send empty response
       response =
@@ -4027,7 +4060,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Content-Length: 0\r\n" <>
           "\r\n"
 
-      :gen_tcp.send(socket, response)
+      send_to_socket(socket, response)
     end
   end
 
@@ -4444,7 +4477,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # We don't record CONNECT requests/responses anymore since they're just tunnel setup
 
   defp get_client_ip(socket) do
-    case :inet.peername(socket) do
+    case get_socket_peername(socket) do
       {:ok, {ip, _port}} ->
         ip |> :inet.ntoa() |> to_string()
 
@@ -4613,6 +4646,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, :closed} ->
         {:error, :closed}
+
+      {:error, :timeout} = error ->
+        # Idle connection timeout - normal browser connection pooling
+        Logger.debug("SSL connection idle timeout (browser connection pool)")
+        error
 
       error ->
         Logger.error("Failed to parse SSL request: #{inspect(error)}")
