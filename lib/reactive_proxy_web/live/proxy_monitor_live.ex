@@ -1177,7 +1177,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
 
     # Stream rule execution updates if we're on the applied_rules tab
-    if socket.assigns.active_tab == "applied_rules" and current_tenant_id and
+    if socket.assigns.active_tab == "applied_rules" and not is_nil(current_tenant_id) and
          execution_tenant_id == current_tenant_id do
       # Don't update if paused
       if socket.assigns.paused do
@@ -1226,7 +1226,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
 
     # Stream WebSocket session updates if we're on the websocket tab
-    if socket.assigns.active_tab == "websocket" and current_tenant_id and
+    if socket.assigns.active_tab == "websocket" and not is_nil(current_tenant_id) and
          session_tenant_id == current_tenant_id do
       # Don't update if paused
       if socket.assigns.paused do
@@ -1268,7 +1268,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
 
     # Update WebSocket session if we're on the websocket tab
-    if socket.assigns.active_tab == "websocket" and current_tenant_id and
+    if socket.assigns.active_tab == "websocket" and not is_nil(current_tenant_id) and
          session_tenant_id == current_tenant_id do
       # Don't update if paused
       if socket.assigns.paused do
@@ -1356,7 +1356,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     error_tenant_id = normalize_tenant_id(error.tenant_id)
     current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
 
-    if socket.assigns.active_tab == "ssl_errors" and current_tenant_id and
+    if socket.assigns.active_tab == "ssl_errors" and not is_nil(current_tenant_id) and
          error_tenant_id == current_tenant_id do
       if socket.assigns.paused do
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
