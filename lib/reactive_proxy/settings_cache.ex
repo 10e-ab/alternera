@@ -231,6 +231,26 @@ defmodule ReactiveProxy.SettingsCache do
       # SSL/TLS settings
       ssl_verification_mode: tenant.ssl_verification_mode || :verify_peer,
       ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
+      # Rate limiting settings
+      rate_limit_enabled: tenant.rate_limit_enabled || false,
+      rate_limit_http_per_second: tenant.rate_limit_http_per_second,
+      rate_limit_http_per_minute: tenant.rate_limit_http_per_minute,
+      rate_limit_http_per_hour: tenant.rate_limit_http_per_hour,
+      rate_limit_http_per_day: tenant.rate_limit_http_per_day,
+      rate_limit_http_per_week: tenant.rate_limit_http_per_week,
+      rate_limit_http_per_month: tenant.rate_limit_http_per_month,
+      rate_limit_websocket_per_second: tenant.rate_limit_websocket_per_second,
+      rate_limit_websocket_per_minute: tenant.rate_limit_websocket_per_minute,
+      rate_limit_websocket_per_hour: tenant.rate_limit_websocket_per_hour,
+      rate_limit_websocket_per_day: tenant.rate_limit_websocket_per_day,
+      rate_limit_websocket_per_week: tenant.rate_limit_websocket_per_week,
+      rate_limit_websocket_per_month: tenant.rate_limit_websocket_per_month,
+      rate_limit_persist_second: tenant.rate_limit_persist_second || false,
+      rate_limit_persist_minute: tenant.rate_limit_persist_minute || false,
+      rate_limit_persist_hour: tenant.rate_limit_persist_hour || true,
+      rate_limit_persist_day: tenant.rate_limit_persist_day || true,
+      rate_limit_persist_week: tenant.rate_limit_persist_week || true,
+      rate_limit_persist_month: tenant.rate_limit_persist_month || true,
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,
       timezone: "UTC"

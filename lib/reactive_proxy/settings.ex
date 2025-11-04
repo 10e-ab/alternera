@@ -146,4 +146,79 @@ defmodule ReactiveProxy.Settings do
     settings = get_settings(tenant_id)
     Map.get(settings, :save_large_payload_to_file_domains, @default_empty_list)
   end
+
+  # Rate Limiting Settings
+
+  @doc """
+  Check if rate limiting is enabled for a tenant.
+  Returns boolean.
+  """
+  def get_rate_limit_enabled(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :rate_limit_enabled, false)
+  end
+
+  @doc """
+  Get all HTTP rate limit thresholds for a tenant.
+  Returns map with window keys (:second, :minute, :hour, :day, :week, :month).
+  """
+  def get_rate_limit_http_limits(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    %{
+      second: Map.get(settings, :rate_limit_http_per_second),
+      minute: Map.get(settings, :rate_limit_http_per_minute),
+      hour: Map.get(settings, :rate_limit_http_per_hour),
+      day: Map.get(settings, :rate_limit_http_per_day),
+      week: Map.get(settings, :rate_limit_http_per_week),
+      month: Map.get(settings, :rate_limit_http_per_month)
+    }
+  end
+
+  @doc """
+  Get all WebSocket rate limit thresholds for a tenant.
+  Returns map with window keys (:second, :minute, :hour, :day, :week, :month).
+  """
+  def get_rate_limit_websocket_limits(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    %{
+      second: Map.get(settings, :rate_limit_websocket_per_second),
+      minute: Map.get(settings, :rate_limit_websocket_per_minute),
+      hour: Map.get(settings, :rate_limit_websocket_per_hour),
+      day: Map.get(settings, :rate_limit_websocket_per_day),
+      week: Map.get(settings, :rate_limit_websocket_per_week),
+      month: Map.get(settings, :rate_limit_websocket_per_month)
+    }
+  end
+
+  @doc """
+  Get persistence configuration for rate limit counters.
+  Returns map with window keys indicating which counters persist across restarts.
+  """
+  def get_rate_limit_persistence_config(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    %{
+      second: Map.get(settings, :rate_limit_persist_second, false),
+      minute: Map.get(settings, :rate_limit_persist_minute, false),
+      hour: Map.get(settings, :rate_limit_persist_hour, true),
+      day: Map.get(settings, :rate_limit_persist_day, true),
+      week: Map.get(settings, :rate_limit_persist_week, true),
+      month: Map.get(settings, :rate_limit_persist_month, true)
+    }
+  end
+
+  @doc """
+  Get a specific tenant setting field value.
+  Returns {:ok, value} or {:error, :not_found}.
+  """
+  def get_tenant_setting(tenant_id, field) when is_atom(field) do
+    settings = get_settings(tenant_id)
+
+    case Map.get(settings, field) do
+      nil -> {:error, :not_found}
+      value -> {:ok, value}
+    end
+  end
 end

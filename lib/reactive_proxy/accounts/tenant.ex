@@ -67,7 +67,27 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :retention_passthrough_stats_days,
         :retention_certificate_errors_days,
         :max_http_exchanges_storage_mb,
-        :max_websocket_messages_storage_mb
+        :max_websocket_messages_storage_mb,
+        # Rate limiting fields
+        :rate_limit_enabled,
+        :rate_limit_http_per_second,
+        :rate_limit_http_per_minute,
+        :rate_limit_http_per_hour,
+        :rate_limit_http_per_day,
+        :rate_limit_http_per_week,
+        :rate_limit_http_per_month,
+        :rate_limit_websocket_per_second,
+        :rate_limit_websocket_per_minute,
+        :rate_limit_websocket_per_hour,
+        :rate_limit_websocket_per_day,
+        :rate_limit_websocket_per_week,
+        :rate_limit_websocket_per_month,
+        :rate_limit_persist_second,
+        :rate_limit_persist_minute,
+        :rate_limit_persist_hour,
+        :rate_limit_persist_day,
+        :rate_limit_persist_week,
+        :rate_limit_persist_month
       ]
     end
 
@@ -101,7 +121,27 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :retention_passthrough_stats_days,
         :retention_certificate_errors_days,
         :max_http_exchanges_storage_mb,
-        :max_websocket_messages_storage_mb
+        :max_websocket_messages_storage_mb,
+        # Rate limiting fields
+        :rate_limit_enabled,
+        :rate_limit_http_per_second,
+        :rate_limit_http_per_minute,
+        :rate_limit_http_per_hour,
+        :rate_limit_http_per_day,
+        :rate_limit_http_per_week,
+        :rate_limit_http_per_month,
+        :rate_limit_websocket_per_second,
+        :rate_limit_websocket_per_minute,
+        :rate_limit_websocket_per_hour,
+        :rate_limit_websocket_per_day,
+        :rate_limit_websocket_per_week,
+        :rate_limit_websocket_per_month,
+        :rate_limit_persist_second,
+        :rate_limit_persist_minute,
+        :rate_limit_persist_hour,
+        :rate_limit_persist_day,
+        :rate_limit_persist_week,
+        :rate_limit_persist_month
       ]
     end
 
@@ -323,6 +363,143 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 0
+    end
+
+    # Rate limiting attributes
+    attribute :rate_limit_enabled, :boolean do
+      description "Enable rate limiting for this tenant"
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    # HTTP rate limit thresholds
+    attribute :rate_limit_http_per_second, :integer do
+      description "Maximum HTTP requests per second"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_minute, :integer do
+      description "Maximum HTTP requests per minute"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_hour, :integer do
+      description "Maximum HTTP requests per hour"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_day, :integer do
+      description "Maximum HTTP requests per day"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_week, :integer do
+      description "Maximum HTTP requests per week"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_month, :integer do
+      description "Maximum HTTP requests per month"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    # WebSocket rate limit thresholds
+    attribute :rate_limit_websocket_per_second, :integer do
+      description "Maximum WebSocket messages per second"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_minute, :integer do
+      description "Maximum WebSocket messages per minute"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_hour, :integer do
+      description "Maximum WebSocket messages per hour"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_day, :integer do
+      description "Maximum WebSocket messages per day"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_week, :integer do
+      description "Maximum WebSocket messages per week"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_month, :integer do
+      description "Maximum WebSocket messages per month"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    # Persistence configuration (which counters survive restarts)
+    attribute :rate_limit_persist_second, :boolean do
+      description "Persist per-second counters across restarts"
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    attribute :rate_limit_persist_minute, :boolean do
+      description "Persist per-minute counters across restarts"
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    attribute :rate_limit_persist_hour, :boolean do
+      description "Persist per-hour counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :rate_limit_persist_day, :boolean do
+      description "Persist per-day counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :rate_limit_persist_week, :boolean do
+      description "Persist per-week counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :rate_limit_persist_month, :boolean do
+      description "Persist per-month counters across restarts"
+      allow_nil? false
+      default true
+      public? true
     end
 
     create_timestamp :inserted_at
