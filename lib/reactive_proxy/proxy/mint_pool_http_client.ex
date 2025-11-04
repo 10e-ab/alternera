@@ -71,6 +71,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     host = uri.host
     port = uri.port || default_port(scheme)
     path = uri.path || "/"
+
+    # Preserve query string as-is for proper proxy behavior
+    # Mint.HTTP1 is configured with skip_target_validation: true to accept non-RFC-compliant URIs
     path = if uri.query, do: "#{path}?#{uri.query}", else: path
 
     # Detect client preference from headers or use configured preference

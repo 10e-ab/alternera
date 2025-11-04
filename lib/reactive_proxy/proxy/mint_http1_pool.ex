@@ -350,7 +350,13 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       mode: :passive,
       transport_opts: transport_opts(scheme, tenant_id, host),
       # Add connection timeout to prevent hanging on unreachable hosts
-      timeout: 30_000
+      timeout: 30_000,
+      # Skip target validation to allow non-RFC-3986-compliant URIs from clients
+      # This is essential for proxy behavior - we must pass through whatever the client sends
+      skip_target_validation: true,
+      # Preserve header case for transparent proxy behavior
+      # Some servers/APIs may expect specific header casing (e.g., Authorization vs authorization)
+      case_sensitive_headers: true
     ]
 
     Logger.debug("Connection options: #{inspect(conn_opts)}")
