@@ -68,6 +68,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEvent do
     attribute :event_type, :string do
       allow_nil? false
       public? true
+
       description "Event type: 'limit_exceeded', 'auto_resumed', 'manual_override', 'manual_passthrough'"
     end
 

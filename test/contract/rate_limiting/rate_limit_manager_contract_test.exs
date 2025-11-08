@@ -16,11 +16,14 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
     end
 
     {:ok, tenant} =
-      Tenant.create(%{
-        name: "Manager Test Tenant #{System.unique_integer([:positive])}",
-        rate_limit_enabled: true,
-        rate_limit_http_per_second: 10
-      }, authorize?: false)
+      Tenant.create(
+        %{
+          name: "Manager Test Tenant #{System.unique_integer([:positive])}",
+          rate_limit_enabled: true,
+          rate_limit_http_per_second: 10
+        },
+        authorize?: false
+      )
 
     # Update settings cache with new tenant
     ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)

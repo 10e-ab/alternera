@@ -61,10 +61,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Load rate limit stats
     rate_limit_stats =
       if tenant_id do
-        http_stats = ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :http)
-        websocket_stats = ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :websocket)
+        http_stats =
+          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :http)
+
+        websocket_stats =
+          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :websocket)
+
         http_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :http)
-        websocket_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :websocket)
+
+        websocket_mode =
+          ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :websocket)
 
         %{
           http: http_stats,
@@ -2059,7 +2065,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Update hosts_data with new filter values, preserving structure
     updated_hosts_data =
-      merge_hosts_data_filters(socket.assigns.hosts_data, host_filter, protocol_filter, reason_filter)
+      merge_hosts_data_filters(
+        socket.assigns.hosts_data,
+        host_filter,
+        protocol_filter,
+        reason_filter
+      )
 
     # Update URL params with filter values (shared across tabs)
     url_params =

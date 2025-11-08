@@ -159,6 +159,13 @@ config :reactive_proxy,
         batch_interval: 1000,
         max_buffer_size: 100,
         max_message_age: 30
+      },
+      # Rate limit statistics - low volume periodic updates
+      rate_limit_stats: %{
+        enabled: true,
+        batch_interval: 500,
+        max_buffer_size: 100,
+        max_message_age: 10
       }
     }
   }

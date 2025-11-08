@@ -17,10 +17,14 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       })
 
     user =
-      Ash.create!(User, %{
-        email: "passthrough#{System.unique_integer([:positive])}@example.com",
-        hashed_password: Bcrypt.hash_pwd_salt("password123")
-      }, authorize?: false)
+      Ash.create!(
+        User,
+        %{
+          email: "passthrough#{System.unique_integer([:positive])}@example.com",
+          hashed_password: Bcrypt.hash_pwd_salt("password123")
+        },
+        authorize?: false
+      )
 
     {:ok, _membership} =
       UserTenantMembership.create(%{
@@ -143,7 +147,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       {:ok, view, _html} = live(conn, "/passthrough")
 
       html = render(view)
-      assert html =~ "100/second" or html =~ "100" and html =~ "second"
+      assert html =~ "100/second" or (html =~ "100" and html =~ "second")
     end
   end
 

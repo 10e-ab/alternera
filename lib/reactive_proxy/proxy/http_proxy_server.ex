@@ -5957,9 +5957,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
   rescue
     error ->
-      Logger.error(
-        "[HttpProxyServer] Failed to record passthrough stats: #{inspect(error)}"
-      )
+      Logger.error("[HttpProxyServer] Failed to record passthrough stats: #{inspect(error)}")
   end
 
   defp estimate_headers_size(headers) when is_map(headers) do

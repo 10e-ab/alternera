@@ -50,6 +50,7 @@ defmodule ReactiveProxy.StreamBuffer do
   - `:certificate_errors` - SSL certificate errors
   - `:rule_executions` - Routing rule applications
   - `:passthrough_stats` - Statistics updates
+  - `:rate_limit_stats` - Rate limiting statistics and mode changes
 
   ## Configuration
 
@@ -179,7 +180,8 @@ defmodule ReactiveProxy.StreamBuffer do
     :websocket_messages,
     :certificate_errors,
     :rule_executions,
-    :passthrough_stats
+    :passthrough_stats,
+    :rate_limit_stats
   ]
 
   # Client API

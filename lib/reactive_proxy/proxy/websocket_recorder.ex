@@ -139,52 +139,52 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           payload_size = byte_size(payload)
           stats = get_in(state, [:stats, session_id]) || %{}
 
-      updated_stats =
-        case direction do
-          :client_to_server ->
-            %{
-              stats
-              | bytes_received: (stats[:bytes_received] || 0) + payload_size,
-                messages_received: (stats[:messages_received] || 0) + 1
-            }
+          updated_stats =
+            case direction do
+              :client_to_server ->
+                %{
+                  stats
+                  | bytes_received: (stats[:bytes_received] || 0) + payload_size,
+                    messages_received: (stats[:messages_received] || 0) + 1
+                }
 
-          :server_to_client ->
-            %{
-              stats
-              | bytes_sent: (stats[:bytes_sent] || 0) + payload_size,
-                messages_sent: (stats[:messages_sent] || 0) + 1
-            }
+              :server_to_client ->
+                %{
+                  stats
+                  | bytes_sent: (stats[:bytes_sent] || 0) + payload_size,
+                    messages_sent: (stats[:messages_sent] || 0) + 1
+                }
 
-          _ ->
-            stats
-        end
+              _ ->
+                stats
+            end
 
-      state = put_in(state, [:stats, session_id], updated_stats)
+          state = put_in(state, [:stats, session_id], updated_stats)
 
-      # Record message to database asynchronously
-      Task.start(fn ->
-        # Store payload based on size and settings
-        {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
+          # Record message to database asynchronously
+          Task.start(fn ->
+            # Store payload based on size and settings
+            {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
 
-        create_message(
-          Map.merge(
-            %{
-              # This is the database ID
-              session_id: session.id,
-              direction: to_string(direction),
-              # message_type is used to select the action, then removed before passing to Ash
-              _message_type: to_string(message_type),
-              payload_size: payload_size,
-              payload_preview: generate_preview(payload),
-              sequence_number: new_counter,
-              is_truncated: is_truncated
-              # opcode and timestamp are set automatically by the Ash action
-            },
-            payload_attrs
-          ),
-          session.tenant_id
-        )
-      end)
+            create_message(
+              Map.merge(
+                %{
+                  # This is the database ID
+                  session_id: session.id,
+                  direction: to_string(direction),
+                  # message_type is used to select the action, then removed before passing to Ash
+                  _message_type: to_string(message_type),
+                  payload_size: payload_size,
+                  payload_preview: generate_preview(payload),
+                  sequence_number: new_counter,
+                  is_truncated: is_truncated
+                  # opcode and timestamp are set automatically by the Ash action
+                },
+                payload_attrs
+              ),
+              session.tenant_id
+            )
+          end)
 
           # Periodically update session stats in database
           if rem(new_counter, 10) == 0 do

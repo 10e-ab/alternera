@@ -114,7 +114,12 @@ defmodule ReactiveProxy.Integration.RateLimiting.HttpRateLimitIntegrationTest do
 
   # Helper functions
   defp send_http_request(url) do
-    case :httpc.request(:get, {String.to_charlist(url), []}, [proxy: {{~c"localhost", @proxy_port}}], []) do
+    case :httpc.request(
+           :get,
+           {String.to_charlist(url), []},
+           [proxy: {{~c"localhost", @proxy_port}}],
+           []
+         ) do
       {:ok, {{_, status, _}, _headers, _body}} -> {:ok, status}
       {:error, reason} -> {:error, reason}
     end

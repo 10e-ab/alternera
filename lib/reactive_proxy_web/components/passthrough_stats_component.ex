@@ -218,7 +218,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
                   :for={{reason, count} <- get_rate_limited_reasons(@stats)}
                   class="flex justify-between text-sm"
                 >
-                  <span class="text-gray-600 dark:text-gray-400">{format_rate_limit_reason(reason)}</span>
+                  <span class="text-gray-600 dark:text-gray-400">
+                    {format_rate_limit_reason(reason)}
+                  </span>
                   <span class="text-gray-900 dark:text-white font-medium">
                     {format_number(count)}
                   </span>

@@ -1105,12 +1105,17 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         "rate_limits" ->
           %{
             rate_limit_enabled: form_params["rate_limit_enabled"] == "true",
-            rate_limit_http_per_second: parse_integer_field(form_params["rate_limit_http_per_second"]),
-            rate_limit_http_per_minute: parse_integer_field(form_params["rate_limit_http_per_minute"]),
-            rate_limit_http_per_hour: parse_integer_field(form_params["rate_limit_http_per_hour"]),
+            rate_limit_http_per_second:
+              parse_integer_field(form_params["rate_limit_http_per_second"]),
+            rate_limit_http_per_minute:
+              parse_integer_field(form_params["rate_limit_http_per_minute"]),
+            rate_limit_http_per_hour:
+              parse_integer_field(form_params["rate_limit_http_per_hour"]),
             rate_limit_http_per_day: parse_integer_field(form_params["rate_limit_http_per_day"]),
-            rate_limit_http_per_week: parse_integer_field(form_params["rate_limit_http_per_week"]),
-            rate_limit_http_per_month: parse_integer_field(form_params["rate_limit_http_per_month"]),
+            rate_limit_http_per_week:
+              parse_integer_field(form_params["rate_limit_http_per_week"]),
+            rate_limit_http_per_month:
+              parse_integer_field(form_params["rate_limit_http_per_month"]),
             rate_limit_websocket_per_second:
               parse_integer_field(form_params["rate_limit_websocket_per_second"]),
             rate_limit_websocket_per_minute:

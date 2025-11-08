@@ -13,6 +13,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   use GenServer
   require Logger
 
+  import Ecto.Query
+  alias ReactiveProxy.Repo
   alias ReactiveProxy.RateLimiting.RateLimitCounter
 
   @table_name :rate_limit_counters
@@ -109,6 +111,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
     Logger.info("[RateLimitManager] Started with ETS tables: #{@table_name}, #{@mode_table}")
 
+    # Load persisted counters from database
+    load_persisted_counters()
+
     # Schedule periodic window reset checks
     schedule_window_reset_check()
 
@@ -176,6 +181,20 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       log_manual_override_event(tenant_id, traffic_type, mode)
     end)
 
+    # Broadcast manual override to StreamBuffer
+    counters = get_all_counters_for_tenant(tenant_id, traffic_type)
+
+    broadcast_rate_limit_update(
+      tenant_id,
+      :manual_override,
+      %{
+        traffic_type: traffic_type,
+        mode: mode,
+        counters: counters,
+        timestamp: DateTime.utc_now()
+      }
+    )
+
     {:reply, :ok, state}
   end
 
@@ -194,8 +213,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   def terminate(reason, _state) do
     Logger.info("[RateLimitManager] Terminating: #{inspect(reason)}")
 
-    # TODO: Implement counter persistence for configured windows
-    # This will be done in T031
+    # Save persisted counters to database
+    save_persisted_counters()
 
     :ok
   end
@@ -278,6 +297,22 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
         Task.start(fn ->
           log_limit_exceeded_event(tenant_id, traffic_type, window, counter)
         end)
+
+        # Broadcast mode change to StreamBuffer
+        counters = get_all_counters_for_tenant(tenant_id, traffic_type)
+        mode = get_mode(tenant_id, traffic_type)
+
+        broadcast_rate_limit_update(
+          tenant_id,
+          :mode_changed,
+          %{
+            traffic_type: traffic_type,
+            mode: mode,
+            reason: reason,
+            counters: counters,
+            timestamp: DateTime.utc_now()
+          }
+        )
     end
   end
 
@@ -302,6 +337,20 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
         Task.start(fn ->
           log_auto_resumed_event(tenant_id, traffic_type)
         end)
+
+        # Broadcast auto-resume to StreamBuffer
+        counters = get_all_counters_for_tenant(tenant_id, traffic_type)
+
+        broadcast_rate_limit_update(
+          tenant_id,
+          :auto_resumed,
+          %{
+            traffic_type: traffic_type,
+            mode: :recording,
+            counters: counters,
+            timestamp: DateTime.utc_now()
+          }
+        )
       end
     end)
   end
@@ -349,5 +398,166 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     Logger.debug(
       "[RateLimitManager] Would log manual_override event: tenant=#{tenant_id}, type=#{traffic_type}, mode=#{mode}"
     )
+  end
+
+  # StreamBuffer Broadcasting Helpers
+
+  defp broadcast_rate_limit_update(tenant_id, event_type, data \\ %{}) do
+    # Ensure tenant_id is a string
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Build tenant-specific stream type
+    stream_type = String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
+
+    # Broadcast update to StreamBuffer (will batch automatically)
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {event_type, data},
+      %{tenant_id: tenant_id_str}
+    )
+  rescue
+    e ->
+      Logger.warning("[RateLimitManager] Failed to broadcast rate limit update: #{inspect(e)}")
+  end
+
+  defp get_all_counters_for_tenant(tenant_id, traffic_type) do
+    windows = [:second, :minute, :hour, :day, :week, :month]
+
+    Enum.reduce(windows, %{}, fn window, acc ->
+      key = {tenant_id, traffic_type, window}
+
+      case :ets.lookup(@table_name, key) do
+        [{^key, counter}] ->
+          if RateLimitCounter.valid?(counter, DateTime.utc_now()) do
+            Map.put(acc, window, %{count: counter.count, threshold: counter.threshold})
+          else
+            acc
+          end
+
+        [] ->
+          acc
+      end
+    end)
+  end
+
+  # Counter Persistence Helpers
+
+  defp save_persisted_counters do
+    Logger.info("[RateLimitManager] Saving persisted counters to database")
+
+    # Get all counters from ETS
+    all_counters = :ets.tab2list(@table_name)
+
+    # Filter for counters that should be persisted
+    persisted_counters =
+      Enum.filter(all_counters, fn {{_tenant_id, _traffic_type, _window}, counter} ->
+        counter.persist && RateLimitCounter.valid?(counter, DateTime.utc_now())
+      end)
+
+    if persisted_counters == [] do
+      Logger.debug("[RateLimitManager] No counters to persist")
+    else
+      # Delete old persisted counters
+      Repo.delete_all("rate_limit_counters")
+
+      # Save each counter
+      Enum.each(persisted_counters, fn {{_tenant_id, _traffic_type, window}, counter} ->
+        changeset = %{
+          id: Ecto.UUID.generate(),
+          tenant_id: counter.tenant_id,
+          traffic_type: to_string(counter.traffic_type),
+          window_type: to_string(window),
+          count: counter.count,
+          window_start: counter.window_start,
+          window_end: counter.window_end,
+          threshold: counter.threshold,
+          saved_at: DateTime.utc_now(),
+          inserted_at: DateTime.utc_now(),
+          updated_at: DateTime.utc_now()
+        }
+
+        Repo.insert_all("rate_limit_counters", [changeset])
+      end)
+
+      Logger.info("[RateLimitManager] Saved #{length(persisted_counters)} counters to database")
+    end
+  rescue
+    e ->
+      Logger.error("[RateLimitManager] Failed to save persisted counters: #{inspect(e)}")
+  end
+
+  defp load_persisted_counters do
+    Logger.info("[RateLimitManager] Loading persisted counters from database")
+
+    # Load all persisted counters
+    counters =
+      from(c in "rate_limit_counters",
+        select: %{
+          tenant_id: c.tenant_id,
+          traffic_type: c.traffic_type,
+          window_type: c.window_type,
+          count: c.count,
+          window_start: c.window_start,
+          window_end: c.window_end,
+          threshold: c.threshold
+        }
+      )
+      |> Repo.all()
+
+    if counters == [] do
+      Logger.debug("[RateLimitManager] No persisted counters found")
+    else
+      # Load each counter into ETS
+      loaded_count =
+        Enum.reduce(counters, 0, fn counter_row, acc ->
+          tenant_id = counter_row.tenant_id
+          traffic_type = String.to_atom(counter_row.traffic_type)
+          window = String.to_atom(counter_row.window_type)
+
+          # Check if counter is still valid
+          if DateTime.compare(counter_row.window_end, DateTime.utc_now()) == :gt do
+            # Counter still valid - restore to ETS
+            counter_struct = %RateLimitCounter{
+              tenant_id: tenant_id,
+              traffic_type: traffic_type,
+              window: window,
+              count: counter_row.count,
+              window_start: counter_row.window_start,
+              window_end: counter_row.window_end,
+              threshold: counter_row.threshold,
+              persist: true
+            }
+
+            key = {tenant_id, traffic_type, window}
+            :ets.insert(@table_name, {key, counter_struct})
+
+            Logger.debug(
+              "[RateLimitManager] Restored counter for tenant #{tenant_id}/#{traffic_type}/#{window}: count=#{counter_row.count}"
+            )
+
+            acc + 1
+          else
+            # Counter expired - skip
+            Logger.debug(
+              "[RateLimitManager] Skipping expired counter for tenant #{tenant_id}/#{traffic_type}/#{window}"
+            )
+
+            acc
+          end
+        end)
+
+      Logger.info("[RateLimitManager] Loaded #{loaded_count} valid counters from database")
+
+      # Clean up expired counters from database
+      from(c in "rate_limit_counters", where: c.window_end < ^DateTime.utc_now())
+      |> Repo.delete_all()
+    end
+  rescue
+    e ->
+      Logger.error("[RateLimitManager] Failed to load persisted counters: #{inspect(e)}")
   end
 end

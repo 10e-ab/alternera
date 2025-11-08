@@ -9,12 +9,15 @@ defmodule ReactiveProxy.RateLimiting.MonitorUiRateLimitsContractTest do
   setup do
     # Create tenant with rate limits
     {:ok, tenant} =
-      Tenant.create(%{
-        name: "Monitor UI Tenant #{System.unique_integer([:positive])}",
-        rate_limit_enabled: true,
-        rate_limit_http_per_second: 100,
-        rate_limit_http_per_minute: 1000
-      }, authorize?: false)
+      Tenant.create(
+        %{
+          name: "Monitor UI Tenant #{System.unique_integer([:positive])}",
+          rate_limit_enabled: true,
+          rate_limit_http_per_second: 100,
+          rate_limit_http_per_minute: 1000
+        },
+        authorize?: false
+      )
 
     # Update settings cache with new tenant
     ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)

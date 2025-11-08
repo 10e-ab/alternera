@@ -540,24 +540,26 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # Check if at least one limit is set
       has_http_limit =
         Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_second) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_minute) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_hour) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_day) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_week) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_month)
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_minute) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_hour) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_day) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_week) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_month)
 
       has_websocket_limit =
         Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_second) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_minute) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_hour) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_day) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_week) ||
-        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_month)
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_minute) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_hour) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_day) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_week) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_month)
 
       if has_http_limit || has_websocket_limit do
         :ok
       else
-        {:error, field: :rate_limit_enabled, message: "At least one rate limit must be configured when rate limiting is enabled"}
+        {:error,
+         field: :rate_limit_enabled,
+         message: "At least one rate limit must be configured when rate limiting is enabled"}
       end
     else
       :ok

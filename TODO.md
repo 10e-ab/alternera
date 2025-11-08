@@ -3,6 +3,7 @@
 ## UI/Frontend
 
 ### High Priority
+- [ ]  Rules does not work in "Record Selected" mode, only in "Record All" mode
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool

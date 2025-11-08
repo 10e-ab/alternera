@@ -268,7 +268,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       status_codes: Map.update(http.status_codes, status_code, 1, &(&1 + 1)),
       hosts: update_host_count(http.hosts, Map.get(metrics, :host), reason),
       # Keep global reasons for stats box aggregation
-      reasons: if(reason, do: Map.update(Map.get(http, :reasons, %{}), reason, 1, &(&1 + 1)), else: Map.get(http, :reasons, %{}))
+      reasons:
+        if(reason,
+          do: Map.update(Map.get(http, :reasons, %{}), reason, 1, &(&1 + 1)),
+          else: Map.get(http, :reasons, %{})
+        )
     }
 
     %{stats | http: updated_http, last_updated: DateTime.utc_now()}
@@ -293,11 +297,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         current_count = if is_integer(existing), do: existing, else: Map.get(existing, :count, 0)
         current_reasons = if is_map(existing), do: Map.get(existing, :reasons, %{}), else: %{}
 
-        new_reasons = if reason do
-          Map.update(current_reasons, reason, 1, &(&1 + 1))
-        else
-          current_reasons
-        end
+        new_reasons =
+          if reason do
+            Map.update(current_reasons, reason, 1, &(&1 + 1))
+          else
+            current_reasons
+          end
 
         %{count: current_count + 1, reasons: new_reasons}
       end
@@ -651,12 +656,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Create one record per host for intentional passthrough
     Enum.each(data.hosts, fn {host, host_data} ->
       # Handle both old format (integer) and new format (map with count and reasons)
-      {count, host_reasons} = case host_data do
-        n when is_integer(n) -> {n, %{}}
-        %{count: c, reasons: r} -> {c, r}
-        %{count: c} -> {c, %{}}
-        _ -> {1, %{}}
-      end
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
 
       create_stats_record(%{
         tenant_id: tenant_id,
@@ -680,12 +686,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Create one record per host for fallback
     Enum.each(data.hosts, fn {host, host_data} ->
       # Handle both old format (integer) and new format (map with count and reasons)
-      {count, host_reasons} = case host_data do
-        n when is_integer(n) -> {n, %{}}
-        %{count: c, reasons: r} -> {c, r}
-        %{count: c} -> {c, %{}}
-        _ -> {1, %{}}
-      end
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
 
       create_stats_record(%{
         tenant_id: tenant_id,
@@ -706,12 +713,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Create one record per host for HTTP passthrough
     Enum.each(data.hosts, fn {host, host_data} ->
       # Handle both old format (integer) and new format (map with count and reasons)
-      {count, host_reasons} = case host_data do
-        n when is_integer(n) -> {n, %{}}
-        %{count: c, reasons: r} -> {c, r}
-        %{count: c} -> {c, %{}}
-        _ -> {1, %{}}
-      end
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
 
       # Calculate proportional stats for this host
       proportion = count / data.requests
@@ -869,7 +877,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     current_hosts = get_current_hosts_from_ets_with_time_range(tenant_id, start_time, now)
 
     # Get historical hosts from database within time range
-    historical_hosts = get_historical_hosts_from_db_with_time_range(tenant_id, start_time, now, reason_filter)
+    historical_hosts =
+      get_historical_hosts_from_db_with_time_range(tenant_id, start_time, now, reason_filter)
 
     # Merge current and historical data
     all_hosts = merge_host_data(current_hosts, historical_hosts)
@@ -909,7 +918,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end)
   end
 
-  defp get_historical_hosts_from_db_with_time_range(tenant_id, start_time, end_time, _reason_filter \\ "") do
+  defp get_historical_hosts_from_db_with_time_range(
+         tenant_id,
+         start_time,
+         end_time,
+         _reason_filter \\ ""
+       ) do
     # Query database for historical data within time range
     import Ash.Query
 
@@ -965,7 +979,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
               # Merge reasons
               existing_reasons = Map.get(existing, :reasons, %{})
               new_reasons = stat.fallback_reasons || %{}
-              merged_reasons = Map.merge(existing_reasons, new_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
+              merged_reasons =
+                Map.merge(existing_reasons, new_reasons, fn _k, v1, v2 -> v1 + v2 end)
 
               %{
                 existing
@@ -998,12 +1014,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     hosts =
       Enum.reduce(stats.intentional.hosts, hosts, fn {host, host_data}, acc ->
         # Handle both old format (integer) and new format (map with count and reasons)
-        {count, host_reasons} = case host_data do
-          n when is_integer(n) -> {n, %{}}
-          %{count: c, reasons: r} -> {c, r}
-          %{count: c} -> {c, %{}}
-          _ -> {1, %{}}
-        end
+        {count, host_reasons} =
+          case host_data do
+            n when is_integer(n) -> {n, %{}}
+            %{count: c, reasons: r} -> {c, r}
+            %{count: c} -> {c, %{}}
+            _ -> {1, %{}}
+          end
 
         Map.update(
           acc,
@@ -1029,7 +1046,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
             # Merge reasons from this host with existing reasons
             existing_reasons = Map.get(existing, :reasons, %{})
-            merged_reasons = Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
+            merged_reasons =
+              Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
 
             %{
               existing
@@ -1048,12 +1067,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     hosts =
       Enum.reduce(stats.fallback.hosts, hosts, fn {host, host_data}, acc ->
         # Handle both old format (integer) and new format (map with count and reasons)
-        {count, host_reasons} = case host_data do
-          n when is_integer(n) -> {n, %{}}
-          %{count: c, reasons: r} -> {c, r}
-          %{count: c} -> {c, %{}}
-          _ -> {1, %{}}
-        end
+        {count, host_reasons} =
+          case host_data do
+            n when is_integer(n) -> {n, %{}}
+            %{count: c, reasons: r} -> {c, r}
+            %{count: c} -> {c, %{}}
+            _ -> {1, %{}}
+          end
 
         Map.update(
           acc,
@@ -1080,7 +1100,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
             # Merge reasons from this host with existing reasons
             existing_reasons = Map.get(existing, :reasons, %{})
-            merged_reasons = Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
+            merged_reasons =
+              Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
 
             %{
               existing
@@ -1099,12 +1121,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Extract from HTTP (HTTP passthrough - requests)
     Enum.reduce(stats.http.hosts, hosts, fn {host, host_data}, acc ->
       # Handle both old format (integer) and new format (map with count and reasons)
-      {count, host_reasons} = case host_data do
-        n when is_integer(n) -> {n, %{}}
-        %{count: c, reasons: r} -> {c, r}
-        %{count: c} -> {c, %{}}
-        _ -> {1, %{}}
-      end
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
 
       Map.update(
         acc,

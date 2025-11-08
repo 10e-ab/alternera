@@ -99,9 +99,15 @@
             unit="status"
             color={
               cond do
-                @circuit_breaker_open -> "red"
-                @rate_limit_stats.http_mode == :passthrough or @rate_limit_stats.websocket_mode == :passthrough -> "amber"
-                true -> "green"
+                @circuit_breaker_open ->
+                  "red"
+
+                @rate_limit_stats.http_mode == :passthrough or
+                    @rate_limit_stats.websocket_mode == :passthrough ->
+                  "amber"
+
+                true ->
+                  "green"
               end
             }
           >
@@ -122,7 +128,11 @@
 
         <%!-- Warnings/Alerts --%>
         <div
-          :if={@dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open || @rate_limit_stats.http_mode == :passthrough || @rate_limit_stats.websocket_mode == :passthrough}
+          :if={
+            @dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open ||
+              @rate_limit_stats.http_mode == :passthrough ||
+              @rate_limit_stats.websocket_mode == :passthrough
+          }
           class="mt-4 space-y-2"
         >
           <.reactive_alert_box
@@ -142,11 +152,11 @@
             <strong>HTTP rate limit exceeded</strong>
             - Recording paused, traffic still proxied.
             <%= if map_size(@rate_limit_stats.http) > 0 do %>
-              Current: <%= Enum.map_join(@rate_limit_stats.http, ", ", fn {window, stats} ->
+              Current: {Enum.map_join(@rate_limit_stats.http, ", ", fn {window, stats} ->
                 if stats.count && stats.threshold do
                   "#{window}: #{stats.count}/#{stats.threshold}"
                 end
-              end) %>
+              end)}
             <% end %>
           </.reactive_alert_box>
           <.reactive_alert_box
@@ -158,11 +168,11 @@
             <strong>WebSocket rate limit exceeded</strong>
             - Recording paused, traffic still proxied.
             <%= if map_size(@rate_limit_stats.websocket) > 0 do %>
-              Current: <%= Enum.map_join(@rate_limit_stats.websocket, ", ", fn {window, stats} ->
+              Current: {Enum.map_join(@rate_limit_stats.websocket, ", ", fn {window, stats} ->
                 if stats.count && stats.threshold do
                   "#{window}: #{stats.count}/#{stats.threshold}"
                 end
-              end) %>
+              end)}
             <% end %>
           </.reactive_alert_box>
           <.reactive_alert_box

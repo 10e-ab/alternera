@@ -18,10 +18,14 @@ defmodule ReactiveProxy.Integration.RateLimiting.MonitorLiveUpdatesIntegrationTe
       })
 
     user =
-      Ash.create!(User, %{
-        email: "monitor#{System.unique_integer([:positive])}@example.com",
-        hashed_password: Bcrypt.hash_pwd_salt("password123")
-      }, authorize?: false)
+      Ash.create!(
+        User,
+        %{
+          email: "monitor#{System.unique_integer([:positive])}@example.com",
+          hashed_password: Bcrypt.hash_pwd_salt("password123")
+        },
+        authorize?: false
+      )
 
     {:ok, _membership} =
       UserTenantMembership.create(%{
