@@ -20,7 +20,12 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
         name: "Manager Test Tenant #{System.unique_integer([:positive])}",
         rate_limit_enabled: true,
         rate_limit_http_per_second: 10
-      })
+      }, authorize?: false)
+
+    # Update settings cache with new tenant
+    ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
+    # Synchronize - wait for cast to complete
+    :sys.get_state(ReactiveProxy.SettingsCache)
 
     %{tenant: tenant}
   end
@@ -29,6 +34,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
     test "increments counter atomically", %{tenant: tenant} do
       # Increment counter
       :ok = RateLimitManager.increment_counter(tenant.id, :http, :second)
+
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
 
       # Counter should be 1
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)
@@ -47,6 +55,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       # Wait for all tasks to complete
       Enum.each(tasks, &Task.await/1)
 
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+
       # Counter should be exactly 100 (atomic operations)
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)
       assert counter == 100
@@ -55,6 +66,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
     test "increments different windows independently", %{tenant: tenant} do
       RateLimitManager.increment_counter(tenant.id, :http, :second)
       RateLimitManager.increment_counter(tenant.id, :http, :minute)
+
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
 
       assert RateLimitManager.get_counter(tenant.id, :http, :second) == 1
       assert RateLimitManager.get_counter(tenant.id, :http, :minute) == 1
@@ -71,6 +85,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       RateLimitManager.increment_counter(tenant.id, :http, :second)
       RateLimitManager.increment_counter(tenant.id, :http, :second)
       RateLimitManager.increment_counter(tenant.id, :http, :second)
+
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
 
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)
       assert counter == 3
@@ -121,8 +138,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       # Set to passthrough mode
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "limit exceeded")
 
-      # Wait for second window to reset (1.1 seconds)
-      Process.sleep(1100)
+      # Wait for second window to reset (1.1 seconds) + time for periodic check to run
+      Process.sleep(2200)
 
       # Counter should be reset to 0
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)

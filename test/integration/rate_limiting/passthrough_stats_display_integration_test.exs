@@ -16,11 +16,11 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
         rate_limit_http_per_second: 10
       })
 
-    {:ok, user} =
-      User.create(%{
+    user =
+      Ash.create!(User, %{
         email: "passthrough#{System.unique_integer([:positive])}@example.com",
         hashed_password: Bcrypt.hash_pwd_salt("password123")
-      })
+      }, authorize?: false)
 
     {:ok, _membership} =
       UserTenantMembership.create(%{

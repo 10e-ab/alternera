@@ -17,11 +17,11 @@ defmodule ReactiveProxy.Integration.RateLimiting.MonitorLiveUpdatesIntegrationTe
         rate_limit_http_per_minute: 1000
       })
 
-    {:ok, user} =
-      User.create(%{
+    user =
+      Ash.create!(User, %{
         email: "monitor#{System.unique_integer([:positive])}@example.com",
         hashed_password: Bcrypt.hash_pwd_salt("password123")
-      })
+      }, authorize?: false)
 
     {:ok, _membership} =
       UserTenantMembership.create(%{

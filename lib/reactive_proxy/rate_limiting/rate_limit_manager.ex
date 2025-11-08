@@ -26,7 +26,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   @doc """
   Increment counter for a tenant/traffic_type/window combination.
-  Returns :ok always (fire-and-forget for performance).
+  Returns :ok immediately (fire-and-forget for performance).
   """
   @spec increment_counter(Ecto.UUID.t(), :http | :websocket, atom()) :: :ok
   def increment_counter(tenant_id, traffic_type, window) do
@@ -127,12 +127,15 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
           if RateLimitCounter.valid?(existing_counter, now) do
             %{existing_counter | count: existing_counter.count + 1}
           else
-            # Window expired, create new counter
-            create_new_counter(tenant_id, traffic_type, window, now)
+            # Window expired, create new counter with count=1
+            new_counter = create_new_counter(tenant_id, traffic_type, window, now)
+            %{new_counter | count: 1}
           end
 
         [] ->
-          create_new_counter(tenant_id, traffic_type, window, now)
+          # First increment, create counter with count=1
+          new_counter = create_new_counter(tenant_id, traffic_type, window, now)
+          %{new_counter | count: 1}
       end
 
     # Update ETS

@@ -24,14 +24,30 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
       # Check current mode
       case RateLimitManager.get_mode(tenant_id, :http) do
         :recording ->
-          # Increment counters for all configured windows
-          increment_all_windows(tenant_id, :http)
-          {:ok, :record}
+          # Check if any window is already at limit before incrementing
+          if at_limit?(tenant_id, :http) do
+            # Already at limit, switch to passthrough
+            reason = get_passthrough_reason(tenant_id, :http)
+            {:error, :rate_limited, reason}
+          else
+            # Increment counters for all configured windows
+            increment_all_windows(tenant_id, :http)
+            {:ok, :record}
+          end
 
         :passthrough ->
-          # Get reason for passthrough
-          reason = get_passthrough_reason(tenant_id, :http)
-          {:error, :rate_limited, reason}
+          # Check if windows have reset - if so, auto-resume
+          if at_limit?(tenant_id, :http) do
+            # Still at limit
+            reason = get_passthrough_reason(tenant_id, :http)
+            {:error, :rate_limited, reason}
+          else
+            # Windows have reset, auto-resume to recording
+            RateLimitManager.manual_override(tenant_id, :http, :recording)
+            # Increment counters for all configured windows
+            increment_all_windows(tenant_id, :http)
+            {:ok, :record}
+          end
       end
     else
       {:ok, :record}
@@ -51,12 +67,30 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
     if rate_limiting_enabled?(tenant_id) do
       case RateLimitManager.get_mode(tenant_id, :websocket) do
         :recording ->
-          increment_all_windows(tenant_id, :websocket)
-          {:ok, :record}
+          # Check if any window is already at limit before incrementing
+          if at_limit?(tenant_id, :websocket) do
+            # Already at limit, switch to passthrough
+            reason = get_passthrough_reason(tenant_id, :websocket)
+            {:error, :rate_limited, reason}
+          else
+            # Increment counters for all configured windows
+            increment_all_windows(tenant_id, :websocket)
+            {:ok, :record}
+          end
 
         :passthrough ->
-          reason = get_passthrough_reason(tenant_id, :websocket)
-          {:error, :rate_limited, reason}
+          # Check if windows have reset - if so, auto-resume
+          if at_limit?(tenant_id, :websocket) do
+            # Still at limit
+            reason = get_passthrough_reason(tenant_id, :websocket)
+            {:error, :rate_limited, reason}
+          else
+            # Windows have reset, auto-resume to recording
+            RateLimitManager.manual_override(tenant_id, :websocket, :recording)
+            # Increment counters for all configured windows
+            increment_all_windows(tenant_id, :websocket)
+            {:ok, :record}
+          end
       end
     else
       {:ok, :record}
@@ -167,6 +201,18 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
       [] -> "rate_limited"
       [first | _] -> "#{first} exceeded"
     end
+  end
+
+  defp at_limit?(tenant_id, traffic_type) do
+    # Check if any configured window is already at or above its threshold
+    windows = [:second, :minute, :hour, :day, :week, :month]
+
+    Enum.any?(windows, fn window ->
+      count = RateLimitManager.get_counter(tenant_id, traffic_type, window)
+      threshold = get_threshold(tenant_id, traffic_type, window)
+
+      threshold && count >= threshold
+    end)
   end
 
   defp get_threshold(tenant_id, traffic_type, window) do

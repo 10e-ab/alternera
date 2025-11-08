@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.HttpRateLimitIntegrationTest do
 
   defp count_http_exchanges(tenant_id) do
     HttpExchange
-    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.filter(tenant_id: tenant_id)
     |> Ash.read!()
     |> Enum.count()
   end

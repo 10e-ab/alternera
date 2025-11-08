@@ -8,12 +8,19 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
     setup do
       # Create tenant with rate limits enabled
       {:ok, tenant} =
-        Tenant.create(%{
-          name: "Test Tenant #{System.unique_integer([:positive])}",
-          rate_limit_enabled: true,
-          rate_limit_http_per_second: 10,
-          rate_limit_http_per_minute: 100
-        })
+        Tenant.create(
+          %{
+            name: "Test Tenant #{System.unique_integer([:positive])}",
+            rate_limit_enabled: true,
+            rate_limit_http_per_second: 10,
+            rate_limit_http_per_minute: 100
+          },
+          authorize?: false
+        )
+
+      # Update settings cache with new tenant
+      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
+    :sys.get_state(ReactiveProxy.SettingsCache)
 
       %{tenant: tenant}
     end
@@ -29,10 +36,13 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
         assert {:ok, :record} = RateLimitChecker.check_http_limit(tenant.id)
       end
 
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+
       # 11th request should be rate limited
       assert {:error, :rate_limited, reason} = RateLimitChecker.check_http_limit(tenant.id)
       assert is_binary(reason)
-      assert reason =~ "per_second"
+      assert reason =~ "second"
     end
 
     test "respects minute window independently from second window", %{tenant: tenant} do
@@ -50,7 +60,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
 
     test "returns {:ok, :record} when rate limits disabled", %{tenant: tenant} do
       # Disable rate limiting
-      {:ok, tenant} = Tenant.update(tenant, %{rate_limit_enabled: false})
+      {:ok, tenant} = Tenant.update(tenant, %{rate_limit_enabled: false}, authorize?: false)
+
+    # Update settings cache with new tenant
+    ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
+    :sys.get_state(ReactiveProxy.SettingsCache)
 
       # Should always allow recording
       for _ <- 1..20 do
@@ -62,12 +76,19 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
   describe "check_websocket_limit/1 - contract validation" do
     setup do
       {:ok, tenant} =
-        Tenant.create(%{
-          name: "WS Test Tenant #{System.unique_integer([:positive])}",
-          rate_limit_enabled: true,
-          rate_limit_websocket_per_second: 20,
-          rate_limit_websocket_per_minute: 200
-        })
+        Tenant.create(
+          %{
+            name: "WS Test Tenant #{System.unique_integer([:positive])}",
+            rate_limit_enabled: true,
+            rate_limit_websocket_per_second: 20,
+            rate_limit_websocket_per_minute: 200
+          },
+          authorize?: false
+        )
+
+      # Update settings cache with new tenant
+      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
+    :sys.get_state(ReactiveProxy.SettingsCache)
 
       %{tenant: tenant}
     end
@@ -77,6 +98,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       for _ <- 1..20 do
         assert {:ok, :record} = RateLimitChecker.check_websocket_limit(tenant.id)
       end
+
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
 
       # 21st should be rate limited
       assert {:error, :rate_limited, _reason} =
@@ -91,13 +115,20 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
   describe "get_current_stats/2 - contract validation" do
     setup do
       {:ok, tenant} =
-        Tenant.create(%{
-          name: "Stats Tenant #{System.unique_integer([:positive])}",
-          rate_limit_enabled: true,
-          rate_limit_http_per_second: 10,
-          rate_limit_http_per_minute: 100,
-          rate_limit_http_per_day: 1000
-        })
+        Tenant.create(
+          %{
+            name: "Stats Tenant #{System.unique_integer([:positive])}",
+            rate_limit_enabled: true,
+            rate_limit_http_per_second: 10,
+            rate_limit_http_per_minute: 100,
+            rate_limit_http_per_day: 1000
+          },
+          authorize?: false
+        )
+
+      # Update settings cache with new tenant
+      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
+    :sys.get_state(ReactiveProxy.SettingsCache)
 
       %{tenant: tenant}
     end
@@ -107,6 +138,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       for _ <- 1..5 do
         RateLimitChecker.check_http_limit(tenant.id)
       end
+
+      # Synchronize - wait for cast to complete
+      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
 
       stats = RateLimitChecker.get_current_stats(tenant.id, :http)
 
@@ -120,9 +154,13 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
     end
 
     test "returns empty stats when rate limiting disabled", %{tenant: tenant} do
-      {:ok, _tenant} = Tenant.update(tenant, %{rate_limit_enabled: false})
+      {:ok, updated_tenant} = Tenant.update(tenant, %{rate_limit_enabled: false}, authorize?: false)
 
-      stats = RateLimitChecker.get_current_stats(tenant.id, :http)
+    # Update settings cache with new tenant
+    ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+    :sys.get_state(ReactiveProxy.SettingsCache)
+
+      stats = RateLimitChecker.get_current_stats(updated_tenant.id, :http)
 
       assert stats == %{}
     end

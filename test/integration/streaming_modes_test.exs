@@ -507,7 +507,7 @@ defmodule ReactiveProxy.Integration.StreamingModesTest do
       # Count total entries
       count =
         from(e in HttpExchange,
-          where: fragment("url = ?", url),
+          where: fragment("url = ?", ^url),
           select: count(e.id)
         )
         |> Repo.one()
