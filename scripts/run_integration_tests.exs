@@ -38,7 +38,7 @@ defmodule IntegrationTests do
       run_test("Query parameters", &test_query_params/0),
       run_test("Custom headers", &test_custom_headers/0),
       run_test("Status codes", &test_status_codes/0),
-      run_test("Large response", &test_large_response/0),
+      run_test("Large response (>64KB no truncation)", &test_large_response/0),
       run_test("Delayed response", &test_delayed_response/0)
     ]
     
@@ -228,18 +228,35 @@ defmodule IntegrationTests do
   end
   
   defp test_large_response do
-    # Test with a 100KB response
+    # Test with a 100KB response to ensure responses >64KB are fully transmitted
+    # This catches the bug where responses between 64KB-1MB were truncated
     response = Req.get!("http://#{@mock_server_host}/large/100",
       connect_options: get_proxy_opts(),
       receive_timeout: 5000
     )
-    
+
     unless response.status == 200 do
       raise "Expected status 200, got #{response.status}"
     end
-    
+
     unless response.body["size_kb"] == 100 do
-      raise "Large response not handled correctly"
+      raise "Large response metadata incorrect"
+    end
+
+    # CRITICAL: Verify the full response body was received, not truncated at 64KB
+    # The data field contains base64 encoded random bytes (100KB * 1024 bytes * 4/3 for base64)
+    expected_data_size = 100 * 1024
+    actual_data = response.body["data"]
+    actual_decoded_size = byte_size(Base.decode64!(actual_data))
+
+    unless actual_decoded_size == expected_data_size do
+      raise "Response truncated! Expected #{expected_data_size} bytes, got #{actual_decoded_size} bytes"
+    end
+
+    # Verify the entire JSON response wasn't truncated
+    full_body_size = byte_size(Jason.encode!(response.body))
+    unless full_body_size > 100_000 do
+      raise "Response body appears truncated (size: #{full_body_size} bytes)"
     end
   end
   
