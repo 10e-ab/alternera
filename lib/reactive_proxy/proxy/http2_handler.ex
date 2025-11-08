@@ -473,50 +473,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # Old read_frame functions - now unused but kept for reference
-  # TODO: Remove these after confirming active mode works
-
-  defp read_frame(%{buffer: buffer} = state) when byte_size(buffer) < 9 do
-    # Need at least 9 bytes for frame header - read more data
-    case socket_recv(state, 0, 5000) do
-      {:ok, data} ->
-        read_frame(%{state | buffer: buffer <> data})
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp read_frame(%{buffer: buffer} = state) do
-    <<length::24, type::8, flags::8, stream_id::32, rest::binary>> = buffer
-
-    if byte_size(rest) >= length do
-      # We have the complete frame
-      payload = binary_part(rest, 0, length)
-      remaining_buffer = binary_part(rest, length, byte_size(rest) - length)
-
-      frame = %{
-        length: length,
-        type: type,
-        flags: flags,
-        # Clear reserved bit
-        stream_id: stream_id &&& 0x7FFFFFFF,
-        payload: payload
-      }
-
-      {:ok, frame, %{state | buffer: remaining_buffer}}
-    else
-      # Need more data for the payload
-      case socket_recv(state, 0, 5000) do
-        {:ok, data} ->
-          read_frame(%{state | buffer: buffer <> data})
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end
-  end
-
   defp handle_frame(%{type: @frame_type_settings} = frame, state) do
     handle_settings_frame(frame, state)
   end
@@ -1571,14 +1527,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp socket_send(%State{socket: socket, socket_type: :gen_tcp}, data) do
     :gen_tcp.send(socket, data)
-  end
-
-  defp socket_recv(%State{socket: socket, socket_type: :ssl}, length, timeout) do
-    :ssl.recv(socket, length, timeout)
-  end
-
-  defp socket_recv(%State{socket: socket, socket_type: :gen_tcp}, length, timeout) do
-    :gen_tcp.recv(socket, length, timeout)
   end
 
   defp socket_close(%State{socket: socket, socket_type: :ssl}) do

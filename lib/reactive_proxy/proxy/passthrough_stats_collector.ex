@@ -283,8 +283,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     stats
   end
 
-  defp update_host_count(hosts, host_or_nil, reason \\ nil)
-
   defp update_host_count(hosts, nil, _reason), do: hosts
 
   defp update_host_count(hosts, host, reason) do
@@ -922,7 +920,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
          tenant_id,
          start_time,
          end_time,
-         _reason_filter \\ ""
+         _reason_filter
        ) do
     # Query database for historical data within time range
     import Ash.Query
@@ -1256,7 +1254,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     if DateTime.compare(dt1, dt2) == :gt, do: dt1, else: dt2
   end
 
-  defp apply_host_filters(hosts, host_filter, protocol_filter, reason_filter \\ "") do
+  defp apply_host_filters(hosts, host_filter, protocol_filter, reason_filter) do
     Logger.debug(
       "Applying filters - host: #{inspect(host_filter)}, protocol: #{inspect(protocol_filter)}, reason: #{inspect(reason_filter)}"
     )

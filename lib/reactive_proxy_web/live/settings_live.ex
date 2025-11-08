@@ -251,7 +251,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
     {:noreply, assign(socket, :new_api_key, nil)}
   end
 
-  @impl true
   # Private helper functions
 
   defp get_current_tenant(user) do
@@ -460,18 +459,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
       "/settings"
     end
   end
-
-  defp parse_int_or_nil(""), do: nil
-  defp parse_int_or_nil(nil), do: nil
-
-  defp parse_int_or_nil(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {int, ""} -> int
-      _ -> nil
-    end
-  end
-
-  defp parse_int_or_nil(value) when is_integer(value), do: value
 
   @impl true
 end

@@ -402,7 +402,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   # StreamBuffer Broadcasting Helpers
 
-  defp broadcast_rate_limit_update(tenant_id, event_type, data \\ %{}) do
+  defp broadcast_rate_limit_update(tenant_id, event_type, data) do
     # Ensure tenant_id is a string
     tenant_id_str =
       case tenant_id do
