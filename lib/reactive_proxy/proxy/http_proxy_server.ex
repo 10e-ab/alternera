@@ -1340,9 +1340,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
 
-    # IMPORTANT: Always intercept CONNECT to allow routing rules to be applied
-    # Recording decisions are made later when processing actual HTTP/HTTPS requests
-    _tenant_id = Map.get(auth_info, :tenant_id)
+    tenant_id = Map.get(auth_info, :tenant_id)
 
     # Check for mock header in CONNECT request
     case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
@@ -1361,19 +1359,53 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
       :no_mock ->
-        # Use protocol detection to intercept traffic
-        # This ensures routing rules can be applied regardless of recording mode
-        Logger.info("[CONNECT] Starting protocol detection for #{host}:#{port}")
+        # Conditional interception based on routing rules and recording mode
+        # Only intercept (SSL termination) if:
+        # 1. Host is NOT in ignore list (should be recorded), OR
+        # 2. Routing rules MIGHT exist (compiled mode is active or rules exist in DB)
+        should_intercept =
+          if tenant_id do
+            # Check if host should be recorded
+            should_record = not should_ignore_host?(host, tenant_id)
 
-        handle_connect_with_protocol_detection(
-          socket,
-          request_data,
-          host,
-          port,
-          request_start_time,
-          user_id,
-          auth_info
-        )
+            # Check if routing rules might exist for this tenant
+            # IMPORTANT: If compiled rules are active, we can't know which hosts they handle
+            # without evaluating them, so we must intercept to be safe
+            has_possible_rules =
+              case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
+                {:compiled, _module, _version} ->
+                  # Compiled rules active - must intercept to check if they match
+                  true
+
+                :interpreted ->
+                  # Interpreted mode - check if any rules exist for this host
+                  ReactiveProxy.RoutingRules.has_rules?(tenant_id, host)
+              end
+
+            should_record || has_possible_rules
+          else
+            # No tenant_id - no interception needed
+            false
+          end
+
+        if should_intercept do
+          Logger.info(
+            "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules or recording enabled)"
+          )
+
+          handle_connect_with_protocol_detection(
+            socket,
+            request_data,
+            host,
+            port,
+            request_start_time,
+            user_id,
+            auth_info
+          )
+        else
+          Logger.info("[CONNECT] Passthrough mode for #{host}:#{port} (no rules, not recorded)")
+          handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+        end
     end
   end
 
