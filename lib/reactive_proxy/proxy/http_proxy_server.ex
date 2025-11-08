@@ -2988,7 +2988,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             end
 
           # Check if response was already streamed to client
-          was_streamed = Map.has_key?(final_response, :streamed_bytes)
+          # A response was only actually streamed if headers_sent is true
+          # (small responses use buffering even with response_callback enabled)
+          was_streamed = Map.get(final_response, :headers_sent, false)
 
           # Only record if recording is enabled
           if should_record do
@@ -3061,6 +3063,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_http_connection_loop(socket, _request_data) do
     client_ip = get_client_ip(socket)
 
+    # CRITICAL: Reset socket to :http_bin packet mode for HTTP parsing
+    # The socket may have been set to :raw mode after reading a request body
+    :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65536}])
+
     # Try to read the next HTTP request from the socket
     # If the client closed the connection or sent Connection: close, this will fail gracefully
     case read_http_request_from_socket(socket, nil, client_ip) do
@@ -3104,8 +3110,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Enable response streaming for passthrough as well
     case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
       {:ok, {response, _retry_count}} ->
-        # Check if response was streamed
-        was_streamed = Map.has_key?(response, :streamed_bytes)
+        # Check if response was actually streamed to client
+        # (only true if headers_sent is true, not just if streaming callback was used)
+        was_streamed = Map.get(response, :headers_sent, false)
         # Track successful HTTP passthrough
         if tenant_id && request_start_time do
           response_time_ms = System.monotonic_time(:millisecond) - request_start_time
@@ -3171,6 +3178,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           send_response_to_client(socket, final_response)
         end
 
+        # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
+        handle_http_connection_loop(socket, request_data)
+
       {:error, reason} ->
         Logger.error("Failed to make passthrough request: #{inspect(reason)}")
 
@@ -3202,6 +3212,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         maybe_record_upstream_certificate_error(reason, request_data, nil)
 
         send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
+
+        # Continue handling more HTTP requests even after errors (keep-alive)
+        handle_http_connection_loop(socket, request_data)
     end
   end
 
@@ -3812,10 +3825,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
               )
 
-              # Return response with metadata but no body (already streamed)
+              # For buffered responses (headers_sent=false), we need to reconstruct the body
+              # because Req empties response.body when using response_callback
+              response_with_body =
+                if final_state.headers_sent do
+                  # Response was streamed to client, body already sent
+                  response
+                else
+                  # Response was buffered, need to get body from collector
+                  case Agent.get(final_state.result_pid, & &1) do
+                    %{content: content} when is_binary(content) ->
+                      Map.put(response, :body, content)
+
+                    _ ->
+                      # Collector didn't capture content, leave body as-is
+                      response
+                  end
+                end
+
+              # Return response with metadata
               # Include result_pid so HttpExchangeRecorder can retrieve the captured body
               # Include headers_sent to indicate if response was actually sent during streaming
-              response
+              response_with_body
               |> Map.put(:streamed_bytes, final_state.bytes_received)
               |> Map.put(:body_capture_result_pid, final_state.result_pid)
               |> Map.put(:headers_sent, final_state.headers_sent)
@@ -3985,6 +4016,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Add Transfer-Encoding: chunked
     send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
 
+    # Add Connection: keep-alive to enable HTTP keep-alive
+    send_to_socket(socket, "Connection: keep-alive\r\n")
+
     # End headers
     send_to_socket(socket, "\r\n")
   end
@@ -4060,6 +4094,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     content_length_line = "Content-Length: #{byte_size(body_binary)}\r\n"
     send_to_socket(socket, content_length_line)
 
+    # Add Connection: keep-alive to enable HTTP keep-alive on client connection
+    # This tells the client they can reuse the connection for subsequent requests
+    send_to_socket(socket, "Connection: keep-alive\r\n")
+
     # End headers
     send_to_socket(socket, "\r\n")
 
@@ -4128,6 +4166,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Type: #{content_type}; charset=utf-8\r\n" <>
           "Content-Length: #{body_size}\r\n" <>
+          "Connection: keep-alive\r\n" <>
           "\r\n" <>
           body
 
@@ -4137,6 +4176,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Length: 0\r\n" <>
+          "Connection: keep-alive\r\n" <>
           "\r\n"
 
       send_to_socket(socket, response)
@@ -5067,6 +5107,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       content_length_line = "Content-Length: #{content_length}\r\n"
       :ssl.send(ssl_socket, content_length_line)
 
+      # Add Connection: keep-alive to enable HTTP keep-alive on client connection
+      # This tells the client they can reuse the connection for subsequent requests
+      :ssl.send(ssl_socket, "Connection: keep-alive\r\n")
+
       # End headers
       :ssl.send(ssl_socket, "\r\n")
 
@@ -5105,6 +5149,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Type: #{content_type}; charset=utf-8\r\n" <>
           "Content-Length: #{body_size}\r\n" <>
+          "Connection: keep-alive\r\n" <>
           "\r\n" <>
           body
 
@@ -5114,6 +5159,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Length: 0\r\n" <>
+          "Connection: keep-alive\r\n" <>
           "\r\n"
 
       :ssl.send(ssl_socket, response)
