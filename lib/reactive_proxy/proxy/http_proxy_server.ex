@@ -2648,6 +2648,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_mocked_request(socket, mock_id) do
     Logger.info("🎭 MOCK request for ID: #{mock_id}")
 
+    # We need request_data for the connection loop, but mocked requests don't have full context
+    # Create minimal request_data with just what we need for keep-alive
+    request_data = %{client_ip: get_client_ip(socket)}
+
     case ReactiveProxy.Proxy.MockReplay.get_mocked_response(mock_id) do
       {:ok, mock_response} ->
         # Create a Req.Response from the mocked data
@@ -2658,6 +2662,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Send the mocked response to client
         send_response_to_client(socket, response)
 
+        # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
+        handle_http_connection_loop(socket, request_data)
+
       {:error, :request_not_found, message} ->
         Logger.warning("❌ Mock failed - request not found: #{mock_id}")
 
@@ -2665,6 +2672,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
 
         send_response_to_client(socket, error_response)
+
+        # Continue handling more HTTP requests even after mock errors
+        handle_http_connection_loop(socket, request_data)
 
       {:error, :response_not_found, message} ->
         Logger.warning("❌ Mock failed - response not found: #{mock_id}")
@@ -2674,6 +2684,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         send_response_to_client(socket, error_response)
 
+        # Continue handling more HTTP requests even after mock errors
+        handle_http_connection_loop(socket, request_data)
+
       {:error, _reason, message} ->
         Logger.error("❌ Mock failed with error: #{message}")
 
@@ -2681,6 +2694,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           ReactiveProxy.Proxy.MockReplay.create_error_response(500, message, mock_id)
 
         send_response_to_client(socket, error_response)
+
+        # Continue handling more HTTP requests even after mock errors
+        handle_http_connection_loop(socket, request_data)
     end
   end
 
@@ -3002,6 +3018,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             send_response_to_client(socket, final_response)
           end
 
+          # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
+          handle_http_connection_loop(socket, request_data)
+
         {:error, reason} ->
           response_time = System.monotonic_time(:millisecond) - request_start_time
           Logger.error("Failed to make upstream request: #{inspect(reason)}")
@@ -3031,7 +3050,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           maybe_record_upstream_certificate_error(reason, request_data, prepared_request)
 
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
+
+          # Continue handling more HTTP requests even after errors (keep-alive)
+          handle_http_connection_loop(socket, request_data)
       end
+    end
+  end
+
+  # Handle HTTP/1.1 keep-alive connections by reading and processing the next request
+  defp handle_http_connection_loop(socket, _request_data) do
+    client_ip = get_client_ip(socket)
+
+    # Try to read the next HTTP request from the socket
+    # If the client closed the connection or sent Connection: close, this will fail gracefully
+    case read_http_request_from_socket(socket, nil, client_ip) do
+      {:ok, next_request_data} ->
+        Logger.debug("HTTP keep-alive: received next request on connection")
+        # Process the next request (this will recursively call back to this function)
+        process_request(socket, next_request_data, nil)
+
+      {:error, :closed} ->
+        Logger.debug("HTTP connection closed by client (normal keep-alive termination)")
+        close_socket(socket)
+
+      {:error, :timeout} ->
+        Logger.debug("HTTP connection timed out waiting for next request")
+        close_socket(socket)
+
+      {:error, reason} ->
+        Logger.debug("HTTP connection ended: #{inspect(reason)}")
+        close_socket(socket)
     end
   end
 
