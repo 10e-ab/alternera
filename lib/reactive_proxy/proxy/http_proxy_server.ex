@@ -1340,43 +1340,40 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
 
-    # Check if this host should be ignored (passthrough)
-    tenant_id = Map.get(auth_info, :tenant_id)
+    # IMPORTANT: Always intercept CONNECT to allow routing rules to be applied
+    # Recording decisions are made later when processing actual HTTP/HTTPS requests
+    _tenant_id = Map.get(auth_info, :tenant_id)
 
-    if should_ignore_host?(host, tenant_id) do
-      Logger.info("[CONNECT] Passthrough mode for #{host} (in ignore list)")
-      handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
-    else
-      # Check for mock header in CONNECT request
-      case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
-        {:mock, mock_id} ->
-          Logger.info("[CONNECT] 🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
+    # Check for mock header in CONNECT request
+    case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
+      {:mock, mock_id} ->
+        Logger.info("[CONNECT] 🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
 
-          handle_mocked_connect(
-            socket,
-            request_data,
-            host,
-            port,
-            mock_id,
-            request_start_time,
-            user_id,
-            auth_info
-          )
+        handle_mocked_connect(
+          socket,
+          request_data,
+          host,
+          port,
+          mock_id,
+          request_start_time,
+          user_id,
+          auth_info
+        )
 
-        :no_mock ->
-          # Use protocol detection instead of port-based guessing
-          Logger.info("[CONNECT] Starting protocol detection for #{host}:#{port}")
+      :no_mock ->
+        # Use protocol detection to intercept traffic
+        # This ensures routing rules can be applied regardless of recording mode
+        Logger.info("[CONNECT] Starting protocol detection for #{host}:#{port}")
 
-          handle_connect_with_protocol_detection(
-            socket,
-            request_data,
-            host,
-            port,
-            request_start_time,
-            user_id,
-            auth_info
-          )
-      end
+        handle_connect_with_protocol_detection(
+          socket,
+          request_data,
+          host,
+          port,
+          request_start_time,
+          user_id,
+          auth_info
+        )
     end
   end
 
@@ -2151,43 +2148,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                   handle_websocket_upgrade(ssl_socket, request_data_with_auth)
                 else
-                  # Check if host should be ignored
-                  if should_ignore_host?(host, tenant_id) do
-                    Logger.info("[HTTPS] Passthrough mode for #{host} (in ignore list)")
+                  # Continue with HTTPS request processing
+                  Logger.info(
+                    "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
+                  )
 
-                    # Track intentional passthrough
+                  # Build URL for the request
+                  url = build_url_from_request(request_data, host, port)
+
+                  # IMPORTANT: Apply routing rules FIRST, regardless of recording mode
+                  # This ensures rules work in both "Record All" and "Record Selected" modes
+                  request_data_with_rules =
                     if tenant_id do
-                      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-                        type: :intentional,
-                        host: host,
-                        connection_count: 1
-                      })
+                      apply_routing_rules(request_data, url, tenant_id)
+                    else
+                      request_data
                     end
-
-                    # Forward without recording - just proxy the request
-                    handle_passthrough_ssl_traffic(
-                      ssl_socket,
-                      host,
-                      port,
-                      request_data,
-                      tenant_id
-                    )
-                  else
-                    # Continue with normal HTTPS request processing
-                    Logger.info(
-                      "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
-                    )
-
-                    # Build URL for the request
-                    url = build_url_from_request(request_data, host, port)
-
-                    # Apply routing rules if tenant_id is available
-                    request_data_with_rules =
-                      if tenant_id do
-                        apply_routing_rules(request_data, url, tenant_id)
-                      else
-                        request_data
-                      end
 
                     # Update host/port if routing rules changed the destination
                     {final_host, final_port} =
@@ -2212,10 +2188,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         {host, port}
                       end
 
-                    # Check if recording is enabled based on compiler options and rate limiting
+                    # Determine if exchange should be recorded based on:
+                    # 1. Recording mode and host ignore/record lists
+                    # 2. Routing rules compiler options (record_exchanges flag)
+                    # 3. Rate limiting settings
+                    is_host_ignored = should_ignore_host?(host, tenant_id)
+
                     should_record =
-                      should_record_exchange(request_data_with_rules, tenant_id) &&
+                      not is_host_ignored &&
+                        should_record_exchange(request_data_with_rules, tenant_id) &&
                         should_record_based_on_rate_limit(tenant_id)
+
+                    # Log passthrough if host is ignored
+                    if is_host_ignored && tenant_id do
+                      Logger.info(
+                        "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
+                      )
+
+                      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+                        type: :intentional,
+                        host: host,
+                        connection_count: 1
+                      })
+                    end
 
                     # Only broadcast if recording is enabled
                     prepared_request =
@@ -2448,9 +2443,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                         :ssl.close(ssl_socket)
                     end
-                  end
-
-                  # End of if should_ignore_host?
                 end
 
                 # End of if WebSocketHandler.is_websocket_upgrade?
@@ -3008,23 +3000,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           send_error_response(socket, status_code, status_text, request_data.headers, reason)
       end
-    end
-  end
-
-  defp handle_passthrough_ssl_traffic(ssl_socket, host, port, request_data, tenant_id) do
-    # Forward HTTPS request to upstream without recording
-    case make_upstream_https_request(request_data, host, port, tenant_id,
-           client_socket: ssl_socket
-         ) do
-      {:ok, {response, _retry_count}} ->
-        # Send response back to client through SSL
-        send_ssl_response_to_client(ssl_socket, response)
-        :ok
-
-      {:error, reason} ->
-        Logger.error("Passthrough HTTPS request failed for #{host}: #{inspect(reason)}")
-        send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
-        :ssl.close(ssl_socket)
     end
   end
 
@@ -5093,7 +5068,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Helper functions for ignored hosts
 
-  defp should_ignore_host?(host, tenant_id) when is_binary(host) do
+  def should_ignore_host?(host, tenant_id) when is_binary(host) do
     # Strip any port that might be in the host string
     clean_host =
       case String.split(host, ":", parts: 2) do
@@ -5137,7 +5112,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     result
   end
 
-  defp should_ignore_host?(_, _), do: false
+  def should_ignore_host?(_, _), do: false
 
   # Determine if SSL termination should be used based on port number
   # Removed should_use_ssl_termination? - now using protocol detection instead
@@ -5920,6 +5895,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp record_passthrough_stats(tenant_id, prepared_request, response, response_time_ms, reason) do
+    # Handle both full structure (from broadcast_request) and minimal structure
+    # In minimal structure: %{request_data: ..., url: ..., user_id: ...}
+    # In full structure: method/headers/body at top level
+    {method, headers, body} =
+      case prepared_request do
+        %{request_data: request_data} ->
+          # Minimal structure - extract from request_data
+          {
+            Map.get(request_data, :method, "GET"),
+            Map.get(request_data, :headers, %{}),
+            Map.get(request_data, :body, "")
+          }
+
+        _ ->
+          # Full structure - access directly
+          {
+            Map.get(prepared_request, :method, "GET"),
+            Map.get(prepared_request, :headers, %{}),
+            Map.get(prepared_request, :body, "")
+          }
+      end
+
     # Extract host from URL
     host =
       case URI.parse(prepared_request.url) do
@@ -5928,13 +5925,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
     # Calculate bytes
-    request_body = Map.get(prepared_request, :body, "")
     response_body = Map.get(response, :body, "")
 
     bytes_sent =
-      byte_size(prepared_request.method <> " " <> prepared_request.url <> " HTTP/1.1\r\n") +
-        estimate_headers_size(prepared_request.headers) +
-        byte_size(request_body || "")
+      byte_size(method <> " " <> prepared_request.url <> " HTTP/1.1\r\n") +
+        estimate_headers_size(headers) +
+        byte_size(body || "")
 
     bytes_received =
       byte_size("HTTP/1.1 #{response.status}\r\n") +
@@ -6058,7 +6054,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Routing Rules Integration
 
   # Helper to check if exchange recording is enabled based on compiler options
-  defp should_record_exchange(_request_data, tenant_id) do
+  def should_record_exchange(_request_data, tenant_id) do
     # First check what evaluation mode we're in
     case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
       {:compiled, _module_name, version} ->
@@ -6080,9 +6076,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp should_record_based_on_rate_limit(nil), do: true
+  def should_record_based_on_rate_limit(nil), do: true
 
-  defp should_record_based_on_rate_limit(tenant_id) do
+  def should_record_based_on_rate_limit(tenant_id) do
     # Check rate limit - returns true if recording is allowed, false if rate limited
     case ReactiveProxy.RateLimiting.RateLimitChecker.check_http_limit(tenant_id) do
       {:ok, :record} -> true

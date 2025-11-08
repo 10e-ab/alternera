@@ -3,7 +3,6 @@
 ## UI/Frontend
 
 ### High Priority
-- [ ]  Rules does not work in "Record Selected" mode, only in "Record All" mode
 
 ### Search & Monitoring
 - [ ] The logic for searching should be shared between the Search and the MCP tool
@@ -54,6 +53,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] Rules does not work in "Record Selected" mode, only in "Record All" mode - Fixed by refactoring to apply routing rules BEFORE checking recording mode
 - [x] The exchangeId/reqeustId in the broadcasted message is not correct, it is the temp id created on request, not the real id created when saving the response
 - [X] The http/2 support for client requests is not fully working
 - [x] Add support for clean up old data

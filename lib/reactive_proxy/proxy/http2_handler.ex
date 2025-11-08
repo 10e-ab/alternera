@@ -1241,14 +1241,70 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               "[HTTP/2] Stream #{stream.id} tenant allows HTTP/2 (client_protocol_preference: auto)"
             )
 
-            # Broadcast request and prepare for recording
+            # Apply routing rules if tenant_id is available
+            request_data_with_rules =
+              if tenant_id do
+                case ReactiveProxy.Proxy.RoutingRuleEngine.apply_rules(
+                       Map.put(request_data, :host, stream.authority),
+                       tenant_id
+                     ) do
+                  {:ok, transformed, matching_rules} ->
+                    # Extract configuration overrides from first matching rule
+                    rule_overrides = extract_rule_overrides(matching_rules)
+
+                    # Update request_data with transformations
+                    request_data
+                    |> Map.merge(transformed)
+                    |> Map.put(:routing_rules_applied, length(matching_rules) > 0)
+                    |> Map.put(:matching_rules, matching_rules)
+                    |> Map.merge(rule_overrides)
+
+                  {:error, reason} ->
+                    Logger.error(
+                      "[HTTP/2] Failed to apply routing rules for stream #{stream.id}: #{inspect(reason)}"
+                    )
+
+                    request_data
+                end
+              else
+                request_data
+              end
+
+            # Update URL if routing rules transformed it
+            final_url =
+              case request_data_with_rules[:transformed_url] do
+                nil -> url
+                transformed_url -> transformed_url
+              end
+
+            # Determine if exchange should be recorded based on:
+            # 1. Recording mode and host ignore/record lists
+            # 2. Routing rules compiler options (record_exchanges flag)
+            # 3. Rate limiting settings
+            is_host_ignored =
+              ReactiveProxy.Proxy.HttpProxyServer.should_ignore_host?(stream.authority, tenant_id)
+
+            should_record =
+              not is_host_ignored &&
+                ReactiveProxy.Proxy.HttpProxyServer.should_record_exchange(
+                  request_data_with_rules,
+                  tenant_id
+                ) &&
+                ReactiveProxy.Proxy.HttpProxyServer.should_record_based_on_rate_limit(tenant_id)
+
+            # Broadcast request and prepare for recording only if recording is enabled
             prepared_request =
-              HttpExchangeRecorder.broadcast_request(
-                request_data,
-                url,
-                user_id,
-                auth_info
-              )
+              if should_record do
+                HttpExchangeRecorder.broadcast_request(
+                  request_data_with_rules,
+                  final_url,
+                  user_id,
+                  auth_info
+                )
+              else
+                # Return a minimal structure for non-recorded requests
+                %{request_data: request_data_with_rules, url: final_url, user_id: user_id}
+              end
 
             # Start timing the upstream request
             request_start_time = System.monotonic_time(:millisecond)
@@ -1258,8 +1314,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               stream_callback.({:recording_info, prepared_request, request_start_time})
             end
 
-            # Make upstream request using existing proxy logic
-            case make_upstream_request(request_data, url, tenant_id, stream_callback) do
+            # Make upstream request using existing proxy logic (with potentially transformed URL)
+            case make_upstream_request(
+                   request_data_with_rules,
+                   final_url,
+                   tenant_id,
+                   stream_callback
+                 ) do
               {:ok, response} ->
                 response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -1267,9 +1328,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
                 )
 
-                # Record the successful exchange ONLY if NOT streaming
+                # Record the successful exchange ONLY if recording is enabled AND NOT streaming
                 # (streaming path records in handle_stream_complete with captured body)
-                if stream_callback == nil do
+                if should_record && stream_callback == nil do
                   HttpExchangeRecorder.record_exchange_async(
                     prepared_request,
                     response,
@@ -1288,9 +1349,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
                 )
 
-                # Record the failed exchange ONLY if NOT streaming
+                # Record the failed exchange ONLY if recording is enabled AND NOT streaming
                 # (streaming path records in handle_stream_complete)
-                if stream_callback == nil do
+                if should_record && stream_callback == nil do
                   HttpExchangeRecorder.record_failed_exchange_async(
                     prepared_request,
                     reason,
@@ -1536,4 +1597,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp socket_close(%State{socket: socket, socket_type: :gen_tcp}) do
     :gen_tcp.close(socket)
   end
+
+  # Helper functions for routing rules
+
+  defp extract_rule_overrides([]), do: %{}
+
+  defp extract_rule_overrides(matching_rules) do
+    # First matching rule wins for configuration overrides
+    case List.first(matching_rules) do
+      nil ->
+        %{}
+
+      rule ->
+        metadata = Map.get(rule, :metadata, %{})
+
+        %{}
+        |> maybe_put(:retry_policy, parse_retry_policy(metadata["retry_policy"]))
+        |> maybe_put(:timeout_ms, parse_timeout(metadata["timeout_ms"]))
+        |> maybe_put(:protocol_preference, parse_protocol(metadata["protocol_preference"]))
+        |> maybe_put(:websocket_enabled, parse_boolean(metadata["websocket_enabled"]))
+    end
+  end
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  defp parse_retry_policy(nil), do: nil
+  defp parse_retry_policy(value) when is_binary(value), do: String.to_existing_atom(value)
+  defp parse_retry_policy(value) when is_atom(value), do: value
+
+  defp parse_timeout(nil), do: nil
+  defp parse_timeout(value) when is_binary(value), do: String.to_integer(value)
+  defp parse_timeout(value) when is_integer(value), do: value
+
+  defp parse_protocol(nil), do: nil
+  defp parse_protocol(value) when is_binary(value), do: String.to_existing_atom(value)
+  defp parse_protocol(value) when is_atom(value), do: value
+
+  defp parse_boolean(nil), do: nil
+  defp parse_boolean("true"), do: true
+  defp parse_boolean("false"), do: false
+  defp parse_boolean(value) when is_boolean(value), do: value
 end
