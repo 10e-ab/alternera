@@ -4030,15 +4030,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           Enum.any?(List.wrap(values), fn v -> String.downcase(v) =~ "chunked" end)
       end)
 
-    # Check for large Content-Length (>= 1MB threshold)
+    # Check for large Content-Length (>= 64KB threshold)
+    # This matches the StreamingBodyCollector's inline_threshold to ensure
+    # responses larger than what we can store inline are streamed to the client
     large_content? =
       Enum.any?(headers, fn {key, values} ->
         if String.downcase(key) == "content-length" do
           case List.wrap(values) do
             [value | _] ->
               case Integer.parse(value) do
-                # 1MB
-                {size, _} -> size >= 1_048_576
+                # 64KB - matches StreamingBodyCollector.inline_threshold
+                {size, _} -> size >= 65_536
                 :error -> false
               end
 
