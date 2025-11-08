@@ -253,7 +253,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
     Logger.debug("Query filter: #{inspect(query.filter)}")
 
-    result = Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false)
+    result = Ash.read(query, domain: ReactiveProxy.SSL, tenant: tenant_id, authorize?: false)
     Logger.debug("Ash.read result: #{inspect(result)}")
 
     case result do
