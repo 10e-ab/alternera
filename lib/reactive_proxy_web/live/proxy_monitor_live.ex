@@ -345,7 +345,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
             String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
             String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
-            String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+            String.to_atom("passthrough_stats_tenant_#{tenant_id_str}"),
+            String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
           ]
 
           ReactiveProxy.StreamBuffer.subscribe(
@@ -810,7 +811,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
       String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
       String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
-      String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+      String.to_atom("passthrough_stats_tenant_#{tenant_id_str}"),
+      String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
     ]
 
     # Resubscribe to streams
@@ -6759,6 +6761,50 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
 
     socket
+  end
+
+  defp process_stream_batch_by_type(socket, :rate_limit_stats, batch) do
+    # Process rate limit stats - update stats directly
+    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+      case message do
+        {:mode_changed, data} ->
+          update_rate_limit_stats(acc_socket, data)
+
+        {:auto_resumed, data} ->
+          update_rate_limit_stats(acc_socket, data)
+
+        {:manual_override, data} ->
+          update_rate_limit_stats(acc_socket, data)
+
+        _ ->
+          acc_socket
+      end
+    end)
+  end
+
+  # Update rate limit stats from StreamBuffer messages
+  defp update_rate_limit_stats(socket, data) do
+    # Data contains: traffic_type, mode, counters
+    current_stats = socket.assigns.rate_limit_stats
+
+    updated_stats =
+      case data.traffic_type do
+        :http ->
+          %{
+            current_stats
+            | http: data.counters,
+              http_mode: data.mode
+          }
+
+        :websocket ->
+          %{
+            current_stats
+            | websocket: data.counters,
+              websocket_mode: data.mode
+          }
+      end
+
+    assign(socket, :rate_limit_stats, updated_stats)
   end
 
   # Extract core processing logic for direct calling from batch
