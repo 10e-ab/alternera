@@ -107,25 +107,25 @@ defmodule IntegrationTests do
   
   defp test_http_methods do
     methods = [:get, :post, :put, :patch, :delete]
-    
+
     for method <- methods do
       url = "http://#{@mock_server_host}/#{method}"
-      
+
       response = case method do
-        :get -> Req.get!(url, connect_options: @proxy_opts)
-        :post -> Req.post!(url, body: "test", connect_options: @proxy_opts)
-        :put -> Req.put!(url, body: "test", connect_options: @proxy_opts)
-        :patch -> Req.patch!(url, body: "test", connect_options: @proxy_opts)
-        :delete -> Req.delete!(url, connect_options: @proxy_opts)
+        :get -> Req.get!(url, connect_options: get_proxy_opts(), retry: false)
+        :post -> Req.post!(url, body: "test", connect_options: get_proxy_opts(), retry: false)
+        :put -> Req.put!(url, body: "test", connect_options: get_proxy_opts(), retry: false)
+        :patch -> Req.patch!(url, body: "test", connect_options: get_proxy_opts(), retry: false)
+        :delete -> Req.delete!(url, connect_options: get_proxy_opts(), retry: false)
       end
-      
+
       unless response.status == 200 do
         raise "Method #{method} failed with status #{response.status}"
       end
-      
+
       # Verify the method was correctly passed
       unless String.upcase(to_string(method)) == response.body["method"] do
-        raise "Method #{method} not correctly passed through proxy"
+        raise "Method #{method} not correctly passed through proxy (got: #{inspect(response.body["method"])})"
       end
     end
   end
@@ -147,13 +147,13 @@ defmodule IntegrationTests do
       retry: false,
       receive_timeout: 2000
     )
-    
+
     unless response.status == 502 do
       raise "Expected status 502 for non-existent domain, got #{response.status}"
     end
-    
-    unless response.body =~ "DNS resolution failed" do
-      raise "Expected DNS resolution error message"
+
+    unless response.body =~ ":nxdomain" do
+      raise "Expected DNS resolution error message (got: #{inspect(response.body)})"
     end
   end
   
@@ -164,13 +164,13 @@ defmodule IntegrationTests do
       retry: false,
       receive_timeout: 1000
     )
-    
+
     unless response.status == 502 do
       raise "Expected status 502 for connection refused, got #{response.status}"
     end
-    
-    unless response.body =~ "Connection refused" do
-      raise "Expected connection refused error message"
+
+    unless response.body =~ ":econnrefused" do
+      raise "Expected connection refused error message (got: #{inspect(response.body)})"
     end
   end
   

@@ -513,10 +513,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :inet.setopts(socket, [{:packet_size, 65536}])
 
+    # Handle both atom and string methods (keep-alive requests may return strings)
     with {:ok, {:http_request, method, uri, version}} <-
            :gen_tcp.recv(socket, 0, timeout),
          {:ok, headers} <- read_headers(socket, connection_id),
-         method_str = Atom.to_string(method),
+         method_str = if(is_atom(method), do: Atom.to_string(method), else: method),
          # NOTE: tenant_id and request_host are nil at this parsing stage
          # Domain filtering will only work for HTTPS requests with full context
          {:ok, body} <- read_body(socket, headers, method_str, nil, nil) do
@@ -2197,284 +2198,284 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                       request_data
                     end
 
-                    # Update host/port if routing rules changed the destination
-                    {final_host, final_port} =
-                      if request_data_with_rules[:transformed_url] do
-                        case URI.parse(request_data_with_rules[:transformed_url]) do
-                          %URI{host: new_host, port: new_port} when is_binary(new_host) ->
-                            {new_host,
-                             new_port ||
-                               if(
-                                 String.starts_with?(
-                                   request_data_with_rules[:transformed_url],
-                                   "https://"
-                                 ),
-                                 do: 443,
-                                 else: 80
-                               )}
+                  # Update host/port if routing rules changed the destination
+                  {final_host, final_port} =
+                    if request_data_with_rules[:transformed_url] do
+                      case URI.parse(request_data_with_rules[:transformed_url]) do
+                        %URI{host: new_host, port: new_port} when is_binary(new_host) ->
+                          {new_host,
+                           new_port ||
+                             if(
+                               String.starts_with?(
+                                 request_data_with_rules[:transformed_url],
+                                 "https://"
+                               ),
+                               do: 443,
+                               else: 80
+                             )}
+
+                        _ ->
+                          {host, port}
+                      end
+                    else
+                      {host, port}
+                    end
+
+                  # Determine if exchange should be recorded based on:
+                  # 1. Recording mode and host ignore/record lists
+                  # 2. Routing rules compiler options (record_exchanges flag)
+                  # 3. Rate limiting settings
+                  is_host_ignored = should_ignore_host?(host, tenant_id)
+
+                  should_record =
+                    not is_host_ignored &&
+                      should_record_exchange(request_data_with_rules, tenant_id) &&
+                      should_record_based_on_rate_limit(tenant_id)
+
+                  # Log passthrough if host is ignored
+                  if is_host_ignored && tenant_id do
+                    Logger.info(
+                      "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
+                    )
+
+                    PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+                      type: :intentional,
+                      host: host,
+                      connection_count: 1
+                    })
+                  end
+
+                  # Only broadcast if recording is enabled
+                  prepared_request =
+                    if should_record do
+                      # For streaming bodies, just pass original size and keep the tuple
+                      # The body will be prepared for recording later, after streaming completes
+                      original_body_size =
+                        case request_data_with_rules.body do
+                          {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
+                            if is_integer(size_or_chunked), do: size_or_chunked, else: nil
 
                           _ ->
-                            {host, port}
+                            nil
                         end
-                      else
-                        {host, port}
-                      end
 
-                    # Determine if exchange should be recorded based on:
-                    # 1. Recording mode and host ignore/record lists
-                    # 2. Routing rules compiler options (record_exchanges flag)
-                    # 3. Rate limiting settings
-                    is_host_ignored = should_ignore_host?(host, tenant_id)
-
-                    should_record =
-                      not is_host_ignored &&
-                        should_record_exchange(request_data_with_rules, tenant_id) &&
-                        should_record_based_on_rate_limit(tenant_id)
-
-                    # Log passthrough if host is ignored
-                    if is_host_ignored && tenant_id do
-                      Logger.info(
-                        "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
-                      )
-
-                      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-                        type: :intentional,
-                        host: host,
-                        connection_count: 1
-                      })
-                    end
-
-                    # Only broadcast if recording is enabled
-                    prepared_request =
-                      if should_record do
-                        # For streaming bodies, just pass original size and keep the tuple
-                        # The body will be prepared for recording later, after streaming completes
-                        original_body_size =
-                          case request_data_with_rules.body do
-                            {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
-                              if is_integer(size_or_chunked), do: size_or_chunked, else: nil
-
-                            _ ->
-                              nil
-                          end
-
-                        HttpExchangeRecorder.broadcast_request(
-                          request_data_with_rules,
-                          url,
-                          user_id,
-                          auth_info,
-                          original_body_size
-                        )
-                      else
-                        # Return a minimal structure for non-recorded requests
-                        %{request_data: request_data_with_rules, url: url, user_id: user_id}
-                      end
-
-                    # Start timing the upstream request
-                    request_start_time = System.monotonic_time(:millisecond)
-
-                    # Make upstream HTTPS request with potentially transformed host
-                    Logger.debug("About to make upstream HTTPS request for #{final_host}")
-
-                    upstream_result =
-                      make_upstream_https_request(
+                      HttpExchangeRecorder.broadcast_request(
                         request_data_with_rules,
-                        final_host,
-                        final_port,
-                        tenant_id,
-                        client_socket: ssl_socket
+                        url,
+                        user_id,
+                        auth_info,
+                        original_body_size
+                      )
+                    else
+                      # Return a minimal structure for non-recorded requests
+                      %{request_data: request_data_with_rules, url: url, user_id: user_id}
+                    end
+
+                  # Start timing the upstream request
+                  request_start_time = System.monotonic_time(:millisecond)
+
+                  # Make upstream HTTPS request with potentially transformed host
+                  Logger.debug("About to make upstream HTTPS request for #{final_host}")
+
+                  upstream_result =
+                    make_upstream_https_request(
+                      request_data_with_rules,
+                      final_host,
+                      final_port,
+                      tenant_id,
+                      client_socket: ssl_socket
+                    )
+
+                  Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+
+                  case upstream_result do
+                    {:ok, {response, retry_count}} ->
+                      response_time = System.monotonic_time(:millisecond) - request_start_time
+
+                      # CRITICAL: Normalize headers format from Mint
+                      # Mint returns headers as list of tuples: [{"key", "value"}, ...]
+                      # But we need map with list values: %{"key" => ["value"]}
+                      response =
+                        if is_list(response.headers) do
+                          headers_map =
+                            response.headers
+                            |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
+
+                          %{response | headers: headers_map}
+                        else
+                          response
+                        end
+
+                      # Enhanced logging for redirects
+                      if response.status in [301, 302, 303, 307, 308] do
+                        location = get_header_value(response.headers, "location")
+
+                        Logger.info(
+                          "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
+                        )
+
+                        # Check for potential redirect loops
+                        check_redirect_loop(request_data, host, location)
+                      else
+                        Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+                      end
+
+                      # Add Content-Length to response headers for recording
+                      # (we remove Transfer-Encoding and add Content-Length when forwarding)
+                      # Don't modify headers for streamed responses
+                      # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
+                      response_with_content_length =
+                        if Map.has_key?(response, :body_capture_result_pid) do
+                          response
+                        else
+                          if response.body do
+                            content_length = byte_size(response.body)
+
+                            updated_headers =
+                              response.headers
+                              |> Map.delete("transfer-encoding")
+                              |> Map.put("content-length", [Integer.to_string(content_length)])
+
+                            %{response | headers: updated_headers}
+                          else
+                            response
+                          end
+                        end
+
+                      # Apply response transformations if rules were applied
+                      final_response =
+                        if tenant_id && request_data_with_rules[:routing_rules_applied] do
+                          request_id =
+                            request_data_with_rules[:request_id] || generate_request_id()
+
+                          case RoutingRuleEngine.apply_response_transformations(
+                                 response_with_content_length,
+                                 request_id,
+                                 tenant_id
+                               ) do
+                            {:ok, transformed_response} ->
+                              Logger.debug(
+                                "Applied response transformations for SSL request #{request_id}"
+                              )
+
+                              transformed_response
+
+                            {:error, reason} ->
+                              Logger.error(
+                                "Failed to apply response transformations: #{inspect(reason)}"
+                              )
+
+                              response_with_content_length
+                          end
+                        else
+                          response_with_content_length
+                        end
+
+                      # Only record if recording is enabled
+                      if should_record do
+                        HttpExchangeRecorder.record_exchange_async(
+                          prepared_request,
+                          final_response,
+                          response_time,
+                          retry_count
+                        )
+                      else
+                        # Not recording - log to passthrough stats (e.g., rate limited)
+                        record_passthrough_stats(
+                          tenant_id,
+                          prepared_request,
+                          final_response,
+                          response_time,
+                          "rate_limited_http"
+                        )
+                      end
+
+                      # Send the response back to client through SSL
+                      # Skip ONLY if headers_sent=true (response was actually streamed)
+                      # headers_sent is only true when should_stream_response? returned true
+                      if Map.get(final_response, :headers_sent, false) do
+                        # Response was already streamed to client, nothing to do
+                        :ok
+                      else
+                        # For responses that went through streaming setup but weren't actually streamed,
+                        # we need to retrieve the body from the body_capture_result_pid Agent
+                        response_to_send =
+                          if Map.has_key?(final_response, :body_capture_result_pid) &&
+                               (is_nil(final_response.body) || final_response.body == "") do
+                            # Retrieve the captured body from the Agent
+                            storage_result =
+                              Agent.get(final_response.body_capture_result_pid, & &1)
+
+                            body =
+                              case storage_result do
+                                %{storage_type: :inline_text, content: text_content}
+                                when is_binary(text_content) ->
+                                  text_content
+
+                                %{storage_type: :inline_binary, content: binary_content}
+                                when is_binary(binary_content) ->
+                                  binary_content
+
+                                _ ->
+                                  ""
+                              end
+
+                            %{final_response | body: body}
+                          else
+                            final_response
+                          end
+
+                        send_ssl_response_to_client(ssl_socket, response_to_send)
+                      end
+
+                      # Continue handling more requests on this SSL connection
+                      handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+
+                    {:error, reason} ->
+                      response_time = System.monotonic_time(:millisecond) - request_start_time
+
+                      Logger.error(
+                        "Upstream HTTPS request failed for #{host}: #{inspect(reason)}"
                       )
 
-                    Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+                      # Determine appropriate error code based on the error type
+                      {status_code, status_text} = determine_error_status(reason)
 
-                    case upstream_result do
-                      {:ok, {response, retry_count}} ->
-                        response_time = System.monotonic_time(:millisecond) - request_start_time
+                      # Format error body based on Accept header
+                      {content_type, format} =
+                        determine_error_content_type(request_data.headers)
 
-                        # CRITICAL: Normalize headers format from Mint
-                        # Mint returns headers as list of tuples: [{"key", "value"}, ...]
-                        # But we need map with list values: %{"key" => ["value"]}
-                        response =
-                          if is_list(response.headers) do
-                            headers_map =
-                              response.headers
-                              |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
+                      error_body = format_error_body(status_code, status_text, reason, format)
 
-                            %{response | headers: headers_map}
-                          else
-                            response
-                          end
-
-                        # Enhanced logging for redirects
-                        if response.status in [301, 302, 303, 307, 308] do
-                          location = get_header_value(response.headers, "location")
-
-                          Logger.info(
-                            "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
-                          )
-
-                          # Check for potential redirect loops
-                          check_redirect_loop(request_data, host, location)
-                        else
-                          Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
-                        end
-
-                        # Add Content-Length to response headers for recording
-                        # (we remove Transfer-Encoding and add Content-Length when forwarding)
-                        # Don't modify headers for streamed responses
-                        # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
-                        response_with_content_length =
-                          if Map.has_key?(response, :body_capture_result_pid) do
-                            response
-                          else
-                            if response.body do
-                              content_length = byte_size(response.body)
-
-                              updated_headers =
-                                response.headers
-                                |> Map.delete("transfer-encoding")
-                                |> Map.put("content-length", [Integer.to_string(content_length)])
-
-                              %{response | headers: updated_headers}
-                            else
-                              response
-                            end
-                          end
-
-                        # Apply response transformations if rules were applied
-                        final_response =
-                          if tenant_id && request_data_with_rules[:routing_rules_applied] do
-                            request_id =
-                              request_data_with_rules[:request_id] || generate_request_id()
-
-                            case RoutingRuleEngine.apply_response_transformations(
-                                   response_with_content_length,
-                                   request_id,
-                                   tenant_id
-                                 ) do
-                              {:ok, transformed_response} ->
-                                Logger.debug(
-                                  "Applied response transformations for SSL request #{request_id}"
-                                )
-
-                                transformed_response
-
-                              {:error, reason} ->
-                                Logger.error(
-                                  "Failed to apply response transformations: #{inspect(reason)}"
-                                )
-
-                                response_with_content_length
-                            end
-                          else
-                            response_with_content_length
-                          end
-
-                        # Only record if recording is enabled
-                        if should_record do
-                          HttpExchangeRecorder.record_exchange_async(
-                            prepared_request,
-                            final_response,
-                            response_time,
-                            retry_count
-                          )
-                        else
-                          # Not recording - log to passthrough stats (e.g., rate limited)
-                          record_passthrough_stats(
-                            tenant_id,
-                            prepared_request,
-                            final_response,
-                            response_time,
-                            "rate_limited_http"
-                          )
-                        end
-
-                        # Send the response back to client through SSL
-                        # Skip ONLY if headers_sent=true (response was actually streamed)
-                        # headers_sent is only true when should_stream_response? returned true
-                        if Map.get(final_response, :headers_sent, false) do
-                          # Response was already streamed to client, nothing to do
-                          :ok
-                        else
-                          # For responses that went through streaming setup but weren't actually streamed,
-                          # we need to retrieve the body from the body_capture_result_pid Agent
-                          response_to_send =
-                            if Map.has_key?(final_response, :body_capture_result_pid) &&
-                                 (is_nil(final_response.body) || final_response.body == "") do
-                              # Retrieve the captured body from the Agent
-                              storage_result =
-                                Agent.get(final_response.body_capture_result_pid, & &1)
-
-                              body =
-                                case storage_result do
-                                  %{storage_type: :inline_text, content: text_content}
-                                  when is_binary(text_content) ->
-                                    text_content
-
-                                  %{storage_type: :inline_binary, content: binary_content}
-                                  when is_binary(binary_content) ->
-                                    binary_content
-
-                                  _ ->
-                                    ""
-                                end
-
-                              %{final_response | body: body}
-                            else
-                              final_response
-                            end
-
-                          send_ssl_response_to_client(ssl_socket, response_to_send)
-                        end
-
-                        # Continue handling more requests on this SSL connection
-                        handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-                      {:error, reason} ->
-                        response_time = System.monotonic_time(:millisecond) - request_start_time
-
-                        Logger.error(
-                          "Upstream HTTPS request failed for #{host}: #{inspect(reason)}"
-                        )
-
-                        # Determine appropriate error code based on the error type
-                        {status_code, status_text} = determine_error_status(reason)
-
-                        # Format error body based on Accept header
-                        {content_type, format} =
-                          determine_error_content_type(request_data.headers)
-
-                        error_body = format_error_body(status_code, status_text, reason, format)
-
-                        # Only record failure if recording is enabled
-                        if should_record do
-                          HttpExchangeRecorder.record_failed_exchange_async(
-                            prepared_request,
-                            reason,
-                            response_time,
-                            status_code,
-                            error_body,
-                            content_type
-                          )
-                        end
-
-                        # Record certificate error if it's an SSL/TLS error
-                        maybe_record_upstream_certificate_error(
+                      # Only record failure if recording is enabled
+                      if should_record do
+                        HttpExchangeRecorder.record_failed_exchange_async(
+                          prepared_request,
                           reason,
-                          request_data,
-                          prepared_request
-                        )
-
-                        send_ssl_error_response(
-                          ssl_socket,
+                          response_time,
                           status_code,
-                          status_text,
-                          request_data.headers,
-                          reason
+                          error_body,
+                          content_type
                         )
+                      end
 
-                        :ssl.close(ssl_socket)
-                    end
+                      # Record certificate error if it's an SSL/TLS error
+                      maybe_record_upstream_certificate_error(
+                        reason,
+                        request_data,
+                        prepared_request
+                      )
+
+                      send_ssl_error_response(
+                        ssl_socket,
+                        status_code,
+                        status_text,
+                        request_data.headers,
+                        reason
+                      )
+
+                      :ssl.close(ssl_socket)
+                  end
                 end
 
                 # End of if WebSocketHandler.is_websocket_upgrade?
