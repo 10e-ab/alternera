@@ -1,6 +1,12 @@
 defmodule ReactiveProxyWeb.CertificateController do
   use ReactiveProxyWeb, :controller
+  require Logger
+  alias ReactiveProxy.SSL.{TenantCertificate, CertificateBundleBuilder}
 
+  @doc """
+  Downloads the application's default CA certificate.
+  This is the original endpoint for backwards compatibility.
+  """
   def download(conn, _params) do
     # Path to the CA certificate from configuration
     ca_cert_file =
@@ -29,5 +35,146 @@ defmodule ReactiveProxyWeb.CertificateController do
       |> put_flash(:error, "Certificate file not found")
       |> redirect(to: ~p"/settings")
     end
+  end
+
+  @doc """
+  Downloads a tenant-specific CA certificate by its ID.
+  """
+  def download_tenant_ca(conn, %{"id" => cert_id}) do
+    tenant_id = get_current_tenant_id(conn)
+
+    case Ash.get(TenantCertificate, cert_id, authorize?: false, tenant: tenant_id) do
+      {:ok, cert} when cert.tenant_id == tenant_id ->
+        Logger.info("Downloading tenant certificate: #{cert.name} (#{cert_id})")
+
+        # Extract PEM from database
+        pem_content = cert.ca_cert_pem
+
+        send_download(conn, {:binary, pem_content},
+          filename: "#{sanitize_filename(cert.name)}-CA.pem",
+          content_type: "application/x-pem-file",
+          disposition: :attachment
+        )
+
+      {:ok, _cert} ->
+        Logger.warning(
+          "Unauthorized certificate download attempt: #{cert_id} by tenant #{tenant_id}"
+        )
+
+        conn
+        |> put_status(:forbidden)
+        |> put_flash(:error, "Access denied")
+        |> redirect(to: ~p"/settings")
+
+      {:error, reason} ->
+        Logger.error("Certificate not found: #{cert_id}, reason: #{inspect(reason)}")
+
+        conn
+        |> put_status(:not_found)
+        |> put_flash(:error, "Certificate not found")
+        |> redirect(to: ~p"/settings")
+    end
+  end
+
+  @doc """
+  Downloads a certificate bundle containing all certificates for recorded hosts.
+  Only available for tenants using "Record Selected" mode.
+  """
+  def download_domain_bundle(conn, %{"tenant_id" => tenant_id}) do
+    current_tenant_id = get_current_tenant_id(conn)
+
+    if tenant_id == current_tenant_id do
+      Logger.info("Building domain certificate bundle for tenant: #{tenant_id}")
+
+      case CertificateBundleBuilder.build_bundle_for_recorded_hosts(tenant_id) do
+        {:ok, bundle_content} ->
+          Logger.info("Successfully built domain bundle for tenant: #{tenant_id}")
+
+          send_download(conn, {:binary, bundle_content},
+            filename: "domain-certificates-bundle.pem",
+            content_type: "application/x-pem-file",
+            disposition: :attachment
+          )
+
+        {:error, :no_recorded_hosts} ->
+          Logger.warning("No recorded hosts for tenant: #{tenant_id}")
+
+          conn
+          |> put_status(:bad_request)
+          |> put_flash(:error, "No recorded hosts configured. Add hosts in settings first.")
+          |> redirect(to: ~p"/settings")
+
+        {:error, reason} ->
+          Logger.error("Failed to generate bundle for tenant #{tenant_id}: #{inspect(reason)}")
+
+          conn
+          |> put_status(:internal_server_error)
+          |> put_flash(:error, "Failed to generate certificate bundle: #{inspect(reason)}")
+          |> redirect(to: ~p"/settings")
+      end
+    else
+      Logger.warning("Forbidden bundle download attempt: #{tenant_id} by #{current_tenant_id}")
+
+      conn
+      |> put_status(:forbidden)
+      |> redirect(to: ~p"/settings")
+    end
+  end
+
+  @doc """
+  Downloads an individual domain certificate.
+  Only available for domains in the tenant's recorded_hosts list.
+  """
+  def download_domain_cert(conn, %{"tenant_id" => tenant_id, "domain" => domain}) do
+    current_tenant_id = get_current_tenant_id(conn)
+
+    if tenant_id == current_tenant_id do
+      Logger.info("Downloading domain certificate: #{domain} for tenant: #{tenant_id}")
+
+      case CertificateBundleBuilder.get_domain_certificate(tenant_id, domain) do
+        {:ok, cert_content} ->
+          Logger.info("Successfully retrieved certificate for domain: #{domain}")
+
+          send_download(conn, {:binary, cert_content},
+            filename: "#{sanitize_filename(domain)}.pem",
+            content_type: "application/x-pem-file",
+            disposition: :attachment
+          )
+
+        {:error, :not_recorded} ->
+          Logger.warning("Domain not in recorded hosts: #{domain} (tenant: #{tenant_id})")
+
+          conn
+          |> put_status(:forbidden)
+          |> put_flash(:error, "Domain '#{domain}' is not in your recorded hosts list")
+          |> redirect(to: ~p"/settings")
+
+        {:error, reason} ->
+          Logger.error("Failed to get certificate for #{domain}: #{inspect(reason)}")
+
+          conn
+          |> put_status(:internal_server_error)
+          |> put_flash(:error, "Failed to get certificate: #{inspect(reason)}")
+          |> redirect(to: ~p"/settings")
+      end
+    else
+      Logger.warning("Forbidden domain cert download: #{domain} by #{current_tenant_id}")
+
+      conn
+      |> put_status(:forbidden)
+      |> redirect(to: ~p"/settings")
+    end
+  end
+
+  # Helper functions
+
+  defp get_current_tenant_id(conn) do
+    conn.assigns[:current_user].current_tenant_id
+  end
+
+  defp sanitize_filename(name) do
+    name
+    |> String.replace(~r/[^a-zA-Z0-9-_.]/, "-")
+    |> String.slice(0..50)
   end
 end

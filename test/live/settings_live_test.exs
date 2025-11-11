@@ -561,5 +561,132 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
     end
   end
 
+  describe "SSL certificates tab" do
+    test "displays application CA certificate download", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=certificates")
+
+      html = render(view)
+
+      # Should show application CA certificate
+      assert html =~ "Application CA Certificate"
+      assert html =~ "Default"
+      assert html =~ "/download-certificate"
+    end
+
+    test "shows 'Currently Active' badge when no tenant certificates exist", %{
+      conn: conn,
+      user: user
+    } do
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=certificates")
+
+      html = render(view)
+
+      # Application CA should show as currently active
+      assert html =~ "Currently Active"
+      assert html =~ "Currently in use for all SSL interception"
+    end
+
+    test "displays tenant certificates with active status", %{conn: conn, user: user, tenant: tenant} do
+      # Create a tenant certificate
+      {:ok, cert} =
+        ReactiveProxy.SSL.TenantCertificate.create(
+          %{
+            tenant_id: tenant.id,
+            name: "Test CA Certificate",
+            description: "Test certificate",
+            cert_type: :generated,
+            country: "US",
+            state: "CA",
+            city: "San Francisco",
+            organization: "Test Org",
+            common_name: "Test CA",
+            validity_days: 365,
+            key_size: 2048,
+            ca_cert_pem: "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+            fingerprint: "ABC123",
+            valid_from: DateTime.utc_now(),
+            valid_until: DateTime.utc_now() |> DateTime.add(365, :day)
+          },
+          tenant: tenant.id,
+          authorize?: false
+        )
+
+      # Activate the certificate
+      {:ok, _cert} =
+        ReactiveProxy.SSL.TenantCertificate.activate(cert, authorize?: false)
+
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=certificates")
+
+      html = render(view)
+
+      # Should show tenant certificate
+      assert html =~ "Test CA Certificate"
+      assert html =~ "Test certificate"
+      assert html =~ "Active"
+      assert html =~ "/api/certificates/tenant/"
+    end
+
+    test "shows application CA as fallback when tenant cert is active", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # Create an active tenant certificate
+      {:ok, cert} =
+        ReactiveProxy.SSL.TenantCertificate.create(
+          %{
+            tenant_id: tenant.id,
+            name: "Active Tenant CA",
+            cert_type: :generated,
+            ca_cert_pem: "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+            fingerprint: "DEF456",
+            valid_from: DateTime.utc_now(),
+            valid_until: DateTime.utc_now() |> DateTime.add(365, :day)
+          },
+          tenant: tenant.id,
+          authorize?: false
+        )
+
+      # Activate the certificate
+      {:ok, _cert} =
+        ReactiveProxy.SSL.TenantCertificate.activate(cert, authorize?: false)
+
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=certificates")
+
+      html = render(view)
+
+      # Application CA should show as fallback
+      assert html =~ "Available as fallback"
+      refute html =~ "Currently Active"
+    end
+
+    test "switches to certificates tab via settings_tab parameter", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/settings")
+
+      # Initially on user tab
+      html = render(view)
+      assert html =~ "Personal Settings"
+
+      # Switch to certificates tab
+      view
+      |> element("button", "SSL Certificates")
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Application CA Certificate"
+      assert html =~ "Download certificates to enable HTTPS interception"
+    end
+  end
+
   # Helper functions are provided by ReactiveProxy.TestHelpers
 end

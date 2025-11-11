@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.SSL.{TenantCertificate, CertificateBundleBuilder}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -51,10 +52,22 @@ defmodule ReactiveProxyWeb.SettingsLive do
     base_tabs = [
       %{id: "user", label: "Personal Settings"},
       %{id: "security", label: "Security"},
-      %{id: "api", label: "API & Integration"}
+      %{id: "api", label: "API & Integration"},
+      %{id: "certificates", label: "SSL Certificates"}
     ]
 
     tabs = base_tabs
+
+    # Load certificate data
+    {tenant_certificates, app_ca_info} =
+      if tenant do
+        {
+          load_tenant_certificates(tenant.id),
+          load_app_ca_info()
+        }
+      else
+        {[], nil}
+      end
 
     socket =
       socket
@@ -76,6 +89,8 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:timezone_options, timezone_options)
       |> assign(:active_tab, active_tab)
       |> assign(:is_super_admin, current_user.is_super_admin || false)
+      |> assign(:tenant_certificates, tenant_certificates)
+      |> assign(:app_ca_info, app_ca_info)
 
     {:ok, socket}
   end
@@ -457,6 +472,32 @@ defmodule ReactiveProxyWeb.SettingsLive do
       "/settings?" <> URI.encode_query(query_params)
     else
       "/settings"
+    end
+  end
+
+  # Load tenant-specific certificates
+  defp load_tenant_certificates(tenant_id) do
+    query = TenantCertificate
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, certs} ->
+        certs
+
+      {:error, reason} ->
+        Logger.error("Failed to load tenant certificates: #{inspect(reason)}")
+        []
+    end
+  end
+
+  # Load application CA certificate information
+  defp load_app_ca_info do
+    case CertificateBundleBuilder.get_app_ca_info() do
+      {:ok, info} ->
+        info
+
+      {:error, reason} ->
+        Logger.error("Failed to load app CA info: #{inspect(reason)}")
+        nil
     end
   end
 

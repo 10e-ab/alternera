@@ -42,8 +42,17 @@ defmodule ReactiveProxyWeb.Router do
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
 
-    # Certificate download route (outside of live session for regular controller)
+    # Certificate download routes (outside of live session for regular controller)
     get "/download-certificate", CertificateController, :download
+    get "/api/certificates/tenant/:id/download", CertificateController, :download_tenant_ca
+
+    get "/api/certificates/tenant/:tenant_id/domain-bundle",
+        CertificateController,
+        :download_domain_bundle
+
+    get "/api/certificates/tenant/:tenant_id/domain/:domain",
+        CertificateController,
+        :download_domain_cert
 
     # Tenant switching route (requires authentication)
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch

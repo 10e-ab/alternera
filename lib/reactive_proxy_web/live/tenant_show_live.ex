@@ -2164,11 +2164,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     query =
       TenantCertificate
       |> Ash.Query.for_read(:read)
-      |> Ash.Query.filter(tenant_id: tenant.id)
       |> Ash.Query.sort(inserted_at: :desc)
 
     certificates =
-      case Ash.read(query, authorize?: false) do
+      case Ash.read(query, authorize?: false, tenant: tenant.id) do
         {:ok, certs} -> certs
         _ -> []
       end
