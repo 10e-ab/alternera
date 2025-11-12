@@ -241,14 +241,14 @@
                           <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
                             <p>
                               <strong>Bodies &lt; 64KB:</strong>
-                              Fully masked according to patterns below.
+                              Fully masked (stored in database).
                             </p>
                             <p class="mt-1">
-                              <strong>Bodies ≥ 64KB:</strong>
+                              <strong>Bodies ≥ 64KB (saved to disk):</strong>
                               First ~70KB fully masked, remainder unmasked for performance.
                             </p>
                             <p class="mt-2 text-xs">
-                              💡 Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB of typical API traffic, so this provides strong practical protection while maintaining proxy performance.
+                              💡 This limitation only applies to large payloads from domains configured for disk storage. Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB, providing strong practical protection.
                             </p>
                           </div>
                         </div>
@@ -456,14 +456,14 @@
                           <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
                             <p>
                               <strong>Bodies &lt; 64KB:</strong>
-                              Fully redacted according to patterns below.
+                              Fully redacted (stored in database).
                             </p>
                             <p class="mt-1">
-                              <strong>Bodies ≥ 64KB:</strong>
+                              <strong>Bodies ≥ 64KB (saved to disk):</strong>
                               First ~70KB fully redacted, remainder unredacted for performance.
                             </p>
                             <p class="mt-2 text-xs">
-                              💡 Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB of typical API traffic, so this provides strong practical protection while maintaining proxy performance.
+                              💡 This limitation only applies to large payloads from domains configured for disk storage. Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB, providing strong practical protection.
                             </p>
                           </div>
                         </div>
