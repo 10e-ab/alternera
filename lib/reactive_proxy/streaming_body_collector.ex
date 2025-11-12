@@ -120,20 +120,28 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   Cleans up any temporary resources.
   """
   @spec finalize(t()) :: {:ok, ReactiveProxy.BodyStorage.storage_result()} | {:error, term()}
-  def finalize(%__MODULE__{storage_mode: :memory, buffer: buffer} = collector) do
+  def finalize(
+        %__MODULE__{storage_mode: :memory, buffer: buffer, tenant_id: tenant_id} = collector
+      ) do
     content = IO.iodata_to_binary(buffer)
+
+    # CRITICAL: REDACT content before storing
+    # This ensures truncated bodies (large payloads not saved to file) are redacted
+    redacted_content = ReactiveProxy.DataRedactor.redact_body(content, tenant_id)
+
     content_type = collector.content_type || "application/octet-stream"
 
     # CRITICAL: Detect binary data BEFORE determining storage type
     # Binary data with null bytes CANNOT be stored as inline_text in PostgreSQL
+    # Use redacted_content for detection since that's what we'll store
     storage_type =
       cond do
         # Binary data must use inline_binary (null bytes cannot be in text columns)
-        String.contains?(content, <<0>>) ->
+        String.contains?(redacted_content, <<0>>) ->
           :inline_binary
 
         # Text data that's printable can use inline_text
-        String.printable?(content) ->
+        String.printable?(redacted_content) ->
           :inline_text
 
         # Default to binary for safety (non-printable data)
@@ -149,7 +157,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     # CRITICAL: For size reporting, use expected_size (from Content-Length) if available
     # and body was truncated. This ensures we report actual wire size, not storage size.
     # - Content-Length uploads: use expected_size (the actual payload size)
-    # - Chunked/unknown: use byte_size(content) (what we actually collected)
+    # - Chunked/unknown: use byte_size of ORIGINAL content (what we actually collected before redaction)
     size =
       if is_truncated and is_integer(collector.expected_size) do
         collector.expected_size
@@ -160,7 +168,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     {:ok,
      %{
        storage_type: storage_type,
-       content: content,
+       content: redacted_content,
        file_path: nil,
        content_type: content_type,
        size: size,
@@ -244,9 +252,16 @@ defmodule ReactiveProxy.StreamingBodyCollector do
         true
 
       {host, domains} ->
+        # Strip port from host if present (e.g., "httpbin.dev:443" -> "httpbin.dev")
+        host_without_port =
+          case String.split(host, ":", parts: 2) do
+            [hostname, _port] -> hostname
+            [hostname] -> hostname
+          end
+
         # Check if host matches any configured domain
         Enum.any?(domains, fn domain ->
-          String.ends_with?(host, domain) or host == domain
+          String.ends_with?(host_without_port, domain) or host_without_port == domain
         end)
     end
   end
