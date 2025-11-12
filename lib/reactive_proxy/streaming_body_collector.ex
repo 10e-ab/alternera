@@ -306,6 +306,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp handle_file_chunk(collector, chunk, new_total_size) do
+    # Write subsequent chunks without redaction for performance
+    # The first ~64KB is already redacted when switching to file storage
+    # Subsequent chunk-by-chunk redaction would miss boundary patterns anyway
     case ensure_file_open(collector) do
       {:ok, updated_collector} ->
         case IO.binwrite(updated_collector.file_handle, chunk) do
@@ -325,14 +328,22 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     # Create temp file and write existing buffer + current chunk
     temp_path = generate_temp_file_path(collector.record_id)
 
+    # Convert buffer to binary for redaction
+    buffer_binary = IO.iodata_to_binary(collector.buffer)
+
+    # REDACT the full buffer (complete ~64KB in memory) and current chunk
+    # This ensures the first 64KB+ is fully redacted with no boundary issues
+    redacted_buffer = ReactiveProxy.DataRedactor.redact_body(buffer_binary, collector.tenant_id)
+    redacted_chunk = ReactiveProxy.DataRedactor.redact_body(current_chunk, collector.tenant_id)
+
     # Use delayed_write to buffer writes for better performance
     # Buffer size: 64KB, flush after 2000ms if buffer not full
     case File.open(temp_path, [:write, :binary, {:delayed_write, 64 * 1024, 2000}]) do
       {:ok, file} ->
-        # File opened successfully, now try to write
+        # File opened successfully, now try to write redacted data
         write_result =
-          with :ok <- IO.iodata_to_binary(collector.buffer) |> (&IO.binwrite(file, &1)).(),
-               :ok <- IO.binwrite(file, current_chunk) do
+          with :ok <- IO.binwrite(file, redacted_buffer),
+               :ok <- IO.binwrite(file, redacted_chunk) do
             :ok
           end
 

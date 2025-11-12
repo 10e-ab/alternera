@@ -19,10 +19,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   @default_max_connections 5000
   @default_accept_workers 10
 
-  # Streaming threshold: only stream request bodies >= 1MB
-  # Smaller bodies are buffered in memory (no issue for small sizes)
+  # Streaming threshold: only stream request bodies >= 64KB
+  # Smaller bodies are buffered in memory to ensure redaction works
+  # Larger bodies use streaming for memory efficiency (redaction limited for file-stored bodies)
   # Chunked encoding is always streamed regardless of size
-  @streaming_threshold 1 * 1024 * 1024
+  # Trade-off: Performance/stability prioritized over complete redaction for large payloads
+  @streaming_threshold 64 * 1024
 
   # Helper to get timeout configuration
   defp get_timeout(key, default) do
@@ -717,7 +719,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Regular content-length based reading
         if is_integer(content_length) and content_length > 0 do
           if content_length >= @streaming_threshold do
-            # Stream large bodies (>= 1MB) with capture
+            # Stream large bodies (>= 64KB) with capture
             Logger.info(
               "Large request body detected (#{content_length} bytes), using streaming with capture"
             )
@@ -730,7 +732,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               request_host
             )
           else
-            # Buffer small bodies (< 1MB) in memory
+            # Buffer small bodies (< 64KB) in memory
             :inet.setopts(socket, [{:packet, :raw}])
             body_timeout = get_timeout(:request_body, 60_000)
             :gen_tcp.recv(socket, content_length, body_timeout)
@@ -4974,7 +4976,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Regular content-length based reading
         if is_integer(content_length) and content_length > 0 do
           if content_length >= @streaming_threshold do
-            # Stream large bodies (>= 1MB) with body capture
+            # Stream large bodies (>= 64KB) with body capture
             Logger.info(
               "Large SSL request body detected (#{content_length} bytes), using streaming with capture"
             )
@@ -4987,7 +4989,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               request_host
             )
           else
-            # Buffer small bodies (< 1MB) in memory
+            # Buffer small bodies (< 64KB) in memory
             :ssl.setopts(ssl_socket, [{:packet, :raw}])
             body_timeout = get_timeout(:request_body, 60_000)
             :ssl.recv(ssl_socket, content_length, body_timeout)
