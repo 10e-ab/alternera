@@ -217,6 +217,44 @@
               <%= if @editing_section == "masking" do %>
                 <form phx-submit="save_section" phx-change="update_form">
                   <div class="space-y-4">
+                    <%!-- Info box about masking behavior --%>
+                    <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800">
+                      <div class="flex">
+                        <div class="flex-shrink-0">
+                          <svg
+                            class="h-5 w-5 text-blue-400"
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path
+                              fill-rule="evenodd"
+                              d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                              clip-rule="evenodd"
+                            />
+                          </svg>
+                        </div>
+                        <div class="ml-3 flex-1">
+                          <h3 class="text-sm font-medium text-blue-800 dark:text-blue-300">
+                            Masking Behavior for Large Payloads
+                          </h3>
+                          <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
+                            <p>
+                              <strong>Bodies &lt; 64KB:</strong>
+                              Fully masked according to patterns below.
+                            </p>
+                            <p class="mt-1">
+                              <strong>Bodies ≥ 64KB:</strong>
+                              First ~70KB fully masked, remainder unmasked for performance.
+                            </p>
+                            <p class="mt-2 text-xs">
+                              💡 Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB of typical API traffic, so this provides strong practical protection while maintaining proxy performance.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                         Masked Headers
@@ -393,6 +431,43 @@
                           Enable permanent data redaction
                         </span>
                       </label>
+                    </div>
+                    <%!-- Info box about redaction behavior --%>
+                    <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800">
+                      <div class="flex">
+                        <div class="flex-shrink-0">
+                          <svg
+                            class="h-5 w-5 text-blue-400"
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path
+                              fill-rule="evenodd"
+                              d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                              clip-rule="evenodd"
+                            />
+                          </svg>
+                        </div>
+                        <div class="ml-3 flex-1">
+                          <h3 class="text-sm font-medium text-blue-800 dark:text-blue-300">
+                            Redaction Behavior for Large Payloads
+                          </h3>
+                          <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
+                            <p>
+                              <strong>Bodies &lt; 64KB:</strong>
+                              Fully redacted according to patterns below.
+                            </p>
+                            <p class="mt-1">
+                              <strong>Bodies ≥ 64KB:</strong>
+                              First ~70KB fully redacted, remainder unredacted for performance.
+                            </p>
+                            <p class="mt-2 text-xs">
+                              💡 Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB of typical API traffic, so this provides strong practical protection while maintaining proxy performance.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     <div>
