@@ -28,7 +28,11 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
     _membership = create_membership(user, tenant, "tenant_admin")
 
     # Set user's current tenant
-    {:ok, user} = Ash.update(user, %{current_tenant_id: tenant.id}, action: :set_current_tenant, authorize?: false)
+    {:ok, user} =
+      Ash.update(user, %{current_tenant_id: tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
 
     %{user: user, tenant: tenant}
   end
@@ -109,7 +113,9 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
 
       assert conn.status == 200
       assert get_resp_header(conn, "content-type") == ["application/x-pem-file"]
-      assert get_resp_header(conn, "content-disposition") |> hd() =~ "domain-certificates-bundle.pem"
+
+      assert get_resp_header(conn, "content-disposition") |> hd() =~
+               "domain-certificates-bundle.pem"
 
       # Verify bundle contains certificates
       response_body = response(conn, 200)

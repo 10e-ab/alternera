@@ -590,7 +590,11 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
       assert html =~ "Currently in use for all SSL interception"
     end
 
-    test "displays tenant certificates with active status", %{conn: conn, user: user, tenant: tenant} do
+    test "displays tenant certificates with active status", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
       # Create a tenant certificate
       {:ok, cert} =
         ReactiveProxy.SSL.TenantCertificate.create(

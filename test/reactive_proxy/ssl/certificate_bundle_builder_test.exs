@@ -81,7 +81,9 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
       assert String.contains?(bundle, "-----END CERTIFICATE-----")
 
       # Should contain 2 certificates (one for each domain)
-      cert_count = bundle |> String.split("-----BEGIN CERTIFICATE-----") |> length() |> Kernel.-(1)
+      cert_count =
+        bundle |> String.split("-----BEGIN CERTIFICATE-----") |> length() |> Kernel.-(1)
+
       assert cert_count == 2
     end
   end
@@ -97,7 +99,9 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
       assert String.contains?(bundle, "-----BEGIN CERTIFICATE-----")
 
       # Should contain 2 certificates
-      cert_count = bundle |> String.split("-----BEGIN CERTIFICATE-----") |> length() |> Kernel.-(1)
+      cert_count =
+        bundle |> String.split("-----BEGIN CERTIFICATE-----") |> length() |> Kernel.-(1)
+
       assert cert_count == 2
     end
 
