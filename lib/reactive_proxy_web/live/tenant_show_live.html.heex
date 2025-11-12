@@ -225,7 +225,7 @@
                         name="form[mask_headers]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="Authorization\nX-API-Key\nCookie"
+                        placeholder={Enum.join(@defaults.mask_headers || [], "\n")}
                       >{@form_data["mask_headers"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One header name per line
@@ -240,10 +240,25 @@
                         name="form[mask_query_params]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="api_key\ntoken\nsecret"
+                        placeholder={Enum.join(@defaults.mask_query_params || [], "\n")}
                       >{@form_data["mask_query_params"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One parameter name per line
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Masked Body Patterns (Regex)
+                      </label>
+                      <textarea
+                        name="form[mask_body_patterns]"
+                        rows="4"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                        placeholder={Enum.join(@defaults.mask_body_patterns || [], "\n")}
+                      >{@form_data["mask_body_patterns"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        One regex pattern per line. Matches content in request/response bodies (JSON, XML, form data).
                       </p>
                     </div>
 
@@ -268,20 +283,30 @@
                       </div>
                     <% end %>
 
-                    <div class="flex justify-end space-x-3">
+                    <div class="flex justify-between items-center">
                       <button
                         type="button"
-                        phx-click="cancel_edit"
-                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        phx-click="load_defaults"
+                        phx-value-section="masking"
+                        class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
                       >
-                        Cancel
+                        Load Defaults
                       </button>
-                      <button
-                        type="submit"
-                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-                      >
-                        Save
-                      </button>
+                      <div class="flex space-x-3">
+                        <button
+                          type="button"
+                          phx-click="cancel_edit"
+                          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </form>
@@ -299,6 +324,21 @@
                   <:item label="Masked Query Parameters">
                     <%= if @tenant.mask_query_params && @tenant.mask_query_params != [] do %>
                       {Enum.join(@tenant.mask_query_params, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                  <:item label="Masked Body Patterns">
+                    <%= if @tenant.mask_body_patterns && @tenant.mask_body_patterns != [] do %>
+                      <div class="space-y-1">
+                        <%= for pattern <- @tenant.mask_body_patterns do %>
+                          <code class="block text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                            {pattern}
+                          </code>
+                        <% end %>
+                      </div>
                     <% else %>
                       <span class="text-gray-400 dark:text-gray-500 italic">
                         None configured
@@ -363,7 +403,7 @@
                         name="form[redact_headers]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="Authorization\nCookie\nX-Session-Token"
+                        placeholder={Enum.join(@defaults.redact_headers || [], "\n")}
                       >{@form_data["redact_headers"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One header name per line. These will be permanently removed.
@@ -378,10 +418,28 @@
                         name="form[redact_query_params]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="password\nssn\ncredit_card"
+                        placeholder={Enum.join(@defaults.redact_query_params || [], "\n")}
                       >{@form_data["redact_query_params"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One parameter name per line. These will be permanently removed.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Redact Body Patterns (Regex)
+                      </label>
+                      <textarea
+                        name="form[redact_body_patterns]"
+                        rows="4"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                        placeholder={Enum.join(@defaults.redact_body_patterns || [], "\n")}
+                      >{@form_data["redact_body_patterns"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        <span class="font-semibold text-red-600 dark:text-red-400">
+                          ⚠️ Warning:
+                        </span>
+                        One regex pattern per line. Matching content will be PERMANENTLY removed from request/response bodies before storage.
                       </p>
                     </div>
 
@@ -391,20 +449,30 @@
                       </div>
                     <% end %>
 
-                    <div class="flex justify-end space-x-3">
+                    <div class="flex justify-between items-center">
                       <button
                         type="button"
-                        phx-click="cancel_edit"
-                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        phx-click="load_defaults"
+                        phx-value-section="redaction"
+                        class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
                       >
-                        Cancel
+                        Load Defaults
                       </button>
-                      <button
-                        type="submit"
-                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-                      >
-                        Save
-                      </button>
+                      <div class="flex space-x-3">
+                        <button
+                          type="button"
+                          phx-click="cancel_edit"
+                          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </form>
@@ -425,6 +493,21 @@
                   <:item label="Redacted Query Parameters">
                     <%= if @tenant.redact_query_params && @tenant.redact_query_params != [] do %>
                       {Enum.join(@tenant.redact_query_params, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                  <:item label="Redacted Body Patterns">
+                    <%= if @tenant.redact_body_patterns && @tenant.redact_body_patterns != [] do %>
+                      <div class="space-y-1">
+                        <%= for pattern <- @tenant.redact_body_patterns do %>
+                          <code class="block text-xs bg-red-50 dark:bg-red-900/20 text-red-900 dark:text-red-200 px-2 py-1 rounded border border-red-200 dark:border-red-800">
+                            {pattern}
+                          </code>
+                        <% end %>
+                      </div>
                     <% else %>
                       <span class="text-gray-400 dark:text-gray-500 italic">
                         None configured

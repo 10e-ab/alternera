@@ -168,6 +168,82 @@ config :reactive_proxy,
         max_message_age: 10
       }
     }
+  },
+  # Default settings for new tenants
+  # These values can be used to pre-populate settings or reset to defaults
+  default_settings: %{
+    # Masking - hide sensitive data in UI but keep in database
+    mask_headers: [
+      "authorization",
+      "cookie",
+      "x-api-key",
+      "x-auth-token",
+      "api-key",
+      "access-token",
+      "authentication",
+      "proxy-authorization"
+    ],
+    mask_query_params: [
+      "token",
+      "api_key",
+      "apikey",
+      "password",
+      "secret",
+      "access_token",
+      "accesstoken",
+      "refresh_token",
+      "auth",
+      "session_id",
+      "sid",
+      "client_secret"
+    ],
+    mask_body_patterns: [
+      # JSON password patterns
+      ~s("password"\\s*:\\s*"[^"]*"),
+      ~s("secret"\\s*:\\s*"[^"]*"),
+      ~s("token"\\s*:\\s*"[^"]*"),
+      ~s("api_key"\\s*:\\s*"[^"]*"),
+      ~s("apiKey"\\s*:\\s*"[^"]*"),
+      # OAuth patterns
+      ~s(client_secret=[^&\\s]+),
+      ~s(access_token=[^&\\s]+),
+      ~s(refresh_token=[^&\\s]+)
+    ],
+    # Redaction - permanently remove sensitive data before storage
+    redact_headers: [],
+    redact_query_params: [],
+    redact_body_patterns: [],
+    # Network settings
+    # Hosts with certificate pinning that should bypass SSL interception
+    ignored_hosts: [
+      # Microsoft Authentication & Office 365
+      "login.microsoftonline.com",
+      "login.live.com",
+      "msauth.net",
+      "msftauth.net",
+      "microsoftazuread-sso.com",
+      # Apple Services
+      "appleid.apple.com",
+      "gsa.apple.com",
+      "itunes.apple.com",
+      # Google Services
+      "accounts.google.com",
+      "oauth2.googleapis.com",
+      "googleapis.com",
+      # WebAuthn Testing
+      "webauthn.io"
+    ],
+    ssl_skip_verification_hostnames: [],
+    # Recording settings
+    recording_mode: :record_all,
+    # Protocol settings
+    protocol_preference: :http1,
+    # Retention settings (in days)
+    retention_http_exchanges_days: 30,
+    retention_websocket_sessions_days: 30,
+    retention_certificate_errors_days: 7,
+    retention_passthrough_stats_days: 7,
+    retention_rule_executions_days: 7
   }
 
 # Configures the endpoint

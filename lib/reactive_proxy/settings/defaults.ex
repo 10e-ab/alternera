@@ -1,0 +1,142 @@
+defmodule ReactiveProxy.Settings.Defaults do
+  @moduledoc """
+  Provides configurable default values for tenant settings.
+
+  Defaults are read from application configuration at `:reactive_proxy, :default_settings`.
+  This allows operators to customize default values per environment without code changes.
+
+  ## Configuration
+
+  In `config/config.exs`:
+
+      config :reactive_proxy, :default_settings,
+        mask_headers: ["authorization", "cookie", "x-api-key"],
+        mask_query_params: ["token", "api_key", "password"],
+        mask_body_patterns: ["password"],
+        ...
+
+  ## Usage
+
+      # Get all defaults as a map
+      Settings.Defaults.all()
+
+      # Get a specific default value
+      Settings.Defaults.get(:mask_headers)
+
+      # Get with type-safe accessor
+      Settings.Defaults.mask_headers()
+  """
+
+  @doc """
+  Get all default settings as a map.
+  Returns an empty map if no defaults are configured.
+  """
+  def all do
+    Application.get_env(:reactive_proxy, :default_settings, %{})
+  end
+
+  @doc """
+  Get default value for a specific setting field.
+  Returns nil if the field is not configured.
+  """
+  def get(field) when is_atom(field) do
+    all() |> Map.get(field)
+  end
+
+  # Masking defaults
+
+  @doc "Get default mask headers list"
+  def mask_headers, do: get(:mask_headers) || []
+
+  @doc "Get default mask query params list"
+  def mask_query_params, do: get(:mask_query_params) || []
+
+  @doc "Get default mask body patterns list"
+  def mask_body_patterns, do: get(:mask_body_patterns) || []
+
+  # Redaction defaults
+
+  @doc "Get default redact headers list"
+  def redact_headers, do: get(:redact_headers) || []
+
+  @doc "Get default redact query params list"
+  def redact_query_params, do: get(:redact_query_params) || []
+
+  @doc "Get default redact body patterns list"
+  def redact_body_patterns, do: get(:redact_body_patterns) || []
+
+  # Other settings defaults
+
+  @doc "Get default ignored hosts list"
+  def ignored_hosts, do: get(:ignored_hosts) || []
+
+  @doc "Get default SSL skip verification hostnames list"
+  def ssl_skip_verification_hostnames, do: get(:ssl_skip_verification_hostnames) || []
+
+  @doc "Get default recording mode"
+  def recording_mode, do: get(:recording_mode) || :record_all
+
+  @doc "Get default protocol preference for HTTP connections"
+  def protocol_preference, do: get(:protocol_preference) || :http1
+
+  @doc "Get default retention days for HTTP exchanges"
+  def retention_http_exchanges_days, do: get(:retention_http_exchanges_days) || 30
+
+  @doc "Get default retention days for WebSocket sessions"
+  def retention_websocket_sessions_days, do: get(:retention_websocket_sessions_days) || 30
+
+  @doc "Get default retention days for certificate errors"
+  def retention_certificate_errors_days, do: get(:retention_certificate_errors_days) || 7
+
+  @doc "Get default retention days for passthrough stats"
+  def retention_passthrough_stats_days, do: get(:retention_passthrough_stats_days) || 7
+
+  @doc "Get default retention days for rule executions"
+  def retention_rule_executions_days, do: get(:retention_rule_executions_days) || 7
+
+  @doc """
+  Get all defaults for a specific section.
+  Useful for bulk loading defaults for a settings section.
+
+  ## Sections
+
+  - `:masking` - mask_headers, mask_query_params, mask_body_patterns
+  - `:redaction` - redact_headers, redact_query_params, redact_body_patterns
+  - `:retention` - all retention_*_days fields
+  - `:network` - ignored_hosts, ssl_skip_verification_hostnames
+  """
+  def section(:masking) do
+    %{
+      mask_headers: mask_headers(),
+      mask_query_params: mask_query_params(),
+      mask_body_patterns: mask_body_patterns()
+    }
+  end
+
+  def section(:redaction) do
+    %{
+      redact_headers: redact_headers(),
+      redact_query_params: redact_query_params(),
+      redact_body_patterns: redact_body_patterns()
+    }
+  end
+
+  def section(:retention) do
+    %{
+      retention_http_exchanges_days: retention_http_exchanges_days(),
+      retention_websocket_sessions_days: retention_websocket_sessions_days(),
+      retention_certificate_errors_days: retention_certificate_errors_days(),
+      retention_passthrough_stats_days: retention_passthrough_stats_days(),
+      retention_rule_executions_days: retention_rule_executions_days()
+    }
+  end
+
+  def section(:network) do
+    %{
+      ignored_hosts: ignored_hosts(),
+      ssl_skip_verification_hostnames: ssl_skip_verification_hostnames()
+    }
+  end
+
+  def section(_), do: %{}
+end

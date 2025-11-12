@@ -13,10 +13,6 @@
 - [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
 
 ### Settings & Configuration
-- [ ] Add default values for mask parameters in settings page
-  - Should include common mask headers like: authorization, cookie, x-api-key, x-auth-token
-  - Should include common mask query params like: token, api_key, password, secret, access_token
-  - Consider adding a "Load Defaults" button or checkbox to pre-populate these values
 
 ### User Management & Admin
 - [ ] Not sure that the resend invite link is working
@@ -29,8 +25,6 @@
 -  [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
 
 ### Performance & Scalability
-- [ ] Add some sort of rate limiting to the Proxy
-- [ ] Add fallback to pass through mode if the proxy is receiving too many requests
 - [ ] Investigate live view memory usage, it seems too high
 
 ### Features
@@ -56,6 +50,14 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] Add default values for mask parameters in settings page with "Load Defaults" button
+  - Added Settings.Defaults module with configurable defaults from config.exs
+  - Includes common mask headers (authorization, cookie, x-api-key, etc.)
+  - Includes common mask query params (token, api_key, password, etc.)
+  - Includes common mask body patterns (password, secret, OAuth patterns)
+  - "Load Defaults" button populates form without saving (user can review and Save/Cancel)
+- [x] Add some sort of rate limiting to the Proxy
+- [x] Add fallback to pass through mode if the proxy is receiving too many requests
 - [x] Integration tests failing - Fixed HTTP keep-alive issues (10/11 tests passing)
   - Added keep-alive loops in passthrough handler
   - Fixed streamed response detection to use headers_sent flag

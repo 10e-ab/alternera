@@ -93,6 +93,37 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :rate_limit_persist_week,
         :rate_limit_persist_month
       ]
+
+      # Apply default settings from configuration for any fields not explicitly provided
+      change fn changeset, _context ->
+        defaults = ReactiveProxy.Settings.Defaults.all()
+
+        # Get the attributes that were explicitly provided in params
+        # params contains the raw input before processing (keys can be atoms or strings)
+        provided_attrs =
+          case changeset.params do
+            nil ->
+              MapSet.new()
+
+            params ->
+              params
+              |> Map.keys()
+              |> Enum.map(fn
+                key when is_atom(key) -> key
+                key when is_binary(key) -> String.to_existing_atom(key)
+              end)
+              |> MapSet.new()
+          end
+
+        Enum.reduce(defaults, changeset, fn {field, default_value}, acc ->
+          # Only apply default if the field was not explicitly provided in the input
+          if MapSet.member?(provided_attrs, field) do
+            acc
+          else
+            Ash.Changeset.change_attribute(acc, field, default_value)
+          end
+        end)
+      end
     end
 
     update :update do

@@ -67,6 +67,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         query_string = get_query_string(current_uri)
 
+        # Load default placeholders for form fields
+        defaults = ReactiveProxy.Settings.Defaults.all()
+
         socket =
           socket
           |> assign(:page_title, "Tenant: #{tenant.name}")
@@ -80,6 +83,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
           |> assign(:error, nil)
+          |> assign(:defaults, defaults)
           |> assign(:editing_member_id, nil)
           |> assign(:editing_member_role, nil)
           |> assign(:show_add_member_modal, false)
@@ -874,6 +878,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
             "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
+            "mask_body_patterns" => Enum.join(tenant.mask_body_patterns || [], "\n"),
             "allow_filter_on_masked_data" =>
               to_string(tenant.allow_filter_on_masked_data || false)
           }
@@ -882,7 +887,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             "redaction_enabled" => to_string(tenant.redaction_enabled || false),
             "redact_headers" => Enum.join(tenant.redact_headers || [], "\n"),
-            "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n")
+            "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n"),
+            "redact_body_patterns" => Enum.join(tenant.redact_body_patterns || [], "\n")
           }
 
         "proxy" ->
@@ -1074,6 +1080,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             mask_headers: parse_list_field(form_params["mask_headers"]),
             mask_query_params: parse_list_field(form_params["mask_query_params"]),
+            mask_body_patterns: parse_list_field(form_params["mask_body_patterns"]),
             allow_filter_on_masked_data: form_params["allow_filter_on_masked_data"] == "true"
           }
 
@@ -1081,7 +1088,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             redaction_enabled: form_params["redaction_enabled"] == "true",
             redact_headers: parse_list_field(form_params["redact_headers"]),
-            redact_query_params: parse_list_field(form_params["redact_query_params"])
+            redact_query_params: parse_list_field(form_params["redact_query_params"]),
+            redact_body_patterns: parse_list_field(form_params["redact_body_patterns"])
           }
 
         "proxy" ->
@@ -1237,6 +1245,42 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         {:noreply, socket}
     end
+  end
+
+  def handle_event("load_defaults", %{"section" => section}, socket) do
+    defaults = ReactiveProxy.Settings.Defaults.section(String.to_atom(section))
+    tenant = socket.assigns.tenant
+
+    # Update form data to reflect the loaded defaults (without saving to database)
+    form_data =
+      case section do
+        "masking" ->
+          %{
+            "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
+            "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
+            "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
+            "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
+          }
+
+        "redaction" ->
+          %{
+            "redaction_enabled" => to_string(tenant.redaction_enabled),
+            "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
+            "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
+            "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
+          }
+
+        _ ->
+          %{}
+      end
+
+    socket =
+      socket
+      |> assign(:form_data, form_data)
+      |> assign(:error, nil)
+      |> put_flash(:info, "Default #{section} settings loaded. Click Save to apply.")
+
+    {:noreply, socket}
   end
 
   def handle_event("delete_tenant", _params, socket) do
