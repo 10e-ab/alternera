@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Integration.Http2MultiplexingTest do
 
       # Try to exceed max concurrent streams
       tasks =
-        Enum.map(1..(max_streams + 5), fn i ->
+        Enum.map(1..(max_streams + 5), fn _i ->
           Task.async(fn ->
             start_time = System.monotonic_time(:millisecond)
             result = HttpClientV2.request(conn, :get, "/delay/1", [], "")
@@ -142,7 +142,7 @@ defmodule ReactiveProxy.Integration.Http2MultiplexingTest do
       {:ok, conn} = HttpClientV2.connect(server_url, protocols: [:http2])
 
       tasks =
-        Enum.map(1..3, fn i ->
+        Enum.map(1..3, fn _i ->
           Task.async(fn ->
             HttpClientV2.request(
               conn,
@@ -175,7 +175,7 @@ defmodule ReactiveProxy.Integration.Http2MultiplexingTest do
       {:ok, conn} = HttpClientV2.connect(server_url, protocols: [:http2])
 
       results =
-        Enum.map(1..5, fn i ->
+        Enum.map(1..5, fn _i ->
           # Small delay between requests
           Process.sleep(100)
           HttpClientV2.request(conn, :get, "/", [], "")

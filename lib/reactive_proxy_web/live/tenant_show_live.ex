@@ -8,23 +8,33 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateHelper}
+  alias ReactiveProxy.Settings
+
+  alias ReactiveProxy.SSL.{
+    TenantCertificate,
+    CertificateHelper,
+    UpstreamCaCertificate,
+    CertificateExtractor
+  }
+
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
+  import Ash.Expr
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(%{"id" => tenant_id}, _session, socket) do
+  def mount(%{"id" => tenant_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
+    current_uri = build_tenant_uri(tenant_id, params)
 
     # Check if user is a super admin or tenant admin for this specific tenant
     cond do
       current_user.is_super_admin ->
-        mount_tenant_page(tenant_id, current_user, socket, true)
+        mount_tenant_page(tenant_id, current_user, socket, true, current_uri, params)
 
       is_tenant_admin_for?(current_user, tenant_id) ->
-        mount_tenant_page(tenant_id, current_user, socket, false)
+        mount_tenant_page(tenant_id, current_user, socket, false, current_uri, params)
 
       true ->
         socket =
@@ -36,25 +46,52 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin) do
+  defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin, current_uri, params) do
     case load_tenant(tenant_id) do
       {:ok, tenant} ->
+        # Check if we should pre-fill certificate extraction form
+        {show_extract_form, extract_form_data} =
+          case {params["extract_host"], params["extract_port"]} do
+            {host, port} when is_binary(host) and is_binary(port) ->
+              {true, %{"host" => host, "port" => port}}
+
+            {host, nil} when is_binary(host) ->
+              {true, %{"host" => host, "port" => "443"}}
+
+            _ ->
+              {false, %{}}
+          end
+
+        # Determine active tab from params or default to "settings"
+        active_tab = params["tenants_tab"] || "settings"
+
+        query_string = get_query_string(current_uri)
+
+        # Load default placeholders for form fields
+        defaults = ReactiveProxy.Settings.Defaults.all()
+
         socket =
           socket
           |> assign(:page_title, "Tenant: #{tenant.name}")
           |> assign(:current_scope, current_user)
           |> assign(:current_user, current_user)
+          |> assign(:current_uri, current_uri)
+          |> assign(:query_string, query_string)
           |> assign(:tenant, tenant)
           |> assign(:is_super_admin, is_super_admin)
-          |> assign(:active_tab, "settings")
+          |> assign(:active_tab, active_tab)
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
           |> assign(:error, nil)
+          |> assign(:defaults, defaults)
           |> assign(:editing_member_id, nil)
           |> assign(:editing_member_role, nil)
           |> assign(:show_add_member_modal, false)
           |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
           |> assign(:add_member_error, nil)
+          |> assign(:show_create_proxy_user_modal, false)
+          |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+          |> assign(:create_proxy_user_error, nil)
           |> assign(:new_proxy_user, nil)
           |> assign(:show_proxy_password, false)
           |> assign(:managing_ip_user, nil)
@@ -71,6 +108,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:add_ip_error, nil)
           |> assign(:show_delete_exchanges_modal, false)
           |> assign(:exchanges_count, 0)
+          |> assign(:data_stats, nil)
           |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
           |> assign(:show_cleanup_confirmation, false)
           |> assign(:certificates, [])
@@ -78,16 +116,39 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:show_generate_cert_form, false)
           |> assign(:show_upload_cert_form, false)
           |> assign(:selected_certificate, nil)
+          |> assign(:ca_certificates, [])
+          |> assign(:show_ca_cert_modal, false)
+          |> assign(:selected_ca_cert, nil)
+          |> assign(:show_extract_cert_form, show_extract_form)
+          |> assign(:extract_form_data, extract_form_data)
+          |> assign(:extracted_cert_info, nil)
+          |> assign(:show_extracted_cert_review, false)
           |> load_tenant_stats(tenant)
           |> load_tenant_users(tenant)
           |> load_proxy_users(tenant)
           |> load_api_keys(tenant)
           |> load_certificates(tenant)
           |> load_storage_stats(tenant)
+          |> load_ca_certificates(tenant)
+
+        # Load data stats if starting on data tab
+        socket =
+          if active_tab == "data" do
+            case count_data_stats(tenant) do
+              {:ok, stats} ->
+                assign(socket, :data_stats, stats)
+
+              {:error, _error} ->
+                assign(socket, :data_stats, %{})
+            end
+          else
+            socket
+          end
 
         {:ok, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
         redirect_path = if is_super_admin, do: ~p"/admin", else: ~p"/"
 
         socket =
@@ -100,8 +161,69 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   @impl true
+  def handle_params(params, uri, socket) do
+    # Update active_tab if tab parameter changed
+    active_tab = params["tenants_tab"] || socket.assigns.active_tab || "settings"
+    current_uri = uri
+
+    # Check if we should show certificate extraction modal
+    {show_extract_form, extract_form_data} =
+      case {params["extract_host"], params["extract_port"]} do
+        {host, port} when is_binary(host) and is_binary(port) ->
+          {true, %{"host" => host, "port" => port}}
+
+        {host, nil} when is_binary(host) ->
+          {true, %{"host" => host, "port" => "443"}}
+
+        _ ->
+          # Keep existing values if no params provided
+          {socket.assigns[:show_extract_cert_form] || false,
+           socket.assigns[:extract_form_data] || %{}}
+      end
+
+    socket =
+      socket
+      |> assign(:active_tab, active_tab)
+      |> assign(:current_uri, current_uri)
+      |> assign(:show_extract_cert_form, show_extract_form)
+      |> assign(:extract_form_data, extract_form_data)
+
+    # Load data stats if switching to data tab
+    socket =
+      if active_tab == "data" && socket.assigns[:data_stats] == nil do
+        case count_data_stats(socket.assigns.tenant) do
+          {:ok, stats} ->
+            assign(socket, :data_stats, stats)
+
+          {:error, _error} ->
+            assign(socket, :data_stats, %{})
+        end
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    {:noreply, assign(socket, :active_tab, tab)}
+    # Parse current URI to get existing query params
+    uri = URI.parse(socket.assigns.current_uri)
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    # Update tab parameter
+    updated_params = Map.put(existing_params, "tenants_tab", tab)
+
+    # Build new URI with tenant_id
+    tenant_id = socket.assigns.tenant.id
+    new_uri = build_tenant_uri(tenant_id, updated_params)
+
+    {:noreply, push_patch(socket, to: new_uri)}
   end
 
   def handle_event("edit_member_role", %{"member-id" => member_id}, socket) do
@@ -142,7 +264,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         {:noreply, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
         socket = notify_error(socket, "Failed to update role")
         {:noreply, socket}
     end
@@ -167,7 +290,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to remove member")
           {:noreply, socket}
       end
@@ -247,6 +371,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
               {:noreply, socket}
 
             {:error, error} ->
+              Logger.error("Failed to add member to tenant #{tenant.id}: #{inspect(error)}")
+
               error_message =
                 cond do
                   String.contains?(
@@ -268,6 +394,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         end
 
       {:error, reason} ->
+        Logger.error("Failed to find or create user for email #{email}: #{inspect(reason)}")
         socket = assign(socket, :add_member_error, reason)
         {:noreply, socket}
     end
@@ -316,7 +443,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update member status")
           {:noreply, socket}
       end
@@ -324,9 +452,34 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   # Proxy User Management Events
+  def handle_event("show_create_proxy_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_create_proxy_user_modal, true)
+      |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+      |> assign(:create_proxy_user_error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_create_proxy_user_modal", _params, socket) do
+    {:noreply, assign(socket, :show_create_proxy_user_modal, false)}
+  end
+
+  def handle_event(
+        "update_create_proxy_user_form",
+        %{"create_proxy_user_form" => form_params},
+        socket
+      ) do
+    socket = assign(socket, :create_proxy_user_form, form_params)
+    {:noreply, socket}
+  end
+
   def handle_event(
         "create_proxy_user",
-        %{"display_name" => display_name, "auth_mode" => auth_mode},
+        %{
+          "create_proxy_user_form" => %{"display_name" => display_name, "auth_mode" => auth_mode}
+        },
         socket
       ) do
     tenant = socket.assigns.tenant
@@ -353,6 +506,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
         socket =
           socket
+          |> assign(:show_create_proxy_user_modal, false)
           |> assign(:new_proxy_user, new_proxy_user)
           |> assign(:show_proxy_password, false)
           |> load_proxy_users(tenant)
@@ -361,11 +515,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:noreply, socket}
 
       {:error, error} ->
+        Logger.error("Failed to create proxy user: #{inspect(error)}")
+
         socket =
-          notify_error(
-            socket,
-            "Failed to create proxy user: #{format_changeset_errors(error)}"
-          )
+          socket
+          |> assign(:create_proxy_user_error, format_changeset_errors(error))
 
         {:noreply, socket}
     end
@@ -400,7 +554,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to toggle proxy user #{proxy_user_id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to update proxy user status")
           {:noreply, socket}
       end
@@ -434,7 +589,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           socket = notify_error(socket, error_msg)
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete proxy user #{proxy_user_id}: #{inspect(error)}")
+
           socket =
             notify_warning(
               socket,
@@ -468,7 +625,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error(
+            "Failed to regenerate password for proxy user #{proxy_user_id}: #{inspect(error)}"
+          )
+
           socket = notify_error(socket, "Failed to regenerate password")
           {:noreply, socket}
       end
@@ -651,7 +812,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:managing_ip_addresses, ip_addresses)
          |> notify_success("IP address status updated")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to toggle IP address #{ip_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to update IP address")}
     end
   end
@@ -674,7 +836,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:managing_ip_addresses, ip_addresses)
          |> notify_success("IP address deleted successfully")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to delete IP address #{ip_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to delete IP address")}
     end
   end
@@ -715,6 +878,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
             "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
+            "mask_body_patterns" => Enum.join(tenant.mask_body_patterns || [], "\n"),
             "allow_filter_on_masked_data" =>
               to_string(tenant.allow_filter_on_masked_data || false)
           }
@@ -723,19 +887,49 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             "redaction_enabled" => to_string(tenant.redaction_enabled || false),
             "redact_headers" => Enum.join(tenant.redact_headers || [], "\n"),
-            "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n")
+            "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n"),
+            "redact_body_patterns" => Enum.join(tenant.redact_body_patterns || [], "\n")
           }
 
         "proxy" ->
           %{
+            "recording_mode" => to_string(tenant.recording_mode || :record_all),
             "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
-            "protocol_preference" => to_string(tenant.protocol_preference || :auto)
+            "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
+            "protocol_preference" => to_string(tenant.protocol_preference || :auto),
+            "client_protocol_preference" =>
+              to_string(tenant.client_protocol_preference || :http1_only),
+            "websocket_enabled" => tenant.websocket_enabled || false,
+            "retry_policy" => to_string(tenant.retry_policy || :safe)
           }
 
         "file_storage" ->
           %{
             "save_large_payload_to_file_domains" =>
               Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
+          }
+
+        "rate_limits" ->
+          %{
+            "rate_limit_enabled" => to_string(tenant.rate_limit_enabled || false),
+            "rate_limit_http_per_second" => to_string(tenant.rate_limit_http_per_second || ""),
+            "rate_limit_http_per_minute" => to_string(tenant.rate_limit_http_per_minute || ""),
+            "rate_limit_http_per_hour" => to_string(tenant.rate_limit_http_per_hour || ""),
+            "rate_limit_http_per_day" => to_string(tenant.rate_limit_http_per_day || ""),
+            "rate_limit_http_per_week" => to_string(tenant.rate_limit_http_per_week || ""),
+            "rate_limit_http_per_month" => to_string(tenant.rate_limit_http_per_month || ""),
+            "rate_limit_websocket_per_second" =>
+              to_string(tenant.rate_limit_websocket_per_second || ""),
+            "rate_limit_websocket_per_minute" =>
+              to_string(tenant.rate_limit_websocket_per_minute || ""),
+            "rate_limit_websocket_per_hour" =>
+              to_string(tenant.rate_limit_websocket_per_hour || ""),
+            "rate_limit_websocket_per_day" =>
+              to_string(tenant.rate_limit_websocket_per_day || ""),
+            "rate_limit_websocket_per_week" =>
+              to_string(tenant.rate_limit_websocket_per_week || ""),
+            "rate_limit_websocket_per_month" =>
+              to_string(tenant.rate_limit_websocket_per_month || "")
           }
 
         _ ->
@@ -766,6 +960,112 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, socket}
   end
 
+  def handle_event("save_retention_policies", params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    update_params = %{
+      retention_http_exchanges_days: parse_integer_field(params["retention_http_exchanges_days"]),
+      retention_websocket_sessions_days:
+        parse_integer_field(params["retention_websocket_sessions_days"]),
+      retention_rule_executions_days:
+        parse_integer_field(params["retention_rule_executions_days"]),
+      retention_passthrough_stats_days:
+        parse_integer_field(params["retention_passthrough_stats_days"]),
+      retention_certificate_errors_days:
+        parse_integer_field(params["retention_certificate_errors_days"]),
+      max_http_exchanges_storage_mb: parse_integer_field(params["max_http_exchanges_storage_mb"]),
+      max_websocket_messages_storage_mb:
+        parse_integer_field(params["max_websocket_messages_storage_mb"])
+    }
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        # Update the settings cache with the new tenant data
+        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:tenant, updated_tenant)
+          |> assign(:editing_section, nil)
+          |> assign(:form_data, %{})
+          |> assign(:error, nil)
+          |> notify_success("Retention policies updated successfully")
+
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        error_message = format_changeset_errors(changeset)
+
+        socket =
+          socket
+          |> assign(:error, error_message)
+          |> notify_error(error_message)
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("trigger_cleanup_job", _params, socket) do
+    tenant = socket.assigns.tenant
+
+    # Enqueue cleanup job for this specific tenant
+    # Add manual_trigger flag to bypass uniqueness constraint for manual triggers
+    case ReactiveProxy.Workers.DataCleanupWorker.new(
+           %{tenant_id: tenant.id, manual_trigger: true},
+           unique: [period: 60]
+         )
+         |> Oban.insert() do
+      {:ok, job} ->
+        Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
+
+        socket =
+          socket
+          |> notify_success(
+            "Cleanup job has been queued and will run shortly. You can monitor progress in the Oban dashboard at /dev/oban"
+          )
+
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        Logger.error(
+          "Failed to enqueue cleanup job for tenant #{tenant.id}: #{inspect(changeset)}"
+        )
+
+        socket =
+          socket
+          |> notify_error("Failed to queue cleanup job. Please try again.")
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("refresh_data_stats", _params, socket) do
+    tenant = socket.assigns.tenant
+    Logger.info("Refreshing data stats for tenant #{tenant.id}")
+
+    case count_data_stats(tenant) do
+      {:ok, stats} ->
+        Logger.info("Data stats refreshed successfully: #{inspect(stats)}")
+
+        socket =
+          socket
+          |> assign(:data_stats, stats)
+          |> notify_success("Data statistics refreshed")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to refresh data stats: #{inspect(error)}")
+
+        socket =
+          socket
+          |> notify_error("Failed to refresh statistics")
+
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("save_section", %{"form" => form_params}, socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
@@ -780,6 +1080,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             mask_headers: parse_list_field(form_params["mask_headers"]),
             mask_query_params: parse_list_field(form_params["mask_query_params"]),
+            mask_body_patterns: parse_list_field(form_params["mask_body_patterns"]),
             allow_filter_on_masked_data: form_params["allow_filter_on_masked_data"] == "true"
           }
 
@@ -787,19 +1088,54 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           %{
             redaction_enabled: form_params["redaction_enabled"] == "true",
             redact_headers: parse_list_field(form_params["redact_headers"]),
-            redact_query_params: parse_list_field(form_params["redact_query_params"])
+            redact_query_params: parse_list_field(form_params["redact_query_params"]),
+            redact_body_patterns: parse_list_field(form_params["redact_body_patterns"])
           }
 
         "proxy" ->
           %{
+            recording_mode: String.to_existing_atom(form_params["recording_mode"]),
             ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
-            protocol_preference: String.to_existing_atom(form_params["protocol_preference"])
+            recorded_hosts: parse_list_field(form_params["recorded_hosts"]),
+            protocol_preference: String.to_existing_atom(form_params["protocol_preference"]),
+            client_protocol_preference:
+              String.to_existing_atom(form_params["client_protocol_preference"]),
+            websocket_enabled: form_params["websocket_enabled"] == "true",
+            retry_policy: String.to_existing_atom(form_params["retry_policy"])
           }
 
         "file_storage" ->
           %{
             save_large_payload_to_file_domains:
               parse_list_field(form_params["save_large_payload_to_file_domains"])
+          }
+
+        "rate_limits" ->
+          %{
+            rate_limit_enabled: form_params["rate_limit_enabled"] == "true",
+            rate_limit_http_per_second:
+              parse_integer_field(form_params["rate_limit_http_per_second"]),
+            rate_limit_http_per_minute:
+              parse_integer_field(form_params["rate_limit_http_per_minute"]),
+            rate_limit_http_per_hour:
+              parse_integer_field(form_params["rate_limit_http_per_hour"]),
+            rate_limit_http_per_day: parse_integer_field(form_params["rate_limit_http_per_day"]),
+            rate_limit_http_per_week:
+              parse_integer_field(form_params["rate_limit_http_per_week"]),
+            rate_limit_http_per_month:
+              parse_integer_field(form_params["rate_limit_http_per_month"]),
+            rate_limit_websocket_per_second:
+              parse_integer_field(form_params["rate_limit_websocket_per_second"]),
+            rate_limit_websocket_per_minute:
+              parse_integer_field(form_params["rate_limit_websocket_per_minute"]),
+            rate_limit_websocket_per_hour:
+              parse_integer_field(form_params["rate_limit_websocket_per_hour"]),
+            rate_limit_websocket_per_day:
+              parse_integer_field(form_params["rate_limit_websocket_per_day"]),
+            rate_limit_websocket_per_week:
+              parse_integer_field(form_params["rate_limit_websocket_per_week"]),
+            rate_limit_websocket_per_month:
+              parse_integer_field(form_params["rate_limit_websocket_per_month"])
           }
 
         _ ->
@@ -809,19 +1145,36 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
         # Update the settings cache with the new tenant data
-        ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
 
         # Clear tenant's connection pools if protocol preference was changed
-        if section == "proxy" && Map.has_key?(update_params, :protocol_preference) &&
-             update_params.protocol_preference != tenant.protocol_preference do
+        protocol_changed =
+          Map.has_key?(update_params, :protocol_preference) &&
+            update_params.protocol_preference != tenant.protocol_preference
+
+        client_protocol_changed =
+          Map.has_key?(update_params, :client_protocol_preference) &&
+            update_params.client_protocol_preference != tenant.client_protocol_preference
+
+        if section == "proxy" && (protocol_changed || client_protocol_changed) do
           # Remove all connection pools for this tenant to force recreation with new preference
           # Note: Protocol detection cache remains global since server capabilities don't change per tenant
           # What changes is how each tenant chooses to connect based on their preference
           ReactiveProxy.Proxy.MintPoolHttpClient.remove_pools(tenant.id)
 
-          Logger.info(
-            "Cleared connection pools for tenant #{tenant.id} due to protocol preference change"
-          )
+          reason =
+            cond do
+              protocol_changed && client_protocol_changed ->
+                "protocol preference and client protocol preference changes"
+
+              protocol_changed ->
+                "protocol preference change"
+
+              client_protocol_changed ->
+                "client protocol preference change"
+            end
+
+          Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
         end
 
         socket =
@@ -894,6 +1247,42 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  def handle_event("load_defaults", %{"section" => section}, socket) do
+    defaults = ReactiveProxy.Settings.Defaults.section(String.to_atom(section))
+    tenant = socket.assigns.tenant
+
+    # Update form data to reflect the loaded defaults (without saving to database)
+    form_data =
+      case section do
+        "masking" ->
+          %{
+            "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
+            "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
+            "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
+            "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
+          }
+
+        "redaction" ->
+          %{
+            "redaction_enabled" => to_string(tenant.redaction_enabled),
+            "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
+            "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
+            "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
+          }
+
+        _ ->
+          %{}
+      end
+
+    socket =
+      socket
+      |> assign(:form_data, form_data)
+      |> assign(:error, nil)
+      |> put_flash(:info, "Default #{section} settings loaded. Click Save to apply.")
+
+    {:noreply, socket}
+  end
+
   def handle_event("delete_tenant", _params, socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
@@ -918,7 +1307,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
               {:noreply, socket}
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error("Failed to delete tenant #{tenant.id}: #{inspect(error)}")
               {:noreply, notify_error(socket, "Failed to delete tenant")}
           end
 
@@ -992,7 +1382,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          |> assign(:exchanges_count, count)
          |> assign(:show_delete_exchanges_modal, true)}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to count exchanges for tenant #{tenant.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to count exchanges")}
     end
   end
@@ -1077,7 +1468,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
               {:noreply, socket}
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error("Failed to reload tenant #{updated_tenant.id}: #{inspect(error)}")
               {:noreply, notify_error(socket, "Failed to reload tenant data")}
           end
 
@@ -1154,6 +1546,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:noreply, socket}
 
       {:error, reason} ->
+        Logger.error("Failed to upload certificate for tenant #{tenant.id}: #{inspect(reason)}")
         socket = notify_error(socket, "Failed to upload certificate: #{reason}")
         {:noreply, socket}
     end
@@ -1184,7 +1577,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to activate certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to activate certificate")
           {:noreply, socket}
       end
@@ -1211,7 +1605,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to deactivate certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to deactivate certificate")
           {:noreply, socket}
       end
@@ -1239,7 +1634,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete certificate #{cert.id}: #{inspect(error)}")
           socket = notify_error(socket, "Failed to delete certificate")
           {:noreply, socket}
       end
@@ -1268,6 +1664,224 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       socket = notify_error(socket, "Certificate not found")
       {:noreply, socket}
     end
+  end
+
+  # SSL Verification Management Events
+  def handle_event("update_verification_mode", %{"mode" => mode}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    update_params = %{
+      ssl_verification_mode: String.to_existing_atom(mode)
+    }
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        # Update SettingsCache with new tenant settings
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:tenant, updated_tenant)
+          |> notify_success("SSL verification mode updated successfully")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update SSL verification mode: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to update verification mode")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_hostname_skip_list", %{"hostnames" => hostnames}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    hostname_list =
+      hostnames
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    case Tenant.update(tenant, %{ssl_skip_verification_hostnames: hostname_list},
+           actor: current_user
+         ) do
+      {:ok, updated_tenant} ->
+        # Update SettingsCache with new tenant settings
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:tenant, updated_tenant)
+          |> notify_success("Hostname skip list updated successfully")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update hostname skip list: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to update hostname skip list")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("show_extract_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_extract_cert_form, true)}
+  end
+
+  def handle_event("hide_extract_cert_form", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_extract_cert_form, false)
+      |> assign(:extract_form_data, %{})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("upload_ca_certificate", %{"ca_certificate" => params}, socket) do
+    tenant = socket.assigns.tenant
+
+    case upload_ca_certificate(params, tenant.id) do
+      {:error, reason} ->
+        Logger.error("Failed to upload CA certificate: #{inspect(reason)}")
+        socket = notify_error(socket, "Failed to upload CA certificate: #{reason}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("extract_certificate_from_host", %{"extract" => params}, socket) do
+    host = params["host"]
+    port = String.to_integer(params["port"] || "443")
+
+    case CertificateExtractor.extract_from_host(host, port) do
+      {:ok, cert_info} ->
+        # Store extracted certificate for user review
+        extracted_cert = Map.put(cert_info, :extracted_from, "#{host}:#{port}")
+
+        socket =
+          socket
+          |> assign(:extracted_cert_info, extracted_cert)
+          |> assign(:show_extract_cert_form, false)
+          |> assign(:show_extracted_cert_review, true)
+          |> notify_success("Certificate extracted successfully from #{host}")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+        socket = notify_error(socket, "Failed to extract certificate: #{reason}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "save_extracted_certificate",
+        %{"name" => name, "description" => description},
+        socket
+      ) do
+    tenant = socket.assigns.tenant
+    cert_info = socket.assigns.extracted_cert_info
+
+    case UpstreamCaCertificate.create(
+           %{
+             tenant_id: tenant.id,
+             name: name,
+             description: description,
+             cert_pem: cert_info.pem,
+             subject: cert_info.subject,
+             issuer: cert_info.issuer,
+             valid_from: cert_info.valid_from,
+             valid_until: cert_info.valid_until,
+             serial_number: cert_info.serial_number,
+             fingerprint_sha256: cert_info.fingerprint_sha256,
+             key_type: cert_info.key_type,
+             key_size: cert_info.key_size
+           },
+           authorize?: false
+         ) do
+      {:ok, _cert} ->
+        socket =
+          socket
+          |> load_ca_certificates(tenant)
+          |> assign(:show_extracted_cert_review, false)
+          |> assign(:extracted_cert_info, nil)
+          |> notify_success("Certificate saved successfully")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to save extracted certificate: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to save certificate")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_extracted_certificate", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_extracted_cert_review, false)
+      |> assign(:extracted_cert_info, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    {:noreply, assign(socket, :selected_ca_cert, cert)}
+  end
+
+  def handle_event("close_ca_cert_modal", _params, socket) do
+    {:noreply, assign(socket, :selected_ca_cert, nil)}
+  end
+
+  def handle_event("download_ca_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+
+    if cert && cert.cert_pem do
+      content_base64 = Base.encode64(cert.cert_pem)
+
+      socket =
+        socket
+        |> push_event("download", %{
+          content: content_base64,
+          filename: "#{cert.name |> String.replace(" ", "_") |> String.downcase()}_ca.crt",
+          content_type: "application/x-x509-ca-cert"
+        })
+
+      {:noreply, socket}
+    else
+      socket = notify_error(socket, "CA certificate not found")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_ca_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    tenant = socket.assigns.tenant
+
+    if cert do
+      case UpstreamCaCertificate.destroy(cert, authorize?: false) do
+        :ok ->
+          socket =
+            socket
+            |> load_ca_certificates(tenant)
+            |> notify_success("CA certificate deleted successfully")
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete CA certificate #{cert.id}: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to delete CA certificate")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, notify_error(socket, "CA certificate not found")}
+    end
+  end
+
+  # Catch-all handler for events like stop_propagation that we don't need to handle
+  def handle_event("stop_propagation", _params, socket) do
+    {:noreply, socket}
   end
 
   defp load_tenant(tenant_id) do
@@ -1416,6 +2030,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp parse_list_field(_), do: []
+
+  defp parse_integer_field(nil), do: nil
+  defp parse_integer_field(""), do: nil
+
+  defp parse_integer_field(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _} -> int
+      :error -> nil
+    end
+  end
+
+  defp parse_integer_field(value) when is_integer(value), do: value
 
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
     errors
@@ -1582,11 +2208,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     query =
       TenantCertificate
       |> Ash.Query.for_read(:read)
-      |> Ash.Query.filter(tenant_id: tenant.id)
       |> Ash.Query.sort(inserted_at: :desc)
 
     certificates =
-      case Ash.read(query, authorize?: false) do
+      case Ash.read(query, authorize?: false, tenant: tenant.id) do
         {:ok, certs} -> certs
         _ -> []
       end
@@ -1594,6 +2219,33 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     socket
     |> assign(:certificates, certificates)
     |> assign(:has_certificates, length(certificates) > 0)
+  end
+
+  defp load_ca_certificates(socket, tenant) do
+    query =
+      UpstreamCaCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    ca_certificates =
+      case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false) do
+        {:ok, certs} ->
+          certs
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to load CA certificates for tenant #{tenant.id}: #{inspect(error)}"
+          )
+
+          []
+      end
+
+    assign(socket, :ca_certificates, ca_certificates)
+  end
+
+  defp upload_ca_certificate(_params, _tenant_id) do
+    # TODO: This function needs to be implemented once the CA certificate upload UI is ready
+    {:error, "CA certificate upload not yet implemented"}
   end
 
   defp generate_and_save_certificate(params, tenant_id) do
@@ -1680,4 +2332,154 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         error
     end
   end
+
+  defp build_tenant_uri(tenant_id, params) do
+    # Filter out routing params (like "id") but keep other query params
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/tenants/#{tenant_id}?" <> URI.encode_query(query_params)
+    else
+      "/tenants/#{tenant_id}"
+    end
+  end
+
+  # Helper function to count data older than retention policy and total count
+  defp count_data_stats(tenant) do
+    try do
+      stats = %{
+        http_exchanges:
+          count_resource_stats(
+            ReactiveProxy.Proxy.HttpExchange,
+            tenant,
+            tenant.retention_http_exchanges_days,
+            :requested_at
+          ),
+        websocket_sessions:
+          count_resource_stats(
+            ReactiveProxy.Proxy.WebSocketSession,
+            tenant,
+            tenant.retention_websocket_sessions_days,
+            :connected_at
+          ),
+        websocket_messages:
+          count_resource_stats(
+            ReactiveProxy.Proxy.WebSocketMessage,
+            tenant,
+            tenant.retention_websocket_sessions_days,
+            :timestamp
+          ),
+        rule_executions:
+          count_resource_stats(
+            ReactiveProxy.Proxy.RuleExecution,
+            tenant,
+            tenant.retention_rule_executions_days,
+            :inserted_at
+          ),
+        passthrough_stats:
+          count_resource_stats(
+            ReactiveProxy.Proxy.PassthroughStats,
+            tenant,
+            tenant.retention_passthrough_stats_days,
+            :period_start
+          ),
+        certificate_errors:
+          count_resource_stats(
+            ReactiveProxy.SSL.CertificateError,
+            tenant,
+            tenant.retention_certificate_errors_days,
+            :occurred_at
+          )
+      }
+
+      {:ok, stats}
+    rescue
+      error ->
+        Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp count_resource_stats(resource_module, tenant, retention_days, timestamp_field) do
+    try do
+      # Special handling for WebSocketMessage which doesn't have tenant_id
+      # It needs to filter through the session relationship
+      is_websocket_message = resource_module == ReactiveProxy.Proxy.WebSocketMessage
+
+      # Count total records
+      total_query =
+        if is_websocket_message do
+          resource_module
+          |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
+        else
+          resource_module |> Ash.Query.new()
+        end
+
+      total_count =
+        if is_websocket_message do
+          Ash.count!(total_query, authorize?: false)
+        else
+          Ash.count!(total_query, authorize?: false, tenant: tenant.id)
+        end
+
+      # Count old records if retention policy is set
+      old_count =
+        if is_nil(retention_days) || retention_days == 0 do
+          0
+        else
+          # Use midnight cutoff to match cleanup worker behavior
+          cutoff_date =
+            Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+
+          old_query =
+            if is_websocket_message do
+              resource_module
+              |> Ash.Query.filter(
+                expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
+              )
+            else
+              resource_module
+              |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
+            end
+
+          if is_websocket_message do
+            Ash.count!(old_query, authorize?: false)
+          else
+            Ash.count!(old_query, authorize?: false, tenant: tenant.id)
+          end
+        end
+
+      result = %{total: total_count, old: old_count, retention_days: retention_days}
+
+      Logger.debug(
+        "Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}"
+      )
+
+      result
+    rescue
+      error ->
+        Logger.warning(
+          "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
+        )
+
+        %{total: 0, old: 0, retention_days: retention_days}
+    end
+  end
+
+  # Helper function to extract query string from current_uri for use in navigation links
+  defp get_query_string(current_uri) when is_binary(current_uri) do
+    uri = URI.parse(current_uri)
+    if uri.query, do: "?" <> uri.query, else: ""
+  end
+
+  defp get_query_string(_), do: ""
 end

@@ -22,43 +22,6 @@ import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
 
-// Simple hook to load saved filters when LiveView mounts fresh
-const FilterPersistenceHook = {
-  mounted() {
-    // Only load from sessionStorage if URL has no query params
-    const hasUrlParams = window.location.search.length > 1;
-    if (hasUrlParams) return; // URL params take precedence
-    
-    const savedState = sessionStorage.getItem('proxyMonitorFilters');
-    if (!savedState) return;
-    
-    try {
-      const filterState = JSON.parse(savedState);
-      const params = new URLSearchParams();
-      
-      // Convert saved state to URL params and navigate
-      Object.entries(filterState).forEach(([key, value]) => {
-        if (key === 'methods' && Array.isArray(value) && value.length > 0) {
-          value.forEach(method => params.append('methods[]', method));
-        } else if (value && value !== '' && value !== '100' && key !== 'methods') {
-          params.set(key, value);
-        }
-      });
-      
-      if (params.toString()) {
-        const newUrl = '/monitor?' + params.toString();
-        console.log('Loading saved filters from sessionStorage:', newUrl);
-        window.history.replaceState(null, '', newUrl);
-        // Trigger a page reload to pick up the new URL params
-        window.location.reload();
-      }
-    } catch (error) {
-      console.error('Error loading saved filters:', error);
-      sessionStorage.removeItem('proxyMonitorFilters');
-    }
-  }
-};
-
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
   mounted() {
@@ -95,28 +58,159 @@ const DownloadHook = {
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 
+/**
+ * Colorizes JSON content with syntax highlighting using HTML spans.
+ * This function applies CSS classes for different JSON elements:
+ * - .json-key: property names
+ * - .json-string: string values
+ * - .json-number: numeric values
+ * - .json-boolean: true/false
+ * - .json-null: null values
+ * - .json-bracket: {}, []
+ */
+function colorizeJSON(jsonString) {
+  if (!jsonString || typeof jsonString !== 'string') {
+    return jsonString || '';
+  }
+
+  // Build result as we process character by character
+  let result = '';
+  let i = 0;
+  const len = jsonString.length;
+
+  while (i < len) {
+    const char = jsonString[i];
+
+    // Handle strings (quoted content)
+    if (char === '"') {
+      let stringContent = '"';
+      i++;
+
+      // Collect the string content, handling escaped quotes
+      while (i < len) {
+        const c = jsonString[i];
+        stringContent += c;
+
+        if (c === '\\' && i + 1 < len) {
+          // Skip escaped character
+          i++;
+          stringContent += jsonString[i];
+        } else if (c === '"') {
+          // End of string
+          i++;
+          break;
+        }
+        i++;
+      }
+
+      // Check if this string is a property name (followed by colon)
+      let j = i;
+      while (j < len && /\s/.test(jsonString[j])) j++;
+
+      const isKey = j < len && jsonString[j] === ':';
+      const escapedString = stringContent
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+      if (isKey) {
+        result += '<span class="json-key">' + escapedString + '</span>';
+      } else {
+        result += '<span class="json-string">' + escapedString + '</span>';
+      }
+      continue;
+    }
+
+    // Handle numbers
+    if (/\d/.test(char) || (char === '-' && i + 1 < len && /\d/.test(jsonString[i + 1]))) {
+      let numStr = '';
+      while (i < len && /[\d.eE+\-]/.test(jsonString[i])) {
+        numStr += jsonString[i];
+        i++;
+      }
+      result += '<span class="json-number">' + numStr + '</span>';
+      continue;
+    }
+
+    // Handle booleans and null
+    if (char === 't' && jsonString.substr(i, 4) === 'true') {
+      result += '<span class="json-boolean">true</span>';
+      i += 4;
+      continue;
+    }
+    if (char === 'f' && jsonString.substr(i, 5) === 'false') {
+      result += '<span class="json-boolean">false</span>';
+      i += 5;
+      continue;
+    }
+    if (char === 'n' && jsonString.substr(i, 4) === 'null') {
+      result += '<span class="json-null">null</span>';
+      i += 4;
+      continue;
+    }
+
+    // Handle brackets and braces
+    if (char === '{' || char === '}' || char === '[' || char === ']') {
+      result += '<span class="json-bracket">' + char + '</span>';
+      i++;
+      continue;
+    }
+
+    // Handle other characters (whitespace, commas, colons, etc.)
+    if (char === '<') {
+      result += '&lt;';
+    } else if (char === '>') {
+      result += '&gt;';
+    } else if (char === '&') {
+      result += '&amp;';
+    } else {
+      result += char;
+    }
+    i++;
+  }
+
+  return result;
+}
+
 // Hook to handle body display and prettification
 const BodyDisplay = {
   mounted() {
-    
+
     // Check if content is already prettified from server-side render
     const isPrettifiedAttr = this.el.dataset.isPrettified;
     this.isPrettified = isPrettifiedAttr === 'true';
-    
-    
+
+    // Check if this is JSON content
+    const isJSONAttr = this.el.dataset.isJson;
+    this.isJSON = isJSONAttr === 'true';
+
     if (this.isPrettified) {
       // Content is already prettified, we need to get the original from data attribute
-      this.originalContent = this.el.dataset.originalContent || this.el.innerHTML;
-      this.prettifiedContent = this.el.innerHTML;
+      this.originalContent = this.el.dataset.originalContent || this.el.textContent;
+
+      // Apply syntax highlighting if it's JSON
+      if (this.isJSON) {
+        const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+        this.prettifiedContent = colorized;
+      } else {
+        this.prettifiedContent = this.el.innerHTML;
+      }
     } else {
       // Content is raw, store it as original
-      this.originalContent = this.el.innerHTML;
+      this.originalContent = this.el.textContent;
       this.prettifiedContent = null;
+
+      // Even if not prettified initially, if it's JSON we should apply colors
+      if (this.isJSON) {
+        const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+      }
     }
-    
+
     this.originalTextContent = this.el.textContent;
     this.isExpanded = false;
-    
+
     // Check if there's nested JSON from data attribute
     const hasNestedAttr = this.el.dataset.hasNested;
     this.hasNested = hasNestedAttr === 'true';
@@ -131,10 +225,12 @@ const BodyDisplay = {
         if (payload.is_expanded) {
           // Handle expanded nested JSON
           if (!this.isPrettified) {
-            this.originalContent = this.el.innerHTML;
+            this.originalContent = this.el.textContent;
             this.originalTextContent = this.el.textContent;
           }
-          this.el.innerHTML = payload.content;
+          // Apply syntax highlighting to expanded JSON
+          const colorized = colorizeJSON(payload.content);
+          this.el.innerHTML = colorized;
           this.isPrettified = true;
           this.isExpanded = true;
           
@@ -176,16 +272,18 @@ const BodyDisplay = {
           
         } else if (payload.is_prettified && !this.isExpanded) {
           // Handle regular prettification
-          
+
           if (payload.content) {
             // Server sent new prettified content
             if (!this.isPrettified) {
-              this.originalContent = this.el.innerHTML;
+              this.originalContent = this.el.textContent;
               this.originalTextContent = this.el.textContent;
             }
-            
-            this.el.innerHTML = payload.content;
-            this.prettifiedContent = payload.content;
+
+            // Apply syntax highlighting to JSON content
+            const colorized = colorizeJSON(payload.content);
+            this.el.innerHTML = colorized;
+            this.prettifiedContent = colorized;
           } else {
             // Server just sent toggle command, restore from stored prettified content
             
@@ -233,8 +331,11 @@ const BodyDisplay = {
           
         } else if (payload.is_prettified === false) {
           // Show original content (RAW) - explicit check for false
-          
-          this.el.innerHTML = this.originalContent;
+
+          if (this.originalContent) {
+            this.el.textContent = this.originalContent;
+          }
+
           this.isPrettified = false;
           this.isExpanded = false;
           
@@ -311,10 +412,33 @@ const BodyDisplay = {
   updated() {
     // Check if prettified state changed in data attribute
     const isPrettifiedAttr = this.el.dataset.isPrettified;
-    const wasPrettified = this.isPrettified;
+    const isJSONAttr = this.el.dataset.isJson;
+
     this.isPrettified = isPrettifiedAttr === 'true';
-    
-    if (wasPrettified !== this.isPrettified) {
+    this.isJSON = isJSONAttr === 'true';
+
+    // Check if content needs colorization
+    // If it's prettified JSON but doesn't have our color spans, we need to colorize
+    if (this.isPrettified && this.isJSON) {
+      const hasColorSpans = this.el.innerHTML.includes('class="json-');
+      const currentTextContent = this.el.textContent;
+      const contentChanged = this.originalTextContent !== currentTextContent;
+
+      console.log('[BodyDisplay] updated:', {
+        id: this.el.id,
+        hasColorSpans,
+        contentChanged,
+        textContentLength: currentTextContent.length
+      });
+
+      // Apply colorization if we don't have color spans OR if content changed
+      if (!hasColorSpans || contentChanged) {
+        console.log('[BodyDisplay] Applying colorization in updated()');
+        this.originalTextContent = currentTextContent;
+        const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+        this.prettifiedContent = colorized;
+      }
     }
   }
 };
@@ -324,6 +448,11 @@ const RuleRowExpander = {
   mounted() {
     // Handle click events on rows
     this.el.addEventListener("click", (e) => {
+      // Ignore clicks on elements with data-no-expand attribute
+      if (e.target.closest("[data-no-expand]")) {
+        return;
+      }
+
       // Check if we clicked on the collapse button
       const collapseBtn = e.target.closest(".collapse-btn");
 
@@ -382,24 +511,29 @@ const RowExpander = {
   mounted() {
     // Handle click events on rows
     this.el.addEventListener("click", (e) => {
+      // Ignore clicks on elements with data-no-expand attribute
+      if (e.target.closest("[data-no-expand]")) {
+        return;
+      }
+
       // Check if we clicked on the collapse button
       const collapseBtn = e.target.closest(".collapse-btn");
-      
+
       if (collapseBtn) {
         // Handle collapse button click
         const tr = collapseBtn.closest("tr");
         const detailsDiv = tr.querySelector(".row-details");
         const rowId = tr.getAttribute("data-row-id");
-        
+
         detailsDiv.style.display = "none";
         tr.classList.remove("bg-white", "dark:bg-gray-800");
         tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
-        
+
         // Notify server
         this.pushEvent("client_collapsed_row", {id: rowId});
         return;
       }
-      
+
       // Check if we clicked on the main row content
       const mainRowContent = e.target.closest(".main-row-content");
       if (!mainRowContent) return;
@@ -726,7 +860,6 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {
     ...colocatedHooks,
     ...MishkaComponents,
-    FilterPersistence: FilterPersistenceHook,
     Download: DownloadHook,
     RowExpander: RowExpander,
     RuleRowExpander: RuleRowExpander,
@@ -754,162 +887,180 @@ liveSocket.connect();
 window.liveSocket = liveSocket;
 
 // Keyboard shortcuts for navigation
-window.addEventListener("keydown", function(event) {
-  // Don't trigger shortcuts when user is typing in form fields
-  const activeElement = document.activeElement;
-  const isInputField = activeElement && (
-    activeElement.tagName === 'INPUT' || 
-    activeElement.tagName === 'TEXTAREA' || 
-    activeElement.isContentEditable ||
-    activeElement.tagName === 'SELECT'
-  );
-  
-  if (isInputField) {
-    return;
-  }
+(function() {
+  let tPressed = false;
+  let tTimeout = null;
+  let nPressed = false;
+  let nTimeout = null;
 
-  // Handle navigation shortcuts
-  const key = event.key.toLowerCase();
-  if ((key === 'm' || key === 's' || key === 'h') && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    console.log('Keyboard shortcut triggered:', key); // Debug log
-    event.preventDefault();
-    
-    // Filter state is now persisted in URL parameters automatically
-    
-    // Find and click the navigation links to trigger Phoenix LiveView navigation
-    if (key === 'm' && !window.location.pathname.includes('/monitor')) {
-      // If we're navigating back to monitor from another page, preserve filter state
-      const savedFilters = sessionStorage.getItem('proxyMonitorFilters');
-      let targetUrl = '/monitor';
-      
-      if (savedFilters) {
-        try {
-          const filters = JSON.parse(savedFilters);
-          const params = new URLSearchParams();
-          
-          // Add non-empty filter values to URL params
-          Object.entries(filters).forEach(([key, value]) => {
-            if (key === 'methods' && Array.isArray(value) && value.length > 0) {
-              value.forEach(method => params.append('methods[]', method));
-            } else if (value && value !== '' && value !== '100' && key !== 'methods') {
-              params.set(key, value);
-            }
-          });
-          
-          if (params.toString()) {
-            targetUrl += '?' + params.toString();
-          }
-        } catch (e) {
-          console.warn('Error parsing saved filters:', e);
-        }
-      }
-      
-      // Use window.location instead of clicking link to preserve query params
-      window.location.href = targetUrl;
-      console.log('Navigating to monitor with filters:', targetUrl);
-      
-    } else if (key === 's' && !window.location.pathname.includes('/settings')) {
-      // Save current filter state if on monitor page
-      if (window.location.pathname.includes('/monitor')) {
-        const currentParams = new URLSearchParams(window.location.search);
-        const filterState = {};
-        
-        // Save current URL parameters to sessionStorage
-        currentParams.forEach((value, key) => {
-          if (key === 'methods[]') {
-            if (!filterState.methods) filterState.methods = [];
-            filterState.methods.push(value);
-          } else {
-            filterState[key] = value;
-          }
+  window.addEventListener("keydown", function(event) {
+    // Don't trigger shortcuts when user is typing in form fields
+    const activeElement = document.activeElement;
+    const isInputField = activeElement && (
+      activeElement.tagName === 'INPUT' ||
+      activeElement.tagName === 'TEXTAREA' ||
+      activeElement.isContentEditable ||
+      activeElement.tagName === 'SELECT'
+    );
+
+    if (isInputField) {
+      return;
+    }
+
+    const key = event.key.toLowerCase();
+
+    // Handle 'n' for navigation (browser history)
+    if (key === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      nPressed = true;
+
+      // Reset after 1 second
+      if (nTimeout) clearTimeout(nTimeout);
+      nTimeout = setTimeout(() => {
+        nPressed = false;
+      }, 1000);
+      return;
+    }
+
+    // Handle navbar navigation shortcuts (after n)
+    if (nPressed) {
+      if (key === 'l' || key === 'h') {
+        event.preventDefault();
+        nPressed = false;
+        if (nTimeout) clearTimeout(nTimeout);
+
+        // Get all navigation links with keyboard shortcuts from the navbar
+        const navLinks = Array.from(document.querySelectorAll('header.navbar ul li a')).filter(link => {
+          const href = link.getAttribute('href');
+          // Only include links that start with / and have kbd shortcuts inside
+          return href && href.startsWith('/') && !href.includes('/sign-out') && !href.includes('/tenants/') && link.querySelector('kbd');
         });
-        
-        if (Object.keys(filterState).length > 0) {
-          sessionStorage.setItem('proxyMonitorFilters', JSON.stringify(filterState));
-          console.log('Saved filter state for later:', filterState);
-        }
-      }
-      
-      const settingsLink = document.querySelector('a[href="/settings"]');
-      console.log('Settings link found:', settingsLink); // Debug log
-      if (settingsLink) {
-        settingsLink.click();
-      }
-    } else if (key === 'h' && !window.location.pathname.includes('/search')) {
-      // Navigate to search page
-      const searchLink = document.querySelector('a[href="/search"]');
-      console.log('Search link found:', searchLink); // Debug log
-      if (searchLink) {
-        searchLink.click();
-      }
-    }
-  }
-});
 
-// Filter persistence is now handled entirely by LiveView using URL parameters
-// But we need to handle navigation link clicks to preserve state
+        if (navLinks.length === 0) return;
 
-// Handle navigation link clicks
-document.addEventListener('DOMContentLoaded', function() {
-  // Handle monitor link clicks
-  document.addEventListener('click', function(e) {
-    const target = e.target.closest('a[href="/monitor"]');
-    if (target && !window.location.pathname.includes('/monitor')) {
-      e.preventDefault();
-      
-      // If we're navigating back to monitor from another page, preserve filter state
-      const savedFilters = sessionStorage.getItem('proxyMonitorFilters');
-      let targetUrl = '/monitor';
-      
-      if (savedFilters) {
-        try {
-          const filters = JSON.parse(savedFilters);
-          const params = new URLSearchParams();
-          
-          // Add non-empty filter values to URL params
-          Object.entries(filters).forEach(([key, value]) => {
-            if (key === 'methods' && Array.isArray(value) && value.length > 0) {
-              value.forEach(method => params.append('methods[]', method));
-            } else if (value && value !== '' && value !== '100' && key !== 'methods') {
-              params.set(key, value);
-            }
-          });
-          
-          if (params.toString()) {
-            targetUrl += '?' + params.toString();
-          }
-        } catch (e) {
-          console.warn('Error parsing saved filters:', e);
-        }
-      }
-      
-      console.log('Monitor link clicked, navigating to:', targetUrl);
-      window.location.href = targetUrl;
-    }
-    
-    // Handle settings link clicks - save current state if on monitor page
-    const settingsTarget = e.target.closest('a[href="/settings"]');
-    if (settingsTarget && window.location.pathname.includes('/monitor')) {
-      const currentParams = new URLSearchParams(window.location.search);
-      const filterState = {};
-      
-      // Save current URL parameters to sessionStorage
-      currentParams.forEach((value, key) => {
-        if (key === 'methods[]') {
-          if (!filterState.methods) filterState.methods = [];
-          filterState.methods.push(value);
+        // Find current page
+        let currentIndex = navLinks.findIndex(link => {
+          const href = link.getAttribute('href');
+          const path = href.split('?')[0]; // Remove query params
+
+          // Check for exact match or prefix match
+          if (window.location.pathname === path) return true;
+          if (path !== '/' && window.location.pathname.startsWith(path)) return true;
+          return false;
+        });
+
+        // Calculate target index with wrapping
+        let targetIndex;
+        if (currentIndex === -1) {
+          // Not on a navbar page, go to first or last depending on direction
+          targetIndex = key === 'h' ? navLinks.length - 1 : 0;
         } else {
-          filterState[key] = value;
+          if (key === 'h') {
+            // nh = nav left - previous page (vim: h=left)
+            targetIndex = currentIndex > 0 ? currentIndex - 1 : navLinks.length - 1;
+          } else {
+            // nl = nav right - next page (vim: l=right)
+            targetIndex = currentIndex < navLinks.length - 1 ? currentIndex + 1 : 0;
+          }
         }
-      });
-      
-      if (Object.keys(filterState).length > 0) {
-        sessionStorage.setItem('proxyMonitorFilters', JSON.stringify(filterState));
-        console.log('Settings link clicked, saved filter state:', filterState);
+
+        // Navigate to target page
+        if (navLinks[targetIndex]) {
+          navLinks[targetIndex].click();
+        }
+        return;
+      }
+    }
+
+    // Handle 't' for tab navigation on monitor page
+    if (key === 't' && !event.ctrlKey && !event.metaKey && !event.altKey && window.location.pathname.includes('/monitor')) {
+      event.preventDefault();
+      tPressed = true;
+
+      // Reset after 1 second
+      if (tTimeout) clearTimeout(tTimeout);
+      tTimeout = setTimeout(() => {
+        tPressed = false;
+      }, 1000);
+      return;
+    }
+
+    // Handle monitor tab shortcuts (only on monitor page after t)
+    if (tPressed && window.location.pathname.includes('/monitor')) {
+      if (key === 'l' || key === 'h') {
+        event.preventDefault();
+        tPressed = false;
+        if (tTimeout) clearTimeout(tTimeout);
+
+        // Get all tab buttons in order
+        const tabButtons = Array.from(document.querySelectorAll('button[phx-value-tab]'));
+
+        // Find current active tab
+        const activeTab = tabButtons.find(btn =>
+          btn.classList.contains('border-blue-500') ||
+          btn.classList.contains('text-blue-600')
+        );
+
+        if (activeTab) {
+          const currentIndex = tabButtons.indexOf(activeTab);
+
+          // Navigate left (th) or right (tl) - vim style (h=left, l=right)
+          let targetIndex;
+          if (key === 'h') {
+            // th = tab left - previous tab (wrap around to last if at first)
+            targetIndex = currentIndex > 0 ? currentIndex - 1 : tabButtons.length - 1;
+          } else {
+            // tl = tab right - next tab (wrap around to first if at last)
+            targetIndex = currentIndex < tabButtons.length - 1 ? currentIndex + 1 : 0;
+          }
+
+          tabButtons[targetIndex].click();
+        }
+        return;
+      }
+    }
+
+    // Handle navigation shortcuts - query params are automatically preserved through navbar links
+    // L = Monitor, S = Search, M = Mocks, R = Rules, A = Admin, P = Settings
+    const validKeys = ['l', 's', 'm', 'r', 'a', 'p'];
+
+    if (validKeys.includes(key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+
+      if (key === 'l' && !window.location.pathname.includes('/monitor')) {
+        const monitorLink = document.querySelector('a[href^="/monitor"]');
+        if (monitorLink) {
+          monitorLink.click();
+        }
+      } else if (key === 's' && !window.location.pathname.includes('/search')) {
+        const searchLink = document.querySelector('a[href^="/search"]');
+        if (searchLink) {
+          searchLink.click();
+        }
+      } else if (key === 'm' && !window.location.pathname.includes('/mocks')) {
+        const mocksLink = document.querySelector('a[href^="/mocks"]');
+        if (mocksLink) {
+          mocksLink.click();
+        }
+      } else if (key === 'r' && !window.location.pathname.includes('/routing-rules')) {
+        const rulesLink = document.querySelector('a[href^="/routing-rules"]');
+        if (rulesLink) {
+          rulesLink.click();
+        }
+      } else if (key === 'a' && !window.location.pathname.includes('/admin')) {
+        const adminLink = document.querySelector('a[href^="/admin"]');
+        if (adminLink) {
+          adminLink.click();
+        }
+      } else if (key === 'p' && !window.location.pathname.includes('/settings')) {
+        const settingsLink = document.querySelector('a[href^="/settings"]');
+        if (settingsLink) {
+          settingsLink.click();
+        }
       }
     }
   });
-});
+})();
 // The lines below enable quality of life phoenix_live_reload
 // development features:
 //

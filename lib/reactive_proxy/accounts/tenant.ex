@@ -34,6 +34,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     define :get_by_id
   end
 
+  # validations do
+  #   validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_rate_limits/2]}
+  # end
+
   actions do
     defaults [:read, :destroy]
 
@@ -48,13 +52,78 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :ignored_hosts,
+        :recording_mode,
+        :recorded_hosts,
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
-        :protocol_preference
+        :protocol_preference,
+        :client_protocol_preference,
+        :websocket_enabled,
+        :retry_policy,
+        :ssl_verification_mode,
+        :ssl_skip_verification_hostnames,
+        :retention_http_exchanges_days,
+        :retention_websocket_sessions_days,
+        :retention_rule_executions_days,
+        :retention_passthrough_stats_days,
+        :retention_certificate_errors_days,
+        :max_http_exchanges_storage_mb,
+        :max_websocket_messages_storage_mb,
+        # Rate limiting fields
+        :rate_limit_enabled,
+        :rate_limit_http_per_second,
+        :rate_limit_http_per_minute,
+        :rate_limit_http_per_hour,
+        :rate_limit_http_per_day,
+        :rate_limit_http_per_week,
+        :rate_limit_http_per_month,
+        :rate_limit_websocket_per_second,
+        :rate_limit_websocket_per_minute,
+        :rate_limit_websocket_per_hour,
+        :rate_limit_websocket_per_day,
+        :rate_limit_websocket_per_week,
+        :rate_limit_websocket_per_month,
+        :rate_limit_persist_second,
+        :rate_limit_persist_minute,
+        :rate_limit_persist_hour,
+        :rate_limit_persist_day,
+        :rate_limit_persist_week,
+        :rate_limit_persist_month
       ]
+
+      # Apply default settings from configuration for any fields not explicitly provided
+      change fn changeset, _context ->
+        defaults = ReactiveProxy.Settings.Defaults.all()
+
+        # Get the attributes that were explicitly provided in params
+        # params contains the raw input before processing (keys can be atoms or strings)
+        provided_attrs =
+          case changeset.params do
+            nil ->
+              MapSet.new()
+
+            params ->
+              params
+              |> Map.keys()
+              |> Enum.map(fn
+                key when is_atom(key) -> key
+                key when is_binary(key) -> String.to_existing_atom(key)
+              end)
+              |> MapSet.new()
+          end
+
+        Enum.reduce(defaults, changeset, fn {field, default_value}, acc ->
+          # Only apply default if the field was not explicitly provided in the input
+          if MapSet.member?(provided_attrs, field) do
+            acc
+          else
+            Ash.Changeset.change_attribute(acc, field, default_value)
+          end
+        end)
+      end
     end
 
     update :update do
@@ -68,12 +137,46 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :mask_body_patterns,
         :allow_filter_on_masked_data,
         :ignored_hosts,
+        :recording_mode,
+        :recorded_hosts,
         :redaction_enabled,
         :redact_headers,
         :redact_query_params,
         :redact_body_patterns,
         :save_large_payload_to_file_domains,
-        :protocol_preference
+        :protocol_preference,
+        :client_protocol_preference,
+        :websocket_enabled,
+        :retry_policy,
+        :ssl_verification_mode,
+        :ssl_skip_verification_hostnames,
+        :retention_http_exchanges_days,
+        :retention_websocket_sessions_days,
+        :retention_rule_executions_days,
+        :retention_passthrough_stats_days,
+        :retention_certificate_errors_days,
+        :max_http_exchanges_storage_mb,
+        :max_websocket_messages_storage_mb,
+        # Rate limiting fields
+        :rate_limit_enabled,
+        :rate_limit_http_per_second,
+        :rate_limit_http_per_minute,
+        :rate_limit_http_per_hour,
+        :rate_limit_http_per_day,
+        :rate_limit_http_per_week,
+        :rate_limit_http_per_month,
+        :rate_limit_websocket_per_second,
+        :rate_limit_websocket_per_minute,
+        :rate_limit_websocket_per_hour,
+        :rate_limit_websocket_per_day,
+        :rate_limit_websocket_per_week,
+        :rate_limit_websocket_per_month,
+        :rate_limit_persist_second,
+        :rate_limit_persist_minute,
+        :rate_limit_persist_hour,
+        :rate_limit_persist_day,
+        :rate_limit_persist_week,
+        :rate_limit_persist_month
       ]
     end
 
@@ -162,6 +265,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
+    attribute :recording_mode, :atom do
+      description "Recording mode: :record_all (default, record everything except ignored_hosts) or :record_selected (record only recorded_hosts)"
+      default :record_all
+      public? true
+      constraints one_of: [:record_all, :record_selected]
+    end
+
+    attribute :recorded_hosts, {:array, :string} do
+      description "List of hostnames that should be recorded (only used when recording_mode is :record_selected)"
+      default []
+      public? true
+    end
+
     # Redaction settings (permanent data removal)
     attribute :redaction_enabled, :boolean do
       description "Enable permanent redaction of sensitive data before storage"
@@ -200,6 +316,227 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints one_of: [:auto, :http1]
     end
 
+    attribute :client_protocol_preference, :atom do
+      description "HTTP protocol preference for client connections to proxy (auto, http1_only)"
+      default :http1_only
+      public? true
+      constraints one_of: [:auto, :http1_only]
+    end
+
+    attribute :websocket_enabled, :boolean do
+      description "Enable WebSocket support for this tenant"
+      default false
+      public? true
+    end
+
+    attribute :retry_policy, :atom do
+      description "HTTP retry policy for connection errors (disabled, safe, idempotent, all_methods)"
+      default :safe
+      public? true
+      constraints one_of: [:disabled, :safe, :idempotent, :all_methods]
+    end
+
+    # SSL/TLS certificate verification settings
+    attribute :ssl_verification_mode, :atom do
+      description "SSL certificate verification mode (verify_peer, verify_peer_custom_ca, verify_none)"
+      default :verify_peer
+      public? true
+      constraints one_of: [:verify_peer, :verify_peer_custom_ca, :verify_none]
+    end
+
+    attribute :ssl_skip_verification_hostnames, {:array, :string} do
+      description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
+      default []
+      public? true
+    end
+
+    # Data retention and cleanup settings
+    attribute :retention_http_exchanges_days, :integer do
+      description "Number of days to retain HTTP exchanges (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_websocket_sessions_days, :integer do
+      description "Number of days to retain WebSocket sessions (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_rule_executions_days, :integer do
+      description "Number of days to retain rule executions (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_passthrough_stats_days, :integer do
+      description "Number of days to retain passthrough statistics (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_certificate_errors_days, :integer do
+      description "Number of days to retain certificate errors (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :max_http_exchanges_storage_mb, :integer do
+      description "Maximum storage for HTTP exchanges in MB (0 = disable limit, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :max_websocket_messages_storage_mb, :integer do
+      description "Maximum storage for WebSocket messages in MB (0 = disable limit, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    # Rate limiting attributes
+    attribute :rate_limit_enabled, :boolean do
+      description "Enable rate limiting for this tenant"
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    # HTTP rate limit thresholds
+    attribute :rate_limit_http_per_second, :integer do
+      description "Maximum HTTP requests per second"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_minute, :integer do
+      description "Maximum HTTP requests per minute"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_hour, :integer do
+      description "Maximum HTTP requests per hour"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_day, :integer do
+      description "Maximum HTTP requests per day"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_week, :integer do
+      description "Maximum HTTP requests per week"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_http_per_month, :integer do
+      description "Maximum HTTP requests per month"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    # WebSocket rate limit thresholds
+    attribute :rate_limit_websocket_per_second, :integer do
+      description "Maximum WebSocket messages per second"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_minute, :integer do
+      description "Maximum WebSocket messages per minute"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_hour, :integer do
+      description "Maximum WebSocket messages per hour"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_day, :integer do
+      description "Maximum WebSocket messages per day"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_week, :integer do
+      description "Maximum WebSocket messages per week"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    attribute :rate_limit_websocket_per_month, :integer do
+      description "Maximum WebSocket messages per month"
+      allow_nil? true
+      public? true
+      constraints min: 1
+    end
+
+    # Persistence configuration (which counters survive restarts)
+    attribute :rate_limit_persist_second, :boolean do
+      description "Persist per-second counters across restarts"
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    attribute :rate_limit_persist_minute, :boolean do
+      description "Persist per-minute counters across restarts"
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    attribute :rate_limit_persist_hour, :boolean do
+      description "Persist per-hour counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :rate_limit_persist_day, :boolean do
+      description "Persist per-day counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :rate_limit_persist_week, :boolean do
+      description "Persist per-week counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :rate_limit_persist_month, :boolean do
+      description "Persist per-month counters across restarts"
+      allow_nil? false
+      default true
+      public? true
+    end
+
     create_timestamp :inserted_at
     update_timestamp :updated_at
   end
@@ -212,6 +549,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :api_keys, ReactiveProxy.Accounts.ApiKey
     has_many :certificates, ReactiveProxy.SSL.TenantCertificate
 
+    # SSL/TLS certificate verification
+    has_many :ca_certificates, ReactiveProxy.Accounts.CaCertificate
+    has_many :certificate_errors, ReactiveProxy.Proxy.CertificateError
+
     # For AshAuthentication API key strategy
     has_many :valid_api_keys, ReactiveProxy.Accounts.ApiKey do
       filter expr(valid)
@@ -220,5 +561,39 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   identities do
     identity :unique_name, [:name]
+  end
+
+  # Custom validation function for rate limits
+  def validate_rate_limits(changeset, _context) do
+    rate_limit_enabled = Ash.Changeset.get_attribute(changeset, :rate_limit_enabled)
+
+    if rate_limit_enabled do
+      # Check if at least one limit is set
+      has_http_limit =
+        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_second) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_minute) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_hour) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_day) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_week) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_month)
+
+      has_websocket_limit =
+        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_second) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_minute) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_hour) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_day) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_week) ||
+          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_month)
+
+      if has_http_limit || has_websocket_limit do
+        :ok
+      else
+        {:error,
+         field: :rate_limit_enabled,
+         message: "At least one rate limit must be configured when rate limiting is enabled"}
+      end
+    else
+      :ok
+    end
   end
 end

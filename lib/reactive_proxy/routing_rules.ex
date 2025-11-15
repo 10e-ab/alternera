@@ -127,6 +127,25 @@ defmodule ReactiveProxy.RoutingRules do
   end
 
   @doc """
+  Checks if any enabled routing rules exist for a tenant and optionally for a specific host.
+
+  Returns true if rules exist, false otherwise.
+  """
+  def has_rules?(tenant_id, host \\ nil) do
+    rules = get_cached_rules(tenant_id)
+
+    case host do
+      nil ->
+        # Just check if tenant has any rules
+        length(rules) > 0
+
+      host when is_binary(host) ->
+        # Check if any rule matches this host
+        Enum.any?(rules, &rule_matches_host?(&1, host))
+    end
+  end
+
+  @doc """
   Evaluates routing rules against a request to find matching rules.
 
   Returns a list of matching rules sorted by priority.

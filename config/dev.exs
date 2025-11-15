@@ -68,28 +68,16 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     patterns: [
       ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"priv/gettext/.*(po)$",
-      ~r"lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$",
-      # Add patterns to watch all lib files including proxy code
-      ~r"lib/reactive_proxy/.*(ex)$",
-      # Watch config files
-      ~r"config/.*(exs)$",
-      # Watch mix files
-      ~r"mix\.exs$"
+      ~r"lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
     ]
   ]
 
 # Enable dev routes for dashboard and mailbox
 config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
-# Configure logger with file backends
+# Configure logger level (backends configured in application.ex for Elixir 1.19+)
 config :logger,
-  level: :debug,
-  backends: [
-    :console,
-    {LoggerFileBackend, :debug_log},
-    {LoggerFileBackend, :info_log},
-    {LoggerFileBackend, :error_log}
-  ]
+  level: :debug
 
 # Console configuration
 config :logger, :console,
@@ -100,21 +88,21 @@ config :logger, :console,
 config :logger, :debug_log,
   path: "logs/debug.log",
   level: :debug,
-  format: "$time [$level] $message\n",
+  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Info log file configuration
 config :logger, :info_log,
   path: "logs/reactive_proxy.log",
   level: :info,
-  format: "$time [$level] $message\n",
+  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Error log file configuration
 config :logger, :error_log,
   path: "logs/error.log",
   level: :error,
-  format: "$time [$level] $message\n",
+  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Set a higher stacktrace during development. Avoid configuring such

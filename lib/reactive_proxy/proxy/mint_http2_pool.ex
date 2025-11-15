@@ -22,7 +22,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :requests,
     :connecting_from,
     :buffer,
-    :protocol
+    :protocol,
+    :last_used_at,
+    :timeout
   ]
 
   @default_timeout 30_000
@@ -46,13 +48,25 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   @doc """
   Make an HTTP request using the HTTP/2 connection.
+
+  ## Options
+
+  - `:timeout` - Request timeout in milliseconds (default: 30000)
+  - `:tenant_id` - Tenant ID for certificate verification
+  - `:response_callback` - Callback function for streaming responses. When provided,
+    the function will be called with `{:status, status}`, `{:headers, headers}`, and
+    `{:data, chunk}` tuples as the response streams in. Returns a summary with
+    `:bytes_received` instead of buffering the full body.
   """
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    response_callback = Keyword.get(opts, :response_callback)
 
     case :gen_statem.call(
            pool,
-           {:request, scheme, host, port, path, method, headers, body},
+           {:request, scheme, host, port, path, method, headers, body, tenant_id,
+            response_callback},
            timeout + 1000
          ) do
       {:ok, response} -> {:ok, response}
@@ -76,7 +90,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       requests: %{},
       connecting_from: nil,
       buffer: [],
-      protocol: nil
+      protocol: nil,
+      last_used_at: nil,
+      timeout: @default_timeout
     }
 
     {:ok, :disconnected, state}
@@ -86,13 +102,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   def disconnected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
         state
       ) do
     # Need to establish connection
     Logger.debug("HTTP/2 pool connecting to #{scheme}://#{host}:#{port}")
 
-    case establish_connection(scheme, host, port) do
+    case establish_connection(scheme, host, port, tenant_id) do
       {:ok, conn, "HTTP/1.1"} ->
         # Got HTTP/1.1 connection when we wanted HTTP/2
         # Close the connection and return error to trigger fallback
@@ -117,11 +133,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         case make_request(conn, path, method, headers, body) do
           {:ok, conn, ref} ->
-            # Track the request
+            # Track the request with callback info
+            request_state = %{
+              from: from,
+              meta: %{},
+              responses: [],
+              callback: response_callback,
+              bytes_received: 0
+            }
+
             new_state = %{
               new_state
               | conn: conn,
-                requests: Map.put(new_state.requests, ref, {from, %{}, []})
+                requests: Map.put(new_state.requests, ref, request_state)
             }
 
             {:next_state, :connected, new_state}
@@ -146,63 +170,101 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # State: connected - connection established and active
 
-  def connected({:call, from}, {:request, scheme, host, port, path, method, headers, body}, state) do
+  def connected(
+        {:call, from},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+        state
+      ) do
     # Verify we're connected to the right host
     if state.scheme == scheme and state.host == host and state.port == port do
-      # Check if this is actually an HTTP/1.1 connection
-      if state.protocol == "HTTP/1.1" do
-        # We have an HTTP/1.1 connection, trigger fallback
-        Mint.HTTP.close(state.conn)
-        Logger.debug("HTTP/2 pool has HTTP/1.1 connection, triggering fallback")
+      # Check if connection is still open
+      if state.conn && Mint.HTTP.open?(state.conn) do
+        # Check if this is actually an HTTP/1.1 connection
+        if state.protocol == "HTTP/1.1" do
+          # We have an HTTP/1.1 connection, trigger fallback
+          Mint.HTTP.close(state.conn)
+          Logger.debug("HTTP/2 pool has HTTP/1.1 connection, triggering fallback")
 
-        {:next_state, :disconnected, %{state | conn: nil},
-         {:reply, from,
-          {:error,
-           %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
-      else
-        # Make request on existing connection
-        case make_request(state.conn, path, method, headers, body) do
-          {:ok, conn, ref} ->
-            # Track the request
-            new_state = %{
-              state
-              | conn: conn,
-                requests: Map.put(state.requests, ref, {from, %{}, []})
-            }
+          {:next_state, :disconnected, %{state | conn: nil},
+           {:reply, from,
+            {:error,
+             %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
+        else
+          # Make request on existing connection
+          case make_request(state.conn, path, method, headers, body) do
+            {:ok, conn, ref} ->
+              # Track the request with callback info and update last used time
+              request_state = %{
+                from: from,
+                meta: %{},
+                responses: [],
+                callback: response_callback,
+                bytes_received: 0
+              }
 
-            {:keep_state, new_state}
+              new_state = %{
+                state
+                | conn: conn,
+                  requests: Map.put(state.requests, ref, request_state),
+                  last_used_at: System.monotonic_time()
+              }
 
-          {:error, conn, reason} ->
-            # Request failed, close connection
-            Logger.error("Request failed: #{inspect(reason)}")
-            Mint.HTTP.close(conn)
+              {:keep_state, new_state}
 
-            # Try to reconnect and retry
-            case establish_connection(scheme, host, port) do
-              {:ok, new_conn, protocol} ->
-                case make_request(new_conn, path, method, headers, body) do
-                  {:ok, new_conn2, ref} ->
-                    new_state = %{
-                      state
-                      | conn: new_conn2,
-                        protocol: protocol,
-                        requests: %{ref => {from, %{}, []}}
-                    }
+            {:error, conn, reason} ->
+              # Request failed, close connection
+              Logger.error("Request failed: #{inspect(reason)}")
+              Mint.HTTP.close(conn)
 
-                    {:keep_state, new_state}
+              # Try to reconnect and retry
+              case establish_connection(scheme, host, port, tenant_id) do
+                {:ok, new_conn, protocol} ->
+                  case make_request(new_conn, path, method, headers, body) do
+                    {:ok, new_conn2, ref} ->
+                      request_state = %{
+                        from: from,
+                        meta: %{},
+                        responses: [],
+                        callback: response_callback,
+                        bytes_received: 0
+                      }
 
-                  {:error, _, reason2} ->
-                    Mint.HTTP.close(new_conn)
+                      new_state = %{
+                        state
+                        | conn: new_conn2,
+                          protocol: protocol,
+                          requests: %{ref => request_state},
+                          last_used_at: System.monotonic_time()
+                      }
 
-                    {:next_state, :disconnected, %{state | conn: nil},
-                     [{:reply, from, {:error, reason2}}]}
-                end
+                      {:keep_state, new_state}
 
-              {:error, reason2} ->
-                {:next_state, :disconnected, %{state | conn: nil},
-                 [{:reply, from, {:error, reason2}}]}
-            end
+                    {:error, _, reason2} ->
+                      Mint.HTTP.close(new_conn)
+
+                      {:next_state, :disconnected, %{state | conn: nil},
+                       [{:reply, from, {:error, reason2}}]}
+                  end
+
+                {:error, reason2} ->
+                  {:next_state, :disconnected, %{state | conn: nil},
+                   [{:reply, from, {:error, reason2}}]}
+              end
+          end
         end
+      else
+        # Connection is closed, reconnect
+        Logger.debug("HTTP/2 connection is closed, reconnecting")
+        if state.conn, do: Mint.HTTP.close(state.conn)
+
+        new_state = %{state | conn: nil}
+
+        disconnected(
+          {:call, from},
+          {:request, scheme, host, port, path, method, headers, body, tenant_id,
+           response_callback},
+          new_state
+        )
       end
     else
       # Wrong host, need to reconnect
@@ -212,7 +274,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       disconnected(
         {:call, from},
-        {:request, scheme, host, port, path, method, headers, body},
+        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
         new_state
       )
     end
@@ -235,8 +297,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         # Reply to all pending requests with error
         replies =
-          Enum.map(new_state.requests, fn {_ref, {from, _, _}} ->
-            {:reply, from, {:error, reason}}
+          Enum.map(new_state.requests, fn {_ref, request_state} ->
+            {:reply, request_state.from, {:error, reason}}
           end)
 
         {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}, replies}
@@ -249,12 +311,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # Private functions
 
-  defp establish_connection(scheme, host, port) do
+  defp establish_connection(scheme, host, port, tenant_id) do
     conn_opts = [
       mode: :active,
       # Try HTTP/2 with fallback to HTTP/1.1
       protocols: [:http2, :http1],
-      transport_opts: transport_opts(scheme)
+      transport_opts: transport_opts(scheme, tenant_id, host)
     ]
 
     case Mint.HTTP.connect(scheme, host, port, conn_opts) do
@@ -275,7 +337,33 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
-  defp transport_opts(:https) do
+  defp transport_opts(:https, tenant_id, hostname)
+       when is_binary(tenant_id) and is_binary(hostname) do
+    # Get SSL options from CertificateVerifier
+    ssl_opts =
+      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+        {:ok, opts} ->
+          opts
+
+        {:error, reason} ->
+          Logger.warning(
+            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none."
+          )
+
+          [verify: :verify_none]
+      end
+
+    # Merge with HTTP/2-specific options
+    ssl_opts ++
+      [
+        versions: [:"tlsv1.2", :"tlsv1.3"],
+        reuse_sessions: true,
+        alpn_advertised_protocols: ["h2", "http/1.1"]
+      ]
+  end
+
+  defp transport_opts(:https, _tenant_id, _hostname) do
+    # Fallback when tenant_id or hostname not available
     [
       verify: :verify_none,
       versions: [:"tlsv1.2", :"tlsv1.3"],
@@ -284,7 +372,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     ]
   end
 
-  defp transport_opts(_), do: []
+  defp transport_opts(_scheme, _tenant_id, _hostname), do: []
 
   # List of headers that are forbidden in HTTP/2
   @forbidden_http2_headers [
@@ -304,6 +392,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Filter out HTTP/1.1-only headers that are forbidden in HTTP/2
     filtered_headers = filter_http2_headers(headers)
 
+    Logger.debug("[HTTP/2 Pool] Making request: method=#{method}, path=#{path}")
+    Logger.debug("[HTTP/2 Pool] Headers being sent to Mint: #{inspect(filtered_headers)}")
+
     case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
       {:ok, conn, ref} ->
         {:ok, conn, ref}
@@ -317,16 +408,23 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     Enum.reject(headers, fn {name, value} ->
       lower_name = String.downcase(name)
 
-      # Check if it's a forbidden header
-      if lower_name in @forbidden_http2_headers do
-        # Special case: "te: trailers" is allowed
-        if lower_name == "te" do
-          String.downcase(value) != "trailers"
-        else
+      cond do
+        # Check if it's a forbidden header
+        lower_name in @forbidden_http2_headers ->
+          # Special case: "te: trailers" is allowed
+          if lower_name == "te" do
+            String.downcase(value) != "trailers"
+          else
+            true
+          end
+
+        # Also filter out accept-encoding to avoid compressed responses
+        # that Chrome won't decompress
+        lower_name == "accept-encoding" ->
           true
-        end
-      else
-        false
+
+        true ->
+          false
       end
     end)
   end
@@ -341,8 +439,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     # Check for completed requests and send replies
     {completed, pending} =
-      Map.split_with(new_state.requests, fn {_ref, {_from, _meta, responses}} ->
-        Enum.any?(responses, fn
+      Map.split_with(new_state.requests, fn {_ref, request_state} ->
+        Enum.any?(request_state.responses, fn
           {:done, _} -> true
           _ -> false
         end)
@@ -350,9 +448,27 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     # Send replies for completed requests
     replies =
-      Enum.map(completed, fn {_ref, {from, meta, responses}} ->
-        response = build_response(meta, responses, state.protocol, state.host)
-        {:reply, from, {:ok, response}}
+      Enum.map(completed, fn {_ref, request_state} ->
+        response =
+          if request_state.callback do
+            # Streaming mode - return summary without body
+            build_streaming_response_summary(
+              request_state.meta,
+              request_state.bytes_received,
+              state.protocol,
+              state.host
+            )
+          else
+            # Buffered mode - return full response
+            build_response(
+              request_state.meta,
+              request_state.responses,
+              state.protocol,
+              state.host
+            )
+          end
+
+        {:reply, request_state.from, {:ok, response}}
       end)
 
     {:keep_state, %{new_state | requests: pending}, replies}
@@ -362,33 +478,62 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     Enum.reduce(responses, state, fn response, acc_state ->
       case response do
         {:status, ref, status} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            {from, Map.put(meta, :status, status), resps ++ [{:status, status}]}
+          update_request(acc_state, ref, fn request_state ->
+            # Call callback if present
+            if request_state.callback do
+              request_state.callback.({:status, status})
+            end
+
+            %{
+              request_state
+              | meta: Map.put(request_state.meta, :status, status),
+                responses: request_state.responses ++ [{:status, status}]
+            }
           end)
 
         {:headers, ref, headers} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            existing_headers = Map.get(meta, :headers, [])
+          update_request(acc_state, ref, fn request_state ->
+            # Call callback if present
+            if request_state.callback do
+              request_state.callback.({:headers, headers})
+            end
 
-            {from, Map.put(meta, :headers, existing_headers ++ headers),
-             resps ++ [{:headers, headers}]}
+            existing_headers = Map.get(request_state.meta, :headers, [])
+
+            %{
+              request_state
+              | meta: Map.put(request_state.meta, :headers, existing_headers ++ headers),
+                responses: request_state.responses ++ [{:headers, headers}]
+            }
           end)
 
         {:data, ref, data} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            {from, meta, resps ++ [{:data, data}]}
+          update_request(acc_state, ref, fn request_state ->
+            # Call callback if present
+            if request_state.callback do
+              request_state.callback.({:data, data})
+            end
+
+            %{
+              request_state
+              | responses: request_state.responses ++ [{:data, data}],
+                bytes_received: request_state.bytes_received + byte_size(data)
+            }
           end)
 
         {:done, ref} ->
-          update_request(acc_state, ref, fn {from, meta, resps} ->
-            {from, meta, resps ++ [{:done, ref}]}
+          update_request(acc_state, ref, fn request_state ->
+            %{request_state | responses: request_state.responses ++ [{:done, ref}]}
           end)
 
         {:error, ref, error} ->
           # Error response means the request is done - complete it immediately
-          update_request(acc_state, ref, fn {from, meta, resps} ->
+          update_request(acc_state, ref, fn request_state ->
             # Add both the error and a synthetic done marker to complete the request
-            {from, meta, resps ++ [{:error, error}, {:done, ref}]}
+            %{
+              request_state
+              | responses: request_state.responses ++ [{:error, error}, {:done, ref}]
+            }
           end)
 
         _ ->
@@ -468,5 +613,32 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           }
         }
     end
+  end
+
+  defp build_streaming_response_summary(meta, bytes_received, protocol, host) do
+    # Convert headers to map format
+    headers_map =
+      Map.get(meta, :headers, [])
+      |> Enum.reduce(%{}, fn {key, value}, acc ->
+        key_lower = String.downcase(key)
+        Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
+      end)
+
+    %Req.Response{
+      status: Map.get(meta, :status, 200),
+      headers: headers_map,
+      # Empty body for streaming - body was sent via callback
+      body: "",
+      private: %{
+        protocol_version: protocol,
+        mint_detected: true,
+        connection_type: :multiplexed,
+        host: host,
+        http2_multiplexed: protocol == "HTTP/2",
+        # Include streaming metadata
+        streaming: true,
+        bytes_received: bytes_received
+      }
+    }
   end
 end

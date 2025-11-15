@@ -117,6 +117,11 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     validate numericality(:execution_time_ms, greater_than_or_equal_to: 0)
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     uuid_primary_key :id
 

@@ -24,10 +24,6 @@ defmodule ReactiveProxy.Proxy.ProtocolDetector do
       has_protocol_preference?(headers_map) ->
         parse_preference_header(headers_map)
 
-      # Check if client explicitly doesn't want HTTP/2
-      has_http1_only?(headers_map) ->
-        :http1
-
       # No preference specified
       true ->
         :auto
@@ -115,15 +111,6 @@ defmodule ReactiveProxy.Proxy.ProtocolDetector do
       "http/1.1" -> :http1
       "http1" -> :http1
       _ -> :auto
-    end
-  end
-
-  defp has_http1_only?(headers_map) do
-    # Check if client explicitly wants HTTP/1.1 only
-    case Map.get(headers_map, "connection", "") |> String.downcase() do
-      # Connection: close doesn't mean HTTP/1.1 only
-      "close" -> false
-      _ -> false
     end
   end
 end

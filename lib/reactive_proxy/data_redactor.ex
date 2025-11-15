@@ -1,11 +1,13 @@
 defmodule ReactiveProxy.DataRedactor do
   @moduledoc """
-  Utilities for permanently redacting sensitive data from headers, query parameters, 
+  Utilities for permanently redacting sensitive data from headers, query parameters,
   and request/response bodies before storage in the database.
 
-  Unlike DataMasker which only hides data in the UI, DataRedactor permanently 
+  Unlike DataMasker which only hides data in the UI, DataRedactor permanently
   removes sensitive data before it's stored.
   """
+
+  alias ReactiveProxy.Settings
 
   @redacted_value "[REDACTED]"
 
@@ -15,8 +17,7 @@ defmodule ReactiveProxy.DataRedactor do
   Accepts an optional tenant_id for multi-tenant support.
   """
   def get_settings(tenant_id \\ nil) do
-    # Get settings from cache instead of database
-    ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    Settings.get_settings(tenant_id)
   end
 
   @doc """
@@ -140,18 +141,6 @@ defmodule ReactiveProxy.DataRedactor do
   end
 
   def redact_body_with_patterns(body, _patterns), do: body
-
-  @doc """
-  Get the redacted value marker.
-  """
-  def redacted_value, do: @redacted_value
-
-  @doc """
-  Check if a value has been redacted.
-  """
-  def is_redacted?(value) when is_binary(value), do: value == @redacted_value
-  def is_redacted?(values) when is_list(values), do: Enum.any?(values, &is_redacted?/1)
-  def is_redacted?(_), do: false
 
   # Private helper functions
 

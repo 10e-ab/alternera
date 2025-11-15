@@ -8,11 +8,12 @@ defmodule ReactiveProxyWeb.SettingsLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.SSL.{TenantCertificate, CertificateBundleBuilder}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     current_user = socket.assigns[:current_user]
 
     # Get the user's current tenant
@@ -40,13 +41,44 @@ defmodule ReactiveProxyWeb.SettingsLive do
     # Load API keys for the current user in this tenant
     api_keys = if tenant, do: load_user_api_keys(current_user.id, tenant.id), else: []
 
+    # Read active tab from URL params, default to "user"
+    active_tab = Map.get(params, "settings_tab", "user")
+
+    # Build current_uri from params to preserve query params from other pages
+    url_params = Map.put(params, "settings_tab", active_tab)
+    current_uri = build_settings_uri(url_params)
+
+    # Build tabs list (conditionally include rate limits for super admins)
+    base_tabs = [
+      %{id: "user", label: "Personal Settings"},
+      %{id: "security", label: "Security"},
+      %{id: "api", label: "API & Integration"},
+      %{id: "certificates", label: "SSL Certificates"}
+    ]
+
+    tabs = base_tabs
+
+    # Load certificate data
+    {tenant_certificates, app_ca_info} =
+      if tenant do
+        {
+          load_tenant_certificates(tenant.id),
+          load_app_ca_info()
+        }
+      else
+        {[], nil}
+      end
+
     socket =
       socket
       |> assign(:page_title, "Settings")
       |> assign(:current_scope, current_user)
       |> assign(:current_user, current_user)
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
       |> assign(:current_tenant, tenant)
       |> assign(:current_membership, membership)
+      |> assign(:tabs, tabs)
       |> assign(:user_form, to_form(user_form_data))
       |> assign(:password_form, to_form(password_form_data))
       |> assign(:saved, false)
@@ -55,16 +87,40 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:show_api_keys, false)
       |> assign(:api_key_name, "")
       |> assign(:timezone_options, timezone_options)
-      # Default to user tab
-      |> assign(:active_tab, "user")
+      |> assign(:active_tab, active_tab)
       |> assign(:is_super_admin, current_user.is_super_admin || false)
+      |> assign(:tenant_certificates, tenant_certificates)
+      |> assign(:app_ca_info, app_ca_info)
 
     {:ok, socket}
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    # Handle URL parameter changes from push_patch
+    new_tab = Map.get(params, "settings_tab", "user")
+
+    if new_tab != socket.assigns.active_tab do
+      url_params = Map.put(params, "settings_tab", new_tab)
+      current_uri = build_settings_uri(url_params)
+
+      {:noreply,
+       socket
+       |> assign(:url_params, url_params)
+       |> assign(:active_tab, new_tab)
+       |> assign(:current_uri, current_uri)}
+    else
+      {:noreply, assign(socket, :url_params, params)}
+    end
+  end
+
+  @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    {:noreply, assign(socket, :active_tab, tab)}
+    # Update settings_tab parameter and push to URL
+    url_params = Map.put(socket.assigns.url_params, "settings_tab", tab)
+    path = build_settings_uri(url_params)
+
+    {:noreply, push_patch(socket, to: path)}
   end
 
   @impl true
@@ -397,6 +453,52 @@ defmodule ReactiveProxyWeb.SettingsLive do
       {"Africa/Algiers", "Africa/Algiers"},
       {"Africa/Tunis", "Africa/Tunis"}
     ]
+  end
+
+  # Build current URI to preserve query params from other pages
+  defp build_settings_uri(params) do
+    # Keep all params as settings page doesn't use any routing params
+    query_params =
+      params
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/settings?" <> URI.encode_query(query_params)
+    else
+      "/settings"
+    end
+  end
+
+  # Load tenant-specific certificates
+  defp load_tenant_certificates(tenant_id) do
+    query = TenantCertificate
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, certs} ->
+        certs
+
+      {:error, reason} ->
+        Logger.error("Failed to load tenant certificates: #{inspect(reason)}")
+        []
+    end
+  end
+
+  # Load application CA certificate information
+  defp load_app_ca_info do
+    case CertificateBundleBuilder.get_app_ca_info() do
+      {:ok, info} ->
+        info
+
+      {:error, reason} ->
+        Logger.error("Failed to load app CA info: #{inspect(reason)}")
+        nil
+    end
   end
 
   @impl true

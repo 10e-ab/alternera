@@ -8,15 +8,140 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   require Logger
 
+  alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxyWeb.JsonFormatter
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
+  # Import reactive_button component
+  import ReactiveProxyWeb.ReactiveButton
 
   # Helper to check if an Ash relationship is loaded
   defp is_loaded?(%Ash.NotLoaded{}), do: false
   defp is_loaded?(nil), do: false
   defp is_loaded?(_), do: true
+
+  @doc """
+  Actions dropdown menu for HTTP exchanges.
+  Shows available actions based on context (recording mode, response availability).
+  """
+  attr :exchange, :map, required: true
+  attr :show_ignore_buttons, :boolean, default: false
+  attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :recording_mode, :atom, default: :record_all
+  attr :id_prefix, :string, default: "actions"
+
+  def actions_dropdown(assigns) do
+    ~H"""
+    <div
+      class="relative actions-dropdown"
+      phx-click-away={JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+      data-no-expand="true"
+    >
+      <button
+        type="button"
+        phx-click={JS.toggle(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        id={"actions_button_#{@id_prefix}_#{@exchange.id}"}
+        data-no-expand="true"
+      >
+        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+        <span class="ml-1">Actions</span>
+      </button>
+
+      <div
+        id={"actions_menu_#{@id_prefix}_#{@exchange.id}"}
+        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+      >
+        <div class="py-1">
+          <button
+            :if={Map.get(@exchange, :status_code)}
+            type="button"
+            phx-click={
+              JS.push("add_to_mocks", value: %{request_id: @exchange.id})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon name="hero-plus-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Add to Mocks</span>
+          </button>
+        </div>
+
+        <div :if={@show_ignore_buttons && @recording_mode == :record_all} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("add_host_to_ignore", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
+          >
+            <.icon name="hero-eye-slash" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+            <span>Ignore Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("ignore_domain", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
+          >
+            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
+            <span>Ignore Domain</span>
+          </button>
+        </div>
+
+        <div :if={@show_ssl_skip_buttons} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("extract_cert_from_exchange", value: %{exchange_id: @exchange.id})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Extract cert from host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("skip_ssl_verification_host", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to skip SSL verification for this host? SSL certificates will no longer be validated."
+          >
+            <.icon
+              name="hero-shield-exclamation"
+              class="w-4 h-4 mr-2 text-amber-600 dark:text-amber-400"
+            />
+            <span>Skip SSL for Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("skip_ssl_verification_domain", value: %{url: @exchange.url})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to skip SSL verification for the entire domain? All subdomains will skip SSL verification."
+          >
+            <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
+            <span>Skip SSL for Domain</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 
   @doc """
   Renders a table of proxy requests and responses with expandable rows.
@@ -32,6 +157,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
+  attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :recording_mode, :atom, default: :record_all
   attr :id, :string, default: "http-exchanges-stream"
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
@@ -60,7 +187,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Status
               </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Protocol
               </th>
               <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
@@ -83,7 +210,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <tr
               :for={{dom_id, exchange} <- @stream}
               id={dom_id}
-              data-row-id={exchange.id}
+              data-row-id={Map.get(exchange, :row_id, exchange.id)}
               class={[
                 "group transition-all duration-150",
                 if(Map.get(exchange, :expanded, false),
@@ -122,8 +249,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       Pending
                     </span>
                   </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
-                    <.protocol_badge protocol={Map.get(exchange, :protocol_version, "HTTP/1.1")} />
+                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap align-middle">
+                    <div class="flex items-center gap-1">
+                      <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
+                      <span
+                        :if={Map.get(exchange, :protocol_version)}
+                        class="text-xs text-gray-400 dark:text-gray-500"
+                      >
+                        →
+                      </span>
+                      <.protocol_badge
+                        :if={Map.get(exchange, :protocol_version)}
+                        protocol={Map.get(exchange, :protocol_version)}
+                      />
+                    </div>
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                     <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
@@ -177,6 +316,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     exchange={exchange}
                     timezone={@timezone}
                     show_ignore_buttons={@show_ignore_buttons}
+                    show_ssl_skip_buttons={@show_ssl_skip_buttons}
                     masking_enabled={@masking_enabled}
                     mask_headers={@mask_headers}
                     mask_query_params={@mask_query_params}
@@ -202,6 +342,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :exchange, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
+  attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :recording_mode, :atom, default: :record_all
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
@@ -241,8 +383,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div class="space-y-4">
           <div class="flex items-center justify-between">
             <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
-            <div :if={@response} class="flex gap-2 pb-2">
+            <div class="pb-2 flex gap-2">
+              <.actions_dropdown
+                exchange={@full_exchange}
+                show_ignore_buttons={@show_ignore_buttons}
+                show_ssl_skip_buttons={@show_ssl_skip_buttons}
+                recording_mode={@recording_mode}
+                id_prefix="detail"
+              />
               <button
+                :if={@response}
                 type="button"
                 phx-click="add_to_tests"
                 phx-value-request-id={@request.id}
@@ -257,32 +407,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <div class="space-y-3">
             <div>
-              <div class="flex items-center justify-between mb-1">
+              <div class="flex items-center mb-1">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
-                <div :if={@show_ignore_buttons} class="flex gap-2">
-                  <button
-                    type="button"
-                    phx-click="add_host_to_ignore"
-                    phx-value-url={@request.url}
-                    class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                    title="Add exact host to ignore list"
-                    data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
-                  >
-                    <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1.5" />
-                    <span>Ignore Host</span>
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="ignore_domain"
-                    phx-value-url={@request.url}
-                    class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 rounded-md shadow-sm hover:shadow-md transform transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-                    title="Add entire domain to ignore list (includes all subdomains)"
-                    data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
-                  >
-                    <.icon name="hero-globe-alt" class="w-3.5 h-3.5 mr-1.5" />
-                    <span>Ignore Domain</span>
-                  </button>
-                </div>
               </div>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
@@ -319,6 +445,31 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
+            <div :if={
+              Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
+            }>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
+              <div class="mt-1 flex items-center gap-2">
+                <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
+                  <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
+                </div>
+                <span
+                  :if={
+                    Map.get(@full_exchange, :client_protocol) &&
+                      Map.get(@full_exchange, :protocol_version)
+                  }
+                  class="text-xs text-gray-400 dark:text-gray-500"
+                >
+                  →
+                </span>
+                <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
+                  <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
+                </div>
+              </div>
+            </div>
+
             <div :if={Map.get(@request, :proxy_user_name)}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
               <div class="mt-1">
@@ -340,7 +491,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
-            <div :if={@request.id}>
+            <div :if={@response && @response.status_code}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange Id:</span>
               <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
@@ -563,7 +714,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               id={"request-body-container-#{@request.id}"}
             >
               <div class="flex items-start justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Body:
+                  <span
+                    :if={Map.get(@full_exchange, :request_body_decompressed, false) == true}
+                    class="ml-1 text-xs text-blue-600 dark:text-blue-400"
+                    title="Body was decompressed before storage"
+                  >
+                    🗜️ Decompressed
+                  </span>
+                </span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
@@ -710,7 +870,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               id={"response-body-container-#{@response.id || @request.id}"}
             >
               <div class="flex items-start justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Body:</span>
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Body:
+                  <span
+                    :if={Map.get(@full_exchange, :response_body_decompressed, false) == true}
+                    class="ml-1 text-xs text-blue-600 dark:text-blue-400"
+                    title="Body was decompressed before storage"
+                  >
+                    🗜️ Decompressed
+                  </span>
+                </span>
                 <button
                   type="button"
                   phx-hook="CopyContent"
@@ -841,13 +1010,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           data-original-content={@raw_content || @content}
           data-is-prettified={to_string(@is_prettified)}
           data-has-nested={to_string(@has_nested)}
+          data-is-json={to_string(@is_json)}
           data-record-id={@record_id}
           data-record-type={@record_type}
-        ><%= if @is_prettified, do: Phoenix.HTML.raw(@content), else: @content %></pre>
+        ><%= @content %></pre>
       </div>
 
-      <div :if={@storage_type == :file} class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-        Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+      <div :if={@storage_type == :file} class="mt-2 flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+        </span>
+        <button
+          phx-click="download_body"
+          phx-value-record-id={@record_id}
+          phx-value-type={@record_type}
+          class="text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+        >
+          Download
+        </button>
       </div>
     </div>
     """
@@ -976,9 +1156,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           end
 
         # Prettify JSON by default if it's JSON content
+        # Note: Syntax highlighting is done client-side via JavaScript
         {display_content, is_prettified} =
           if is_json do
-            case JsonFormatter.prettify_json_colored(content) do
+            case JsonFormatter.prettify_json(content) do
               {:ok, prettified} -> {prettified, true}
               # Fall back to raw if prettification fails
               :error -> {content, false}
@@ -1016,11 +1197,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             true -> :is_truncated
           end
 
+        body_decompressed_field =
+          cond do
+            actual_body_type == "request" -> :request_body_decompressed
+            actual_body_type == "response" -> :response_body_decompressed
+            true -> :body_decompressed
+          end
+
         assigns = assign(assigns, :storage_type, Map.get(assigns.record, storage_type_field))
         assigns = assign(assigns, :body_size, Map.get(assigns.record, body_size_field))
 
         assigns =
           assign(assigns, :is_truncated, Map.get(assigns.record, is_truncated_field, false))
+
+        assigns =
+          assign(
+            assigns,
+            :body_decompressed,
+            Map.get(assigns.record, body_decompressed_field, false)
+          )
 
         assigns = assign(assigns, :content_type_attr, content_type)
         # Track if content is already prettified
@@ -1312,22 +1507,26 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     # Use flat fields directly from HttpExchange struct
     request_body_size = Map.get(exchange, :request_body_size, 0)
     request_is_truncated = Map.get(exchange, :request_is_truncated, false)
+    request_body_decompressed = Map.get(exchange, :request_body_decompressed, false)
     response_body_size = Map.get(exchange, :response_body_size, 0)
     response_is_truncated = Map.get(exchange, :response_is_truncated, false)
+    response_body_decompressed = Map.get(exchange, :response_body_decompressed, false)
     status_code = Map.get(exchange, :status_code)
 
     request_display =
       if request_body_size > 0 do
-        truncated = if request_is_truncated, do: "✂️", else: ""
-        "⬆️ #{format_file_size(request_body_size)}#{truncated}"
+        truncated = if request_is_truncated, do: " ✂️", else: ""
+        decompressed = if request_body_decompressed == true, do: " 🗜️", else: ""
+        "⬆️ #{format_file_size(request_body_size)}#{decompressed}#{truncated}"
       else
         nil
       end
 
     response_display =
       if status_code && response_body_size > 0 do
-        truncated = if response_is_truncated, do: "✂️", else: ""
-        "⬇️ #{format_file_size(response_body_size)}#{truncated}"
+        truncated = if response_is_truncated, do: " ✂️", else: ""
+        decompressed = if response_body_decompressed == true, do: " 🗜️", else: ""
+        "⬇️ #{format_file_size(response_body_size)}#{decompressed}#{truncated}"
       else
         nil
       end
@@ -1417,6 +1616,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp is_json_content?(_, _), do: false
 
+  # Helper to check if body fields are loaded (not NotLoaded structs)
+  defp has_body_fields_loaded?(exchange) do
+    # Check if at least one body field exists and is not NotLoaded
+    # Check both request AND response body fields
+    (Map.has_key?(exchange, :request_text_body) and
+       not match?(%Ash.NotLoaded{}, Map.get(exchange, :request_text_body))) or
+      (Map.has_key?(exchange, :request_binary_body) and
+         not match?(%Ash.NotLoaded{}, Map.get(exchange, :request_binary_body))) or
+      (Map.has_key?(exchange, :response_text_body) and
+         not match?(%Ash.NotLoaded{}, Map.get(exchange, :response_text_body))) or
+      (Map.has_key?(exchange, :response_binary_body) and
+         not match?(%Ash.NotLoaded{}, Map.get(exchange, :response_binary_body)))
+  end
+
   # Helper function to normalize exchange data structure
   defp normalize_exchange_data(exchange) do
     case exchange do
@@ -1426,11 +1639,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           request: request,
           response: response,
           full_exchange: full_exchange,
-          has_full_details: match?(%{request_text_body: _}, full_exchange)
+          has_full_details: has_body_fields_loaded?(full_exchange)
         }
 
       # Direct HttpExchange struct - need to build request/response maps
-      %{method: _, url: _, request_text_body: _} = full_exchange ->
+      # Check for either text_body OR binary_body field (not NotLoaded)
+      %{method: _, url: _} = full_exchange
+      when is_map_key(full_exchange, :request_text_body) or
+             is_map_key(full_exchange, :request_binary_body) ->
         request = %{
           id: full_exchange.id,
           method: full_exchange.method,
@@ -1471,13 +1687,52 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           has_full_details: true
         }
 
-      # Minimal data without body fields
+      # Minimal data without body fields - build minimal request/response from flat fields
       _ ->
+        # Build minimal request from flat exchange fields (for broadcast messages)
+        # Use exchange.id directly, or generate one if missing
+        exchange_id = Map.get(exchange, :id) || Ecto.UUID.generate()
+
+        request = %{
+          id: exchange_id,
+          method: Map.get(exchange, :method, "GET"),
+          url: Map.get(exchange, :url, ""),
+          requested_at: Map.get(exchange, :requested_at),
+          client_ip: Map.get(exchange, :client_ip),
+          user_agent: Map.get(exchange, :user_agent),
+          headers: Map.get(exchange, :request_headers, %{}),
+          query_params: Map.get(exchange, :query_params, %{}),
+          body_size: Map.get(exchange, :request_body_size, 0),
+          storage_type: Map.get(exchange, :request_storage_type),
+          is_truncated: Map.get(exchange, :request_is_truncated, false),
+          proxy_user_name: get_proxy_user_name(exchange),
+          user: Map.get(exchange, :user)
+        }
+
+        # Build minimal response if status_code exists
+        response =
+          if Map.get(exchange, :status_code) do
+            %{
+              id: Map.get(exchange, :id),
+              status_code: Map.get(exchange, :status_code),
+              response_time_ms: Map.get(exchange, :response_time_ms),
+              responded_at: Map.get(exchange, :responded_at),
+              headers: Map.get(exchange, :response_headers, %{}),
+              body_size: Map.get(exchange, :response_body_size, 0),
+              storage_type: Map.get(exchange, :response_storage_type),
+              is_truncated: Map.get(exchange, :response_is_truncated, false),
+              retry_count: Map.get(exchange, :retry_count, 0)
+            }
+          else
+            nil
+          end
+
         %{
-          request: Map.get(exchange, :request, %{}),
-          response: Map.get(exchange, :response),
+          request: request,
+          response: response,
           full_exchange: exchange,
-          has_full_details: false
+          # Broadcast messages have all essential fields
+          has_full_details: true
         }
     end
   end
@@ -1499,37 +1754,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_applied_rule_ids(exchange) do
     Logger.debug("No applied_rule_ids field or unexpected format: #{inspect(Map.keys(exchange))}")
     []
-  end
-
-  defp format_time_range(5), do: "5 minutes"
-  defp format_time_range(15), do: "15 minutes"
-  defp format_time_range(30), do: "30 minutes"
-  defp format_time_range(60), do: "hour"
-  defp format_time_range(360), do: "6 hours"
-  defp format_time_range(1440), do: "24 hours"
-  defp format_time_range(10080), do: "7 days"
-  defp format_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
-  defp format_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
-  defp format_time_range(minutes), do: "#{div(minutes, 1440)} days"
-
-  defp pagination_range(current_page, total_pages) do
-    # Show up to 7 page buttons
-    max_buttons = 7
-    half = div(max_buttons, 2)
-
-    cond do
-      total_pages <= max_buttons ->
-        1..total_pages |> Enum.to_list()
-
-      current_page <= half ->
-        1..min(max_buttons, total_pages) |> Enum.to_list()
-
-      current_page >= total_pages - half ->
-        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
-
-      true ->
-        (current_page - half)..(current_page + half) |> Enum.to_list()
-    end
   end
 
   defp get_rule_name(execution) do
@@ -1748,19 +1972,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   # Helper functions to check for body content in HttpExchange
+  # Note: We check metadata fields (storage_type and body_size) which are always loaded,
+  # instead of the actual body content which may not be loaded in initial queries.
   defp has_request_body?(exchange) when is_map(exchange) do
-    case Map.get(exchange, :request_storage_type) do
-      :inline_text ->
-        is_binary(Map.get(exchange, :request_text_body)) and
-          byte_size(Map.get(exchange, :request_text_body, "")) > 0
+    storage_type = Map.get(exchange, :request_storage_type)
+    body_size = Map.get(exchange, :request_body_size, 0) || 0
 
-      :inline_binary ->
-        is_binary(Map.get(exchange, :request_binary_body)) and
-          byte_size(Map.get(exchange, :request_binary_body, "")) > 0
+    case storage_type do
+      type when type in [:inline_text, :inline_binary] ->
+        body_size > 0
 
       :file ->
-        is_binary(Map.get(exchange, :request_body_file_path)) and
-          (Map.get(exchange, :request_body_size, 0) || 0) > 0
+        is_binary(Map.get(exchange, :request_body_file_path)) and body_size > 0
 
       _ ->
         false
@@ -1770,18 +1993,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp has_request_body?(_), do: false
 
   defp has_response_body?(exchange) when is_map(exchange) do
-    case Map.get(exchange, :response_storage_type) do
-      :inline_text ->
-        is_binary(Map.get(exchange, :response_text_body)) and
-          byte_size(Map.get(exchange, :response_text_body, "")) > 0
+    storage_type = Map.get(exchange, :response_storage_type)
+    body_size = Map.get(exchange, :response_body_size, 0) || 0
 
-      :inline_binary ->
-        is_binary(Map.get(exchange, :response_binary_body)) and
-          byte_size(Map.get(exchange, :response_binary_body, "")) > 0
+    case storage_type do
+      type when type in [:inline_text, :inline_binary] ->
+        body_size > 0
 
       :file ->
-        is_binary(Map.get(exchange, :response_body_file_path)) and
-          (Map.get(exchange, :response_body_size, 0) || 0) > 0
+        is_binary(Map.get(exchange, :response_body_file_path)) and body_size > 0
 
       _ ->
         false
@@ -1847,51 +2067,227 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :page, :integer, default: 1
   attr :per_page, :integer, default: 20
   attr :total_count, :integer, default: 0
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
+  attr :rules_filters, :map, default: %{}
+  attr :filter_form, :any, default: nil
+  attr :rules_active_filter_count, :integer, default: 0
 
   def applied_rules_table(assigns) do
     ~H"""
     <div class="space-y-6">
-      <%!-- Time Range Controls --%>
+      <%!-- Filter Panel --%>
       <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center">
-            <svg
-              class="w-5 h-5 text-blue-600 dark:text-blue-400 mr-2"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+        <.form
+          for={Map.get(assigns, :filter_form, %{})}
+          phx-change="update_rules_filters"
+          id="rules-filter-form"
+        >
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+            <%!-- Rule Name Search --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Rule Name
+              </label>
+              <input
+                type="text"
+                name="rules_filters[rule_name]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("rule_name", "")}
+                placeholder="Search rule..."
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
-            </svg>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Showing rule executions for the last {format_time_range(@time_range)}
-            </span>
+            </div>
+
+            <%!-- Host Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Host
+              </label>
+              <input
+                type="text"
+                name="rules_filters[host]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("host", "")}
+                placeholder="example.com"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Method Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Method
+              </label>
+              <select
+                name="rules_filters[method]"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value=""
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == ""}
+                >
+                  All
+                </option>
+                <option
+                  value="GET"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "GET"}
+                >
+                  GET
+                </option>
+                <option
+                  value="POST"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "POST"}
+                >
+                  POST
+                </option>
+                <option
+                  value="PUT"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PUT"}
+                >
+                  PUT
+                </option>
+                <option
+                  value="PATCH"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PATCH"}
+                >
+                  PATCH
+                </option>
+                <option
+                  value="DELETE"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "DELETE"
+                  }
+                >
+                  DELETE
+                </option>
+                <option
+                  value="HEAD"
+                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "HEAD"}
+                >
+                  HEAD
+                </option>
+                <option
+                  value="OPTIONS"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "OPTIONS"
+                  }
+                >
+                  OPTIONS
+                </option>
+              </select>
+            </div>
+
+            <%!-- Status Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Status
+              </label>
+              <select
+                name="rules_filters[status]"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value="all"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "all"
+                  }
+                >
+                  All
+                </option>
+                <option
+                  value="success"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "success"
+                  }
+                >
+                  Success
+                </option>
+                <option
+                  value="error"
+                  selected={
+                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "error"
+                  }
+                >
+                  Error
+                </option>
+              </select>
+            </div>
+
+            <%!-- Path Search --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Path
+              </label>
+              <input
+                type="text"
+                name="rules_filters[path]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
+                placeholder="/api/..."
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Time Range --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Time Range
+              </label>
+              <select
+                name="time_range"
+                phx-change="change_rules_time_range"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
+                <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
+                <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
+                <option value="60" selected={@time_range == 60}>Last hour</option>
+                <option value="360" selected={@time_range == 360}>Last 6 hours</option>
+                <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
+                <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
+              </select>
+            </div>
           </div>
 
-          <form phx-change="change_rules_time_range" class="flex items-center gap-2">
-            <label for="rules-time-range" class="text-sm text-gray-600 dark:text-gray-400">
-              Time range:
-            </label>
-            <select
-              id="rules-time-range"
-              name="time_range"
-              class="text-sm border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+          <%!-- Filter Actions --%>
+          <div class="flex items-center justify-end gap-2 mt-4">
+            <span
+              :if={Map.get(assigns, :rules_active_filter_count, 0) > 0}
+              class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
             >
-              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
-              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
-              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
-              <option value="60" selected={@time_range == 60}>Last hour</option>
-              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
-              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
-              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
-            </select>
-          </form>
-        </div>
+              {Map.get(assigns, :rules_active_filter_count, 0)} active {if Map.get(
+                                                                             assigns,
+                                                                             :rules_active_filter_count,
+                                                                             0
+                                                                           ) == 1,
+                                                                           do: "filter",
+                                                                           else: "filters"}
+            </span>
+            <.button
+              type="button"
+              phx-click="clear_rules_filters"
+              class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap text-sm"
+            >
+              Clear Filters
+            </.button>
+            <span
+              :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
+              class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+            >
+              {Map.get(assigns, :pending_updates, 0)} pending
+            </span>
+            <.button
+              type="button"
+              phx-click="toggle_pause"
+              phx-disable-with="Processing..."
+              class={"whitespace-nowrap text-sm " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+            >
+              <%= if Map.get(assigns, :paused, false) do %>
+                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+              <% else %>
+                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+              <% end %>
+            </.button>
+          </div>
+        </.form>
       </div>
 
       <%!-- Rules Table --%>
@@ -2195,114 +2591,43 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           No routing rule executions to display
         </div>
 
-        <%!-- Pagination Controls --%>
+        <%!-- New Rules Notification --%>
         <div
-          :if={@total_count > 0}
-          class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
+          :if={@page != 1 && Map.get(assigns, :new_rules_count, 0) > 0}
+          class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
         >
-          <div class="flex-1 flex justify-between sm:hidden">
-            <button
-              phx-click="rules_page_change"
-              phx-value-page={@page - 1}
-              disabled={@page == 1}
-              class={[
-                "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                if @page == 1 do
-                  "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                else
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                end
-              ]}
-            >
-              Previous
-            </button>
-            <button
-              phx-click="rules_page_change"
-              phx-value-page={@page + 1}
-              disabled={@page * @per_page >= @total_count}
-              class={[
-                "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-                if @page * @per_page >= @total_count do
-                  "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                else
-                  "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                end
-              ]}
-            >
-              Next
-            </button>
-          </div>
-
-          <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
+          <div class="flex items-center gap-3">
+            <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
             <div>
-              <p class="text-sm text-gray-700 dark:text-gray-300">
-                Showing <span class="font-medium">{(@page - 1) * @per_page + 1}</span>
-                to <span class="font-medium">{min(@page * @per_page, @total_count)}</span>
-                of <span class="font-medium">{@total_count}</span>
-                results
+              <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+                {Map.get(assigns, :new_rules_count, 0)} new {if Map.get(assigns, :new_rules_count, 0) ==
+                                                                  1,
+                                                                do: "rule execution",
+                                                                else: "rule executions"}
+              </p>
+              <p class="text-xs text-blue-700 dark:text-blue-300">
+                New rule executions are only shown on page 1
               </p>
             </div>
-            <div>
-              <nav
-                class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-                aria-label="Pagination"
-              >
-                <button
-                  phx-click="rules_page_change"
-                  phx-value-page={@page - 1}
-                  disabled={@page == 1}
-                  class={[
-                    "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
-                    if @page == 1 do
-                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                    else
-                      "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  <span class="sr-only">Previous</span>
-                  <.icon name="hero-chevron-left" class="h-5 w-5" />
-                </button>
-
-                <%!-- Page numbers --%>
-                <%= for page_num <- pagination_range(@page, ceil(@total_count / @per_page)) do %>
-                  <button
-                    phx-click="rules_page_change"
-                    phx-value-page={page_num}
-                    class={[
-                      "relative inline-flex items-center px-4 py-2 text-sm font-medium",
-                      if page_num == @page do
-                        "z-10 bg-blue-50 border-blue-500 text-blue-600 dark:bg-blue-900/50 dark:border-blue-500 dark:text-blue-400"
-                      else
-                        "bg-white border-gray-300 text-gray-700 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                      end,
-                      "border"
-                    ]}
-                  >
-                    {page_num}
-                  </button>
-                <% end %>
-
-                <button
-                  phx-click="rules_page_change"
-                  phx-value-page={@page + 1}
-                  disabled={@page * @per_page >= @total_count}
-                  class={[
-                    "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
-                    if @page * @per_page >= @total_count do
-                      "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                    else
-                      "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  <span class="sr-only">Next</span>
-                  <.icon name="hero-chevron-right" class="h-5 w-5" />
-                </button>
-              </nav>
-            </div>
           </div>
+          <.reactive_button
+            variant="outline"
+            size="sm"
+            phx-click="rules_page_change"
+            phx-value-page="1"
+          >
+            Go to Page 1
+          </.reactive_button>
         </div>
+
+        <%!-- Pagination Controls --%>
+        <.reactive_pagination
+          current_page={@page}
+          total_pages={ceil(@total_count / @per_page)}
+          total_count={@total_count}
+          per_page={@per_page}
+          page_event="rules_page_change"
+        />
       </div>
     </div>
     """

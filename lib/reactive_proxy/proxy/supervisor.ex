@@ -1,0 +1,90 @@
+defmodule ReactiveProxy.Proxy.Supervisor do
+  @moduledoc """
+  Supervisor for proxy-related processes.
+
+  Uses :rest_for_one strategy to ensure that if a critical dependency fails,
+  all dependent processes (including the proxy server) are restarted in order.
+
+  This prevents race conditions where the proxy server accepts connections
+  before its dependencies (like SettingsCache, StreamBuffer, etc.) are ready.
+
+  Child startup order:
+  1. StreamBuffer - batches high-frequency updates
+  2. ProtocolCache - caches HTTP/2 protocol detection results
+  3. MintPoolHttpClient - HTTP client with connection pooling
+  4. SocketMonitor - monitors for socket leaks
+  5. PassthroughStatsCollector - collects proxy statistics
+  6. PassthroughStatsAggregator - aggregates stats for reporting
+  7. RoutingRuleEngine - processes routing rule transformations
+  8. Runtime - manages compiled routing rules
+  9. CompilationSupervisor - compiles routing rules
+  10. WebSocketRecorder - records WebSocket sessions
+  11. WebSocketSessionCleanupWorker - cleans up stale sessions
+  12. TempFileCleanup - removes orphaned temp files
+  13. RateLimitManager - manages rate limiting counters and mode state
+  14. SettingsCache - caches tenant settings
+  15. HttpProxyServer - LAST (depends on all of the above)
+
+  If any child from 1-13 crashes and restarts, children 14+ (including the proxy server)
+  will also restart, ensuring they never operate with stale or missing dependencies.
+  """
+  use Supervisor
+
+  def start_link(init_arg) do
+    Supervisor.start_link(__MODULE__, init_arg, name: __MODULE__)
+  end
+
+  @impl true
+  def init(_init_arg) do
+    children =
+      [
+        # StreamBuffer for batching high-frequency LiveView updates
+        ReactiveProxy.StreamBuffer,
+        # StreamBuffer telemetry metrics
+        ReactiveProxy.Telemetry.StreamBufferMetrics,
+        # Protocol detection and caching
+        ReactiveProxy.Proxy.ProtocolCache,
+        # Mint-based HTTP client with direct protocol detection
+        ReactiveProxy.Proxy.MintPoolHttpClient,
+        # Socket monitor to detect leaks
+        ReactiveProxy.Proxy.SocketMonitor,
+        # Passthrough stats collector for aggregating proxy statistics
+        ReactiveProxy.Proxy.PassthroughStatsCollector,
+        # Passthrough stats aggregator for hourly/daily rollups and cleanup
+        ReactiveProxy.Proxy.PassthroughStatsAggregator,
+        # Routing rule engine for processing request transformations
+        ReactiveProxy.Proxy.RoutingRuleEngine,
+        # Compiled rules runtime manager for hot-code reloading
+        ReactiveProxy.RoutingRules.Runtime,
+        # Compilation supervisor for managing rule compilation
+        ReactiveProxy.RoutingRules.CompilationSupervisor,
+        # WebSocket recorder for tracking WebSocket sessions and messages
+        ReactiveProxy.Proxy.WebSocketRecorder,
+        # WebSocket session cleanup worker for periodic stale session removal
+        ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
+        # Temp file cleanup worker for removing orphaned streaming body files
+        ReactiveProxy.TempFileCleanup,
+        # Rate limit manager for tracking counters and mode state
+        ReactiveProxy.RateLimiting.RateLimitManager,
+        # Settings cache MUST come before proxy server (server depends on it)
+        ReactiveProxy.SettingsCache
+      ] ++ proxy_server_child()
+
+    # Use :rest_for_one strategy:
+    # If SettingsCache (or any earlier child) crashes and restarts,
+    # HttpProxyServer will also restart to ensure it doesn't operate
+    # with stale cached data or missing dependencies.
+    Supervisor.init(children, strategy: :rest_for_one)
+  end
+
+  defp proxy_server_child do
+    # Start proxy server unless explicitly disabled
+    # In test environment, set DISABLE_PROXY_SERVER=true
+    if System.get_env("DISABLE_PROXY_SERVER") != "true" do
+      proxy_port = System.get_env("PROXY_PORT", "8888") |> String.to_integer()
+      [{ReactiveProxy.Proxy.HttpProxyServer, [port: proxy_port]}]
+    else
+      []
+    end
+  end
+end

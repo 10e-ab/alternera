@@ -15,7 +15,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
   @default_pool_size 25
-  @default_pool_count 4
 
   @doc """
   Start the supervision tree for tenant pools.
@@ -72,6 +71,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     host = uri.host
     port = uri.port || default_port(scheme)
     path = uri.path || "/"
+
+    # Preserve query string as-is for proper proxy behavior
+    # Mint.HTTP1 is configured with skip_target_validation: true to accept non-RFC-compliant URIs
     path = if uri.query, do: "#{path}?#{uri.query}", else: path
 
     # Detect client preference from headers or use configured preference
@@ -86,7 +88,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
     else
       # Use protocol detection to determine the best protocol
-      protocol = ReactiveProxy.Proxy.ProtocolCache.get_protocol(scheme, host, port)
+      protocol = ReactiveProxy.Proxy.ProtocolCache.get_protocol(scheme, host, port, tenant_id)
 
       case protocol do
         :http1 ->
@@ -111,15 +113,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
-  @doc """
-  Pre-create pools for known tenants at startup to avoid lazy creation delays.
-  Note: With per-host pools, this is less useful as we don't know hosts in advance.
-  """
-  def warm_up_tenants(tenant_ids, _opts \\ []) do
-    # Just log that we're ready - pools will be created on demand per host
-    Logger.info("Tenant pool system ready for #{length(tenant_ids)} tenants")
-  end
-
   # Private functions
 
   defp default_port(:http), do: 80
@@ -127,24 +120,93 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts) do
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
+    retry_policy = Keyword.get(opts, :retry_policy, :safe)
 
-    case ReactiveProxy.Proxy.MintHttp1Pool.request(
-           pool_name,
-           scheme,
-           host,
-           port,
-           path,
-           method,
-           headers,
-           body,
-           opts
-         ) do
-      {:ok, response} ->
-        {:ok, response}
+    try do
+      case ReactiveProxy.Proxy.MintHttp1Pool.request(
+             pool_name,
+             scheme,
+             host,
+             port,
+             path,
+             method,
+             headers,
+             body,
+             opts
+           ) do
+        {:ok, response} ->
+          # Add retry_count to response metadata
+          {:ok, add_retry_count_to_response(response, 0)}
 
-      {:error, reason} ->
-        Logger.error("HTTP/1.1 request failed: #{inspect(reason)}")
-        {:error, convert_error(reason)}
+        {:error, %Mint.TransportError{reason: :closed} = reason} ->
+          # Check if we should retry this request
+          if should_retry?(method, :closed, retry_policy) do
+            Logger.info("Retrying #{method} request to #{host}:#{port} after connection closed")
+
+            # Retry once with a fresh connection
+            case ReactiveProxy.Proxy.MintHttp1Pool.request(
+                   pool_name,
+                   scheme,
+                   host,
+                   port,
+                   path,
+                   method,
+                   headers,
+                   body,
+                   opts
+                 ) do
+              {:ok, response} ->
+                Logger.debug("Retry successful for #{method} #{host}:#{port}")
+                {:ok, add_retry_count_to_response(response, 1)}
+
+              {:error, retry_reason} ->
+                Logger.error("HTTP/1.1 request failed after retry: #{inspect(retry_reason)}")
+                {:error, convert_error(retry_reason)}
+            end
+          else
+            Logger.debug(
+              "Not retrying #{method} request to #{host}:#{port} (policy: #{retry_policy})"
+            )
+
+            {:error, convert_error(reason)}
+          end
+
+        {:error, reason} ->
+          Logger.error("HTTP/1.1 request failed: #{inspect(reason)}")
+          {:error, convert_error(reason)}
+      end
+    catch
+      :exit, {:noproc, {NimblePool, :checkout, [^pool_name]}} ->
+        # Pool crashed between check and checkout - clean up and retry once
+        Logger.warning(
+          "Pool #{pool_name} crashed between check and checkout, cleaning up and retrying"
+        )
+
+        pool_key = {tenant_id, host, port, :http1}
+        :ets.delete(@pool_registry, pool_key)
+
+        # Retry once with fresh pool
+        pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
+
+        case ReactiveProxy.Proxy.MintHttp1Pool.request(
+               pool_name,
+               scheme,
+               host,
+               port,
+               path,
+               method,
+               headers,
+               body,
+               opts
+             ) do
+          {:ok, response} ->
+            # Pool crash recovery counts as a retry
+            {:ok, add_retry_count_to_response(response, 1)}
+
+          {:error, reason} ->
+            Logger.error("HTTP/1.1 request failed after retry: #{inspect(reason)}")
+            {:error, convert_error(reason)}
+        end
     end
   end
 
@@ -172,17 +234,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:ok, response} ->
         {:ok, response}
 
-      {:error, %Mint.HTTPError{reason: {:protocol_error, _}}} ->
-        # Protocol error - blacklist and fallback
-        Logger.warning(
-          "HTTP/2 protocol error for #{host}:#{port}, blacklisting and using HTTP/1.1"
-        )
-
-        ReactiveProxy.Proxy.ProtocolCache.blacklist_http2(host, port)
-        make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
-
       {:error, reason} ->
-        # Other errors - try fallback without blacklisting
+        # HTTP/2 request failed - try fallback to HTTP/1.1
+        # Note: Mint.HTTPError protocol errors are already handled in make_http2_request
         Logger.debug(
           "HTTP/2 request failed for #{host}:#{port}: #{inspect(reason)}, trying HTTP/1.1"
         )
@@ -193,6 +247,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp make_http2_request(tenant_id, scheme, host, port, path, method, headers, body, opts) do
     pool_name = ensure_http2_pool_exists(tenant_id, host, port, opts)
+    pool_key = {tenant_id, host, port, :http2}
 
     # Check if the process exists before calling it
     case Process.whereis(pool_name) do
@@ -203,7 +258,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         )
 
         # Remove dead pool from registry
-        :ets.delete(@pool_registry, {tenant_id, :http2})
+        :ets.delete(@pool_registry, pool_key)
         # Try HTTP/1.1 instead
         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
@@ -225,18 +280,18 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           :exit, {:noproc, _} ->
             # Process died during the call
             Logger.warning("HTTP/2 pool died during request, falling back to HTTP/1.1")
-            :ets.delete(@pool_registry, {tenant_id, :http2})
+            :ets.delete(@pool_registry, pool_key)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
           :exit, {:shutdown, _} ->
             # Process shutting down
             Logger.warning("HTTP/2 pool shutting down, falling back to HTTP/1.1")
-            :ets.delete(@pool_registry, {tenant_id, :http2})
+            :ets.delete(@pool_registry, pool_key)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
           :exit, reason ->
             Logger.error("HTTP/2 pool crashed: #{inspect(reason)}, falling back to HTTP/1.1")
-            :ets.delete(@pool_registry, {tenant_id, :http2})
+            :ets.delete(@pool_registry, pool_key)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
         end
         |> case do
@@ -267,7 +322,19 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     case :ets.lookup(@pool_registry, pool_key) do
       [{^pool_key, name}] ->
-        name
+        # Verify the pool process is actually alive
+        case Process.whereis(name) do
+          nil ->
+            # Pool process doesn't exist, clean up stale ETS entry and recreate
+            Logger.warning("Found stale pool entry for #{name}, cleaning up and recreating pool")
+
+            :ets.delete(@pool_registry, pool_key)
+            create_http1_pool(tenant_id, host, port, opts)
+
+          _pid ->
+            # Pool exists and is alive
+            name
+        end
 
       [] ->
         create_http1_pool(tenant_id, host, port, opts)
@@ -279,7 +346,19 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     case :ets.lookup(@pool_registry, pool_key) do
       [{^pool_key, name}] ->
-        name
+        # Verify the pool process is actually alive
+        case Process.whereis(name) do
+          nil ->
+            # Pool process doesn't exist, clean up stale ETS entry and recreate
+            Logger.warning("Found stale pool entry for #{name}, cleaning up and recreating pool")
+
+            :ets.delete(@pool_registry, pool_key)
+            create_http2_pool(tenant_id, host, port, opts)
+
+          _pid ->
+            # Pool exists and is alive
+            name
+        end
 
       [] ->
         create_http2_pool(tenant_id, host, port, opts)
@@ -307,7 +386,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             pool_opts = [
               name: pool_name,
               pool_size: Keyword.get(opts, :pool_size, @default_pool_size),
-              pool_count: Keyword.get(opts, :pool_count, @default_pool_count)
+              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, 10_000)
             ]
 
             child_spec = ReactiveProxy.Proxy.MintHttp1Pool.child_spec(pool_opts)
@@ -448,4 +527,27 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         end)
     }
   end
+
+  # Determine if a request should be retried based on method and retry policy
+  defp should_retry?(method, :closed, retry_policy) do
+    method_atom =
+      if is_binary(method), do: String.downcase(method) |> String.to_atom(), else: method
+
+    case retry_policy do
+      :disabled -> false
+      :safe -> method_atom in [:get, :head]
+      :idempotent -> method_atom in [:get, :head, :put, :delete, :options, :trace]
+      :all_methods -> true
+      _ -> false
+    end
+  end
+
+  defp should_retry?(_method, _reason, _retry_policy), do: false
+
+  # Add retry_count to response private metadata
+  defp add_retry_count_to_response(%Req.Response{} = response, retry_count) do
+    %{response | private: Map.put(response.private, :retry_count, retry_count)}
+  end
+
+  defp add_retry_count_to_response(response, _retry_count), do: response
 end

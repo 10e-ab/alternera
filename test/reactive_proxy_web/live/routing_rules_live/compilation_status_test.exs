@@ -4,8 +4,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.RoutingRuleFactory
 
-  alias ReactiveProxy.RoutingRules.RoutingRule
-
   describe "routing rules compilation status display" do
     setup %{conn: conn} do
       # Create test tenant and admin user
@@ -108,7 +106,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
       assert is_binary(html)
     end
 
-    test "displays compilation error status", %{conn: conn, rule1: rule1} do
+    test "displays compilation error status", %{conn: conn, rule1: rule1, tenant: tenant} do
       # Create a rule with invalid regex that will cause compilation to fail
       rule1
       |> Ash.Changeset.for_update(
@@ -122,9 +120,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
             }
           ]
         },
-        authorize?: false
+        authorize?: false,
+        tenant: tenant.id
       )
-      |> Ash.update!()
+      |> Ash.update!(tenant: tenant.id)
 
       {:ok, view, _html} = live(conn, "/routing-rules")
 
@@ -253,7 +252,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
       assert true
     end
 
-    test "shows compilation error details", %{conn: conn, rule1: rule1} do
+    test "shows compilation error details", %{conn: conn, rule1: rule1, tenant: tenant} do
       # Create problematic rule
       rule1
       |> Ash.Changeset.for_update(
@@ -267,9 +266,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
             }
           ]
         },
-        authorize?: false
+        authorize?: false,
+        tenant: tenant.id
       )
-      |> Ash.update!()
+      |> Ash.update!(tenant: tenant.id)
 
       {:ok, view, _html} = live(conn, "/routing-rules")
 
@@ -301,7 +301,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
       |> render_click()
 
       # Navigate away and back
-      {:ok, new_view, html} = live(conn, "/routing-rules")
+      {:ok, _new_view, html} = live(conn, "/routing-rules")
 
       # Status should be restored (if compilation is still running)
       # or show last compilation result
@@ -313,7 +313,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
       # This requires persistent storage of compilation state
     end
 
-    test "shows different status for different compilation attempts", %{conn: conn, rule1: rule1} do
+    test "shows different status for different compilation attempts", %{
+      conn: conn,
+      rule1: rule1,
+      tenant: tenant
+    } do
       {:ok, view, _html} = live(conn, "/routing-rules")
 
       # First successful compilation
@@ -337,9 +341,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompilationStatusTest do
             }
           ]
         },
-        authorize?: false
+        authorize?: false,
+        tenant: tenant.id
       )
-      |> Ash.update!()
+      |> Ash.update!(tenant: tenant.id)
 
       # Wait for button to be re-enabled (in real implementation)
       # then trigger second compilation

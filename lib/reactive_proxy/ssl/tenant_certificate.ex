@@ -123,6 +123,11 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
     end
   end
 
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     uuid_primary_key :id
 

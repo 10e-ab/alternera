@@ -1,4 +1,9 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  current_uri={@current_uri}
+>
   <div
     class="min-h-screen bg-gray-50 dark:bg-gray-900"
     phx-hook="Download"
@@ -19,227 +24,156 @@
         <.form for={@filter_form} phx-change="update_filters" phx-submit="search" id="filter-form">
           <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4">
             <%!-- Method Filter --%>
-            <div class="row-span-2">
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Methods
-              </label>
-              <div class="space-y-2 max-h-[7.5rem] overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600">
-                <%= for method <- ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"] do %>
-                  <label class="flex items-center space-x-2 text-sm">
-                    <input
-                      type="checkbox"
-                      name="filters[methods][]"
-                      value={method}
-                      checked={method in (@filters["methods"] || [])}
-                      class="rounded text-blue-600 focus:ring-blue-500"
-                    />
-                    <span class="text-gray-700 dark:text-gray-300">{method}</span>
-                  </label>
-                <% end %>
-              </div>
-            </div>
-
+            <.reactive_filter_checkbox_group
+              label="Methods"
+              name="filters[methods][]"
+              options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
+              selected={@filters["methods"] || []}
+            />
             <%!-- All Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                All
-              </label>
-              <input
-                type="text"
-                name="filters[all]"
-                value={@filters["all"] || ""}
-                placeholder="Search everything... (use | for OR)"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="All"
+              name="filters[all]"
+              value={@filters["all"] || ""}
+              placeholder="Search everything... (use | for OR)"
+            />
+            <%!-- ID Filter --%>
+            <.reactive_filter_text_input
+              label="Exchange ID"
+              name="filters[id]"
+              value={@filters["id"] || ""}
+              placeholder="Search by ID... (use | for OR)"
+            />
             <%!-- URL Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                URL
-              </label>
-              <input
-                type="text"
-                name="filters[url]"
-                value={@filters["url"] || ""}
-                placeholder="Search URL..."
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="URL"
+              name="filters[url]"
+              value={@filters["url"] || ""}
+              placeholder="Search URL..."
+            />
             <%!-- Status Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Status
-              </label>
-              <input
-                type="text"
-                name="filters[status]"
-                value={@filters["status"] || ""}
-                placeholder="e.g., 200, 4xx"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Status"
+              name="filters[status]"
+              value={@filters["status"] || ""}
+              placeholder="e.g., 200, 404, 500"
+            />
+            <%!-- Protocol (Server) Filter --%>
+            <.reactive_filter_select
+              label="Protocol (Server)"
+              name="filters[protocol]"
+              value={@filters["protocol"] || ""}
+              options={[
+                {"All", ""},
+                {"HTTP/1.x", "http1"},
+                {"HTTP/2", "http2"},
+                {"Unknown", "none"}
+              ]}
+              id="protocol-filter"
+            />
+            <%!-- Client Protocol Filter --%>
+            <.reactive_filter_select
+              label="Client Protocol"
+              name="filters[client_protocol]"
+              value={@filters["client_protocol"] || ""}
+              options={[
+                {"All", ""},
+                {"HTTP/1.x", "http1"},
+                {"HTTP/2", "http2"},
+                {"Unknown", "none"}
+              ]}
+              id="client-protocol-filter"
+            />
             <%!-- Query Params Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Query Params
-              </label>
-              <input
-                type="text"
-                name="filters[query_params]"
-                value={@filters["query_params"] || ""}
-                placeholder="e.g., param=value"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Query Params"
+              name="filters[query_params]"
+              value={@filters["query_params"] || ""}
+              placeholder="e.g., param=value"
+            />
             <%!-- Headers Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Headers
-              </label>
-              <input
-                type="text"
-                name="filters[headers]"
-                value={@filters["headers"] || ""}
-                placeholder="e.g., Content-Type"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Headers"
+              name="filters[headers]"
+              value={@filters["headers"] || ""}
+              placeholder="e.g., Content-Type"
+            />
             <%!-- Body Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Body
-              </label>
-              <input
-                type="text"
-                name="filters[body]"
-                value={@filters["body"] || ""}
-                placeholder="Search in body..."
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
+            <.reactive_filter_text_input
+              label="Body"
+              name="filters[body]"
+              value={@filters["body"] || ""}
+              placeholder="Search in body..."
+            />
 
             <%!-- Response Time Min --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Min Time (ms)
-              </label>
-              <input
-                type="number"
-                name="filters[response_time_min]"
-                value={@filters["response_time_min"] || ""}
-                placeholder="0"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Min Time (ms)"
+              name="filters[response_time_min]"
+              value={@filters["response_time_min"] || ""}
+              placeholder="0"
+              type="number"
+            />
             <%!-- Response Time Max --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Max Time (ms)
-              </label>
-              <input
-                type="number"
-                name="filters[response_time_max]"
-                value={@filters["response_time_max"] || ""}
-                placeholder="10000"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Max Time (ms)"
+              name="filters[response_time_max]"
+              value={@filters["response_time_max"] || ""}
+              placeholder="10000"
+              type="number"
+            />
             <%!-- Request Body Size --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Req Size
-              </label>
-              <input
-                type="text"
-                name="filters[request_body_size]"
-                value={@filters["request_body_size"] || ""}
-                placeholder="e.g., >1KB"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Req Size"
+              name="filters[request_body_size]"
+              value={@filters["request_body_size"] || ""}
+              placeholder="e.g., >1KB"
+            />
             <%!-- Response Body Size --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Resp Size
-              </label>
-              <input
-                type="text"
-                name="filters[response_body_size]"
-                value={@filters["response_body_size"] || ""}
-                placeholder="e.g., <100KB"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              label="Resp Size"
+              name="filters[response_body_size]"
+              value={@filters["response_body_size"] || ""}
+              placeholder="e.g., <100KB"
+            />
             <%!-- Page Size --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Page Size
-              </label>
-              <select
-                name="filters[row_limit]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="20" selected={@filters["row_limit"] == "20"}>20</option>
-                <option value="50" selected={@filters["row_limit"] == "50"}>50</option>
-                <option
-                  value="100"
-                  selected={@filters["row_limit"] == "100" || @filters["row_limit"] == nil}
-                >
-                  100
-                </option>
-                <option value="200" selected={@filters["row_limit"] == "200"}>200</option>
-                <option value="500" selected={@filters["row_limit"] == "500"}>500</option>
-              </select>
-            </div>
+            <.reactive_filter_select
+              label="Page Size"
+              name="filters[row_limit]"
+              value={@filters["row_limit"] || "100"}
+              options={[
+                {"20", "20"},
+                {"50", "50"},
+                {"100", "100"},
+                {"200", "200"},
+                {"500", "500"}
+              ]}
+            />
           </div>
 
           <%!-- Date Range Filters - Second Row --%>
           <div class="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
             <%!-- Time Range Selector --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Time Range
-              </label>
-              <select
-                name="filters[time_range]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                phx-change="time_range_changed"
-              >
-                <option value="">All Time</option>
-                <option value="5m" selected={@filters["time_range"] == "5m"}>
-                  Last 5 minutes
-                </option>
-                <option value="15m" selected={@filters["time_range"] == "15m"}>
-                  Last 15 minutes
-                </option>
-                <option value="30m" selected={@filters["time_range"] == "30m"}>
-                  Last 30 minutes
-                </option>
-                <option value="1h" selected={@filters["time_range"] == "1h"}>Last 1 hour</option>
-                <option value="3h" selected={@filters["time_range"] == "3h"}>Last 3 hours</option>
-                <option value="6h" selected={@filters["time_range"] == "6h"}>Last 6 hours</option>
-                <option value="12h" selected={@filters["time_range"] == "12h"}>
-                  Last 12 hours
-                </option>
-                <option value="24h" selected={@filters["time_range"] == "24h"}>
-                  Last 24 hours
-                </option>
-                <option value="3d" selected={@filters["time_range"] == "3d"}>Last 3 days</option>
-                <option value="7d" selected={@filters["time_range"] == "7d"}>Last 7 days</option>
-                <option value="custom" selected={@filters["time_range"] == "custom"}>
-                  Custom Range
-                </option>
-              </select>
-            </div>
+            <.reactive_filter_select
+              label="Time Range"
+              name="filters[time_range]"
+              value={@filters["time_range"] || ""}
+              options={[
+                {"All Time", ""},
+                {"Last 5 minutes", "5"},
+                {"Last 15 minutes", "15"},
+                {"Last 30 minutes", "30"},
+                {"Last 1 hour", "60"},
+                {"Last 3 hours", "180"},
+                {"Last 6 hours", "360"},
+                {"Last 12 hours", "720"},
+                {"Last 24 hours", "1440"},
+                {"Last 3 days", "4320"},
+                {"Last 7 days", "10080"},
+                {"Custom Range", "custom"}
+              ]}
+              phx-change="time_range_changed"
+            />
 
             <%!-- Custom Time Value (shown when relative time selected) --%>
             <div :if={@filters["time_range"] not in ["", "custom", nil]} style="display: none;">
@@ -247,30 +181,21 @@
             </div>
 
             <%!-- From Date --%>
-            <div :if={@filters["time_range"] == "custom"}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                From Date
-              </label>
-              <input
-                type="datetime-local"
-                name="filters[date_from]"
-                value={@filters["date_from"] || ""}
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
+            <.reactive_filter_text_input
+              :if={@filters["time_range"] == "custom"}
+              label="From Date"
+              name="filters[date_from]"
+              value={@filters["date_from"] || ""}
+              type="datetime-local"
+            />
             <%!-- To Date --%>
-            <div :if={@filters["time_range"] == "custom"}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                To Date
-              </label>
-              <input
-                type="datetime-local"
-                name="filters[date_to]"
-                value={@filters["date_to"] || ""}
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
+            <.reactive_filter_text_input
+              :if={@filters["time_range"] == "custom"}
+              label="To Date"
+              name="filters[date_to]"
+              value={@filters["date_to"] || ""}
+              type="datetime-local"
+            />
 
             <%!-- Timezone Display --%>
             <div class="col-span-1 lg:col-span-3 flex items-end">
@@ -281,42 +206,26 @@
             </div>
           </div>
 
-          <div class="mt-4 flex justify-between items-center">
-            <div class="text-sm text-gray-600 dark:text-gray-400">
+          <.reactive_filter_action_bar
+            active_filter_count={@active_filter_count}
+            clear_event="clear_filters"
+            submit_label="Search"
+            submit_icon="hero-magnifying-glass"
+          >
+            <:left_content>
               Showing {@displayed_count} of {@total_count} results
-              <span
-                :if={@active_filter_count > 0}
-                class="ml-2 px-2 py-1 text-xs bg-blue-600 text-white rounded-full"
-              >
-                {@active_filter_count} active filters
-              </span>
-            </div>
-            <div class="flex items-center space-x-2">
-              <button
-                type="button"
-                phx-click="clear_filters"
-                class="px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
-              >
-                Clear Filters
-              </button>
-              <button
-                type="submit"
-                phx-disable-with="Searching..."
-                class="px-4 py-2 min-w-[120px] bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <.icon name="hero-magnifying-glass" class="w-4 h-4 mr-1 inline" /> Search
-              </button>
-            </div>
-          </div>
+            </:left_content>
+          </.reactive_filter_action_bar>
         </.form>
       </div>
-      
-<!-- Use shared table component -->
+
+      <%!-- Table component --%>
       <.http_exchange_table
         stream={@streams.http_exchanges}
         timezone={@timezone}
         displayed_count={@displayed_count}
-        show_ignore_buttons={false}
+        show_ignore_buttons={@recording_mode == :record_all}
+        recording_mode={@recording_mode}
         masking_enabled={@masking_enabled}
         mask_headers={@mask_headers}
         mask_query_params={@mask_query_params}
@@ -324,94 +233,16 @@
       />
 
       <%!-- Pagination Controls --%>
-      <div
-        :if={@displayed_count > 0 && @total_pages > 1}
-        class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
-      >
-        <div class="flex-1 flex justify-between sm:hidden">
-          <button
-            type="button"
-            phx-click="prev_page"
-            disabled={@current_page == 1}
-            class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            phx-click="next_page"
-            disabled={@current_page == @total_pages}
-            class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Next
-          </button>
-        </div>
-        <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-          <div>
-            <p class="text-sm text-gray-700 dark:text-gray-300">
-              Showing page <span class="font-medium">{@current_page}</span>
-              of <span class="font-medium">{@total_pages}</span>
-              <span class="ml-2">
-                ({(@current_page - 1) * @per_page + 1} - {min(
-                  @current_page * @per_page,
-                  @displayed_count
-                )} of {@displayed_count} results)
-              </span>
-            </p>
-          </div>
-          <div>
-            <nav
-              class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-              aria-label="Pagination"
-            >
-              <button
-                type="button"
-                phx-click="prev_page"
-                disabled={@current_page == 1}
-                class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span class="sr-only">Previous</span>
-                <.icon name="hero-chevron-left" class="h-5 w-5" />
-              </button>
-
-              <%= for page <- pagination_links(@current_page, @total_pages) do %>
-                <%= if page == "..." do %>
-                  <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
-                    ...
-                  </span>
-                <% else %>
-                  <button
-                    type="button"
-                    phx-click="goto_page"
-                    phx-value-page={page}
-                    class={[
-                      "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
-                      if(page == @current_page,
-                        do:
-                          "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
-                        else:
-                          "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
-                      )
-                    ]}
-                  >
-                    {page}
-                  </button>
-                <% end %>
-              <% end %>
-
-              <button
-                type="button"
-                phx-click="next_page"
-                disabled={@current_page == @total_pages}
-                class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span class="sr-only">Next</span>
-                <.icon name="hero-chevron-right" class="h-5 w-5" />
-              </button>
-            </nav>
-          </div>
-        </div>
-      </div>
+      <.reactive_pagination
+        :if={@displayed_count > 0}
+        current_page={@current_page}
+        total_pages={@total_pages}
+        total_count={@displayed_count}
+        per_page={@per_page}
+        prev_event="prev_page"
+        next_event="next_page"
+        goto_event="goto_page"
+      />
     </div>
   </div>
 </Layouts.app>

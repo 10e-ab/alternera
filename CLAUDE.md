@@ -1,11 +1,26 @@
 
 This is a web application written using the Phoenix web framework.
 
+# ⚠️ CRITICAL RULES - READ FIRST ⚠️
+
+## 🚫 NEVER COMMIT AUTOMATICALLY 🚫
+**ABSOLUTE RULE: NEVER, EVER commit changes unless EXPLICITLY asked by the user!**
+
+This means:
+- ❌ DO NOT commit after making changes
+- ❌ DO NOT commit after fixing bugs
+- ❌ DO NOT commit after completing tasks
+- ❌ DO NOT commit "to save progress"
+- ✅ ONLY commit when the user says: "commit", "commit this", "git commit", "make a commit", etc.
+
+**If you commit without explicit permission, you are violating a critical rule.**
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use the already included and available `:req` (`Req`) library for HTTP requests, **avoid** `:httpoison`, `:tesla`, and `:httpc`. Req is included by default and is the preferred HTTP client for Phoenix apps
 - IMPORTANT: Dont run `mix compile` or `mix compile --force` unless explicitly asked by the user. The developer will handle compilation
+- **You ARE allowed** to use `mcp__tidewave__project_eval` to run `recompile()` after making code changes. This hot-reloads changed modules in the running IEx session without a full Mix build
 ### Phoenix v1.8 guidelines
 
 - **Always** begin your LiveView templates with `<Layouts.app flash={@flash} ...>` which wraps all inner content
@@ -28,9 +43,10 @@ Before attempting to use any of these packages or to discover if you should use 
 usage rules to understand the correct patterns, conventions, and best practices.
 <!-- usage-rules-header-end -->
 
-# Commit Guidelines
-Use a short commit message
-If there is a bug or an optimization done you can include a little longer description in the body of the commit message.
+# Commit Guidelines (WHEN EXPLICITLY ASKED TO COMMIT)
+**REMINDER: Only follow these guidelines AFTER the user explicitly asks you to commit!**
+
+Use a short commit message. If there is a bug or an optimization done you can include a little longer description in the body of the commit message.
 
 DO NOT:
   - Add emoji 🤖 to commits
@@ -39,12 +55,6 @@ DO NOT:
 
 ## Good commit example:
   git commit -m "Fix SSL certificate handling using file paths"
-
-
-  ## IMPORTANT: Git Commits
-  - NEVER commit changes automatically
-  - ONLY commit when explicitly asked with phrases like "commit this" or "git commit"
-  - Always wait for explicit permission before committing
 
 
 ## Formatting Guidelines
@@ -56,21 +66,70 @@ DO NOT:
 
 # Development Guidelines
 * **CRITICAL: NEVER run `mix compile` or `mix compile --force` unless EXPLICITLY asked by the user. The developer will handle compilation.**
-* **CRITICAL: ALWAYS log errors from Ash and Ecto. NEVER use `{:error, error} ->` without logging. Every error MUST be logged with Logger.error or Logger.warning. This includes:**
-  - All Ash operation errors (create, update, delete, etc.)
-  - All Ecto changeset errors
-  - All database connection errors
-  - Example: `{:error, error} -> Logger.error("Failed to update record: #{inspect(error)}")`
-* The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
-* You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Error Info)
-* Do not run `mix compile`, `mix compile --force`, or `mix deps.get` unless explicitly asked
 
-**IMPORTATNT:** Always check the error.log and making changes and when troubleshot. Do this before asking for help.
+## ⚠️ CRITICAL: Error Logging Requirements ⚠️
+
+**ABSOLUTE RULE: EVERY error MUST be logged. NEVER silently swallow errors.**
+
+### Required Error Logging
+**ALWAYS log errors with `Logger.error/1` or `Logger.warning/1` before handling them.** This includes:
+
+1. **Ash Framework Operations:**
+   - All Ash.create, Ash.update, Ash.destroy, Ash.read, Ash.get errors
+   - All Ash bulk operations (bulk_create, bulk_update, bulk_destroy)
+   - All Ash query errors
+
+2. **Ecto Operations:**
+   - All Repo.insert, Repo.update, Repo.delete errors
+   - All changeset validation errors
+   - All database connection errors
+
+3. **File I/O Operations:**
+   - File.read, File.write, File.rm, File.mkdir_p errors
+   - Any file system operation that can fail
+
+4. **LiveView Event Handlers:**
+   - All `handle_event` functions that match on `{:error, error}`
+   - User-facing operations that fail
+
+5. **External API Calls:**
+   - HTTP client errors
+   - Third-party service failures
+
+### Error Logging Pattern
+```elixir
+# ✅ CORRECT - Always log before handling
+{:error, error} ->
+  Logger.error("Failed to update record #{id}: #{inspect(error)}")
+  notify_error(socket, "Failed to update record")
+  {:noreply, socket}
+
+# ❌ WRONG - Never swallow errors silently
+{:error, _} ->
+  notify_error(socket, "Failed to update record")
+  {:noreply, socket}
+```
+
+### Why This Matters
+- Silent failures make debugging nearly impossible
+- Production issues require error logs for root cause analysis
+- Error logs help identify patterns and recurring issues
+- Without logs, we're flying blind when things go wrong
+
+**IMPORTANT:** Always check `logs/error.log` when making changes and when troubleshooting. Do this before asking for help.
+
+* The developer will start and stop the Phoenix server using `mix phx.server` or `iex -S mix phx.server`
+* You can find logs in the `logs` directory, such as `logs/debug.log` (Level Debug) and `logs/<app-name>.log` (Level Info) and `logs/error.log` (Level Error)
 
 ## Ash Framework Guidelines
 * **IMPORTANT:** When working with Ash resources, queries, changesets, or any Ash-related functionality, **always** use the specialized Ash agent via the Task tool
 * The Ash agent has comprehensive knowledge of Ash patterns, best practices, and common pitfalls
 * Use the Ash agent for tasks like creating resources, defining attributes/relationships, working with policies, implementing calculations, or debugging Ash-related issues
+* **CRITICAL: Database Migrations with Ash**
+  - **NEVER** use `mix ecto.gen.migration` for Ash resources
+  - **ALWAYS** use `mix ash.codegen initial_migration` to generate migrations for Ash resources
+  - After modifying an Ash resource schema, use `mix ash.codegen initial_migration` to generate the proper migration
+  - This ensures migrations are properly synchronized with Ash resource definitions
 
 ## LiveView Guidelines
 * **IMPORTANT:** When working with Phoenix LiveView modules, templates, forms, streams, or any LiveView-related functionality, **always** use the specialized LiveView expert agent via the Task tool
@@ -342,6 +401,54 @@ All test requests are recorded in the database and visible in the monitor at htt
   The above only works if the empty state is the only HTML block alongside the stream for-comprehension.
 
 - **Never** use the deprecated `phx-update="append"` or `phx-update="prepend"` for collections
+
+### StreamBuffer for High-Frequency Updates
+
+- **IMPORTANT**: For high-frequency LiveView updates (HTTP exchanges, WebSocket messages, SSL errors, rule executions, passthrough stats), use `ReactiveProxy.StreamBuffer` instead of direct PubSub subscriptions
+- StreamBuffer batches messages every 100-1000ms (configurable per stream) to prevent LiveView process mailbox overflow
+- This reduces message processing by 98%+ under high load (1000+ msg/sec)
+
+**Producers** (broadcasters) use StreamBuffer:
+```elixir
+# OLD (direct PubSub - avoid for high-frequency streams):
+Phoenix.PubSub.broadcast(ReactiveProxy.PubSub, topic, {:new_request, request})
+
+# NEW (via StreamBuffer):
+ReactiveProxy.StreamBuffer.add_message(:http_exchanges, {:new_request, request})
+```
+
+**Consumers** (LiveViews) subscribe to batched messages:
+```elixir
+# In mount/3:
+ReactiveProxy.StreamBuffer.subscribe(
+  [:http_exchanges, :websocket_messages],
+  self(),
+  active_tab: socket.assigns.active_tab
+)
+
+# Handle batched messages:
+def handle_info({:stream_batch, stream_type, batch}, socket) do
+  socket = Enum.reduce(batch.messages, socket, fn message, acc ->
+    process_message(acc, stream_type, message)
+  end)
+  {:noreply, socket}
+end
+
+# Cleanup on unmount:
+def terminate(_reason, socket) do
+  if connected?(socket) do
+    ReactiveProxy.StreamBuffer.unsubscribe(self())
+  end
+  :ok
+end
+```
+
+**Key Points**:
+- Batch format: `{:stream_batch, stream_type, %{messages: [...], count: N, timestamp: ..., dropped: N}}`
+- Tab-aware: Use `update_active_streams/2` when switching tabs
+- Pause-aware: Use `update_pause_state/3` for pause/resume
+- Graceful degradation: Messages dropped when buffer full (better than crash)
+- See `docs/GENERIC_STREAM_BUFFER_DESIGN.md` for complete architecture
 
 ### LiveView tests
 

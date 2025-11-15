@@ -10,7 +10,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   require Logger
 
   alias ReactiveProxy.Proxy.PassthroughStats
-  alias Phoenix.PubSub
 
   @ets_table :passthrough_stats
   @default_flush_interval :timer.minutes(1)
@@ -221,7 +220,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         min_response_time: nil,
         max_response_time: nil,
         status_codes: %{},
-        hosts: %{}
+        hosts: %{},
+        reasons: %{}
       },
       last_updated: DateTime.utc_now()
     }
@@ -229,12 +229,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp update_stats(stats, %{type: :https_passthrough} = metrics) do
     intentional = stats.intentional
+    reason = Map.get(metrics, :reason)
 
     updated_intentional = %{
       connections: intentional.connections + Map.get(metrics, :connection_count, 1),
       bytes_sent: intentional.bytes_sent + Map.get(metrics, :bytes_sent, 0),
       bytes_received: intentional.bytes_received + Map.get(metrics, :bytes_received, 0),
-      hosts: update_host_count(intentional.hosts, Map.get(metrics, :host))
+      hosts: update_host_count(intentional.hosts, Map.get(metrics, :host), reason)
     }
 
     %{stats | intentional: updated_intentional, last_updated: DateTime.utc_now()}
@@ -247,7 +248,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     updated_fallback = %{
       count: fallback.count + 1,
       reasons: Map.update(fallback.reasons, reason, 1, &(&1 + 1)),
-      hosts: update_host_count(fallback.hosts, Map.get(metrics, :host))
+      hosts: update_host_count(fallback.hosts, Map.get(metrics, :host), reason)
     }
 
     %{stats | fallback: updated_fallback, last_updated: DateTime.utc_now()}
@@ -257,6 +258,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     http = stats.http
     response_time = Map.get(metrics, :response_time_ms, 0)
     status_code = Map.get(metrics, :status_code, 0)
+    reason = Map.get(metrics, :reason)
 
     updated_http = %{
       requests: http.requests + Map.get(metrics, :request_count, 1),
@@ -264,7 +266,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       min_response_time: min_value(http.min_response_time, response_time),
       max_response_time: max_value(http.max_response_time, response_time),
       status_codes: Map.update(http.status_codes, status_code, 1, &(&1 + 1)),
-      hosts: update_host_count(http.hosts, Map.get(metrics, :host))
+      hosts: update_host_count(http.hosts, Map.get(metrics, :host), reason),
+      # Keep global reasons for stats box aggregation
+      reasons:
+        if(reason,
+          do: Map.update(Map.get(http, :reasons, %{}), reason, 1, &(&1 + 1)),
+          else: Map.get(http, :reasons, %{})
+        )
     }
 
     %{stats | http: updated_http, last_updated: DateTime.utc_now()}
@@ -275,10 +283,28 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     stats
   end
 
-  defp update_host_count(hosts, nil), do: hosts
+  defp update_host_count(hosts, nil, _reason), do: hosts
 
-  defp update_host_count(hosts, host) do
-    Map.update(hosts, host, 1, &(&1 + 1))
+  defp update_host_count(hosts, host, reason) do
+    Map.update(
+      hosts,
+      host,
+      %{count: 1, reasons: if(reason, do: %{reason => 1}, else: %{})},
+      fn existing ->
+        # Handle both old format (integer) and new format (map)
+        current_count = if is_integer(existing), do: existing, else: Map.get(existing, :count, 0)
+        current_reasons = if is_map(existing), do: Map.get(existing, :reasons, %{}), else: %{}
+
+        new_reasons =
+          if reason do
+            Map.update(current_reasons, reason, 1, &(&1 + 1))
+          else
+            current_reasons
+          end
+
+        %{count: current_count + 1, reasons: new_reasons}
+      end
+    )
   end
 
   defp get_aggregated_stats_for_time_range(tenant_id, time_range_minutes) do
@@ -410,7 +436,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
               min_response_time: db_stat.min_response_time_ms,
               max_response_time: db_stat.max_response_time_ms,
               status_codes: db_stat.status_codes || %{},
-              hosts: %{host => db_stat.request_count || 0}
+              hosts: %{host => db_stat.request_count || 0},
+              reasons: db_stat.fallback_reasons || %{}
             }
         }
     end
@@ -426,7 +453,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         min_response_time: nil,
         max_response_time: nil,
         status_codes: %{},
-        hosts: %{}
+        hosts: %{},
+        reasons: %{}
       },
       last_updated: DateTime.utc_now()
     }
@@ -473,7 +501,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       min_response_time: min_value(acc.min_response_time, new.min_response_time),
       max_response_time: max_value(acc.max_response_time, new.max_response_time),
       status_codes: merge_status_codes(acc.status_codes, new.status_codes),
-      hosts: merge_hosts(acc.hosts, new.hosts)
+      hosts: merge_hosts(acc.hosts, new.hosts),
+      reasons: merge_reasons(Map.get(acc, :reasons, %{}), Map.get(new, :reasons, %{}))
     }
   end
 
@@ -578,28 +607,27 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp perform_flush do
     try do
-      # Get all current stats from ETS
-      all_stats = :ets.tab2list(@ets_table)
+      # Get current minute - we only flush COMPLETED minutes (older than current)
+      cutoff_time = get_current_minute()
+
+      # Get only completed stats from ETS (older than current minute)
+      completed_stats =
+        :ets.tab2list(@ets_table)
+        |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
+          # Only flush entries that are older than current minute
+          DateTime.compare(period_minute, cutoff_time) == :lt
+        end)
 
       # Group by tenant and flush each
-      all_stats
+      completed_stats
       |> Enum.group_by(fn {{tenant_id, _}, _} -> tenant_id end)
       |> Enum.each(fn {tenant_id, tenant_stats} ->
         flush_tenant_stats(tenant_id, tenant_stats)
       end)
 
-      # Clear flushed entries older than current minute
-      cutoff_time = get_current_minute()
+      # Delete the entries we just flushed
+      to_delete = Enum.map(completed_stats, fn {key, _stats} -> key end)
 
-      # Get all entries and filter manually, then delete
-      to_delete =
-        :ets.tab2list(@ets_table)
-        |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
-          DateTime.compare(period_minute, cutoff_time) == :lt
-        end)
-        |> Enum.map(fn {key, _stats} -> key end)
-
-      # Delete each old entry
       Enum.each(to_delete, fn key ->
         :ets.delete(@ets_table, key)
       end)
@@ -624,7 +652,16 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp flush_stats_type(tenant_id, period_start, :https_passthrough, data)
        when data.connections > 0 do
     # Create one record per host for intentional passthrough
-    Enum.each(data.hosts, fn {host, count} ->
+    Enum.each(data.hosts, fn {host, host_data} ->
+      # Handle both old format (integer) and new format (map with count and reasons)
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
+
       create_stats_record(%{
         tenant_id: tenant_id,
         host: host,
@@ -637,6 +674,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         bytes_sent: div(data.bytes_sent * count, data.connections),
         # Proportional split
         bytes_received: div(data.bytes_received * count, data.connections),
+        fallback_reasons: host_reasons,
         last_request_at: DateTime.utc_now()
       })
     end)
@@ -644,14 +682,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp flush_stats_type(tenant_id, period_start, :https_fallback, data) when data.count > 0 do
     # Create one record per host for fallback
-    Enum.each(data.hosts, fn {host, count} ->
-      # Calculate proportional reasons for this host
-      host_reasons =
-        if map_size(data.reasons) > 0 do
-          # Simple approach: assign all reasons proportionally (could be refined)
-          data.reasons
-        else
-          %{}
+    Enum.each(data.hosts, fn {host, host_data} ->
+      # Handle both old format (integer) and new format (map with count and reasons)
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
         end
 
       create_stats_record(%{
@@ -671,7 +709,16 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp flush_stats_type(tenant_id, period_start, :http_passthrough, data)
        when data.requests > 0 do
     # Create one record per host for HTTP passthrough
-    Enum.each(data.hosts, fn {host, count} ->
+    Enum.each(data.hosts, fn {host, host_data} ->
+      # Handle both old format (integer) and new format (map with count and reasons)
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
+
       # Calculate proportional stats for this host
       proportion = count / data.requests
       host_total_time = round(data.total_response_time * proportion)
@@ -692,6 +739,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         avg_response_time_ms: host_avg,
         # Could be refined to per-host
         status_codes: data.status_codes,
+        # Use per-host reasons instead of global reasons
+        fallback_reasons: host_reasons,
         last_request_at: DateTime.utc_now()
       })
     end)
@@ -713,17 +762,27 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp broadcast_stats_update(tenant_id) do
-    # Broadcast aggregated stats for a specific tenant
+    # Broadcast aggregated stats for a specific tenant via StreamBuffer
     stats = get_tenant_stats(tenant_id)
 
-    PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "proxy:#{tenant_id}:passthrough_stats",
+    # Ensure tenant_id is a string
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Build tenant-specific stream type
+    stream_type = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
       {:passthrough_stats_update,
        %{
          current: stats,
          timestamp: DateTime.utc_now()
-       }}
+       }},
+      %{tenant_id: tenant_id_str}
     )
   end
 
@@ -732,16 +791,26 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host = Map.get(metrics, :host)
 
     if host do
-      PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        "proxy:#{tenant_id}:passthrough_stats",
+      # Ensure tenant_id is a string
+      tenant_id_str =
+        case tenant_id do
+          <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+          str when is_binary(str) -> str
+        end
+
+      # Build tenant-specific stream type
+      stream_type = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+
+      ReactiveProxy.StreamBuffer.add_message(
+        stream_type,
         {:passthrough_host_update,
          %{
            host: host,
            stats_type: Map.get(metrics, :type),
            metrics: metrics,
            timestamp: DateTime.utc_now()
-         }}
+         }},
+        %{tenant_id: tenant_id}
       )
     end
   end
@@ -792,7 +861,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     per_page = Keyword.get(opts, :per_page, 20)
     sort_by = Keyword.get(opts, :sort_by, :last_accessed)
     sort_order = Keyword.get(opts, :sort_order, :desc)
-    search = Keyword.get(opts, :search, nil)
+    host_filter = Keyword.get(opts, :host_filter, "")
+    protocol_filter = Keyword.get(opts, :protocol_filter, "")
+    reason_filter = Keyword.get(opts, :reason_filter, "")
     # Default 5 minutes
     time_range = Keyword.get(opts, :time_range, 5)
 
@@ -804,18 +875,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     current_hosts = get_current_hosts_from_ets_with_time_range(tenant_id, start_time, now)
 
     # Get historical hosts from database within time range
-    historical_hosts = get_historical_hosts_from_db_with_time_range(tenant_id, start_time, now)
+    historical_hosts =
+      get_historical_hosts_from_db_with_time_range(tenant_id, start_time, now, reason_filter)
 
     # Merge current and historical data
     all_hosts = merge_host_data(current_hosts, historical_hosts)
 
-    # Apply search filter if provided
-    filtered_hosts =
-      if search && search != "" do
-        filter_hosts_by_search(all_hosts, search)
-      else
-        all_hosts
-      end
+    # Apply filters if provided
+    filtered_hosts = apply_host_filters(all_hosts, host_filter, protocol_filter, reason_filter)
 
     # Sort hosts
     sorted_hosts = sort_hosts(filtered_hosts, sort_by, sort_order)
@@ -828,7 +895,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       total_count: length(sorted_hosts),
       page: page,
       per_page: per_page,
-      total_pages: max(1, ceil(length(sorted_hosts) / per_page))
+      total_pages: max(1, ceil(length(sorted_hosts) / per_page)),
+      host_filter: host_filter,
+      protocol_filter: protocol_filter,
+      reason_filter: reason_filter
     }
   end
 
@@ -846,18 +916,27 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end)
   end
 
-  defp get_historical_hosts_from_db_with_time_range(tenant_id, start_time, end_time) do
+  defp get_historical_hosts_from_db_with_time_range(
+         tenant_id,
+         start_time,
+         end_time,
+         _reason_filter
+       ) do
     # Query database for historical data within time range
     import Ash.Query
 
-    query =
+    base_query =
       ReactiveProxy.Proxy.PassthroughStats
       |> filter(tenant_id == ^tenant_id)
       |> filter(period_start >= ^start_time)
       |> filter(period_start <= ^end_time)
 
+    # Note: We don't filter by reason at the database level because JSONB queries
+    # in Ash can be complex. Instead, we load all data and filter in memory.
+    # This is acceptable because we're already limiting by time range.
+
     # Pass tenant context for multitenancy
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(base_query, tenant: tenant_id, authorize?: false) do
       {:ok, stats_list} ->
         # Aggregate per-host records
         Enum.reduce(stats_list, %{}, fn stat, acc ->
@@ -882,7 +961,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
               bytes_received: stat.bytes_received || 0,
               fallback_count:
                 if(stat.stats_type == :https_fallback, do: connection_count, else: 0),
-              fallback_rate: if(stat.stats_type == :https_fallback, do: 100.0, else: 0.0)
+              fallback_rate: if(stat.stats_type == :https_fallback, do: 100.0, else: 0.0),
+              reasons: stat.fallback_reasons || %{}
             },
             fn existing ->
               new_connection_count = existing.connection_count + connection_count
@@ -893,6 +973,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
                   if(stat.stats_type == :https_fallback, do: connection_count, else: 0)
 
               total_count = new_connection_count + new_request_count
+
+              # Merge reasons
+              existing_reasons = Map.get(existing, :reasons, %{})
+              new_reasons = stat.fallback_reasons || %{}
+
+              merged_reasons =
+                Map.merge(existing_reasons, new_reasons, fn _k, v1, v2 -> v1 + v2 end)
 
               %{
                 existing
@@ -905,7 +992,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
                   bytes_sent: existing.bytes_sent + (stat.bytes_sent || 0),
                   bytes_received: existing.bytes_received + (stat.bytes_received || 0),
                   fallback_count: fallback_count,
-                  fallback_rate: calculate_fallback_rate(fallback_count, total_count)
+                  fallback_rate: calculate_fallback_rate(fallback_count, total_count),
+                  reasons: merged_reasons
               }
             end
           )
@@ -922,7 +1010,16 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
     # Extract from intentional (HTTPS passthrough - connections)
     hosts =
-      Enum.reduce(stats.intentional.hosts, hosts, fn {host, count}, acc ->
+      Enum.reduce(stats.intentional.hosts, hosts, fn {host, host_data}, acc ->
+        # Handle both old format (integer) and new format (map with count and reasons)
+        {count, host_reasons} =
+          case host_data do
+            n when is_integer(n) -> {n, %{}}
+            %{count: c, reasons: r} -> {c, r}
+            %{count: c} -> {c, %{}}
+            _ -> {1, %{}}
+          end
+
         Map.update(
           acc,
           host,
@@ -936,7 +1033,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             bytes_sent: 0,
             bytes_received: 0,
             fallback_count: 0,
-            fallback_rate: 0.0
+            fallback_rate: 0.0,
+            reasons: host_reasons
           },
           fn existing ->
             fallback_count = Map.get(existing, :fallback_count, 0)
@@ -944,13 +1042,20 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             request_count = Map.get(existing, :request_count, 0)
             total = new_connection_count + request_count
 
+            # Merge reasons from this host with existing reasons
+            existing_reasons = Map.get(existing, :reasons, %{})
+
+            merged_reasons =
+              Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
             %{
               existing
               | count: total,
                 connection_count: new_connection_count,
                 request_count: request_count,
                 types: Enum.uniq([:https_passthrough | existing.types]),
-                fallback_rate: calculate_fallback_rate(fallback_count, total)
+                fallback_rate: calculate_fallback_rate(fallback_count, total),
+                reasons: merged_reasons
             }
           end
         )
@@ -958,7 +1063,16 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
     # Extract from fallback (HTTPS fallback - connections)
     hosts =
-      Enum.reduce(stats.fallback.hosts, hosts, fn {host, count}, acc ->
+      Enum.reduce(stats.fallback.hosts, hosts, fn {host, host_data}, acc ->
+        # Handle both old format (integer) and new format (map with count and reasons)
+        {count, host_reasons} =
+          case host_data do
+            n when is_integer(n) -> {n, %{}}
+            %{count: c, reasons: r} -> {c, r}
+            %{count: c} -> {c, %{}}
+            _ -> {1, %{}}
+          end
+
         Map.update(
           acc,
           host,
@@ -973,13 +1087,20 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
             bytes_received: 0,
             fallback_count: count,
             # 100% fallback for new entries
-            fallback_rate: 100.0
+            fallback_rate: 100.0,
+            reasons: host_reasons
           },
           fn existing ->
             fallback_count = Map.get(existing, :fallback_count, 0) + count
             new_connection_count = Map.get(existing, :connection_count, 0) + count
             request_count = Map.get(existing, :request_count, 0)
             total = new_connection_count + request_count
+
+            # Merge reasons from this host with existing reasons
+            existing_reasons = Map.get(existing, :reasons, %{})
+
+            merged_reasons =
+              Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
 
             %{
               existing
@@ -988,14 +1109,24 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
                 request_count: request_count,
                 types: Enum.uniq([:https_fallback | existing.types]),
                 fallback_count: fallback_count,
-                fallback_rate: calculate_fallback_rate(fallback_count, total)
+                fallback_rate: calculate_fallback_rate(fallback_count, total),
+                reasons: merged_reasons
             }
           end
         )
       end)
 
     # Extract from HTTP (HTTP passthrough - requests)
-    Enum.reduce(stats.http.hosts, hosts, fn {host, count}, acc ->
+    Enum.reduce(stats.http.hosts, hosts, fn {host, host_data}, acc ->
+      # Handle both old format (integer) and new format (map with count and reasons)
+      {count, host_reasons} =
+        case host_data do
+          n when is_integer(n) -> {n, %{}}
+          %{count: c, reasons: r} -> {c, r}
+          %{count: c} -> {c, %{}}
+          _ -> {1, %{}}
+        end
+
       Map.update(
         acc,
         host,
@@ -1009,7 +1140,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           bytes_sent: 0,
           bytes_received: 0,
           fallback_count: 0,
-          fallback_rate: 0.0
+          fallback_rate: 0.0,
+          reasons: host_reasons
         },
         fn existing ->
           fallback_count = Map.get(existing, :fallback_count, 0)
@@ -1017,13 +1149,18 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           new_request_count = Map.get(existing, :request_count, 0) + count
           total = connection_count + new_request_count
 
+          # Merge reasons from this host with existing reasons
+          existing_reasons = Map.get(existing, :reasons, %{})
+          merged_reasons = Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
           %{
             existing
             | count: total,
               connection_count: connection_count,
               request_count: new_request_count,
               types: Enum.uniq([:http_passthrough | existing.types]),
-              fallback_rate: calculate_fallback_rate(fallback_count, total)
+              fallback_rate: calculate_fallback_rate(fallback_count, total),
+              reasons: merged_reasons
           }
         end
       )
@@ -1043,6 +1180,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
       total_count = connection_count + request_count
 
+      # Merge reasons
+      existing_reasons = Map.get(existing, :reasons, %{})
+      new_reasons = Map.get(new_data, :reasons, %{})
+      merged_reasons = Map.merge(existing_reasons, new_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
       %{
         count: total_count,
         connection_count: connection_count,
@@ -1052,7 +1194,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         bytes_sent: existing.bytes_sent + new_data.bytes_sent,
         bytes_received: existing.bytes_received + new_data.bytes_received,
         fallback_count: fallback_count,
-        fallback_rate: calculate_fallback_rate(fallback_count, total_count)
+        fallback_rate: calculate_fallback_rate(fallback_count, total_count),
+        reasons: merged_reasons
       }
     end)
   end
@@ -1067,6 +1210,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         total_count = connection_count + request_count
         fallback_count = Map.get(hist, :fallback_count, 0) + Map.get(curr, :fallback_count, 0)
 
+        # Merge reasons
+        hist_reasons = Map.get(hist, :reasons, %{})
+        curr_reasons = Map.get(curr, :reasons, %{})
+        merged_reasons = Map.merge(hist_reasons, curr_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
         %{
           count: total_count,
           connection_count: connection_count,
@@ -1076,7 +1224,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           bytes_sent: hist.bytes_sent + curr.bytes_sent,
           bytes_received: hist.bytes_received + curr.bytes_received,
           fallback_count: fallback_count,
-          fallback_rate: calculate_fallback_rate(fallback_count, total_count)
+          fallback_rate: calculate_fallback_rate(fallback_count, total_count),
+          reasons: merged_reasons
         }
       end)
 
@@ -1105,15 +1254,102 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     if DateTime.compare(dt1, dt2) == :gt, do: dt1, else: dt2
   end
 
-  defp filter_hosts_by_search(hosts, search) do
-    search_term = String.downcase(search)
+  defp apply_host_filters(hosts, host_filter, protocol_filter, reason_filter) do
+    Logger.debug(
+      "Applying filters - host: #{inspect(host_filter)}, protocol: #{inspect(protocol_filter)}, reason: #{inspect(reason_filter)}"
+    )
 
-    result =
-      Enum.filter(hosts, fn host_data ->
-        String.contains?(String.downcase(host_data.host), search_term)
-      end)
+    Logger.debug("Total hosts before filtering: #{length(hosts)}")
 
-    result
+    filtered =
+      hosts
+      |> apply_host_name_filter(host_filter)
+      |> apply_protocol_filter(protocol_filter)
+      |> apply_reason_filter(reason_filter)
+
+    Logger.debug("Total hosts after filtering: #{length(filtered)}")
+    filtered
+  end
+
+  defp apply_host_name_filter(hosts, ""), do: hosts
+  defp apply_host_name_filter(hosts, nil), do: hosts
+
+  defp apply_host_name_filter(hosts, host_filter) do
+    filter_term = String.downcase(host_filter)
+    Logger.debug("Filtering by host name: #{inspect(filter_term)}")
+
+    Enum.filter(hosts, fn host_data ->
+      matches = String.contains?(String.downcase(host_data.host), filter_term)
+
+      if matches do
+        Logger.debug("Host name matched: #{host_data.host}")
+      end
+
+      matches
+    end)
+  end
+
+  defp apply_protocol_filter(hosts, ""), do: hosts
+  defp apply_protocol_filter(hosts, nil), do: hosts
+
+  defp apply_protocol_filter(hosts, protocol_filter) do
+    filter_term = String.downcase(protocol_filter)
+    Logger.debug("Filtering by protocol: #{inspect(filter_term)}")
+
+    Enum.filter(hosts, fn host_data ->
+      matches =
+        Enum.any?(host_data.types, fn type ->
+          match =
+            case {filter_term, type} do
+              {"http", :http_passthrough} -> true
+              {"https", :https_passthrough} -> true
+              {"https", :https_fallback} -> true
+              {"fallback", :https_fallback} -> true
+              _ -> false
+            end
+
+          if match do
+            Logger.debug(
+              "Protocol match found: filter=#{filter_term}, type=#{type}, host=#{host_data.host}"
+            )
+          end
+
+          match
+        end)
+
+      matches
+    end)
+  end
+
+  defp apply_reason_filter(hosts, ""), do: hosts
+  defp apply_reason_filter(hosts, nil), do: hosts
+
+  defp apply_reason_filter(hosts, reason_filter) do
+    Logger.debug("Filtering by reason: #{inspect(reason_filter)}")
+
+    Enum.filter(hosts, fn host_data ->
+      reasons = Map.get(host_data, :reasons, %{})
+
+      match =
+        case reason_filter do
+          "rate_limited_http" ->
+            # Host must have rate_limited_http reason with count > 0
+            Map.get(reasons, "rate_limited_http", 0) > 0
+
+          "normal" ->
+            # Host must NOT have rate_limited_http or have it with count 0
+            Map.get(reasons, "rate_limited_http", 0) == 0
+
+          _ ->
+            true
+        end
+
+      if match do
+        Logger.debug("Reason match found: filter=#{reason_filter}, host=#{host_data.host}")
+      end
+
+      match
+    end)
   end
 
   defp sort_hosts(hosts, sort_by, sort_order) do

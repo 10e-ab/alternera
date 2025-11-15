@@ -1,6 +1,7 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
+  require Logger
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -8,7 +9,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.RoutingRules.{RoutingRule, CompilationSupervisor, Storage}
 
   @impl true
-  def mount(_params, session, socket) do
+  def mount(params, session, socket) do
     # Get the current user from socket assigns (set by LiveUserAuth)
     current_user = socket.assigns[:current_user]
     tenant_id = get_tenant_id(session, current_user)
@@ -18,10 +19,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
     end
 
+    # Build current_uri from params to preserve query params from other pages
+    current_uri = build_rules_uri(params)
+
     socket =
       socket
       |> assign(:tenant_id, tenant_id)
       |> assign(:page_title, "Routing Rules")
+      |> assign(:current_scope, current_user)
+      |> assign(:current_uri, current_uri)
       |> assign(:selected_rule, nil)
       |> assign(:show_editor, false)
       |> assign(:show_test, false)
@@ -53,6 +59,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @impl true
   def handle_params(params, _url, socket) do
+    # Update current_uri to preserve query params
+    current_uri = build_rules_uri(params)
+    socket = assign(socket, :current_uri, current_uri)
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
@@ -457,15 +466,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       new_status = socket.assigns[:compilation_status]
 
       # Check if compilation just completed
-      socket = if prev_status != new_status && new_status == "compiled" do
-        socket
-        |> push_event("notification", %{
-          type: "success",
-          message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
-        })
-      else
-        socket
-      end
+      socket =
+        if prev_status != new_status && new_status == "compiled" do
+          socket
+          |> push_event("notification", %{
+            type: "success",
+            message:
+              "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+          })
+        else
+          socket
+        end
 
       # Schedule another check if still compiling
       if socket.assigns.compiling do
@@ -589,7 +600,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:compiling, false)
       |> push_event("notification", %{
         type: "success",
-        message: "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
+        message:
+          "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
       })
 
     {:noreply, socket}
@@ -607,29 +619,32 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
-
   def handle_info({:compilation_completed, payload}, socket) do
     # Handle the compilation completed broadcast
-    socket = case payload.status do
-      :success ->
-        socket
-        |> assign(:compiling, false)
-        |> load_compilation_status()  # Reload status and versions
-        |> load_rules()  # Reload rules to update hash
-        |> push_event("notification", %{
-          type: "success",
-          message: "✅ Rules compiled successfully! Version #{payload.version} is now ready to be used."
-        })
+    socket =
+      case payload.status do
+        :success ->
+          socket
+          |> assign(:compiling, false)
+          # Reload status and versions
+          |> load_compilation_status()
+          # Reload rules to update hash
+          |> load_rules()
+          |> push_event("notification", %{
+            type: "success",
+            message:
+              "✅ Rules compiled successfully! Version #{payload.version} is now ready to be used."
+          })
 
-      :failed ->
-        socket
-        |> assign(:compiling, false)
-        |> load_compilation_status()
-        |> push_event("notification", %{
-          type: "error",
-          message: "Compilation failed: #{inspect(payload.error)}"
-        })
-    end
+        :failed ->
+          socket
+          |> assign(:compiling, false)
+          |> load_compilation_status()
+          |> push_event("notification", %{
+            type: "error",
+            message: "Compilation failed: #{inspect(payload.error)}"
+          })
+      end
 
     {:noreply, socket}
   end
@@ -639,11 +654,18 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       if socket.assigns.tenant_id do
         case RoutingRules.list_rules_by_tenant(socket.assigns.tenant_id,
                actor: socket.assigns.current_user,
-               authorize?: false
+               authorize?: false,
+               tenant: socket.assigns.tenant_id
              ) do
-          {:ok, rules} -> rules
-          {:error, _} -> []
-          rules when is_list(rules) -> rules
+          {:ok, rules} ->
+            rules
+
+          {:error, error} ->
+            Logger.error("Failed to load routing rules: #{inspect(error)}")
+            []
+
+          rules when is_list(rules) ->
+            rules
         end
       else
         []
@@ -759,7 +781,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def render(assigns) do
     ~H"""
     <div id="routing-rules-live" phx-hook="Download">
-      <Layouts.app flash={@flash} current_user={assigns[:current_user]}>
+      <Layouts.app
+        flash={@flash}
+        current_scope={@current_scope}
+        current_user={assigns[:current_user]}
+        current_uri={@current_uri}
+      >
         <div :if={@tenant_id == nil} class="text-center py-12">
           <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
           <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
@@ -949,8 +976,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               </div>
             </div>
           </div>
-
-          <!-- Compilation Progress -->
+          
+    <!-- Compilation Progress -->
           <div
             :if={@compiling}
             class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
@@ -959,9 +986,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             <div class="p-4">
               <div class="flex items-center">
                 <div class="flex-shrink-0">
-                  <svg class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  <svg
+                    class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      class="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      stroke-width="4"
+                    >
+                    </circle>
+                    <path
+                      class="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    >
+                    </path>
                   </svg>
                 </div>
                 <div class="ml-3">
@@ -976,7 +1021,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <!-- Progress bar -->
               <div class="mt-4">
                 <div class="bg-blue-200 dark:bg-blue-700 rounded-full h-2 overflow-hidden progress-bar">
-                  <div class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse" style="width: 100%"></div>
+                  <div
+                    class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse"
+                    style="width: 100%"
+                  >
+                  </div>
                 </div>
               </div>
             </div>
@@ -1037,6 +1086,53 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                         class="text-xs text-gray-500 dark:text-gray-400 mt-1"
                       >
                         {rule.description}
+                      </div>
+                      <%!-- Configuration Override Badges --%>
+                      <div
+                        :if={rule.metadata && map_size(rule.metadata) > 0}
+                        class="flex flex-wrap gap-1 mt-2"
+                      >
+                        <%= if rule.metadata["retry_policy"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
+                            title={"Retry: #{rule.metadata["retry_policy"]}"}
+                          >
+                            <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata[
+                              "retry_policy"
+                            ]}
+                          </span>
+                        <% end %>
+                        <%= if rule.metadata["timeout_ms"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+                            title={"Timeout: #{rule.metadata["timeout_ms"]}ms"}
+                          >
+                            <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {rule.metadata[
+                              "timeout_ms"
+                            ]}ms
+                          </span>
+                        <% end %>
+                        <%= if rule.metadata["protocol_preference"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                            title={"Protocol: #{rule.metadata["protocol_preference"]}"}
+                          >
+                            <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata[
+                              "protocol_preference"
+                            ]}
+                          </span>
+                        <% end %>
+                        <%= if rule.metadata["websocket_enabled"] do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+                            title={"WebSocket: #{rule.metadata["websocket_enabled"]}"}
+                          >
+                            <.icon name="hero-bolt" class="h-3 w-3 mr-1" />
+                            WS: {rule.metadata[
+                              "websocket_enabled"
+                            ]}
+                          </span>
+                        <% end %>
                       </div>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap">
@@ -1308,5 +1404,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       </Layouts.app>
     </div>
     """
+  end
+
+  # Build current URI to preserve query params from other pages
+  defp build_rules_uri(params) do
+    # Filter out params that are used for routing (like "id" for edit action)
+    # and keep other params like filters from other pages
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/routing-rules?" <> URI.encode_query(query_params)
+    else
+      "/routing-rules"
+    end
   end
 end

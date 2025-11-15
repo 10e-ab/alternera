@@ -1,0 +1,131 @@
+defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
+  @moduledoc """
+  Ash resource for upstream CA (Certificate Authority) certificates.
+
+  Stores custom CA certificates that can be used to verify upstream server certificates
+  when making outbound HTTPS requests. This is separate from the proxy server's own
+  CA certificates stored in ReactiveProxy.Accounts.CaCertificate.
+  """
+  use Ash.Resource,
+    domain: ReactiveProxy.SSL,
+    data_layer: AshPostgres.DataLayer
+
+  postgres do
+    table "upstream_ca_certificates"
+    repo ReactiveProxy.Repo
+  end
+
+  code_interface do
+    define :create
+    define :update
+    define :destroy
+    define :read
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :name,
+        :description,
+        :cert_pem,
+        :subject,
+        :issuer,
+        :valid_from,
+        :valid_until,
+        :fingerprint_sha256,
+        :serial_number,
+        :key_type,
+        :key_size
+      ]
+    end
+
+    update :update do
+      primary? true
+      accept [:name, :description]
+    end
+
+    destroy :destroy do
+      primary? true
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :name, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :description, :string do
+      allow_nil? true
+      public? true
+    end
+
+    attribute :cert_pem, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :subject, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :issuer, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :valid_from, :utc_datetime do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :valid_until, :utc_datetime do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :fingerprint_sha256, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :serial_number, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :key_type, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :key_size, :integer do
+      allow_nil? false
+      public? true
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      domain ReactiveProxy.Accounts
+      allow_nil? false
+      attribute_writable? true
+    end
+  end
+end

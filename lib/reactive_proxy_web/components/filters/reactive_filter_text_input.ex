@@ -1,0 +1,65 @@
+defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
+  @moduledoc """
+  Reusable text input component for filters.
+
+  ## Examples
+
+      # Basic filter input
+      <.reactive_filter_text_input
+        label="URL"
+        name="filters[url]"
+        value={@filters["url"]}
+        placeholder="Search URL..."
+      />
+
+      # With default empty string
+      <.reactive_filter_text_input
+        label="All"
+        name="filters[all]"
+        value={@filters["all"] || ""}
+        placeholder="Search everything... (use | for OR)"
+      />
+
+      # Custom styling
+      <.reactive_filter_text_input
+        label="Query"
+        name="filters[query]"
+        value={@filters["query"]}
+        placeholder="Enter query..."
+        class="col-span-2"
+      />
+  """
+  use Phoenix.Component
+
+  attr :label, :string, required: true, doc: "Input label text"
+  attr :name, :string, required: true, doc: "Input name attribute (e.g., 'filters[url]')"
+  attr :value, :string, default: "", doc: "Input value"
+  attr :placeholder, :string, default: "", doc: "Placeholder text"
+  attr :type, :string, default: "text", doc: "Input type (text, number, datetime-local, etc.)"
+  attr :min, :string, default: nil, doc: "Minimum value for number/date inputs"
+  attr :max, :string, default: nil, doc: "Maximum value for number/date inputs"
+  attr :step, :string, default: nil, doc: "Step value for number inputs"
+  attr :class, :string, default: "", doc: "Additional CSS classes for container"
+  attr :rest, :global, doc: "Additional HTML attributes"
+
+  def reactive_filter_text_input(assigns) do
+    ~H"""
+    <div class={@class}>
+      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        {@label}
+      </label>
+      <input
+        type={@type}
+        name={@name}
+        value={@value}
+        placeholder={@placeholder}
+        min={@min}
+        max={@max}
+        step={@step}
+        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        {@rest}
+      />
+    </div>
+    """
+  end
+end

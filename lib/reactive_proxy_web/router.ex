@@ -42,8 +42,17 @@ defmodule ReactiveProxyWeb.Router do
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
 
-    # Certificate download route (outside of live session for regular controller)
+    # Certificate download routes (outside of live session for regular controller)
     get "/download-certificate", CertificateController, :download
+    get "/api/certificates/tenant/:id/download", CertificateController, :download_tenant_ca
+
+    get "/api/certificates/tenant/:tenant_id/domain-bundle",
+        CertificateController,
+        :download_domain_bundle
+
+    get "/api/certificates/tenant/:tenant_id/domain/:domain",
+        CertificateController,
+        :download_domain_cert
 
     # Tenant switching route (requires authentication)
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
@@ -87,8 +96,9 @@ defmodule ReactiveProxyWeb.Router do
 
     forward "/", AshAi.Mcp.Router,
       tools: [
-        # Proxy monitoring tool
-        :search_http_proxy_logs
+        # Proxy monitoring tools
+        :search_http_proxy_logs,
+        :get_http_exchange_body
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy
@@ -185,6 +195,16 @@ defmodule ReactiveProxyWeb.Router do
       pipe_through :browser
 
       ash_admin "/", domains: [ReactiveProxy.Accounts, ReactiveProxy.Proxy]
+    end
+  end
+
+  if Application.compile_env(:reactive_proxy, :dev_routes) do
+    import Oban.Web.Router
+
+    scope "/dev" do
+      pipe_through :browser
+
+      oban_dashboard("/oban")
     end
   end
 end

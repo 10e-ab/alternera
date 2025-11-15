@@ -332,7 +332,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.CompilationTimeoutTest do
       end
 
       # Check initial memory state
-      initial_cache = :ets.lookup(:routing_rules_cache, {tenant_id, :rules})
+      _initial_cache = :ets.lookup(:routing_rules_cache, {tenant_id, :rules})
 
       # Attempt compilation that should timeout
       result = Compiler.compile_rules(tenant_id, timeout: 3_000)

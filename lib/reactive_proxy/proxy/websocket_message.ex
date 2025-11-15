@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
     read :read do
       primary? true
+      pagination keyset?: true, offset?: true, required?: false
       prepare build(sort: [timestamp: :desc])
     end
 
@@ -89,6 +90,11 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :opcode,
         :payload_size,
         :payload_preview,
+        :payload_text,
+        :payload_binary,
+        :payload_storage_type,
+        :payload_file_path,
+        :is_truncated,
         :is_masked,
         :is_compressed,
         :is_fragmented,
@@ -110,6 +116,10 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :direction,
         :payload_size,
         :payload_preview,
+        :payload_text,
+        :payload_storage_type,
+        :payload_file_path,
+        :is_truncated,
         :is_masked,
         :is_compressed,
         :is_fragmented,
@@ -134,6 +144,10 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :direction,
         :payload_size,
         :payload_preview,
+        :payload_binary,
+        :payload_storage_type,
+        :payload_file_path,
+        :is_truncated,
         :is_masked,
         :is_compressed,
         :is_fragmented,
@@ -158,6 +172,9 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :direction,
         :payload_size,
         :payload_preview,
+        :payload_text,
+        :payload_storage_type,
+        :is_truncated,
         :is_masked,
         :sequence_number,
         :metadata
@@ -180,6 +197,9 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :direction,
         :payload_size,
         :payload_preview,
+        :payload_text,
+        :payload_storage_type,
+        :is_truncated,
         :is_masked,
         :sequence_number,
         :metadata
@@ -202,6 +222,9 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :direction,
         :payload_size,
         :payload_preview,
+        :payload_text,
+        :payload_storage_type,
+        :is_truncated,
         :is_masked,
         :sequence_number,
         :metadata
@@ -307,6 +330,33 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
     attribute :payload_preview, :string do
       description "Preview of the message payload (truncated for large messages)"
+      public? true
+    end
+
+    attribute :payload_text, :string do
+      description "Full text payload (for text messages stored inline)"
+      public? true
+    end
+
+    attribute :payload_binary, :binary do
+      description "Full binary payload (for binary messages stored inline)"
+      public? true
+    end
+
+    attribute :payload_storage_type, :string do
+      description "How the payload is stored: inline_text, inline_binary, or file"
+      default "inline_text"
+      public? true
+    end
+
+    attribute :payload_file_path, :string do
+      description "File path for large payloads stored as files"
+      public? true
+    end
+
+    attribute :is_truncated, :boolean do
+      description "Whether the payload was truncated due to size limits"
+      default false
       public? true
     end
 

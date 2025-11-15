@@ -14,57 +14,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :time_range, :integer, default: 5
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
+  attr :recording_mode, :atom, default: :record_all
+  attr :timezone, :string, default: "UTC"
 
   def passthrough_stats_component(assigns) do
     ~H"""
     <div class="space-y-6">
-      <%!-- Time Range Controls --%>
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center">
-            <svg
-              class="w-5 h-5 text-blue-600 dark:text-blue-400 mr-2"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            </svg>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Showing statistics for the last {format_time_range(@time_range)}
-            </span>
-          </div>
-
-          <form phx-change="change_time_range" class="flex items-center gap-2">
-            <label for="time-range" class="text-sm text-gray-600 dark:text-gray-400">
-              Time range:
-            </label>
-            <select
-              id="time-range"
-              name="time_range"
-              class="text-sm border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-            >
-              <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
-              <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
-              <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
-              <option value="60" selected={@time_range == 60}>Last hour</option>
-              <option value="360" selected={@time_range == 360}>Last 6 hours</option>
-              <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
-              <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
-              <option value="20160" selected={@time_range == 20160}>Last 14 days</option>
-              <option value="43200" selected={@time_range == 43200}>Last 30 days</option>
-            </select>
-          </form>
-        </div>
-      </div>
-
       <%!-- Statistics Cards --%>
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6">
         <%!-- HTTPS Passthrough (Ignored Hosts) --%>
         <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
           <div class="flex items-center justify-between mb-4">
@@ -72,7 +31,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
               HTTPS Passthrough
             </h3>
             <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100">
-              Ignored Hosts
+              Ignored
             </span>
           </div>
 
@@ -111,7 +70,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
               HTTP Passthrough
             </h3>
             <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100">
-              Ignored Hosts
+              Ignored
             </span>
           </div>
 
@@ -215,6 +174,65 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
             </div>
           </div>
         </div>
+
+        <%!-- Rate Limited Traffic --%>
+        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+              Rate Limited
+            </h3>
+            <span class={[
+              "inline-flex items-center px-2 py-1 rounded-full text-xs font-medium",
+              rate_limit_severity_class(get_rate_limited_count(@stats))
+            ]}>
+              Not Recorded
+            </span>
+          </div>
+
+          <div class="space-y-3">
+            <div class="flex justify-between items-center">
+              <span class="text-sm text-gray-600 dark:text-gray-400">HTTP Requests</span>
+              <span class="text-lg font-medium text-gray-900 dark:text-white">
+                {format_number(get_rate_limited_count(@stats))}
+              </span>
+            </div>
+            <div class="flex justify-between items-center">
+              <span class="text-sm text-gray-600 dark:text-gray-400">% of Total</span>
+              <span class={[
+                "text-lg font-medium",
+                rate_limit_percentage_color(get_rate_limited_percentage(@stats))
+              ]}>
+                {format_percentage(get_rate_limited_percentage(@stats))}
+              </span>
+            </div>
+
+            <div
+              :if={get_rate_limited_count(@stats) > 0}
+              class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
+            >
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Rate Limit Reasons
+              </h4>
+              <div class="space-y-1">
+                <div
+                  :for={{reason, count} <- get_rate_limited_reasons(@stats)}
+                  class="flex justify-between text-sm"
+                >
+                  <span class="text-gray-600 dark:text-gray-400">
+                    {format_rate_limit_reason(reason)}
+                  </span>
+                  <span class="text-gray-900 dark:text-white font-medium">
+                    {format_number(count)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div :if={get_rate_limited_count(@stats) == 0} class="text-center py-4">
+              <p class="text-gray-500 dark:text-gray-400 text-sm">No rate-limited traffic</p>
+            </div>
+          </div>
+        </div>
       </div>
 
       <%!-- Hosts Table --%>
@@ -223,6 +241,11 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         loading={@hosts_loading}
         streams={@streams}
         passthrough_hosts_stream={@passthrough_hosts_stream}
+        time_range={@time_range}
+        paused={@paused}
+        pending_updates={@pending_updates}
+        recording_mode={@recording_mode}
+        timezone={@timezone}
       />
     </div>
     """
@@ -287,19 +310,6 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
 
   defp format_reason(reason), do: to_string(reason)
 
-  defp format_time_range(5), do: "5 minutes"
-  defp format_time_range(15), do: "15 minutes"
-  defp format_time_range(30), do: "30 minutes"
-  defp format_time_range(60), do: "hour"
-  defp format_time_range(360), do: "6 hours"
-  defp format_time_range(1440), do: "24 hours"
-  defp format_time_range(10080), do: "7 days"
-  defp format_time_range(20160), do: "14 days"
-  defp format_time_range(43200), do: "30 days"
-  defp format_time_range(minutes) when minutes < 60, do: "#{minutes} minutes"
-  defp format_time_range(minutes) when minutes < 1440, do: "#{div(minutes, 60)} hours"
-  defp format_time_range(minutes), do: "#{div(minutes, 1440)} days"
-
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 10.0 do
     "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
   end
@@ -338,5 +348,78 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
 
   defp status_code_color(_) do
     "text-gray-600 dark:text-gray-400"
+  end
+
+  # Rate Limiting Helper Functions
+
+  defp get_rate_limited_count(stats) do
+    # Get count of rate_limited_http from HTTP reasons
+    reasons = get_in(stats, [:http, :reasons]) || %{}
+    Map.get(reasons, "rate_limited_http", 0)
+  end
+
+  defp get_rate_limited_reasons(stats) do
+    # Get all rate limiting related reasons from HTTP passthrough
+    reasons = get_in(stats, [:http, :reasons]) || %{}
+
+    reasons
+    |> Enum.filter(fn {reason, _count} ->
+      String.contains?(to_string(reason), "rate_limit")
+    end)
+    |> Enum.sort_by(fn {_reason, count} -> count end, :desc)
+  end
+
+  defp get_rate_limited_percentage(stats) do
+    total_requests = get_in(stats, [:http, :requests]) || 0
+    rate_limited = get_rate_limited_count(stats)
+
+    if total_requests > 0 do
+      Float.round(rate_limited / total_requests * 100, 1)
+    else
+      0.0
+    end
+  end
+
+  defp format_rate_limit_reason("rate_limited_http"), do: "Rate limit exceeded"
+
+  defp format_rate_limit_reason(reason) when is_binary(reason) do
+    reason
+    |> String.replace("_", " ")
+    |> String.replace("rate limited", "Rate limited")
+    |> String.capitalize()
+  end
+
+  defp format_rate_limit_reason(reason), do: to_string(reason)
+
+  defp rate_limit_severity_class(count) when count > 100 do
+    "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
+  end
+
+  defp rate_limit_severity_class(count) when count > 10 do
+    "bg-amber-100 text-amber-800 dark:bg-amber-800 dark:text-amber-100"
+  end
+
+  defp rate_limit_severity_class(count) when count > 0 do
+    "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
+  end
+
+  defp rate_limit_severity_class(_) do
+    "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
+  end
+
+  defp rate_limit_percentage_color(percentage) when percentage >= 50.0 do
+    "text-red-600 dark:text-red-400"
+  end
+
+  defp rate_limit_percentage_color(percentage) when percentage >= 20.0 do
+    "text-amber-600 dark:text-amber-400"
+  end
+
+  defp rate_limit_percentage_color(percentage) when percentage > 0 do
+    "text-yellow-600 dark:text-yellow-400"
+  end
+
+  defp rate_limit_percentage_color(_) do
+    "text-gray-900 dark:text-white"
   end
 end

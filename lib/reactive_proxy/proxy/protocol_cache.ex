@@ -28,8 +28,11 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   @doc """
   Get the protocol for a host, using cache if available or detecting if needed.
   Returns :http1 or :http2
+
+  The tenant_id parameter is used for SSL verification during protocol detection.
+  Defaults to "default" if not provided for backward compatibility.
   """
-  def get_protocol(scheme, host, port) do
+  def get_protocol(scheme, host, port, tenant_id \\ "default") do
     # HTTP always uses HTTP/1.1
     if scheme == :http do
       :http1
@@ -39,11 +42,11 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
           protocol
 
         :not_found ->
-          detect_and_cache(scheme, host, port)
+          detect_and_cache(scheme, host, port, tenant_id)
 
         :expired ->
           # Re-detect for expired entries
-          detect_and_cache(scheme, host, port)
+          detect_and_cache(scheme, host, port, tenant_id)
       end
     end
   end
@@ -129,7 +132,7 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
     now = System.monotonic_time(:millisecond)
 
     case :ets.lookup(@protocol_cache_table, {host, port}) do
-      [{{^host, ^port}, {protocol, detected_at, expires_at, source}}] ->
+      [{{^host, ^port}, {protocol, _detected_at, expires_at, source}}] ->
         cond do
           # Check if entry has expired
           expires_at && now >= expires_at ->
@@ -146,12 +149,12 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
     end
   end
 
-  defp detect_and_cache(scheme, host, port) do
+  defp detect_and_cache(scheme, host, port, tenant_id) do
     Logger.debug("Detecting protocol for #{scheme}://#{host}:#{port}")
     GenServer.cast(__MODULE__, {:record_detection})
 
     # Perform ALPN negotiation to detect protocol
-    case test_connection_with_alpn(scheme, host, port) do
+    case test_connection_with_alpn(scheme, host, port, tenant_id) do
       {:ok, protocol} ->
         cache_protocol(host, port, protocol, :detected)
         protocol
@@ -166,13 +169,13 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
     end
   end
 
-  defp test_connection_with_alpn(scheme, host, port) do
+  defp test_connection_with_alpn(scheme, host, port, tenant_id) do
     # Connection options with ALPN
     conn_opts = [
       mode: :passive,
       # Order matters - prefer HTTP/2
       protocols: [:http2, :http1],
-      transport_opts: transport_opts(scheme),
+      transport_opts: transport_opts(scheme, tenant_id, host),
       # Add a connection timeout
       connect_timeout: @detection_timeout_ms
     ]
@@ -215,7 +218,35 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
     end
   end
 
-  defp transport_opts(:https) do
+  defp transport_opts(:https, tenant_id, hostname)
+       when is_binary(tenant_id) and is_binary(hostname) do
+    # Get SSL options from CertificateVerifier
+    ssl_opts =
+      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+        {:ok, opts} ->
+          opts
+
+        {:error, reason} ->
+          Logger.warning(
+            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none for protocol detection."
+          )
+
+          [verify: :verify_none]
+      end
+
+    # Merge with ALPN and protocol detection options
+    ssl_opts ++
+      [
+        versions: [:"tlsv1.2", :"tlsv1.3"],
+        # ALPN protocols - this is key for negotiation
+        alpn_advertised_protocols: ["h2", "http/1.1"],
+        # Don't reuse for test connections
+        reuse_sessions: false
+      ]
+  end
+
+  defp transport_opts(:https, _tenant_id, _hostname) do
+    # Fallback when tenant_id or hostname not available
     [
       verify: :verify_none,
       versions: [:"tlsv1.2", :"tlsv1.3"],
@@ -226,7 +257,7 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
     ]
   end
 
-  defp transport_opts(_), do: []
+  defp transport_opts(_scheme, _tenant_id, _hostname), do: []
 
   defp cache_protocol(host, port, protocol, source) do
     now = System.monotonic_time(:millisecond)

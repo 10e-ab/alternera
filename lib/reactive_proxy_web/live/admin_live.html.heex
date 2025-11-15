@@ -1,4 +1,9 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  current_uri={@current_uri}
+>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
     <div class="mb-8">
       <h1 class="text-3xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
@@ -8,396 +13,225 @@
     </div>
     
 <!-- Tab Navigation -->
-    <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-      <nav class="-mb-px flex space-x-8">
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="users"
-          class={[
-            "py-2 px-1 border-b-2 font-medium text-sm transition-colors",
-            if(@active_tab == "users",
-              do: "border-indigo-500 text-indigo-600 dark:text-indigo-400",
-              else:
-                "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-            )
-          ]}
-        >
-          Users
-        </button>
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="tenants"
-          class={[
-            "py-2 px-1 border-b-2 font-medium text-sm transition-colors",
-            if(@active_tab == "tenants",
-              do: "border-indigo-500 text-indigo-600 dark:text-indigo-400",
-              else:
-                "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-            )
-          ]}
-        >
-          Tenants
-        </button>
-      </nav>
-    </div>
+    <.reactive_tabs active={@active_tab} on_change="switch_tab">
+      <:tab id="users" label="Users" />
+      <:tab id="tenants" label="Tenants" />
+    </.reactive_tabs>
     
 <!-- Users Tab -->
     <%= if @active_tab == "users" do %>
       <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div class="mb-4 flex items-center justify-between gap-4">
-          <input
-            type="text"
-            placeholder="Search users by email or name..."
-            value={@user_search}
-            phx-keyup="search_users"
-            phx-debounce="300"
-            class="flex-1 px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-          <button
+        <div class="mb-4 flex items-center gap-4">
+          <div class="flex-1">
+            <.reactive_filter_text_input
+              label="Search Users"
+              name="user_search"
+              value={@user_search}
+              placeholder="Search users by email or name..."
+              phx-keyup="search_users"
+              phx-debounce="300"
+            />
+          </div>
+          <.reactive_button
+            type="button"
+            variant="primary"
             phx-click="show_create_user_modal"
-            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+            class="self-end"
           >
             <.icon name="hero-plus" class="w-4 h-4" /> Create User
-          </button>
+          </.reactive_button>
         </div>
 
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-50 dark:bg-gray-900">
-              <tr>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  User
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Status
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Email Confirmed
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Tenants
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Created
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Last Sign In
-                </th>
-              </tr>
-            </thead>
-            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-              <%= for user <- @users do %>
-                <tr
-                  class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
-                  phx-click={JS.navigate(~p"/users/#{user.id}")}
-                >
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <div>
-                      <div class="text-sm font-medium text-gray-900 dark:text-white">
-                        {user.email}
-                      </div>
-                      <div class="text-sm text-gray-500 dark:text-gray-400">
-                        {user.name || "No name"}
-                      </div>
-                    </div>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <div class="flex items-center gap-2">
-                      <span class={[
-                        "px-2 py-1 text-xs rounded",
-                        if(user.disabled,
-                          do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
-                          else:
-                            "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
-                        )
-                      ]}>
-                        {if user.disabled, do: "Disabled", else: "Active"}
-                      </span>
-                      <%= if user.is_super_admin do %>
-                        <span class="px-2 py-1 text-xs bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200 rounded">
-                          Super Admin
-                        </span>
-                      <% end %>
-                    </div>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <span class={[
-                      "px-2 py-1 text-xs rounded",
-                      if(user.confirmed_at,
-                        do: "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200",
-                        else:
-                          "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200"
-                      )
-                    ]}>
-                      {if user.confirmed_at, do: "Confirmed", else: "Pending"}
-                    </span>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {length(user.tenant_memberships || [])} tenant(s)
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    -
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    -
-                  </td>
-                </tr>
+        <.reactive_simple_table
+          id="admin-users-table"
+          rows={@users}
+          empty_message="No users found"
+          class="mt-0"
+        >
+          <:col :let={user} label="User">
+            <.link
+              navigate={"/users/#{user.id}#{@query_string}"}
+              class="block hover:text-indigo-600 dark:hover:text-indigo-400"
+            >
+              <div class="text-sm font-medium text-gray-900 dark:text-white">
+                {user.email}
+              </div>
+              <div class="text-sm text-gray-500 dark:text-gray-400">
+                {user.name || "No name"}
+              </div>
+            </.link>
+          </:col>
+          <:col :let={user} label="Status">
+            <div class="flex items-center gap-2">
+              <.reactive_badge color={if user.disabled, do: "red", else: "green"}>
+                {if user.disabled, do: "Disabled", else: "Active"}
+              </.reactive_badge>
+              <%= if user.is_super_admin do %>
+                <.reactive_badge color="purple">
+                  Super Admin
+                </.reactive_badge>
               <% end %>
-            </tbody>
-          </table>
-          <%= if @users == [] do %>
-            <div class="text-center py-8 text-gray-500 dark:text-gray-400">
-              No users found
             </div>
-          <% end %>
-        </div>
+          </:col>
+          <:col :let={user} label="Email Confirmed">
+            <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
+              {if user.confirmed_at, do: "Confirmed", else: "Pending"}
+            </.reactive_badge>
+          </:col>
+          <:col :let={user} label="Tenants">
+            {length(user.tenant_memberships || [])} tenant(s)
+          </:col>
+          <:col :let={_user} label="Created">
+            -
+          </:col>
+          <:col :let={_user} label="Last Sign In">
+            -
+          </:col>
+        </.reactive_simple_table>
       </div>
     <% end %>
     
 <!-- Tenants Tab -->
     <%= if @active_tab == "tenants" do %>
       <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div class="mb-4 flex items-center justify-between gap-4">
-          <input
-            type="text"
-            placeholder="Search tenants by name..."
-            value={@tenant_search}
-            phx-keyup="search_tenants"
-            phx-debounce="300"
-            class="flex-1 px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-          <button
+        <div class="mb-4 flex items-center gap-4">
+          <div class="flex-1">
+            <.reactive_filter_text_input
+              label="Search Tenants"
+              name="tenant_search"
+              value={@tenant_search}
+              placeholder="Search tenants by name..."
+              phx-keyup="search_tenants"
+              phx-debounce="300"
+            />
+          </div>
+          <.reactive_button
+            type="button"
+            variant="success"
             phx-click="show_create_tenant_modal"
-            class="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-md flex items-center gap-2"
+            class="self-end"
           >
             <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
-          </button>
+          </.reactive_button>
         </div>
 
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-50 dark:bg-gray-900">
-              <tr>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Tenant
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Status
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Members
-                </th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Created
-                </th>
-              </tr>
-            </thead>
-            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-              <%= for tenant <- @tenants do %>
-                <tr
-                  class="hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
-                  phx-click={JS.navigate(~p"/tenants/#{tenant.id}")}
-                >
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <div class="text-sm font-medium text-gray-900 dark:text-white">
-                      {tenant.name}
-                    </div>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    <span class={[
-                      "px-2 py-1 text-xs rounded",
-                      if(tenant.disabled,
-                        do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
-                        else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
-                      )
-                    ]}>
-                      {if tenant.disabled, do: "Disabled", else: "Active"}
-                    </span>
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {tenant.member_count} member(s)
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    -
-                  </td>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
-          <%= if @tenants == [] do %>
-            <div class="text-center py-8 text-gray-500 dark:text-gray-400">
-              No tenants found
-            </div>
-          <% end %>
-        </div>
+        <.reactive_simple_table
+          id="admin-tenants-table"
+          rows={@tenants}
+          empty_message="No tenants found"
+          class="mt-0"
+        >
+          <:col :let={tenant} label="Tenant">
+            <.link
+              navigate={"/tenants/#{tenant.id}#{@query_string}"}
+              class="text-sm font-medium text-gray-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400"
+            >
+              {tenant.name}
+            </.link>
+          </:col>
+          <:col :let={tenant} label="Status">
+            <.reactive_badge color={if tenant.disabled, do: "red", else: "green"}>
+              {if tenant.disabled, do: "Disabled", else: "Active"}
+            </.reactive_badge>
+          </:col>
+          <:col :let={tenant} label="Members">
+            {tenant.member_count} member(s)
+          </:col>
+          <:col :let={_tenant} label="Created">
+            -
+          </:col>
+        </.reactive_simple_table>
       </div>
     <% end %>
   </div>
 
   <%!-- Create Tenant Modal --%>
-  <%= if @show_add_tenant_modal do %>
-    <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-      <div
-        class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white dark:bg-gray-800"
-        phx-click-away="hide_create_tenant_modal"
-      >
-        <div class="mt-3">
-          <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">Create New Tenant</h3>
+  <.reactive_modal
+    :if={@show_add_tenant_modal}
+    id="create-tenant-modal"
+    title="Create New Tenant"
+    on_cancel="hide_create_tenant_modal"
+  >
+    <:body>
+      <form id="create-tenant-form" phx-submit="create_tenant" class="space-y-4">
+        <.reactive_input
+          label="Organization Name"
+          type="text"
+          name="tenant[name]"
+          value={@tenant_form["name"]}
+          placeholder="Enter organization name"
+          required
+        />
 
-          <form phx-submit="create_tenant" class="space-y-4">
-            <div>
-              <label
-                for="tenant_name"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Organization Name
-              </label>
-              <input
-                type="text"
-                id="tenant_name"
-                name="tenant[name]"
-                value={@tenant_form["name"]}
-                required
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Enter organization name"
-              />
-            </div>
-
-            <%= if @tenant_error do %>
-              <div class="text-red-600 dark:text-red-400 text-sm">
-                {@tenant_error}
-              </div>
-            <% end %>
-
-            <div class="flex justify-end space-x-3">
-              <button
-                type="button"
-                phx-click="hide_create_tenant_modal"
-                class="px-4 py-2 text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 flex items-center gap-2"
-              >
-                <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
-  <% end %>
+        <.reactive_alert_box :if={@tenant_error} variant="error" message={@tenant_error} />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button type="submit" variant="success" form="create-tenant-form">
+        <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
+      </.reactive_button>
+      <.reactive_button type="button" variant="secondary" phx-click="hide_create_tenant_modal">
+        Cancel
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
 
   <%!-- Create User Modal --%>
-  <%= if @show_add_user_modal do %>
-    <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-      <div
-        class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white dark:bg-gray-800"
-        phx-click-away="hide_create_user_modal"
-      >
-        <div class="mt-3">
-          <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">Create New User</h3>
+  <.reactive_modal
+    :if={@show_add_user_modal}
+    id="create-user-modal"
+    title="Create New User"
+    on_cancel="hide_create_user_modal"
+  >
+    <:body>
+      <form id="create-user-form" phx-submit="create_user" class="space-y-4">
+        <.reactive_input
+          label="Email Address"
+          type="email"
+          name="user[email]"
+          value={@user_form["email"]}
+          placeholder="Enter email address"
+          required
+        />
 
-          <form phx-submit="create_user" class="space-y-4">
-            <div>
-              <label
-                for="user_email"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Email Address
-              </label>
-              <input
-                type="email"
-                id="user_email"
-                name="user[email]"
-                value={@user_form["email"]}
-                required
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Enter email address"
-              />
-            </div>
+        <.reactive_input
+          label="Name (Optional)"
+          type="text"
+          name="user[name]"
+          value={@user_form["name"]}
+          placeholder="Enter full name"
+        />
 
-            <div>
-              <label
-                for="user_name"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Name (Optional)
-              </label>
-              <input
-                type="text"
-                id="user_name"
-                name="user[name]"
-                value={@user_form["name"]}
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Enter full name"
-              />
-            </div>
+        <.reactive_input
+          label="Password"
+          type="password"
+          name="user[password]"
+          value={@user_form["password"]}
+          placeholder="Enter password (minimum 8 characters)"
+          minlength={8}
+          required
+        />
 
-            <div>
-              <label
-                for="user_password"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Password
-              </label>
-              <input
-                type="password"
-                id="user_password"
-                name="user[password]"
-                value={@user_form["password"]}
-                required
-                minlength="8"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Enter password (minimum 8 characters)"
-              />
-            </div>
+        <.reactive_input
+          label="Confirm Password"
+          type="password"
+          name="user[password_confirmation]"
+          value={@user_form["password_confirmation"]}
+          placeholder="Confirm password"
+          minlength={8}
+          required
+        />
 
-            <div>
-              <label
-                for="user_password_confirmation"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Confirm Password
-              </label>
-              <input
-                type="password"
-                id="user_password_confirmation"
-                name="user[password_confirmation]"
-                value={@user_form["password_confirmation"]}
-                required
-                minlength="8"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Confirm password"
-              />
-            </div>
-
-            <%= if @user_error do %>
-              <div class="text-red-600 dark:text-red-400 text-sm">
-                {@user_error}
-              </div>
-            <% end %>
-
-            <div class="flex justify-end space-x-3">
-              <button
-                type="button"
-                phx-click="hide_create_user_modal"
-                class="px-4 py-2 text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-300 dark:hover:bg-gray-500"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 flex items-center gap-2"
-              >
-                <.icon name="hero-plus" class="w-4 h-4" /> Create User
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
-  <% end %>
+        <.reactive_alert_box :if={@user_error} variant="error" message={@user_error} />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button type="submit" variant="primary" form="create-user-form">
+        <.icon name="hero-plus" class="w-4 h-4" /> Create User
+      </.reactive_button>
+      <.reactive_button type="button" variant="secondary" phx-click="hide_create_user_modal">
+        Cancel
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
 </Layouts.app>

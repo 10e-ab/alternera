@@ -36,19 +36,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     host_match = host_matches?(rule, request)
     conditions_match = conditions_match?(rule, request)
 
-    if not host_match do
-      rule_name = if is_map(rule) and not is_struct(rule), do: rule[:name], else: rule.name
-
-      Logger.debug(
-        "Rule #{rule_name} - host mismatch: pattern=#{rule.host_pattern}, request_host=#{get_request_host(request)}:#{request[:port]}"
-      )
-    end
-
-    if host_match and not conditions_match do
-      rule_name = if is_map(rule) and not is_struct(rule), do: rule[:name], else: rule.name
-      Logger.debug("Rule #{rule_name} - conditions mismatch")
-    end
-
     host_match && conditions_match
   end
 
@@ -127,23 +114,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   def conditions_match?(rule, request) do
     conditions = rule.conditions || []
 
-    # Handle both array format (new) and map format (legacy)
-    case conditions do
-      conditions when is_list(conditions) ->
-        # New format: array of condition objects
-        Enum.all?(conditions, fn condition ->
-          evaluate_condition_object(condition, request)
-        end)
-
-      conditions when is_map(conditions) ->
-        # Legacy format: map with condition types as keys
-        Enum.all?(conditions, fn {condition_type, condition_value} ->
-          evaluate_condition(condition_type, condition_value, request)
-        end)
-
-      _ ->
-        # No conditions means it matches
-        true
+    # Conditions are stored as an array of condition objects
+    if is_list(conditions) do
+      Enum.all?(conditions, fn condition ->
+        evaluate_condition_object(condition, request)
+      end)
+    else
+      # No conditions means it matches
+      true
     end
   end
 
@@ -154,8 +132,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          request
        ) do
     request_path = request[:path] || "/"
-    # Support both "operator" (from database) and "comparison" (legacy) fields
-    comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
+    comparison = Map.get(condition, "operator", "equals")
 
     case comparison do
       "matches" ->
@@ -403,105 +380,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   defp get_request_host(request) do
     HttpUtils.get_host_from_request(request)
-  end
-
-  defp evaluate_condition("method", allowed_methods, request) when is_list(allowed_methods) do
-    request_method = String.upcase(to_string(request[:method] || ""))
-    request_method in Enum.map(allowed_methods, &String.upcase/1)
-  end
-
-  defp evaluate_condition("method", allowed_method, request) when is_binary(allowed_method) do
-    request_method = String.upcase(to_string(request[:method] || ""))
-    request_method == String.upcase(allowed_method)
-  end
-
-  defp evaluate_condition("path", %{"pattern" => pattern, "type" => "regex"}, request) do
-    request_path = request[:path] || "/"
-
-    case Regex.compile(pattern) do
-      {:ok, regex} -> Regex.match?(regex, request_path)
-      {:error, _} -> false
-    end
-  end
-
-  defp evaluate_condition("path", %{"pattern" => pattern, "type" => "prefix"}, request) do
-    request_path = request[:path] || "/"
-    String.starts_with?(request_path, pattern)
-  end
-
-  defp evaluate_condition("path", %{"pattern" => pattern, "type" => "exact"}, request) do
-    request_path = request[:path] || "/"
-    request_path == pattern
-  end
-
-  defp evaluate_condition("path", pattern, request) when is_binary(pattern) do
-    # Default to prefix matching for backward compatibility
-    request_path = request[:path] || "/"
-    String.starts_with?(request_path, pattern)
-  end
-
-  defp evaluate_condition("headers", required_headers, request) when is_map(required_headers) do
-    request_headers = normalize_headers(request[:headers] || %{})
-
-    Enum.all?(required_headers, fn {header_name, expected_value} ->
-      normalized_name = String.downcase(header_name)
-      actual_value = Map.get(request_headers, normalized_name)
-
-      case expected_value do
-        nil -> Map.has_key?(request_headers, normalized_name)
-        value -> actual_value == value
-      end
-    end)
-  end
-
-  defp evaluate_condition("query", required_params, request) when is_map(required_params) do
-    query_params = parse_query_string(request[:query_string] || "")
-
-    Enum.all?(required_params, fn {param_name, expected_value} ->
-      actual_value = Map.get(query_params, param_name)
-
-      case expected_value do
-        nil -> Map.has_key?(query_params, param_name)
-        value -> actual_value == value
-      end
-    end)
-  end
-
-  defp evaluate_condition("port", allowed_ports, request) when is_list(allowed_ports) do
-    request_port = extract_port_from_request(request)
-    request_port in allowed_ports
-  end
-
-  defp evaluate_condition("port", allowed_port, request) do
-    request_port = extract_port_from_request(request)
-    request_port == allowed_port
-  end
-
-  defp evaluate_condition("protocol", allowed_protocols, request)
-       when is_list(allowed_protocols) do
-    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
-    request_scheme in Enum.map(allowed_protocols, &String.downcase/1)
-  end
-
-  defp evaluate_condition("protocol", allowed_protocol, request) do
-    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
-    String.downcase(allowed_protocol) == request_scheme
-  end
-
-  # Keep backward compatibility with "scheme"
-  defp evaluate_condition("scheme", allowed_schemes, request) when is_list(allowed_schemes) do
-    evaluate_condition("protocol", allowed_schemes, request)
-  end
-
-  defp evaluate_condition("scheme", allowed_scheme, request) do
-    evaluate_condition("protocol", allowed_scheme, request)
-  end
-
-  # Catch-all for unknown conditions - log and skip
-  defp evaluate_condition(condition_type, _value, _request) do
-    Logger.debug("Unknown condition type: #{condition_type}")
-    # Unknown conditions don't block matching
-    true
   end
 
   defp normalize_headers(headers) do

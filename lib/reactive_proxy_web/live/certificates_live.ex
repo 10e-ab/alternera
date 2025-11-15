@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
         |> assign(:page_title, "SSL Certificates")
         |> assign(:current_scope, current_user)
         |> assign(:current_user, current_user)
+        |> assign(:current_uri, "/certificates")
         |> assign(:current_tenant, tenant)
         |> assign(:current_membership, membership)
         |> assign(:certificates, certificates)

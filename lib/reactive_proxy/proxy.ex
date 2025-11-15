@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Proxy do
 
   use Ash.Domain,
     validate_config_inclusion?: false,
-    extensions: [AshAdmin.Domain]
+    extensions: [AshAdmin.Domain, AshJsonApi.Domain]
 
   admin do
     show? true
@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Proxy do
     resource ReactiveProxy.Proxy.HttpExchange
     resource ReactiveProxy.Proxy.Settings
     resource ReactiveProxy.Proxy.Mock
+    resource ReactiveProxy.Proxy.CertificateError
+    resource ReactiveProxy.RateLimiting.RateLimitEvent
     resource ReactiveProxy.Testing.Test
 
     resource ReactiveProxy.Proxy.PassthroughStats do

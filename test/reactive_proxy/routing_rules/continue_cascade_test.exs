@@ -55,7 +55,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule2} =
         RoutingRule
@@ -74,7 +74,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Make request
       request = %{
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule2} =
         RoutingRule
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule3} =
         RoutingRule
@@ -158,7 +158,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Make request
       request = %{
@@ -211,7 +211,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule2} =
         RoutingRule
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Make request
       request = %{
@@ -270,7 +270,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule_high} =
         RoutingRule
@@ -289,7 +289,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule_medium} =
         RoutingRule
@@ -309,7 +309,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Make request
       request = %{
@@ -355,7 +355,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _rule2} =
         RoutingRule
@@ -374,7 +374,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Make request
       request = %{
@@ -420,7 +420,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, rule2} =
         RoutingRule
@@ -439,7 +439,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Make request
       request = %{
@@ -500,7 +500,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _api_routing} =
         RoutingRule
@@ -521,7 +521,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Test API request
       api_request = %{
@@ -573,7 +573,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       {:ok, _catchall} =
         RoutingRule
@@ -593,7 +593,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
           },
           authorize?: false
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Test specific match
       specific_request = %{

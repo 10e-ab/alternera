@@ -78,19 +78,11 @@ config :reactive_proxy,
     ReactiveProxy.Mcp,
     ReactiveProxy.SSL,
     ReactiveProxy.RoutingRules,
+    ReactiveProxy.Monitoring,
     ReactiveProxy.Testing
   ],
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
-  # Feature flags for gradual migration
-  features: [
-    # Enable Mint-based HTTP client with HTTP/2 support instead of Req
-    use_mint_client: true,
-    # Enable HTTP/2 protocol support
-    enable_http2: true,
-    # Enable WebSocket support
-    enable_websocket: false
-  ],
   # Storage paths - can be overridden in runtime.exs or environment variables
   storage_paths: [
     # Directory for storing SSL certificates
@@ -100,6 +92,9 @@ config :reactive_proxy,
     # CA serial number file
     ca_serial_file: "priv/ssl/ca-cert.srl",
     ca_serial_backup_file: "priv/ssl/ca-cert.srl.backup",
+    # Base directory for tenant CA certificates (per-tenant trust store)
+    # Individual tenant CA certs stored at: priv/ssl/tenants/{tenant_id}/ca_certs/
+    ca_cert_base_dir: "priv/ssl",
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage"
   ],
@@ -123,7 +118,134 @@ config :reactive_proxy,
     tunnel_idle: 30_000,
     # Overall connection idle timeout
     connection_idle: 600_000
-  ]
+  ],
+  # StreamBuffer configuration for high-frequency LiveView updates
+  # Batches messages to prevent LiveView mailbox overflow under load
+  stream_buffer: %{
+    # Global enable/disable flag
+    enabled: true,
+    # Per-stream configuration
+    streams: %{
+      # HTTP exchanges (requests/responses) - highest volume stream
+      http_exchanges: %{
+        enabled: true,
+        batch_interval: 100,
+        max_buffer_size: 200,
+        max_message_age: 5
+      },
+      # WebSocket messages - high volume stream
+      websocket_messages: %{
+        enabled: true,
+        batch_interval: 100,
+        max_buffer_size: 200,
+        max_message_age: 5
+      },
+      # SSL certificate errors - low volume stream
+      certificate_errors: %{
+        enabled: true,
+        batch_interval: 200,
+        max_buffer_size: 100,
+        max_message_age: 10
+      },
+      # Routing rule executions - low volume stream
+      rule_executions: %{
+        enabled: true,
+        batch_interval: 200,
+        max_buffer_size: 100,
+        max_message_age: 10
+      },
+      # Passthrough statistics - low volume periodic updates
+      passthrough_stats: %{
+        enabled: true,
+        batch_interval: 1000,
+        max_buffer_size: 100,
+        max_message_age: 30
+      },
+      # Rate limit statistics - low volume periodic updates
+      rate_limit_stats: %{
+        enabled: true,
+        batch_interval: 500,
+        max_buffer_size: 100,
+        max_message_age: 10
+      }
+    }
+  },
+  # Default settings for new tenants
+  # These values can be used to pre-populate settings or reset to defaults
+  default_settings: %{
+    # Masking - hide sensitive data in UI but keep in database
+    mask_headers: [
+      "authorization",
+      "cookie",
+      "x-api-key",
+      "x-auth-token",
+      "api-key",
+      "access-token",
+      "authentication",
+      "proxy-authorization"
+    ],
+    mask_query_params: [
+      "token",
+      "api_key",
+      "apikey",
+      "password",
+      "secret",
+      "access_token",
+      "accesstoken",
+      "refresh_token",
+      "auth",
+      "session_id",
+      "sid",
+      "client_secret"
+    ],
+    mask_body_patterns: [
+      # JSON password patterns
+      ~s("password"\\s*:\\s*"[^"]*"),
+      ~s("secret"\\s*:\\s*"[^"]*"),
+      ~s("token"\\s*:\\s*"[^"]*"),
+      ~s("api_key"\\s*:\\s*"[^"]*"),
+      ~s("apiKey"\\s*:\\s*"[^"]*"),
+      # OAuth patterns
+      ~s(client_secret=[^&\\s]+),
+      ~s(access_token=[^&\\s]+),
+      ~s(refresh_token=[^&\\s]+)
+    ],
+    # Redaction - permanently remove sensitive data before storage
+    redact_headers: [],
+    redact_query_params: [],
+    redact_body_patterns: [],
+    # Network settings
+    # Hosts with certificate pinning that should bypass SSL interception
+    ignored_hosts: [
+      # Microsoft Authentication & Office 365
+      "login.microsoftonline.com",
+      "login.live.com",
+      "msauth.net",
+      "msftauth.net",
+      "microsoftazuread-sso.com",
+      # Apple Services
+      "appleid.apple.com",
+      "gsa.apple.com",
+      "itunes.apple.com",
+      # Google Services
+      "accounts.google.com",
+      "oauth2.googleapis.com",
+      "googleapis.com",
+      # WebAuthn Testing
+      "webauthn.io"
+    ],
+    ssl_skip_verification_hostnames: [],
+    # Recording settings
+    recording_mode: :record_all,
+    # Protocol settings
+    protocol_preference: :http1,
+    # Retention settings (in days)
+    retention_http_exchanges_days: 30,
+    retention_websocket_sessions_days: 30,
+    retention_certificate_errors_days: 7,
+    retention_passthrough_stats_days: 7,
+    retention_rule_executions_days: 7
+  }
 
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
@@ -167,6 +289,10 @@ config :tailwind,
   ]
 
 # Configures Elixir's Logger
+config :logger,
+  # Use local timezone instead of UTC
+  utc_log: false
+
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
   metadata: [:request_id]
@@ -176,6 +302,19 @@ config :phoenix, :json_library, Jason
 
 # Configure timezone database
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
+
+# Configure Oban for background job processing
+config :reactive_proxy, Oban,
+  repo: ReactiveProxy.Repo,
+  plugins: [
+    {Oban.Plugins.Cron,
+     crontab: [
+       # Run data cleanup every 6 hours (at 00:00, 06:00, 12:00, 18:00 UTC)
+       {"0 */6 * * *", ReactiveProxy.Workers.DataCleanupWorker}
+     ]},
+    {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
+  ],
+  queues: [default: 10, cleanup: 1]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

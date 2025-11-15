@@ -46,13 +46,18 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
   end
 
   defp get_return_path(conn) do
-    # Return to the referring page if available, otherwise go to root
+    # Return to the referring page with query params if available, otherwise go to root
     case get_req_header(conn, "referer") do
       [referer | _] ->
         uri = URI.parse(referer)
 
         if uri.path && uri.path != "/switch-tenant" do
-          uri.path
+          # Preserve query params when switching tenant
+          if uri.query do
+            uri.path <> "?" <> uri.query
+          else
+            uri.path
+          end
         else
           "/"
         end

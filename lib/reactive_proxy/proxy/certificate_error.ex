@@ -1,0 +1,344 @@
+defmodule ReactiveProxy.Proxy.CertificateError do
+  @moduledoc """
+  Record certificate verification failures for visibility and remediation.
+
+  Certificate errors are created automatically when SSL/TLS verification fails
+  in two scenarios:
+
+  1. **Upstream verification** (`:upstream` direction): When the proxy cannot verify
+     an upstream server's certificate during outbound HTTPS requests.
+
+  2. **Client handshake** (`:client_handshake` direction): When a client cannot
+     establish an SSL/TLS connection with the proxy during MITM interception.
+
+  Both scenarios provide visibility in the Monitor UI and guidance for remediation.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Proxy,
+    data_layer: AshPostgres.DataLayer
+
+  require Logger
+
+  @doc """
+  Maps Erlang SSL handshake error reasons to our error_type atoms and human-readable messages.
+
+  Returns a tuple of `{error_type, error_message}`.
+
+  ## Examples
+
+      iex> ReactiveProxy.Proxy.CertificateError.classify_ssl_error({:tls_alert, {:unknown_ca, _}})
+      {:alert_unknown_ca, "Client does not trust the proxy's CA certificate"}
+
+      iex> ReactiveProxy.Proxy.CertificateError.classify_ssl_error(:timeout)
+      {:handshake_timeout, "SSL handshake timed out"}
+  """
+  def classify_ssl_error(error_reason) do
+    case error_reason do
+      # TLS Alert errors (from client)
+      {:tls_alert, {:unknown_ca, _}} ->
+        {:alert_unknown_ca, "Client does not trust the proxy's CA certificate"}
+
+      {:tls_alert, {:bad_certificate, _}} ->
+        {:alert_bad_certificate, "Client rejected the proxy's certificate"}
+
+      {:tls_alert, {:certificate_expired, _}} ->
+        {:alert_certificate_expired, "The proxy's certificate has expired"}
+
+      {:tls_alert, {:protocol_version, _}} ->
+        {:protocol_version, "SSL/TLS protocol version mismatch"}
+
+      {:tls_alert, {:handshake_failure, _}} ->
+        {:cipher_mismatch, "SSL handshake failure - possibly cipher mismatch"}
+
+      {:tls_alert, {:insufficient_security, _}} ->
+        {:cipher_mismatch, "Client requires stronger security than proxy offers"}
+
+      {:tls_alert, alert_tuple} when is_tuple(alert_tuple) ->
+        alert_name = elem(alert_tuple, 0)
+        {:unknown, "TLS alert received: #{inspect(alert_name)}"}
+
+      # Timeout errors
+      :timeout ->
+        {:handshake_timeout, "SSL handshake timed out"}
+
+      {:timeout, _} ->
+        {:handshake_timeout, "SSL handshake timed out"}
+
+      # Protocol errors
+      :protocol_version ->
+        {:protocol_version, "SSL/TLS protocol version not supported"}
+
+      {:protocol_version, _} ->
+        {:protocol_version, "SSL/TLS protocol version mismatch"}
+
+      # Connection errors
+      :closed ->
+        {:unknown, "Connection closed during SSL handshake"}
+
+      {:error, :closed} ->
+        {:unknown, "Connection closed during SSL handshake"}
+
+      :econnreset ->
+        {:unknown, "Connection reset during SSL handshake"}
+
+      :econnrefused ->
+        {:unknown, "Connection refused during SSL handshake"}
+
+      # Generic catch-all
+      error when is_atom(error) ->
+        {:unknown, "SSL handshake failed: #{inspect(error)}"}
+
+      error when is_tuple(error) ->
+        {:unknown, "SSL handshake failed: #{inspect(error)}"}
+
+      error ->
+        {:unknown, "SSL handshake failed: #{inspect(error)}"}
+    end
+  end
+
+  postgres do
+    table "certificate_errors"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+      reference :http_exchange, on_delete: :nilify
+    end
+  end
+
+  code_interface do
+    define :create
+    define :read
+    define :destroy
+    define :for_tenant, args: [:tenant_id]
+    define :for_host, args: [:tenant_id, :host]
+    define :recent_errors, args: [:tenant_id, {:optional, :hours}]
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :http_exchange_id,
+        :host,
+        :port,
+        :error_direction,
+        :error_type,
+        :error_message,
+        :server_certificate_pem,
+        :server_certificate_chain,
+        :occurred_at
+      ]
+    end
+
+    read :for_tenant do
+      argument :tenant_id, :uuid do
+        allow_nil? false
+      end
+
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare fn query, _context ->
+        Ash.Query.sort(query, occurred_at: :desc)
+      end
+    end
+
+    read :for_host do
+      argument :tenant_id, :uuid do
+        allow_nil? false
+      end
+
+      argument :host, :string do
+        allow_nil? false
+      end
+
+      filter expr(tenant_id == ^arg(:tenant_id) and host == ^arg(:host))
+
+      prepare fn query, _context ->
+        Ash.Query.sort(query, occurred_at: :desc)
+      end
+    end
+
+    read :recent_errors do
+      argument :tenant_id, :uuid do
+        allow_nil? false
+      end
+
+      argument :hours, :integer do
+        allow_nil? true
+        default 24
+      end
+
+      prepare fn query, _context ->
+        hours = Ash.Query.get_argument(query, :hours)
+        threshold_datetime = DateTime.add(DateTime.utc_now(), -hours, :hour)
+
+        query
+        |> Ash.Query.filter(
+          expr(tenant_id == ^arg(:tenant_id) and occurred_at >= ^threshold_datetime)
+        )
+        |> Ash.Query.sort(occurred_at: :desc)
+      end
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :host, :string do
+      description "Hostname where error occurred"
+      allow_nil? false
+      constraints max_length: 255
+    end
+
+    attribute :port, :integer do
+      description "Port where error occurred"
+      allow_nil? false
+      constraints min: 1, max: 65535
+    end
+
+    attribute :error_direction, :atom do
+      description "Direction of SSL error: :upstream (proxy verifying backend) or :client_handshake (client connecting to proxy)"
+      allow_nil? false
+      default :upstream
+      constraints one_of: [:upstream, :client_handshake]
+    end
+
+    attribute :error_type, :atom do
+      description "Type of certificate error"
+      allow_nil? false
+
+      constraints one_of: [
+                    # Upstream verification errors
+                    :unknown_ca,
+                    :hostname_mismatch,
+                    :expired,
+                    :not_yet_valid,
+                    :self_signed,
+                    :chain_invalid,
+                    :revoked,
+                    # Client handshake errors
+                    :handshake_timeout,
+                    :protocol_version,
+                    :cipher_mismatch,
+                    :alert_unknown_ca,
+                    :alert_bad_certificate,
+                    :alert_certificate_expired,
+                    # Generic
+                    :unknown
+                  ]
+    end
+
+    attribute :error_message, :string do
+      description "Human-readable error message"
+      allow_nil? false
+      constraints max_length: 1000
+    end
+
+    attribute :server_certificate_pem, :string do
+      description "PEM-encoded server certificate (if available)"
+      allow_nil? true
+    end
+
+    attribute :server_certificate_chain, {:array, :string} do
+      description "PEM-encoded certificate chain (if available)"
+      allow_nil? false
+      default []
+    end
+
+    attribute :occurred_at, :utc_datetime do
+      description "When the error occurred"
+      allow_nil? false
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+    end
+
+    belongs_to :http_exchange, ReactiveProxy.Proxy.HttpExchange do
+      allow_nil? true
+      attribute_writable? true
+    end
+  end
+
+  calculations do
+    calculate :remediation_suggestion, :string do
+      description "Suggested remediation action based on error type and direction"
+
+      calculation fn records, _context ->
+        Enum.map(records, fn record ->
+          case {record.error_direction, record.error_type} do
+            # Upstream errors
+            {:upstream, :unknown_ca} ->
+              "Add the server's CA certificate to your trust store, or add #{record.host} to the verification skip list"
+
+            {:upstream, :hostname_mismatch} ->
+              "Verify DNS configuration for #{record.host}, or add to skip list if intentional"
+
+            {:upstream, :expired} ->
+              "Contact the server administrator to renew the certificate, or add #{record.host} to skip list temporarily"
+
+            {:upstream, :not_yet_valid} ->
+              "Check system clock, or add #{record.host} to skip list if certificate is pre-issued"
+
+            {:upstream, :self_signed} ->
+              "Add the self-signed certificate to your trust store, or add #{record.host} to skip list"
+
+            {:upstream, :chain_invalid} ->
+              "Add missing intermediate CA certificates to your trust store"
+
+            {:upstream, :revoked} ->
+              "This is a security issue. Contact the server administrator. Do NOT add to skip list."
+
+            # Client handshake errors
+            {:client_handshake, :alert_unknown_ca} ->
+              "Install the proxy's CA certificate on client devices attempting to connect to #{record.host}"
+
+            {:client_handshake, :alert_bad_certificate} ->
+              "Verify the proxy's certificate configuration and ensure it's properly generated for #{record.host}"
+
+            {:client_handshake, :alert_certificate_expired} ->
+              "Renew the proxy's certificate - it has expired and clients cannot connect to #{record.host}"
+
+            {:client_handshake, :handshake_timeout} ->
+              "Check network connectivity and client SSL/TLS configuration when connecting to #{record.host}"
+
+            {:client_handshake, :protocol_version} ->
+              "Update client SSL/TLS version support or adjust proxy TLS version settings for #{record.host}"
+
+            {:client_handshake, :cipher_mismatch} ->
+              "Update client cipher suite support or adjust proxy SSL cipher configuration for #{record.host}"
+
+            {_, :unknown} ->
+              "Review error details and contact support if issue persists"
+
+            _ ->
+              "Review error details for #{record.host}"
+          end
+        end)
+      end
+    end
+
+    calculate :can_skip_verification,
+              :boolean,
+              expr(error_type != :revoked and error_direction == :upstream) do
+      description "Whether this error type allows adding host to skip list (upstream errors only)"
+    end
+  end
+end

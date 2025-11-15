@@ -158,7 +158,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           if applied_rules != [], do: update_in(state.stats.rules_applied, &(&1 + 1)), else: state
 
         {:reply, {:ok, transformed_request, applied_rules}, state}
-
     end
   end
 
@@ -364,10 +363,19 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   defp fetch_and_cache_rules(tenant_id, state, timestamp, _cache_hit?) do
     rules =
-      case RoutingRules.list_enabled_rules_by_tenant(tenant_id, actor: %{admin: true}) do
-        {:ok, rules} -> rules
-        {:error, _} -> []
-        rules when is_list(rules) -> rules
+      case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
+             actor: %{admin: true},
+             tenant: tenant_id
+           ) do
+        {:ok, rules} ->
+          rules
+
+        {:error, error} ->
+          Logger.error("Failed to fetch routing rules for tenant #{tenant_id}: #{inspect(error)}")
+          []
+
+        rules when is_list(rules) ->
+          rules
       end
 
     compiled_rules = Enum.map(rules, &compile_rule/1)
@@ -430,7 +438,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     end
   end
 
-
   defp build_url(request) do
     HttpUtils.build_url(request)
   end
@@ -464,13 +471,26 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           # Add the exchange_id to the execution data
           execution_attrs = Map.put(execution_data, :exchange_id, exchange_id)
 
-          case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}) do
+          case RoutingRules.create_execution(execution_attrs,
+                 actor: %{admin: true},
+                 tenant: tenant_id
+               ) do
             {:ok, execution} ->
-              # Broadcast for real-time updates
-              Phoenix.PubSub.broadcast(
-                ReactiveProxy.PubSub,
-                "proxy:#{tenant_id}:rule_executions",
-                {:rule_execution, execution}
+              # Broadcast for real-time updates via StreamBuffer
+              # Ensure tenant_id is a string
+              tenant_id_str =
+                case tenant_id do
+                  <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+                  str when is_binary(str) -> str
+                end
+
+              # Build tenant-specific stream type
+              stream_type = String.to_atom("rule_executions_tenant_#{tenant_id_str}")
+
+              ReactiveProxy.StreamBuffer.add_message(
+                stream_type,
+                {:rule_execution, execution},
+                %{tenant_id: tenant_id_str}
               )
 
               :ok

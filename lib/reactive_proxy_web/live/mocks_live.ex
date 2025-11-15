@@ -6,44 +6,56 @@ defmodule ReactiveProxyWeb.MocksLive do
   use ReactiveProxyWeb, :live_view
   require Logger
   import ReactiveProxyWeb.Components.MockDetailsComponents
-  alias ReactiveProxyWeb.Components.JsonFormatter
+  alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Page size for pagination and stream limits
+  @page_size 20
+
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     Logger.info("[Mocks] Mounting MocksLive")
 
     # Load settings for timezone and masking
-    settings = get_settings()
-    timezone = get_timezone(settings)
-    mask_headers = Map.get(settings, :mask_headers, [])
-    mask_query_params = Map.get(settings, :mask_query_params, [])
+    # Note: MocksLive uses default/legacy settings (no multitenancy)
+    timezone = Settings.default_timezone()
+    mask_headers = Settings.get_mask_headers()
+    mask_query_params = Settings.get_mask_query_params()
 
-    # Initialize filters
+    # Initialize filters - load from URL params if present
     initial_filters = %{
-      "all" => "",
-      "methods" => [],
-      "url" => "",
-      "enabled" => "all",
-      "name" => "",
-      "row_limit" => "100"
+      "all" => params["all"] || "",
+      "methods" => params["methods"] || [],
+      "url" => params["url"] || "",
+      "enabled" => params["enabled"] || "all",
+      "name" => params["name"] || "",
+      "row_limit" => params["row_limit"] || "100"
     }
+
+    # Build current_uri from params, preserving all URL params
+    current_uri = build_uri_with_all_params("/mocks", params, initial_filters)
+
+    # Check if we have active filters from URL params
+    active_count = count_active_filters(initial_filters)
 
     socket =
       socket
       |> assign(:page_title, "Mock Management")
       |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:url_params, params)
+      |> assign(:current_uri, current_uri)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
       |> assign(:timezone, timezone)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:active_filter_count, 0)
+      |> assign(:active_filter_count, active_count)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
-      |> assign(:per_page, get_row_limit(initial_filters))
+      |> assign(:per_page, @page_size)
       |> assign(:total_pages, 0)
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
@@ -55,13 +67,39 @@ defmodule ReactiveProxyWeb.MocksLive do
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    # Handle URL parameter changes from push_patch
+    filters = load_filters_from_params(params, socket.assigns.filters)
+
+    if filters != socket.assigns.filters do
+      active_count = count_active_filters(filters)
+      current_uri = build_uri_with_all_params("/mocks", params, filters)
+
+      {:noreply,
+       socket
+       |> assign(:url_params, params)
+       |> assign(:filters, filters)
+       |> assign(:filter_form, to_form(filters))
+       |> assign(:active_filter_count, active_count)
+       |> assign(:current_uri, current_uri)}
+    else
+      {:noreply, assign(socket, :url_params, params)}
+    end
+  end
+
+  @impl true
   def handle_event("search", _params, socket) do
     Logger.info("[Mocks] Performing search with filters: #{inspect(socket.assigns.filters)}")
+
+    filters = socket.assigns.filters
+    path = build_uri_with_all_params("/mocks", socket.assigns.url_params, filters)
 
     socket =
       socket
       |> assign(:current_page, 1)
+      |> assign(:current_uri, path)
       |> load_mocks()
+      |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
   end
@@ -73,14 +111,18 @@ defmodule ReactiveProxyWeb.MocksLive do
     active_count = count_active_filters(filters)
 
     # Check if page size changed
-    old_page_size = get_row_limit(socket.assigns.filters)
-    new_page_size = get_row_limit(filters)
+    old_page_size = @page_size
+    new_page_size = @page_size
 
     socket =
       socket
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
+      |> assign(
+        :current_uri,
+        build_uri_with_all_params("/mocks", socket.assigns.url_params, filters)
+      )
       |> then(fn s ->
         # Update page size if it changed
         if old_page_size != new_page_size do
@@ -103,11 +145,15 @@ defmodule ReactiveProxyWeb.MocksLive do
       "row_limit" => "100"
     }
 
+    path = build_uri_with_all_params("/mocks", socket.assigns.url_params, initial_filters)
+
     socket =
       socket
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
+      |> assign(:current_uri, path)
+      |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
   end
@@ -272,8 +318,8 @@ defmodule ReactiveProxyWeb.MocksLive do
                nil
              ) do
           {:ok, :text, content} ->
-            # Try to prettify as JSON
-            case JsonFormatter.prettify_json_colored(content) do
+            # Try to prettify as JSON (syntax highlighting done client-side)
+            case JsonFormatter.prettify_json(content) do
               {:ok, prettified} ->
                 # Check if the JSON actually has nested JSON
                 actual_has_nested =
@@ -468,7 +514,7 @@ defmodule ReactiveProxyWeb.MocksLive do
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
     # Get page size from row_limit filter
-    per_page = get_row_limit(socket.assigns.filters)
+    per_page = @page_size
 
     # Get current page offset
     current_page = socket.assigns.current_page
@@ -574,14 +620,6 @@ defmodule ReactiveProxyWeb.MocksLive do
     )
   end
 
-  defp get_row_limit(filters) do
-    case Integer.parse(filters["row_limit"] || "100") do
-      {limit, _} when limit in [20, 50, 100, 200, 500] -> limit
-      {limit, _} when limit > 0 and limit <= 1000 -> limit
-      _ -> 100
-    end
-  end
-
   defp count_active_filters(filters) do
     filters
     |> Enum.count(fn
@@ -590,58 +628,6 @@ defmodule ReactiveProxyWeb.MocksLive do
       {"enabled", "all"} -> false
       {_, value} -> value != nil and value != ""
     end)
-  end
-
-  defp get_settings do
-    # Settings don't have multitenancy, so we can use system actor
-    case ReactiveProxy.Proxy.Settings.read(actor: :system, authorize?: false) do
-      {:ok, [settings]} -> settings
-      {:ok, [settings | _]} -> settings
-      {:ok, []} -> %{}
-      _ -> %{}
-    end
-  end
-
-  defp get_timezone(settings) do
-    case settings do
-      %{timezone: tz} when is_binary(tz) -> tz
-      _ -> "UTC"
-    end
-  end
-
-  # Pagination helper to generate page links
-  defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
-    1..total_pages |> Enum.to_list()
-  end
-
-  defp pagination_links(current_page, total_pages) do
-    # Show first page, last page, current page, and 2 pages on each side
-    pages = [1]
-
-    pages =
-      if current_page > 4 do
-        pages ++ ["..."]
-      else
-        pages
-      end
-
-    start_page = max(2, current_page - 2)
-    end_page = min(total_pages - 1, current_page + 2)
-
-    pages = pages ++ (start_page..end_page |> Enum.to_list())
-
-    pages =
-      if current_page < total_pages - 3 do
-        pages ++ ["..."]
-      else
-        pages
-      end
-
-    if total_pages > 1 do
-      pages ++ [total_pages]
-    else
-      pages
-    end
   end
 
   # Helper function to build a record structure for body operations
@@ -698,5 +684,43 @@ defmodule ReactiveProxyWeb.MocksLive do
 
     # Format: mock_<type>_<endpoint>_<timestamp>.<extension>
     "mock_#{type}_#{endpoint}_#{timestamp}#{extension}"
+  end
+
+  # Load filters from URL params
+  defp load_filters_from_params(params, default_filters) do
+    %{
+      "all" => params["all"] || default_filters["all"] || "",
+      "methods" => params["methods"] || default_filters["methods"] || [],
+      "url" => params["url"] || default_filters["url"] || "",
+      "enabled" => params["enabled"] || default_filters["enabled"] || "all",
+      "name" => params["name"] || default_filters["name"] || "",
+      "row_limit" => params["row_limit"] || default_filters["row_limit"] || "100"
+    }
+  end
+
+  # Build URI with all params preserved (including non-mocks params like "tab" from monitor)
+  defp build_uri_with_all_params(path, all_params, page_filters) do
+    # Start with all params from URL
+    # Then override with page-specific filter values
+    combined_params = Map.merge(all_params, page_filters)
+
+    # Filter out empty values
+    url_params =
+      combined_params
+      |> Enum.filter(fn
+        {_key, list} when is_list(list) -> length(list) > 0
+        {"enabled", "all"} -> false
+        {"row_limit", "100"} -> false
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(url_params) > 0 do
+      path <> "?" <> URI.encode_query(url_params)
+    else
+      path
+    end
   end
 end

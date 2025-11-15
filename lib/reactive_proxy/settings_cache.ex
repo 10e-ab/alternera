@@ -18,10 +18,10 @@ defmodule ReactiveProxy.SettingsCache do
 
   @doc """
   Get cached settings for a specific tenant. Returns a map with settings or empty defaults if not loaded.
-  If tenant_id is nil, returns default/legacy settings.
   Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
   """
-  def get_settings(tenant_id \\ nil) do
+  def get_settings(tenant_id) when not is_nil(tenant_id) do
     # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_settings, normalized_id})
@@ -30,11 +30,36 @@ defmodule ReactiveProxy.SettingsCache do
   @doc """
   Get only the ignored hosts list from cached settings for a specific tenant.
   Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
   """
-  def get_ignored_hosts(tenant_id \\ nil) do
+  def get_ignored_hosts(tenant_id) when not is_nil(tenant_id) do
     # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
     GenServer.call(__MODULE__, {:get_ignored_hosts, normalized_id})
+  end
+
+  @doc """
+  Get the recording mode for a specific tenant from cached settings.
+  Returns :record_all (default) or :record_selected.
+  Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
+  """
+  def get_recording_mode(tenant_id) when not is_nil(tenant_id) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_recording_mode, normalized_id})
+  end
+
+  @doc """
+  Get the recorded hosts list from cached settings for a specific tenant.
+  Only relevant when recording_mode is :record_selected.
+  Handles both binary and string UUID formats.
+  Requires a valid tenant_id.
+  """
+  def get_recorded_hosts(tenant_id) when not is_nil(tenant_id) do
+    # Normalize tenant_id to string format if it's a binary UUID
+    normalized_id = normalize_tenant_id(tenant_id)
+    GenServer.call(__MODULE__, {:get_recorded_hosts, normalized_id})
   end
 
   @doc """
@@ -50,8 +75,6 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   # Helper function to normalize tenant_id to string format
-  defp normalize_tenant_id(nil), do: nil
-
   defp normalize_tenant_id(tenant_id) when is_binary(tenant_id) do
     case byte_size(tenant_id) do
       16 ->
@@ -99,53 +122,36 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def handle_call({:get_settings, tenant_id}, _from, state) do
-    settings =
-      if tenant_id do
-        tenant_settings = Map.get(state.tenant_settings, tenant_id, %{})
-
-        tenant_settings
-      else
-        %{}
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
     {:reply, settings, state}
   end
 
   @impl true
   def handle_call({:get_ignored_hosts, tenant_id}, _from, state) do
-    settings =
-      if tenant_id do
-        Map.get(state.tenant_settings, tenant_id, %{})
-      else
-        %{}
-      end
-
-    ignored_hosts = Map.get(settings, :ignored_hosts, []) || []
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
+    ignored_hosts = settings[:ignored_hosts] || []
     {:reply, ignored_hosts, state}
   end
 
   @impl true
+  def handle_call({:get_recording_mode, tenant_id}, _from, state) do
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
+    recording_mode = settings[:recording_mode] || :record_all
+    {:reply, recording_mode, state}
+  end
+
+  @impl true
+  def handle_call({:get_recorded_hosts, tenant_id}, _from, state) do
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
+    recorded_hosts = settings[:recorded_hosts] || []
+    {:reply, recorded_hosts, state}
+  end
+
+  @impl true
   def handle_call({:get_active_certificate_id, tenant_id}, _from, state) do
-    active_cert_id =
-      if tenant_id do
-        settings = Map.get(state.tenant_settings, tenant_id, %{})
-        Map.get(settings, :active_certificate_id)
-      else
-        nil
-      end
-
+    settings = Map.get(state.tenant_settings, tenant_id, %{})
+    active_cert_id = Map.get(settings, :active_certificate_id)
     {:reply, active_cert_id, state}
-  end
-
-  # Support legacy calls without tenant_id - return empty settings
-  @impl true
-  def handle_call(:get_settings, _from, state) do
-    {:reply, %{}, state}
-  end
-
-  @impl true
-  def handle_call(:get_ignored_hosts, _from, state) do
-    {:reply, [], state}
   end
 
   @impl true
@@ -206,6 +212,8 @@ defmodule ReactiveProxy.SettingsCache do
 
     %{
       ignored_hosts: tenant.ignored_hosts || [],
+      recording_mode: tenant.recording_mode || :record_all,
+      recorded_hosts: tenant.recorded_hosts || [],
       mask_headers: tenant.mask_headers || [],
       mask_query_params: tenant.mask_query_params || [],
       mask_body_patterns: tenant.mask_body_patterns || [],
@@ -216,7 +224,33 @@ defmodule ReactiveProxy.SettingsCache do
       redact_body_patterns: tenant.redact_body_patterns || [],
       save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
       protocol_preference: tenant.protocol_preference || :auto,
+      client_protocol_preference: tenant.client_protocol_preference || :http1_only,
+      websocket_enabled: tenant.websocket_enabled || false,
+      retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,
+      # SSL/TLS settings
+      ssl_verification_mode: tenant.ssl_verification_mode || :verify_peer,
+      ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
+      # Rate limiting settings
+      rate_limit_enabled: tenant.rate_limit_enabled || false,
+      rate_limit_http_per_second: tenant.rate_limit_http_per_second,
+      rate_limit_http_per_minute: tenant.rate_limit_http_per_minute,
+      rate_limit_http_per_hour: tenant.rate_limit_http_per_hour,
+      rate_limit_http_per_day: tenant.rate_limit_http_per_day,
+      rate_limit_http_per_week: tenant.rate_limit_http_per_week,
+      rate_limit_http_per_month: tenant.rate_limit_http_per_month,
+      rate_limit_websocket_per_second: tenant.rate_limit_websocket_per_second,
+      rate_limit_websocket_per_minute: tenant.rate_limit_websocket_per_minute,
+      rate_limit_websocket_per_hour: tenant.rate_limit_websocket_per_hour,
+      rate_limit_websocket_per_day: tenant.rate_limit_websocket_per_day,
+      rate_limit_websocket_per_week: tenant.rate_limit_websocket_per_week,
+      rate_limit_websocket_per_month: tenant.rate_limit_websocket_per_month,
+      rate_limit_persist_second: tenant.rate_limit_persist_second || false,
+      rate_limit_persist_minute: tenant.rate_limit_persist_minute || false,
+      rate_limit_persist_hour: tenant.rate_limit_persist_hour || true,
+      rate_limit_persist_day: tenant.rate_limit_persist_day || true,
+      rate_limit_persist_week: tenant.rate_limit_persist_week || true,
+      rate_limit_persist_month: tenant.rate_limit_persist_month || true,
       # Note: auto_pause_on_expand and timezone are now user-level settings
       auto_pause_on_expand: false,
       timezone: "UTC"

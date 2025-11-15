@@ -26,14 +26,35 @@ defmodule ReactiveProxy.BodyStorage do
           file_path: String.t() | nil,
           content_type: String.t(),
           size: non_neg_integer(),
-          is_truncated: boolean()
+          is_truncated: boolean(),
+          was_decompressed: boolean()
         }
+
+  @doc """
+  Decompresses a response body based on content-encoding header.
+  Returns {decompressed_body, was_decompressed} tuple.
+
+  This should be called by HttpExchangeRecorder to decompress responses
+  before storing to database and broadcasting, while keeping the original
+  compressed body for forwarding to clients.
+  """
+  @spec decompress_response_body(binary(), map()) :: {binary(), boolean()}
+  def decompress_response_body(body, headers) when is_binary(body) and is_map(headers) do
+    maybe_decompress_body(body, headers)
+  end
+
+  def decompress_response_body(body, _headers) when is_binary(body) do
+    {body, false}
+  end
 
   @doc """
   Stores body content with headers and URL for better file naming.
   Tenant ID is required for proper folder organization.
   URL is required for meaningful file naming.
   Optionally accepts tenant settings to check for file storage domains.
+
+  NOTE: This function now expects the body to ALREADY be decompressed if needed.
+  Call decompress_response_body/2 first if you need to decompress.
 
   Storage logic:
   - Bodies <64KB: stored inline
@@ -47,12 +68,29 @@ defmodule ReactiveProxy.BodyStorage do
           String.t() | nil,
           map(),
           String.t(),
-          map() | nil
+          map() | nil,
+          boolean()
         ) ::
           {:ok, storage_result()} | {:error, term()}
-  def store_body(body, content_type, record_id, tenant_id, headers, url, tenant \\ nil)
+  def store_body(
+        body,
+        content_type,
+        record_id,
+        tenant_id,
+        headers,
+        url,
+        tenant \\ nil,
+        was_decompressed \\ false,
+        original_body_size \\ nil
+      )
       when is_binary(body) and is_binary(url) do
-    size = byte_size(body)
+    # Body is already decompressed by caller if needed
+    # was_decompressed flag is passed in to track this
+    body_to_store = body
+
+    # Use original_body_size if provided (for streaming uploads where body is a placeholder)
+    # Otherwise calculate from actual body
+    size = original_body_size || byte_size(body_to_store)
 
     cond do
       size > @max_body_size ->
@@ -60,17 +98,27 @@ defmodule ReactiveProxy.BodyStorage do
 
       size <= @inline_threshold ->
         # Small payloads always stored inline
-        store_inline(body, content_type, size, headers, false)
+        store_inline(body_to_store, content_type, size, headers, false, was_decompressed)
 
       # Large payload - check if domain is allowed to store to file
       should_store_to_file?(url, tenant) ->
-        store_to_file(body, content_type, record_id, tenant_id, size, url)
+        store_to_file(
+          body_to_store,
+          content_type,
+          record_id,
+          tenant_id,
+          size,
+          url,
+          was_decompressed
+        )
 
       true ->
         # Large payload from non-listed domain - truncate to 64KB and store inline
-        truncated_body = binary_part(body, 0, @inline_threshold)
+        # Use min to handle cases where body is smaller than threshold (e.g., streaming placeholders)
+        truncate_size = min(byte_size(body_to_store), @inline_threshold)
+        truncated_body = binary_part(body_to_store, 0, truncate_size)
         # Pass original size and mark as truncated
-        store_inline(truncated_body, content_type, size, headers, true)
+        store_inline(truncated_body, content_type, size, headers, true, was_decompressed)
     end
   end
 
@@ -88,9 +136,16 @@ defmodule ReactiveProxy.BodyStorage do
 
   def retrieve_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
     case File.read(file_path) do
-      {:ok, content} -> {:ok, content}
-      {:error, :enoent} -> {:error, :file_not_found}
-      {:error, reason} -> {:error, reason}
+      {:ok, content} ->
+        {:ok, content}
+
+      {:error, :enoent} ->
+        Logger.warning("Body file not found: #{file_path}")
+        {:error, :file_not_found}
+
+      {:error, reason} ->
+        Logger.error("Failed to read body file #{file_path}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
@@ -102,10 +157,16 @@ defmodule ReactiveProxy.BodyStorage do
   @spec delete_body(storage_result()) :: :ok | {:error, term()}
   def delete_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
     case File.rm(file_path) do
-      :ok -> :ok
+      :ok ->
+        :ok
+
       # File already gone
-      {:error, :enoent} -> :ok
-      {:error, reason} -> {:error, reason}
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to delete body file #{file_path}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
@@ -272,22 +333,33 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Private functions
 
-  defp store_inline(body, content_type, original_size, headers, was_truncated_from_large) do
-    # Check if content is compressed (gzip, deflate, br, etc.)
-    is_compressed = is_compressed_content?(headers)
+  defp store_inline(
+         body,
+         content_type,
+         original_size,
+         _headers,
+         was_truncated_from_large,
+         was_decompressed
+       ) do
+    # Note: We no longer need to check headers for compression
+    # because we've already decompressed the body before storing
 
     storage_type =
       cond do
-        # Always treat compressed content as binary
-        is_compressed ->
+        # CRITICAL: Check for null bytes FIRST to prevent PostgreSQL database errors
+        # PostgreSQL text columns cannot store null bytes (0x00) even though they're valid UTF-8
+        # This must come before content_type checks because the actual byte content
+        # takes precedence over the Content-Type header
+        # (e.g., null bytes with Content-Type: application/x-www-form-urlencoded)
+        has_null_bytes?(body) ->
+          :inline_binary
+
+        # Check for invalid UTF-8 (would cause database errors)
+        not String.valid?(body) ->
           :inline_binary
 
         # Check if it's binary content by type or content inspection
         is_binary_content?(body, content_type) ->
-          :inline_binary
-
-        # Also check if the content isn't valid UTF-8 (would cause database errors)
-        not String.valid?(body) ->
           :inline_binary
 
         true ->
@@ -302,19 +374,26 @@ defmodule ReactiveProxy.BodyStorage do
       was_truncated_from_large ||
         (storage_type == :inline_binary && byte_size(body) > 4 * 1024)
 
+    # CRITICAL: Always use original_size - this represents the actual payload size
+    # sent over the wire (from Content-Length header or actual bytes for chunked).
+    # The body content may be truncated to 64KB for storage, but the size field
+    # should always reflect the true payload size for accurate metrics.
+    actual_size = original_size
+
     result = %{
       storage_type: storage_type,
       content: body,
       file_path: nil,
       content_type: content_type,
-      size: original_size,
-      is_truncated: is_truncated
+      size: actual_size,
+      is_truncated: is_truncated,
+      was_decompressed: was_decompressed
     }
 
     {:ok, result}
   end
 
-  defp store_to_file(body, content_type, record_id, tenant_id, size, url) do
+  defp store_to_file(body, content_type, record_id, tenant_id, size, url, was_decompressed) do
     with :ok <- ensure_storage_dir(),
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
@@ -327,7 +406,8 @@ defmodule ReactiveProxy.BodyStorage do
         content_type: content_type,
         size: size,
         # UI will show truncated content (first 64KB from file)
-        is_truncated: true
+        is_truncated: true,
+        was_decompressed: was_decompressed
       }
 
       {:ok, result}
@@ -464,29 +544,6 @@ defmodule ReactiveProxy.BodyStorage do
     end)
     |> Enum.join("\n")
   end
-
-  defp is_compressed_content?(headers) when is_map(headers) do
-    # Check for Content-Encoding header indicating compression
-    encoding =
-      Enum.find_value(
-        ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
-        fn key ->
-          case Map.get(headers, key) do
-            value when is_binary(value) and value != "" -> String.downcase(value)
-            _ -> nil
-          end
-        end
-      )
-
-    case encoding do
-      nil -> false
-      "identity" -> false
-      # gzip, deflate, br, compress, etc.
-      _ -> true
-    end
-  end
-
-  defp is_compressed_content?(_), do: false
 
   @doc """
   Maps content type to file extension.
@@ -627,4 +684,68 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   defp match_domain_pattern?(_host, _pattern), do: false
+
+  # Decompresses body content if it has content-encoding header.
+  # Returns {decompressed_body, was_decompressed} tuple.
+  #
+  # This is used to decompress responses before storing them in the database,
+  # allowing full-text search while still forwarding compressed responses to clients.
+  defp maybe_decompress_body(body, headers) when is_binary(body) and is_map(headers) do
+    encoding = get_content_encoding(headers)
+
+    case encoding do
+      nil ->
+        {body, false}
+
+      "identity" ->
+        {body, false}
+
+      "gzip" ->
+        try do
+          decompressed = :zlib.gunzip(body)
+          {decompressed, true}
+        rescue
+          error ->
+            Logger.warning("Failed to gunzip body: #{inspect(error)}")
+            {body, false}
+        end
+
+      "deflate" ->
+        try do
+          decompressed = :zlib.uncompress(body)
+          {decompressed, true}
+        rescue
+          error ->
+            Logger.warning("Failed to decompress (deflate) body: #{inspect(error)}")
+            {body, false}
+        end
+
+      "br" ->
+        # Brotli decompression not supported by Erlang stdlib
+        Logger.debug("Brotli compression detected but not decompressed (not supported)")
+        {body, false}
+
+      other ->
+        Logger.debug("Unknown content-encoding '#{other}' - storing as-is")
+        {body, false}
+    end
+  end
+
+  defp maybe_decompress_body(body, _headers) when is_binary(body) do
+    {body, false}
+  end
+
+  defp get_content_encoding(headers) when is_map(headers) do
+    Enum.find_value(
+      ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
+      fn key ->
+        case Map.get(headers, key) do
+          value when is_binary(value) and value != "" -> String.downcase(value)
+          _ -> nil
+        end
+      end
+    )
+  end
+
+  defp get_content_encoding(_), do: nil
 end

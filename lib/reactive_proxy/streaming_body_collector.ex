@@ -16,6 +16,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   defstruct [
     :record_id,
     :tenant_id,
+    :request_host,
+    :save_large_payload_domains,
     :content_type,
     :expected_size,
     :current_size,
@@ -29,6 +31,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   @type t :: %__MODULE__{
           record_id: String.t(),
           tenant_id: String.t() | nil,
+          request_host: String.t() | nil,
+          save_large_payload_domains: list(String.t()),
           content_type: String.t() | nil,
           expected_size: non_neg_integer() | nil,
           current_size: non_neg_integer(),
@@ -46,26 +50,27 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   - `:content_length` - Expected content length if known
   - `:content_type` - Content type header value
   - `:tenant_id` - Tenant ID for storage organization
+  - `:request_host` - Host being requested
+  - `:save_large_payload_domains` - List of domains allowed for large payload file storage
   """
   @spec start_collection(String.t(), keyword()) :: t()
   def start_collection(record_id, opts \\ []) do
     content_length = Keyword.get(opts, :content_length)
     content_type = Keyword.get(opts, :content_type)
     tenant_id = Keyword.get(opts, :tenant_id)
+    request_host = Keyword.get(opts, :request_host)
+    save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
 
-    storage_mode =
-      case content_length do
-        size when is_integer(size) and size >= @inline_threshold -> :file
-        _ -> :memory
-      end
-
+    # Always start in memory mode - we'll decide whether to switch to file later
     %__MODULE__{
       record_id: record_id,
       tenant_id: tenant_id,
+      request_host: request_host,
+      save_large_payload_domains: save_large_payload_domains,
       content_type: content_type,
       expected_size: content_length,
       current_size: 0,
-      storage_mode: storage_mode,
+      storage_mode: :memory,
       buffer: [],
       file_handle: nil,
       temp_file_path: nil,
@@ -76,15 +81,25 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   @doc """
   Adds a chunk of data to the collector.
   Automatically switches to file storage if size threshold is exceeded.
+
+  Returns:
+  - `{:ok, updated_collector}` - Chunk added successfully
+  - `{:error, reason}` - Error occurred
+  - `{:stop_collecting, reason, collector_with_partial_data}` - Collection stopped, returns collector with data collected so far
   """
-  @spec add_chunk(t(), binary()) :: {:ok, t()} | {:error, term()}
+  @spec add_chunk(t(), binary()) ::
+          {:ok, t()} | {:error, term()} | {:stop_collecting, term(), t()}
   def add_chunk(%__MODULE__{} = collector, chunk) when is_binary(chunk) do
     chunk_size = byte_size(chunk)
     new_total_size = collector.current_size + chunk_size
 
-    # Check for maximum size limit
+    # Check for maximum size limit - stop collecting but allow proxy to continue
     if new_total_size > @max_body_size do
-      {:error, :body_too_large}
+      Logger.info(
+        "Body size #{new_total_size} exceeds limit #{@max_body_size}, stopping collection but continuing proxy"
+      )
+
+      {:stop_collecting, :size_limit_reached, collector}
     else
       # Analyze first chunk for content type detection if needed
       collector = maybe_analyze_first_chunk(collector, chunk)
@@ -105,57 +120,86 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   Cleans up any temporary resources.
   """
   @spec finalize(t()) :: {:ok, ReactiveProxy.BodyStorage.storage_result()} | {:error, term()}
-  def finalize(%__MODULE__{storage_mode: :memory, buffer: buffer} = collector) do
+  def finalize(
+        %__MODULE__{storage_mode: :memory, buffer: buffer, tenant_id: tenant_id} = collector
+      ) do
     content = IO.iodata_to_binary(buffer)
+
+    # CRITICAL: REDACT content before storing
+    # This ensures truncated bodies (large payloads not saved to file) are redacted
+    redacted_content = ReactiveProxy.DataRedactor.redact_body(content, tenant_id)
+
     content_type = collector.content_type || "application/octet-stream"
 
-    # Use BodyStorage to determine final storage
-    # Note: StreamingBodyCollector doesn't have URL information, so we pass "streaming"
-    case ReactiveProxy.BodyStorage.store_body(
-           content,
-           content_type,
-           collector.record_id,
-           collector.tenant_id,
-           # No headers available in streaming context
-           %{},
-           # Default URL for streaming context
-           "streaming"
-         ) do
-      {:ok, result} -> {:ok, result}
-      {:error, reason} -> {:error, reason}
-    end
+    # CRITICAL: Detect binary data BEFORE determining storage type
+    # Binary data with null bytes CANNOT be stored as inline_text in PostgreSQL
+    # Use redacted_content for detection since that's what we'll store
+    storage_type =
+      cond do
+        # Binary data must use inline_binary (null bytes cannot be in text columns)
+        String.contains?(redacted_content, <<0>>) ->
+          :inline_binary
+
+        # Text data that's printable can use inline_text
+        String.printable?(redacted_content) ->
+          :inline_text
+
+        # Default to binary for safety (non-printable data)
+        true ->
+          :inline_binary
+      end
+
+    # Check if body was truncated due to size limit or expected size mismatch
+    is_truncated =
+      collector.current_size >= @max_body_size or
+        (is_integer(collector.expected_size) and collector.expected_size > collector.current_size)
+
+    # CRITICAL: For size reporting, use expected_size (from Content-Length) if available
+    # and body was truncated. This ensures we report actual wire size, not storage size.
+    # - Content-Length uploads: use expected_size (the actual payload size)
+    # - Chunked/unknown: use byte_size of ORIGINAL content (what we actually collected before redaction)
+    size =
+      if is_truncated and is_integer(collector.expected_size) do
+        collector.expected_size
+      else
+        byte_size(content)
+      end
+
+    {:ok,
+     %{
+       storage_type: storage_type,
+       content: redacted_content,
+       file_path: nil,
+       content_type: content_type,
+       size: size,
+       is_truncated: is_truncated,
+       was_decompressed: false
+     }}
   end
 
   def finalize(%__MODULE__{storage_mode: :file, temp_file_path: temp_path} = collector) do
+    # PERFORMANCE: Don't read the file into memory and write it again
+    # Instead, move the temp file directly to the final storage location
     with :ok <- close_file(collector),
-         {:ok, content} <- File.read(temp_path) do
+         {:ok, final_path} <- move_to_final_storage(temp_path, collector) do
       content_type = collector.content_type || "application/octet-stream"
 
-      # Store using BodyStorage (it will handle the final file placement)
-      # Note: StreamingBodyCollector doesn't have URL information, so we pass "streaming"
-      result =
-        case ReactiveProxy.BodyStorage.store_body(
-               content,
-               content_type,
-               collector.record_id,
-               collector.tenant_id,
-               # No headers available in streaming context
-               %{},
-               # Default URL for streaming context
-               "streaming"
-             ) do
-          {:ok, storage_result} ->
-            # Clean up temp file
-            File.rm(temp_path)
-            {:ok, storage_result}
+      # Check if body was truncated due to size limit or expected size mismatch
+      is_truncated =
+        collector.current_size >= @max_body_size or
+          (is_integer(collector.expected_size) and
+             collector.expected_size > collector.current_size)
 
-          {:error, reason} ->
-            # Clean up temp file on error
-            File.rm(temp_path)
-            {:error, reason}
-        end
-
-      result
+      {:ok,
+       %{
+         storage_type: :file,
+         content: nil,
+         file_path: final_path,
+         content_type: content_type,
+         size: collector.current_size,
+         is_truncated: is_truncated,
+         was_decompressed: false
+       }}
     else
       {:error, reason} ->
         # Clean up temp file on error
@@ -196,12 +240,78 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     %{collector | content_type: content_type, first_chunk_analyzed: true}
   end
 
+  # Check if host matches any configured domain for large payload file storage
+  defp should_allow_file_storage?(collector) do
+    case {collector.request_host, collector.save_large_payload_domains} do
+      {nil, _} ->
+        # No host information, allow file storage
+        true
+
+      {_host, []} ->
+        # No domains configured, allow file storage
+        true
+
+      {host, domains} ->
+        # Strip port from host if present (e.g., "httpbin.dev:443" -> "httpbin.dev")
+        host_without_port =
+          case String.split(host, ":", parts: 2) do
+            [hostname, _port] -> hostname
+            [hostname] -> hostname
+          end
+
+        # Check if host matches any configured domain
+        Enum.any?(domains, fn domain ->
+          String.ends_with?(host_without_port, domain) or host_without_port == domain
+        end)
+    end
+  end
+
   defp handle_memory_chunk(collector, chunk, new_total_size) do
     if new_total_size >= @inline_threshold do
-      # Switch to file storage
-      case switch_to_file_storage(collector, chunk) do
-        {:ok, new_collector} -> {:ok, %{new_collector | current_size: new_total_size}}
-        {:error, reason} -> {:error, reason}
+      # Check if this host is allowed to use file storage
+      if should_allow_file_storage?(collector) do
+        # Switch to file storage (existing behavior for configured domains)
+        case switch_to_file_storage(collector, chunk) do
+          {:ok, new_collector} -> {:ok, %{new_collector | current_size: new_total_size}}
+          {:error, reason} -> {:error, reason}
+        end
+      else
+        # Stop collection at inline threshold for non-configured domains
+        # CRITICAL: Capture up to exactly the threshold, then stop
+        bytes_available = @inline_threshold - collector.current_size
+
+        updated_collector =
+          if bytes_available > 0 do
+            # We can fit part (or all) of this chunk
+            chunk_to_add =
+              if byte_size(chunk) <= bytes_available do
+                # Entire chunk fits
+                chunk
+              else
+                # Take only what fits
+                binary_part(chunk, 0, bytes_available)
+              end
+
+            new_buffer = [collector.buffer, chunk_to_add]
+            actual_size = collector.current_size + byte_size(chunk_to_add)
+
+            Logger.info(
+              "[COLLECTOR] Host #{collector.request_host} not in save_large_payload_to_file_domains, " <>
+                "captured #{actual_size} bytes (up to inline threshold), stopping collection"
+            )
+
+            %{collector | buffer: new_buffer, current_size: actual_size}
+          else
+            # Already at threshold from previous chunks
+            Logger.info(
+              "[COLLECTOR] Host #{collector.request_host} not in save_large_payload_to_file_domains, " <>
+                "already at #{collector.current_size} bytes (inline threshold), stopping collection"
+            )
+
+            collector
+          end
+
+        {:stop_collecting, :inline_threshold_reached, updated_collector}
       end
     else
       # Continue with memory storage
@@ -211,6 +321,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp handle_file_chunk(collector, chunk, new_total_size) do
+    # Write subsequent chunks without redaction for performance
+    # The first ~64KB is already redacted when switching to file storage
+    # Subsequent chunk-by-chunk redaction would miss boundary patterns anyway
     case ensure_file_open(collector) do
       {:ok, updated_collector} ->
         case IO.binwrite(updated_collector.file_handle, chunk) do
@@ -230,20 +343,44 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     # Create temp file and write existing buffer + current chunk
     temp_path = generate_temp_file_path(collector.record_id)
 
-    with {:ok, file} <- File.open(temp_path, [:write, :binary]),
-         :ok <- IO.iodata_to_binary(collector.buffer) |> (&IO.binwrite(file, &1)).(),
-         :ok <- IO.binwrite(file, current_chunk) do
-      {:ok,
-       %{
-         collector
-         | storage_mode: :file,
-           buffer: nil,
-           file_handle: file,
-           temp_file_path: temp_path
-       }}
-    else
+    # Convert buffer to binary for redaction
+    buffer_binary = IO.iodata_to_binary(collector.buffer)
+
+    # REDACT the full buffer (complete ~64KB in memory) and current chunk
+    # This ensures the first 64KB+ is fully redacted with no boundary issues
+    redacted_buffer = ReactiveProxy.DataRedactor.redact_body(buffer_binary, collector.tenant_id)
+    redacted_chunk = ReactiveProxy.DataRedactor.redact_body(current_chunk, collector.tenant_id)
+
+    # Use delayed_write to buffer writes for better performance
+    # Buffer size: 64KB, flush after 2000ms if buffer not full
+    case File.open(temp_path, [:write, :binary, {:delayed_write, 64 * 1024, 2000}]) do
+      {:ok, file} ->
+        # File opened successfully, now try to write redacted data
+        write_result =
+          with :ok <- IO.binwrite(file, redacted_buffer),
+               :ok <- IO.binwrite(file, redacted_chunk) do
+            :ok
+          end
+
+        case write_result do
+          :ok ->
+            {:ok,
+             %{
+               collector
+               | storage_mode: :file,
+                 buffer: nil,
+                 file_handle: file,
+                 temp_file_path: temp_path
+             }}
+
+          {:error, reason} ->
+            # Write failed, close file and cleanup
+            File.close(file)
+            File.rm(temp_path)
+            {:error, reason}
+        end
+
       {:error, reason} ->
-        if temp_path, do: File.rm(temp_path)
         {:error, reason}
     end
   end
@@ -251,7 +388,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   defp ensure_file_open(%{file_handle: nil, temp_file_path: nil} = collector) do
     temp_path = generate_temp_file_path(collector.record_id)
 
-    case File.open(temp_path, [:write, :binary]) do
+    # Use delayed_write to buffer writes for better performance
+    case File.open(temp_path, [:write, :binary, {:delayed_write, 64 * 1024, 2000}]) do
       {:ok, file} ->
         {:ok, %{collector | file_handle: file, temp_file_path: temp_path}}
 
@@ -266,7 +404,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   defp ensure_file_open(collector) do
     # File path exists but no handle, reopen
-    case File.open(collector.temp_file_path, [:append, :binary]) do
+    # Use delayed_write to buffer writes for better performance
+    case File.open(collector.temp_file_path, [:append, :binary, {:delayed_write, 64 * 1024, 2000}]) do
       {:ok, file} ->
         {:ok, %{collector | file_handle: file}}
 
@@ -276,16 +415,84 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp close_file(%{file_handle: file}) when is_pid(file) do
-    File.close(file)
+    # CRITICAL: With :delayed_write, we MUST sync AND handle close errors
+    # The buffer might not be flushed to disk yet, so we need to force it
+    with :ok <- file_datasync(file),
+         :ok <- File.close(file) do
+      :ok
+    else
+      {:error, reason} ->
+        Logger.error("[COLLECTOR] Failed to close/sync file: #{inspect(reason)}")
+        # Try to close anyway to cleanup the handle
+        File.close(file)
+        {:error, reason}
+    end
   end
 
   defp close_file(_), do: :ok
+
+  # Force delayed_write buffer to flush to disk
+  defp file_datasync(file) do
+    case :file.datasync(file) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
   defp generate_temp_file_path(record_id) do
     temp_dir = System.tmp_dir!()
     filename = "proxy_body_#{record_id}_#{System.unique_integer([:positive])}.tmp"
     Path.join(temp_dir, filename)
   end
+
+  defp move_to_final_storage(temp_path, collector) do
+    # Get storage directory from configuration
+    storage_dir =
+      Application.get_env(:reactive_proxy, :storage_paths, [])[:body_storage_dir] ||
+        "priv/body_storage"
+
+    # Build final path: {storage_dir}/{tenant_id}/{record_id}/body.{ext}
+    base_path =
+      if collector.tenant_id do
+        Path.join([storage_dir, collector.tenant_id, collector.record_id])
+      else
+        Path.join([storage_dir, "default", collector.record_id])
+      end
+
+    # Determine file extension from content type
+    extension = get_file_extension(collector.content_type)
+    final_path = Path.join(base_path, "body.#{extension}")
+
+    # Create directory structure
+    with :ok <- File.mkdir_p(base_path),
+         # Move temp file to final location (more efficient than copy+delete)
+         :ok <- File.rename(temp_path, final_path) do
+      {:ok, final_path}
+    else
+      {:error, :exdev} ->
+        # Cross-device link error - need to copy+delete instead
+        with {:ok, _} <- File.copy(temp_path, final_path),
+             :ok <- File.rm(temp_path) do
+          {:ok, final_path}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp get_file_extension(nil), do: "bin"
+  defp get_file_extension("application/json"), do: "json"
+  defp get_file_extension("application/xml"), do: "xml"
+  defp get_file_extension("text/xml"), do: "xml"
+  defp get_file_extension("text/html"), do: "html"
+  defp get_file_extension("text/plain"), do: "txt"
+  defp get_file_extension("application/octet-stream"), do: "bin"
+  defp get_file_extension("application/x-www-form-urlencoded"), do: "form"
+  defp get_file_extension("image/" <> _), do: "img"
+  defp get_file_extension("video/" <> _), do: "video"
+  defp get_file_extension("audio/" <> _), do: "audio"
+  defp get_file_extension(_), do: "bin"
 
   defp detect_content_type_from_content(chunk) when is_binary(chunk) do
     cond do

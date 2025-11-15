@@ -25,9 +25,10 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CreateRuleTest do
             name: "Test API Key",
             expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Get the plaintext API key from metadata
       plaintext_key = api_key.__metadata__[:plaintext_api_key]

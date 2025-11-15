@@ -6,8 +6,12 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   require Logger
 
   alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
+  alias ReactiveProxy.RateLimiting.RateLimitChecker
 
   use GenServer
+
+  # 64KB inline threshold - same as HTTP exchanges
+  @inline_threshold 64 * 1024
 
   # Client API
 
@@ -51,13 +55,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   """
   def get_session_stats(session_id) do
     GenServer.call(__MODULE__, {:get_stats, session_id})
-  end
-
-  @doc """
-  List all active WebSocket sessions.
-  """
-  def list_active_sessions() do
-    GenServer.call(__MODULE__, :list_active)
   end
 
   @doc """
@@ -111,16 +108,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   @impl true
-  def handle_call(:list_active, _from, state) do
-    active_sessions =
-      state.sessions
-      |> Enum.filter(fn {_, session} -> session.status in ["connecting", "connected"] end)
-      |> Enum.map(fn {_, session} -> session end)
-
-    {:reply, active_sessions, state}
-  end
-
-  @impl true
   def handle_cast({:update_connection, session_id, headers}, state) do
     if session = get_in(state, [:sessions, session_id]) do
       case update_session_connected(session, headers) do
@@ -140,63 +127,100 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @impl true
   def handle_cast({:record_message, session_id, direction, message_type, payload}, state) do
     if session = get_in(state, [:sessions, session_id]) do
-      # Get and increment message counter
-      counter = get_in(state, [:message_counters, session_id]) || 0
-      new_counter = counter + 1
-      state = put_in(state, [:message_counters, session_id], new_counter)
+      # Check rate limit BEFORE recording
+      case RateLimitChecker.check_websocket_limit(session.tenant_id) do
+        {:ok, :record} ->
+          # Get and increment message counter
+          counter = get_in(state, [:message_counters, session_id]) || 0
+          new_counter = counter + 1
+          state = put_in(state, [:message_counters, session_id], new_counter)
 
-      # Update stats
-      payload_size = byte_size(payload)
-      stats = get_in(state, [:stats, session_id]) || %{}
+          # Update stats
+          payload_size = byte_size(payload)
+          stats = get_in(state, [:stats, session_id]) || %{}
 
-      updated_stats =
-        case direction do
-          :client_to_server ->
-            %{
-              stats
-              | bytes_received: (stats[:bytes_received] || 0) + payload_size,
-                messages_received: (stats[:messages_received] || 0) + 1
-            }
+          updated_stats =
+            case direction do
+              :client_to_server ->
+                %{
+                  stats
+                  | bytes_received: (stats[:bytes_received] || 0) + payload_size,
+                    messages_received: (stats[:messages_received] || 0) + 1
+                }
 
-          :server_to_client ->
-            %{
-              stats
-              | bytes_sent: (stats[:bytes_sent] || 0) + payload_size,
-                messages_sent: (stats[:messages_sent] || 0) + 1
-            }
+              :server_to_client ->
+                %{
+                  stats
+                  | bytes_sent: (stats[:bytes_sent] || 0) + payload_size,
+                    messages_sent: (stats[:messages_sent] || 0) + 1
+                }
 
-          _ ->
-            stats
-        end
+              _ ->
+                stats
+            end
 
-      state = put_in(state, [:stats, session_id], updated_stats)
+          state = put_in(state, [:stats, session_id], updated_stats)
 
-      # Record message to database asynchronously
-      Task.start(fn ->
-        create_message(
-          %{
-            # This is the database ID
-            session_id: session.id,
-            direction: to_string(direction),
-            message_type: to_string(message_type),
-            opcode: message_type_to_opcode(message_type),
-            payload_size: payload_size,
-            payload_preview: generate_preview(payload),
-            timestamp: DateTime.utc_now(),
-            sequence_number: new_counter
-          },
-          session.tenant_id
-        )
-      end)
+          # Record message to database asynchronously
+          Task.start(fn ->
+            # Store payload based on size and settings
+            {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
 
-      # Periodically update session stats in database
-      if rem(new_counter, 10) == 0 do
-        Task.start(fn ->
-          update_session_stats(session, updated_stats)
-        end)
+            create_message(
+              Map.merge(
+                %{
+                  # This is the database ID
+                  session_id: session.id,
+                  direction: to_string(direction),
+                  # message_type is used to select the action, then removed before passing to Ash
+                  _message_type: to_string(message_type),
+                  payload_size: payload_size,
+                  payload_preview: generate_preview(payload),
+                  sequence_number: new_counter,
+                  is_truncated: is_truncated
+                  # opcode and timestamp are set automatically by the Ash action
+                },
+                payload_attrs
+              ),
+              session.tenant_id
+            )
+          end)
+
+          # Periodically update session stats in database
+          if rem(new_counter, 10) == 0 do
+            Task.start(fn ->
+              update_session_stats(session, updated_stats)
+            end)
+          end
+
+          {:noreply, state}
+
+        {:error, :rate_limited, reason} ->
+          # Rate limited - don't record message
+          Logger.warning(
+            "[WebSocketRecorder] Rate limited for tenant #{session.tenant_id}: #{reason}"
+          )
+
+          # Still update in-memory stats for monitoring
+          payload_size = byte_size(payload)
+          stats = get_in(state, [:stats, session_id]) || %{}
+
+          updated_stats =
+            case direction do
+              :client_to_server ->
+                %{stats | bytes_received: (stats[:bytes_received] || 0) + payload_size}
+
+              :server_to_client ->
+                %{stats | bytes_sent: (stats[:bytes_sent] || 0) + payload_size}
+
+              _ ->
+                stats
+            end
+
+          state = put_in(state, [:stats, session_id], updated_stats)
+
+          {:noreply, state}
       end
-
-      {:noreply, state}
     else
       {:noreply, state}
     end
@@ -204,12 +228,22 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   @impl true
   def handle_cast({:record_close, session_id, code, reason}, state) do
-    if session = get_in(state, [:sessions, session_id]) do
-      stats = get_in(state, [:stats, session_id]) || %{}
+    # Try to get session from memory first
+    session = get_in(state, [:sessions, session_id])
+    stats = get_in(state, [:stats, session_id]) || %{}
 
+    # If not in memory, try to load from database
+    session =
+      session ||
+        case WebSocketSession.get_by_session_id(session_id, authorize?: false) do
+          {:ok, db_session} -> db_session
+          _ -> nil
+        end
+
+    if session do
       case close_session(session, code, reason, stats) do
         {:ok, _updated_session} ->
-          # Remove from active sessions
+          # Remove from active sessions (if it was in memory)
           new_state =
             state
             |> update_in([:sessions], &Map.delete(&1, session_id))
@@ -219,10 +253,14 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           {:noreply, new_state}
 
         {:error, reason} ->
-          Logger.error("Failed to close session: #{inspect(reason)}")
+          Logger.error("Failed to close session #{session_id}: #{inspect(reason)}")
           {:noreply, state}
       end
     else
+      Logger.warning(
+        "Attempted to close session #{session_id} but it was not found in memory or database"
+      )
+
       {:noreply, state}
     end
   end
@@ -261,6 +299,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case Ash.create(changeset, tenant: tenant_id) do
       {:ok, session} ->
+        # Broadcast the new session to LiveView subscribers
+        broadcast_session_created(session)
         {:ok, session}
 
       {:error, error} ->
@@ -274,6 +314,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case Ash.update(changeset, tenant: session.tenant_id) do
       {:ok, session} ->
+        # Broadcast session update to LiveView subscribers
+        broadcast_session_updated(session)
         {:ok, session}
 
       {:error, error} ->
@@ -306,6 +348,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case Ash.update(changeset, tenant: session.tenant_id) do
       {:ok, session} ->
+        # Broadcast session update to LiveView subscribers
+        broadcast_session_updated(session)
         {:ok, session}
 
       {:error, error} ->
@@ -316,7 +360,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp create_message(attrs, tenant_id) do
     # Determine the message type and use the appropriate create action
-    message_type = Map.get(attrs, :message_type, "text")
+    message_type = Map.get(attrs, :_message_type, "text")
+
+    # Remove _message_type from attrs as it's not accepted by the action
+    attrs = Map.delete(attrs, :_message_type)
 
     # Use the appropriate create action based on message type
     action =
@@ -334,22 +381,13 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     case result do
       {:ok, message} ->
+        # Broadcast message creation to LiveView subscribers
+        broadcast_message_created(message, tenant_id)
         message
 
       {:error, reason} ->
         Logger.error("Failed to record WebSocket message: #{inspect(reason)}")
         nil
-    end
-  end
-
-  defp message_type_to_opcode(type) do
-    case type do
-      :text -> 1
-      :binary -> 2
-      :close -> 8
-      :ping -> 9
-      :pong -> 10
-      _ -> 0
     end
   end
 
@@ -362,4 +400,78 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp generate_preview(_), do: nil
+
+  # Store payload based on size, settings, and masking requirements
+  defp store_payload(payload, tenant_id) when is_binary(payload) do
+    payload_size = byte_size(payload)
+
+    # Apply masking first if configured
+    masked_payload =
+      if String.printable?(payload) do
+        ReactiveProxy.DataMasker.mask_body(payload, tenant_id)
+      else
+        payload
+      end
+
+    cond do
+      # Small payloads: store inline
+      payload_size < @inline_threshold ->
+        if String.printable?(masked_payload) do
+          {%{payload_text: masked_payload, payload_storage_type: "inline_text"}, false}
+        else
+          {%{payload_binary: masked_payload, payload_storage_type: "inline_binary"}, false}
+        end
+
+      # Large payloads: check if domain is in save_large_payload_to_file_domains
+      # For now, truncate to 64KB (file storage can be implemented later)
+      true ->
+        # TODO: Implement file storage for allowed domains
+        # For now, truncate to inline threshold
+        truncated = binary_part(masked_payload, 0, @inline_threshold)
+
+        if String.printable?(truncated) do
+          {%{payload_text: truncated, payload_storage_type: "inline_text"}, true}
+        else
+          {%{payload_binary: truncated, payload_storage_type: "inline_binary"}, true}
+        end
+    end
+  end
+
+  defp store_payload(_, _), do: {%{payload_storage_type: "inline_text"}, false}
+
+  # Broadcast helper functions for real-time updates
+
+  defp broadcast_session_created(session) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "proxy:#{session.tenant_id}:websocket_sessions",
+      {:websocket_session_created, session}
+    )
+  end
+
+  defp broadcast_session_updated(session) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "proxy:#{session.tenant_id}:websocket_sessions",
+      {:websocket_session_updated, session}
+    )
+  end
+
+  defp broadcast_message_created(message, tenant_id) do
+    # Ensure tenant_id is a string
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    # Build tenant-specific stream type
+    stream_type = String.to_atom("websocket_messages_tenant_#{tenant_id_str}")
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:websocket_message_created, message},
+      %{tenant_id: tenant_id_str}
+    )
+  end
 end

@@ -1,4 +1,9 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  current_uri={@current_uri}
+>
   <div class="max-w-6xl mx-auto">
     <div class="mb-6">
       <h1 class="text-3xl font-bold text-gray-900 dark:text-white">Settings</h1>
@@ -8,48 +13,9 @@
     </div>
     
 <!-- Tab Navigation -->
-    <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-      <nav class="-mb-px flex space-x-8">
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="user"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "user" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Personal Settings
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="security"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "security" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Security
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="api"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "api" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          API & Integration
-        </button>
-      </nav>
-    </div>
+    <.reactive_tabs active={@active_tab} on_change="switch_tab">
+      <:tab :for={tab <- @tabs} id={tab.id} label={tab.label} />
+    </.reactive_tabs>
     
 <!-- Tab Content -->
     <div class="space-y-6">
@@ -100,14 +66,23 @@
             </div>
 
             <div class="pt-4">
-              <button
-                type="submit"
-                class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
+              <.reactive_button type="submit">
                 Save Preferences
-              </button>
+              </.reactive_button>
             </div>
           </.form>
+
+          <div class="mt-6 pt-6 border-t border-gray-200 dark:border-gray-700">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+              Theme Preference
+            </label>
+            <div class="w-fit">
+              <Layouts.theme_toggle />
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-3">
+              Choose between light, dark, or system theme (follows your OS setting)
+            </p>
+          </div>
         </div>
       <% end %>
       
@@ -173,12 +148,9 @@
                 />
               </div>
 
-              <button
-                type="submit"
-                class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium"
-              >
+              <.reactive_button type="submit">
                 <.icon name="hero-key" class="w-4 h-4 mr-2" /> Change Password
-              </button>
+              </.reactive_button>
             </.form>
           </div>
           
@@ -217,13 +189,13 @@
                 placeholder="API key name (optional)"
                 class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
-              <button
+              <.reactive_button
+                type="button"
                 phx-click="create_api_key"
                 phx-value-name={@api_key_name}
-                class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
               >
                 Generate New API Key
-              </button>
+              </.reactive_button>
             </div>
           </div>
           
@@ -239,12 +211,14 @@
                     <code class="flex-1 px-3 py-2 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm font-mono">
                       {@new_api_key}
                     </code>
-                    <button
+                    <.reactive_button
+                      type="button"
+                      variant="success"
+                      size="small"
                       onclick={"navigator.clipboard.writeText('#{@new_api_key}')"}
-                      class="px-3 py-2 bg-green-600 text-white rounded hover:bg-green-700"
                     >
                       <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                    </button>
+                    </.reactive_button>
                   </div>
                 </div>
                 <button
@@ -272,7 +246,10 @@
             </div>
 
             <%= if @api_keys == [] do %>
-              <p class="text-gray-500 dark:text-gray-400 text-sm">No API keys created yet.</p>
+              <.reactive_empty_state
+                message="No API keys created yet"
+                variant="compact"
+              />
             <% else %>
               <div class="space-y-2">
                 <%= for key <- @api_keys do %>
@@ -311,6 +288,162 @@
                     </button>
                   </div>
                 <% end %>
+              </div>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+      <%!-- SSL Certificates Tab --%>
+      <%= if @active_tab == "certificates" do %>
+        <div class="space-y-8">
+          <div>
+            <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
+              SSL Certificates
+            </h2>
+            <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
+              Download certificates to enable HTTPS interception through the proxy.
+              Install these certificates in your browser or system trust store.
+            </p>
+            <%!-- Application CA Certificate --%>
+            <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-6 mb-4 bg-white dark:bg-gray-800">
+              <div class="flex items-start justify-between">
+                <div class="flex-1">
+                  <div class="flex items-center gap-2 mb-2">
+                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                      Application CA Certificate
+                    </h3>
+                    <span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded">
+                      Default
+                    </span>
+                    <%= if Enum.all?(@tenant_certificates, fn cert -> not cert.active end) do %>
+                      <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
+                        Currently Active
+                      </span>
+                    <% end %>
+                  </div>
+                  <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">
+                    <%= if Enum.any?(@tenant_certificates, fn cert -> cert.active end) do %>
+                      The application-wide CA certificate. Available as fallback.
+                    <% else %>
+                      The application-wide CA certificate. Currently in use for all SSL interception.
+                    <% end %>
+                  </p>
+                  <%= if @app_ca_info do %>
+                    <div class="text-xs text-gray-500 dark:text-gray-400 space-y-1">
+                      <div>
+                        Valid Until: {Calendar.strftime(@app_ca_info.valid_until, "%Y-%m-%d")}
+                      </div>
+                      <div class="font-mono">
+                        Fingerprint: {String.slice(@app_ca_info.fingerprint, 0..31)}...
+                      </div>
+                    </div>
+                  <% end %>
+                </div>
+                <a
+                  href="/download-certificate"
+                  class="ml-4 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                >
+                  Download
+                </a>
+              </div>
+            </div>
+            <%!-- Tenant-Specific Certificates --%>
+            <%= if length(@tenant_certificates) > 0 do %>
+              <div class="space-y-4">
+                <h3 class="text-base font-medium text-gray-900 dark:text-gray-100">
+                  Tenant Certificates
+                </h3>
+                <%= for cert <- @tenant_certificates do %>
+                  <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-white dark:bg-gray-800">
+                    <div class="flex items-start justify-between">
+                      <div class="flex-1">
+                        <div class="flex items-center gap-2 mb-2">
+                          <h4 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                            {cert.name}
+                          </h4>
+                          <%= if cert.active do %>
+                            <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
+                              Active
+                            </span>
+                          <% end %>
+                        </div>
+                        <%= if cert.description do %>
+                          <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">
+                            {cert.description}
+                          </p>
+                        <% end %>
+                        <div class="text-xs text-gray-500 dark:text-gray-400 space-y-1">
+                          <div>
+                            Type: {cert.cert_type}
+                          </div>
+                          <div>
+                            Valid: {Calendar.strftime(cert.valid_from, "%Y-%m-%d")} - {Calendar.strftime(
+                              cert.valid_until,
+                              "%Y-%m-%d"
+                            )}
+                          </div>
+                          <div class="font-mono">
+                            Fingerprint: {String.slice(cert.fingerprint, 0..31)}...
+                          </div>
+                        </div>
+                      </div>
+                      <a
+                        href={~p"/api/certificates/tenant/#{cert.id}/download"}
+                        class="ml-4 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                      >
+                        Download
+                      </a>
+                    </div>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+            <%!-- Domain Certificate Bundle (Record Selected Mode) --%>
+            <%= if @current_tenant && @current_tenant.recording_mode == :record_selected && length(@current_tenant.recorded_hosts) > 0 do %>
+              <div class="mt-6">
+                <h3 class="text-base font-medium text-gray-900 dark:text-gray-100 mb-4">
+                  Domain Certificate Bundle
+                </h3>
+                <div class="border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-6">
+                  <div class="flex items-start justify-between">
+                    <div class="flex-1">
+                      <div class="flex items-center gap-2 mb-2">
+                        <h4 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                          Recorded Hosts Bundle
+                        </h4>
+                        <span class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded">
+                          Recommended for Record Selected Mode
+                        </span>
+                      </div>
+                      <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+                        A bundle containing certificates only for your recorded hosts. This follows the principle of least privilege - you only trust the domains you need.
+                      </p>
+                      <div class="mt-3">
+                        <p class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">
+                          Included Domains:
+                        </p>
+                        <div class="flex flex-wrap gap-2">
+                          <%= for host <- Enum.take(@current_tenant.recorded_hosts, 10) do %>
+                            <span class="px-2 py-1 text-xs bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded">
+                              {host}
+                            </span>
+                          <% end %>
+                          <%= if length(@current_tenant.recorded_hosts) > 10 do %>
+                            <span class="px-2 py-1 text-xs text-gray-500 dark:text-gray-400">
+                              +{length(@current_tenant.recorded_hosts) - 10} more...
+                            </span>
+                          <% end %>
+                        </div>
+                      </div>
+                    </div>
+                    <a
+                      href={~p"/api/certificates/tenant/#{@current_tenant.id}/domain-bundle"}
+                      class="ml-4 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                    >
+                      Download Bundle
+                    </a>
+                  </div>
+                </div>
               </div>
             <% end %>
           </div>

@@ -1,4 +1,9 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  current_uri={@current_uri}
+>
   <div class="max-w-6xl mx-auto">
     <%!-- Header --%>
     <div class="mb-6">
@@ -23,7 +28,7 @@
         <div class="flex items-center gap-3">
           <%= if @is_super_admin do %>
             <.link
-              navigate="/admin"
+              navigate={"/admin#{@query_string}"}
               class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
             >
               <.icon name="hero-arrow-left" class="w-4 h-4 inline mr-1" /> Back to Admin
@@ -69,140 +74,41 @@
 
     <%!-- Statistics Summary --%>
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-user-group" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Members</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">{length(@members)}</p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-user-group"
+        label="Members"
+        value={to_string(length(@members))}
+      />
 
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-shield-check" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Proxy Users</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">
-              {length(@proxy_users)}
-            </p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-shield-check"
+        label="Proxy Users"
+        value={to_string(length(@proxy_users))}
+      />
 
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-arrow-path" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Requests</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">
-              {@stats.exchange_count}
-            </p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-arrow-path"
+        label="Requests"
+        value={to_string(@stats.exchange_count)}
+      />
 
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
-        <div class="flex items-center">
-          <div class="flex-shrink-0">
-            <.icon name="hero-beaker" class="h-6 w-6 text-gray-400" />
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Mocks</p>
-            <p class="text-lg font-semibold text-gray-900 dark:text-white">{@stats.mock_count}</p>
-          </div>
-        </div>
-      </div>
+      <.reactive_info_card
+        icon="hero-beaker"
+        label="Mocks"
+        value={to_string(@stats.mock_count)}
+      />
     </div>
 
     <%!-- Tab Navigation --%>
-    <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-      <nav class="-mb-px flex space-x-8">
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="settings"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "settings" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Organization Settings
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="api"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "api" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          API & Integration
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="users"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "users" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Organization Users
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="proxy"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "proxy" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Proxy Users
-        </button>
-
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="certificates"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "certificates" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Certificates
-        </button>
-        <button
-          phx-click="switch_tab"
-          phx-value-tab="data"
-          class={"whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm " <>
-                if @active_tab == "data" do
-                  "border-blue-500 text-blue-600 dark:text-blue-400"
-                else
-                  "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
-                end}
-        >
-          Data
-        </button>
-      </nav>
-    </div>
+    <.reactive_tabs active={@active_tab} on_change="switch_tab">
+      <:tab id="settings" label="Organization Settings" />
+      <:tab id="api" label="API & Integration" />
+      <:tab id="users" label="Organization Users" />
+      <:tab id="proxy" label="Proxy Users" />
+      <:tab id="certificates" label="Certificates" />
+      <:tab id="ssl_verification" label="SSL Verification" />
+      <:tab id="data" label="Data" />
+    </.reactive_tabs>
 
     <%!-- Tab Content --%>
     <div class="space-y-6">
@@ -219,13 +125,14 @@
                   </h3>
                 </div>
                 <%= if @editing_section != "basic" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="basic"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -269,26 +176,16 @@
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Organization Name
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">{@tenant.name}</span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Tenant ID
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
-                        {@tenant.id}
-                      </code>
-                    </dd>
-                  </div>
-                </dl>
+                <.reactive_detail_list>
+                  <:item label="Organization Name">
+                    {@tenant.name}
+                  </:item>
+                  <:item label="Tenant ID">
+                    <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                      {@tenant.id}
+                    </code>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -306,19 +203,58 @@
                   </p>
                 </div>
                 <%= if @editing_section != "masking" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="masking"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
               <%= if @editing_section == "masking" do %>
                 <form phx-submit="save_section" phx-change="update_form">
                   <div class="space-y-4">
+                    <%!-- Info box about masking behavior --%>
+                    <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800">
+                      <div class="flex">
+                        <div class="flex-shrink-0">
+                          <svg
+                            class="h-5 w-5 text-blue-400"
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path
+                              fill-rule="evenodd"
+                              d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                              clip-rule="evenodd"
+                            />
+                          </svg>
+                        </div>
+                        <div class="ml-3 flex-1">
+                          <h3 class="text-sm font-medium text-blue-800 dark:text-blue-300">
+                            Masking Behavior for Large Payloads
+                          </h3>
+                          <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
+                            <p>
+                              <strong>Bodies &lt; 64KB:</strong>
+                              Fully masked (stored in database).
+                            </p>
+                            <p class="mt-1">
+                              <strong>Bodies ≥ 64KB (saved to disk):</strong>
+                              First ~70KB fully masked, remainder unmasked for performance.
+                            </p>
+                            <p class="mt-2 text-xs">
+                              💡 This limitation only applies to large payloads from domains configured for disk storage. Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB, providing strong practical protection.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                         Masked Headers
@@ -327,7 +263,7 @@
                         name="form[mask_headers]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="Authorization\nX-API-Key\nCookie"
+                        placeholder={Enum.join(@defaults.mask_headers || [], "\n")}
                       >{@form_data["mask_headers"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One header name per line
@@ -342,10 +278,25 @@
                         name="form[mask_query_params]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="api_key\ntoken\nsecret"
+                        placeholder={Enum.join(@defaults.mask_query_params || [], "\n")}
                       >{@form_data["mask_query_params"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One parameter name per line
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Masked Body Patterns (Regex)
+                      </label>
+                      <textarea
+                        name="form[mask_body_patterns]"
+                        rows="4"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                        placeholder={Enum.join(@defaults.mask_body_patterns || [], "\n")}
+                      >{@form_data["mask_body_patterns"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        One regex pattern per line. Matches content in request/response bodies (JSON, XML, form data).
                       </p>
                     </div>
 
@@ -370,68 +321,72 @@
                       </div>
                     <% end %>
 
-                    <div class="flex justify-end space-x-3">
+                    <div class="flex justify-between items-center">
                       <button
                         type="button"
-                        phx-click="cancel_edit"
-                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        phx-click="load_defaults"
+                        phx-value-section="masking"
+                        class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
                       >
-                        Cancel
+                        Load Defaults
                       </button>
-                      <button
-                        type="submit"
-                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-                      >
-                        Save
-                      </button>
+                      <div class="flex space-x-3">
+                        <button
+                          type="button"
+                          phx-click="cancel_edit"
+                          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Masked Headers
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.mask_headers && @tenant.mask_headers != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.mask_headers, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Masked Query Parameters
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.mask_query_params && @tenant.mask_query_params != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.mask_query_params, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Allow Filter on Masked Data
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        {if @tenant.allow_filter_on_masked_data, do: "Yes", else: "No"}
+                <.reactive_detail_list>
+                  <:item label="Masked Headers">
+                    <%= if @tenant.mask_headers && @tenant.mask_headers != [] do %>
+                      {Enum.join(@tenant.mask_headers, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
                       </span>
-                    </dd>
-                  </div>
-                </dl>
+                    <% end %>
+                  </:item>
+                  <:item label="Masked Query Parameters">
+                    <%= if @tenant.mask_query_params && @tenant.mask_query_params != [] do %>
+                      {Enum.join(@tenant.mask_query_params, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                  <:item label="Masked Body Patterns">
+                    <%= if @tenant.mask_body_patterns && @tenant.mask_body_patterns != [] do %>
+                      <div class="space-y-1">
+                        <%= for pattern <- @tenant.mask_body_patterns do %>
+                          <code class="block text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                            {pattern}
+                          </code>
+                        <% end %>
+                      </div>
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                  <:item label="Allow Filter on Masked Data">
+                    {if @tenant.allow_filter_on_masked_data, do: "Yes", else: "No"}
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -449,13 +404,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "redaction" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="redaction"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -476,6 +432,43 @@
                         </span>
                       </label>
                     </div>
+                    <%!-- Info box about redaction behavior --%>
+                    <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800">
+                      <div class="flex">
+                        <div class="flex-shrink-0">
+                          <svg
+                            class="h-5 w-5 text-blue-400"
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path
+                              fill-rule="evenodd"
+                              d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                              clip-rule="evenodd"
+                            />
+                          </svg>
+                        </div>
+                        <div class="ml-3 flex-1">
+                          <h3 class="text-sm font-medium text-blue-800 dark:text-blue-300">
+                            Redaction Behavior for Large Payloads
+                          </h3>
+                          <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
+                            <p>
+                              <strong>Bodies &lt; 64KB:</strong>
+                              Fully redacted (stored in database).
+                            </p>
+                            <p class="mt-1">
+                              <strong>Bodies ≥ 64KB (saved to disk):</strong>
+                              First ~70KB fully redacted, remainder unredacted for performance.
+                            </p>
+                            <p class="mt-2 text-xs">
+                              💡 This limitation only applies to large payloads from domains configured for disk storage. Most sensitive data (auth tokens, credentials, API keys) appears in the first 64KB, providing strong practical protection.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
 
                     <div>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -485,7 +478,7 @@
                         name="form[redact_headers]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="Authorization\nCookie\nX-Session-Token"
+                        placeholder={Enum.join(@defaults.redact_headers || [], "\n")}
                       >{@form_data["redact_headers"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One header name per line. These will be permanently removed.
@@ -500,10 +493,28 @@
                         name="form[redact_query_params]"
                         rows="3"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="password\nssn\ncredit_card"
+                        placeholder={Enum.join(@defaults.redact_query_params || [], "\n")}
                       >{@form_data["redact_query_params"]}</textarea>
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One parameter name per line. These will be permanently removed.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Redact Body Patterns (Regex)
+                      </label>
+                      <textarea
+                        name="form[redact_body_patterns]"
+                        rows="4"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                        placeholder={Enum.join(@defaults.redact_body_patterns || [], "\n")}
+                      >{@form_data["redact_body_patterns"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        <span class="font-semibold text-red-600 dark:text-red-400">
+                          ⚠️ Warning:
+                        </span>
+                        One regex pattern per line. Matching content will be PERMANENTLY removed from request/response bodies before storage.
                       </p>
                     </div>
 
@@ -513,68 +524,72 @@
                       </div>
                     <% end %>
 
-                    <div class="flex justify-end space-x-3">
+                    <div class="flex justify-between items-center">
                       <button
                         type="button"
-                        phx-click="cancel_edit"
-                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        phx-click="load_defaults"
+                        phx-value-section="redaction"
+                        class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
                       >
-                        Cancel
+                        Load Defaults
                       </button>
-                      <button
-                        type="submit"
-                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-                      >
-                        Save
-                      </button>
+                      <div class="flex space-x-3">
+                        <button
+                          type="button"
+                          phx-click="cancel_edit"
+                          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Redaction Enabled
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        {if @tenant.redaction_enabled, do: "Yes", else: "No"}
+                <.reactive_detail_list>
+                  <:item label="Redaction Enabled">
+                    {if @tenant.redaction_enabled, do: "Yes", else: "No"}
+                  </:item>
+                  <:item label="Redacted Headers">
+                    <%= if @tenant.redact_headers && @tenant.redact_headers != [] do %>
+                      {Enum.join(@tenant.redact_headers, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
                       </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Redacted Headers
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.redact_headers && @tenant.redact_headers != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.redact_headers, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Redacted Query Parameters
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <%= if @tenant.redact_query_params && @tenant.redact_query_params != [] do %>
-                        <span class="text-gray-900 dark:text-white">
-                          {Enum.join(@tenant.redact_query_params, ", ")}
-                        </span>
-                      <% else %>
-                        <span class="text-gray-400 dark:text-gray-500 italic">
-                          None configured
-                        </span>
-                      <% end %>
-                    </dd>
-                  </div>
-                </dl>
+                    <% end %>
+                  </:item>
+                  <:item label="Redacted Query Parameters">
+                    <%= if @tenant.redact_query_params && @tenant.redact_query_params != [] do %>
+                      {Enum.join(@tenant.redact_query_params, ", ")}
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                  <:item label="Redacted Body Patterns">
+                    <%= if @tenant.redact_body_patterns && @tenant.redact_body_patterns != [] do %>
+                      <div class="space-y-1">
+                        <%= for pattern <- @tenant.redact_body_patterns do %>
+                          <code class="block text-xs bg-red-50 dark:bg-red-900/20 text-red-900 dark:text-red-200 px-2 py-1 rounded border border-red-200 dark:border-red-800">
+                            {pattern}
+                          </code>
+                        <% end %>
+                      </div>
+                    <% else %>
+                      <span class="text-gray-400 dark:text-gray-500 italic">
+                        None configured
+                      </span>
+                    <% end %>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -592,13 +607,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "proxy" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="proxy"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -607,7 +623,7 @@
                   <div class="space-y-4">
                     <div>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        HTTP Protocol Preference
+                        HTTP Protocol Preference (Upstream)
                       </label>
                       <select
                         name="form[protocol_preference]"
@@ -634,6 +650,147 @@
 
                     <div>
                       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Client Protocol Preference
+                      </label>
+                      <select
+                        name="form[client_protocol_preference]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option
+                          value="auto"
+                          selected={@form_data["client_protocol_preference"] == "auto"}
+                        >
+                          Auto (Allow HTTP/2 and HTTP/1.1)
+                        </option>
+                        <option
+                          value="http1_only"
+                          selected={@form_data["client_protocol_preference"] == "http1_only"}
+                        >
+                          HTTP/1.1 Only
+                        </option>
+                      </select>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Controls which protocols clients can use when connecting to the proxy.
+                        HTTP/1.1 Only will disable HTTP/2 for client connections.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="flex items-center">
+                        <input
+                          type="checkbox"
+                          name="form[websocket_enabled]"
+                          value="true"
+                          checked={
+                            @form_data["websocket_enabled"] == true ||
+                              @form_data["websocket_enabled"] == "true"
+                          }
+                          class="mr-2 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                        />
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Enable WebSocket Support
+                        </span>
+                      </label>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
+                        Allow WebSocket connections through the proxy for this tenant.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        HTTP Retry Policy
+                      </label>
+                      <select
+                        name="form[retry_policy]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option
+                          value="disabled"
+                          selected={@form_data["retry_policy"] == "disabled"}
+                        >
+                          Disabled - No retry (maximum caution)
+                        </option>
+                        <option value="safe" selected={@form_data["retry_policy"] == "safe"}>
+                          Safe - GET/HEAD only (default, minimal risk)
+                        </option>
+                        <option
+                          value="idempotent"
+                          selected={@form_data["retry_policy"] == "idempotent"}
+                        >
+                          Idempotent - Standard methods (industry standard)
+                        </option>
+                        <option
+                          value="all_methods"
+                          selected={@form_data["retry_policy"] == "all_methods"}
+                        >
+                          All Methods - Including POST/PATCH
+                        </option>
+                      </select>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Controls automatic retry behavior when connection is closed by server.
+                        Safe mode only retries read-only requests (GET/HEAD).
+                      </p>
+                    </div>
+
+                    <div class="p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md">
+                      <div class="flex">
+                        <div class="flex-shrink-0">
+                          <.icon
+                            name="hero-exclamation-triangle"
+                            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+                          />
+                        </div>
+                        <div class="ml-3">
+                          <h3 class="text-sm font-medium text-yellow-900 dark:text-yellow-200">
+                            HTTP/2 Support is Experimental
+                          </h3>
+                          <div class="mt-2 text-sm text-yellow-800 dark:text-yellow-300">
+                            <p>
+                              HTTP/2 protocol support is currently in experimental phase and not fully tested.
+                              While basic functionality works, you may encounter issues with some edge cases.
+                              We recommend testing thoroughly before using in production environments.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Recording Mode
+                      </label>
+                      <div class="space-y-2">
+                        <label class="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="form[recording_mode]"
+                            value="record_all"
+                            checked={@form_data["recording_mode"] == "record_all"}
+                            class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                          />
+                          <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Record All</span>
+                            - Record everything except ignored hosts
+                          </span>
+                        </label>
+                        <label class="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="form[recording_mode]"
+                            value="record_selected"
+                            checked={@form_data["recording_mode"] == "record_selected"}
+                            class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                          />
+                          <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Record Selected</span>
+                            - Only record specified hosts (ignore all others)
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div :if={@form_data["recording_mode"] == "record_all"}>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                         Ignored Hosts
                       </label>
                       <textarea
@@ -645,6 +802,33 @@
                       <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         One hostname per line. These hosts will bypass proxy interception.
                       </p>
+                      <%!-- Hidden field to preserve recorded_hosts when in record_all mode --%>
+                      <input
+                        type="hidden"
+                        name="form[recorded_hosts]"
+                        value={@form_data["recorded_hosts"]}
+                      />
+                    </div>
+
+                    <div :if={@form_data["recording_mode"] == "record_selected"}>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Recorded Hosts
+                      </label>
+                      <textarea
+                        name="form[recorded_hosts]"
+                        rows="3"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="api.example.com\napp.mysite.com"
+                      >{@form_data["recorded_hosts"]}</textarea>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        One hostname per line. Only these hosts will be recorded. All others will be passed through.
+                      </p>
+                      <%!-- Hidden field to preserve ignored_hosts when in record_selected mode --%>
+                      <input
+                        type="hidden"
+                        name="form[ignored_hosts]"
+                        value={@form_data["ignored_hosts"]}
+                      />
                     </div>
 
                     <%= if @error do %>
@@ -671,27 +855,83 @@
                   </div>
                 </form>
               <% else %>
-                <dl class="space-y-3">
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      HTTP Protocol Preference
-                    </dt>
-                    <dd class="mt-1 text-sm">
-                      <span class="text-gray-900 dark:text-white">
-                        <%= case @tenant.protocol_preference || :auto do %>
-                          <% :auto -> %>
-                            Auto (Negotiate best available)
-                          <% :http1 -> %>
-                            Force HTTP/1.1
-                        <% end %>
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                      Ignored Hosts
-                    </dt>
-                    <dd class="mt-1 text-sm">
+                <.reactive_detail_list>
+                  <:item label="HTTP Protocol Preference (Upstream)">
+                    <%= case @tenant.protocol_preference || :auto do %>
+                      <% :auto -> %>
+                        Auto (Negotiate best available)
+                      <% :http1 -> %>
+                        Force HTTP/1.1
+                    <% end %>
+                  </:item>
+                  <:item label="Client Protocol Preference">
+                    <%= case @tenant.client_protocol_preference || :http1_only do %>
+                      <% :auto -> %>
+                        Auto (Allow HTTP/2 and HTTP/1.1)
+                      <% :http1_only -> %>
+                        HTTP/1.1 Only
+                    <% end %>
+                  </:item>
+                  <:item label="WebSocket Support">
+                    <.reactive_badge
+                      color={if @tenant.websocket_enabled, do: "green", else: "gray"}
+                      variant="small"
+                    >
+                      {if @tenant.websocket_enabled, do: "Enabled", else: "Disabled"}
+                    </.reactive_badge>
+                  </:item>
+                  <:item label="HTTP Retry Policy">
+                    <%= case @tenant.retry_policy || :safe do %>
+                      <% :disabled -> %>
+                        <.reactive_badge color="gray" variant="small">
+                          Disabled
+                        </.reactive_badge>
+                      <% :safe -> %>
+                        <.reactive_badge color="blue" variant="small">
+                          Safe (GET/HEAD only)
+                        </.reactive_badge>
+                      <% :idempotent -> %>
+                        <.reactive_badge color="green" variant="small">
+                          Idempotent (Standard methods)
+                        </.reactive_badge>
+                      <% :all_methods -> %>
+                        <.reactive_badge color="yellow" variant="small">
+                          All Methods (Including POST)
+                        </.reactive_badge>
+                    <% end %>
+                  </:item>
+                  <:item label="Recording Mode">
+                    <.reactive_badge
+                      color={
+                        if @tenant.recording_mode == :record_selected, do: "purple", else: "blue"
+                      }
+                      variant="small"
+                    >
+                      {if @tenant.recording_mode == :record_selected,
+                        do: "Record Selected",
+                        else: "Record All"}
+                    </.reactive_badge>
+                  </:item>
+                  <:item label={
+                    if @tenant.recording_mode == :record_selected,
+                      do: "Recorded Hosts",
+                      else: "Ignored Hosts"
+                  }>
+                    <%= if @tenant.recording_mode == :record_selected do %>
+                      <%= if @tenant.recorded_hosts && @tenant.recorded_hosts != [] do %>
+                        <div class="space-y-1">
+                          <%= for host <- @tenant.recorded_hosts do %>
+                            <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                              {host}
+                            </div>
+                          <% end %>
+                        </div>
+                      <% else %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">
+                          None configured (all traffic will be passed through)
+                        </span>
+                      <% end %>
+                    <% else %>
                       <%= if @tenant.ignored_hosts && @tenant.ignored_hosts != [] do %>
                         <div class="space-y-1">
                           <%= for host <- @tenant.ignored_hosts do %>
@@ -705,9 +945,9 @@
                           None configured
                         </span>
                       <% end %>
-                    </dd>
-                  </div>
-                </dl>
+                    <% end %>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -725,13 +965,14 @@
                   </p>
                 </div>
                 <%= if @editing_section != "file_storage" do %>
-                  <button
+                  <.reactive_action_link
+                    variant="edit"
                     phx-click="edit_section"
                     phx-value-section="file_storage"
-                    class="text-sm text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                    class="text-sm"
                   >
                     Edit
-                  </button>
+                  </.reactive_action_link>
                 <% end %>
               </div>
 
@@ -799,6 +1040,306 @@
                     </dd>
                   </div>
                 </dl>
+              <% end %>
+            </div>
+          </div>
+
+          <%!-- Rate Limiting Settings --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <div class="flex items-center justify-between mb-4">
+                <div>
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Rate Limiting
+                  </h3>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    Configure rate limits for HTTP and WebSocket traffic. When limits are exceeded, recording automatically switches to passthrough mode.
+                  </p>
+                </div>
+                <%= if @editing_section != "rate_limits" do %>
+                  <.reactive_action_link
+                    variant="edit"
+                    phx-click="edit_section"
+                    phx-value-section="rate_limits"
+                    class="text-sm"
+                  >
+                    Edit
+                  </.reactive_action_link>
+                <% end %>
+              </div>
+
+              <%= if @editing_section == "rate_limits" do %>
+                <form phx-submit="save_section" phx-change="update_form">
+                  <div class="space-y-6">
+                    <%!-- Enable Rate Limiting --%>
+                    <div>
+                      <label class="flex items-center">
+                        <input
+                          type="checkbox"
+                          name="form[rate_limit_enabled]"
+                          value="true"
+                          checked={@form_data["rate_limit_enabled"] == "true"}
+                          class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                        />
+                        <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Enable Rate Limiting
+                        </span>
+                      </label>
+                    </div>
+
+                    <%!-- HTTP Rate Limits --%>
+                    <div>
+                      <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                        HTTP Traffic Limits
+                      </h4>
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Second
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_second]"
+                            value={@form_data["rate_limit_http_per_second"]}
+                            placeholder="e.g., 100"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Minute
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_minute]"
+                            value={@form_data["rate_limit_http_per_minute"]}
+                            placeholder="e.g., 1000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Hour
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_hour]"
+                            value={@form_data["rate_limit_http_per_hour"]}
+                            placeholder="e.g., 10000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Day
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_day]"
+                            value={@form_data["rate_limit_http_per_day"]}
+                            placeholder="e.g., 100000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Week
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_week]"
+                            value={@form_data["rate_limit_http_per_week"]}
+                            placeholder="e.g., 500000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Month
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_http_per_month]"
+                            value={@form_data["rate_limit_http_per_month"]}
+                            placeholder="e.g., 2000000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <%!-- WebSocket Rate Limits --%>
+                    <div>
+                      <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                        WebSocket Traffic Limits
+                      </h4>
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Second
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_second]"
+                            value={@form_data["rate_limit_websocket_per_second"]}
+                            placeholder="e.g., 200"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Minute
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_minute]"
+                            value={@form_data["rate_limit_websocket_per_minute"]}
+                            placeholder="e.g., 2000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Hour
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_hour]"
+                            value={@form_data["rate_limit_websocket_per_hour"]}
+                            placeholder="e.g., 20000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Day
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_day]"
+                            value={@form_data["rate_limit_websocket_per_day"]}
+                            placeholder="e.g., 200000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Week
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_week]"
+                            value={@form_data["rate_limit_websocket_per_week"]}
+                            placeholder="e.g., 1000000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Per Month
+                          </label>
+                          <input
+                            type="number"
+                            name="form[rate_limit_websocket_per_month]"
+                            value={@form_data["rate_limit_websocket_per_month"]}
+                            placeholder="e.g., 4000000"
+                            min="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <%= if @error do %>
+                      <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                        <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+                      </div>
+                    <% end %>
+
+                    <div class="flex justify-end space-x-3">
+                      <button
+                        type="button"
+                        phx-click="cancel_edit"
+                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              <% else %>
+                <.reactive_detail_list>
+                  <:item label="Rate Limiting">
+                    {if @tenant.rate_limit_enabled, do: "Enabled", else: "Disabled"}
+                  </:item>
+                  <:item label="HTTP Limits">
+                    <div class="space-y-1 text-sm">
+                      <%= if @tenant.rate_limit_http_per_second do %>
+                        <div>Per Second: {@tenant.rate_limit_http_per_second}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_minute do %>
+                        <div>Per Minute: {@tenant.rate_limit_http_per_minute}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_hour do %>
+                        <div>Per Hour: {@tenant.rate_limit_http_per_hour}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_day do %>
+                        <div>Per Day: {@tenant.rate_limit_http_per_day}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_week do %>
+                        <div>Per Week: {@tenant.rate_limit_http_per_week}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_http_per_month do %>
+                        <div>Per Month: {@tenant.rate_limit_http_per_month}</div>
+                      <% end %>
+                      <%= if !@tenant.rate_limit_http_per_second && !@tenant.rate_limit_http_per_minute && !@tenant.rate_limit_http_per_hour && !@tenant.rate_limit_http_per_day && !@tenant.rate_limit_http_per_week && !@tenant.rate_limit_http_per_month do %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">No limits set</span>
+                      <% end %>
+                    </div>
+                  </:item>
+                  <:item label="WebSocket Limits">
+                    <div class="space-y-1 text-sm">
+                      <%= if @tenant.rate_limit_websocket_per_second do %>
+                        <div>Per Second: {@tenant.rate_limit_websocket_per_second}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_minute do %>
+                        <div>Per Minute: {@tenant.rate_limit_websocket_per_minute}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_hour do %>
+                        <div>Per Hour: {@tenant.rate_limit_websocket_per_hour}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_day do %>
+                        <div>Per Day: {@tenant.rate_limit_websocket_per_day}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_week do %>
+                        <div>Per Week: {@tenant.rate_limit_websocket_per_week}</div>
+                      <% end %>
+                      <%= if @tenant.rate_limit_websocket_per_month do %>
+                        <div>Per Month: {@tenant.rate_limit_websocket_per_month}</div>
+                      <% end %>
+                      <%= if !@tenant.rate_limit_websocket_per_second && !@tenant.rate_limit_websocket_per_minute && !@tenant.rate_limit_websocket_per_hour && !@tenant.rate_limit_websocket_per_day && !@tenant.rate_limit_websocket_per_week && !@tenant.rate_limit_websocket_per_month do %>
+                        <span class="text-gray-400 dark:text-gray-500 italic">No limits set</span>
+                      <% end %>
+                    </div>
+                  </:item>
+                </.reactive_detail_list>
               <% end %>
             </div>
           </div>
@@ -1022,31 +1563,12 @@
 
           <%!-- Create new proxy user --%>
           <div class="mb-6">
-            <div class="flex gap-2">
-              <input
-                type="text"
-                id="new_proxy_display_name"
-                placeholder="Display name (shown in logs)"
-                class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-              <select
-                id="new_proxy_auth_mode"
-                class="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="basic">Password Only</option>
-                <option value="ip">IP Address Only</option>
-                <option value="both">Password + IP Address</option>
-              </select>
-              <button
-                phx-click="create_proxy_user"
-                phx-value-display_name=""
-                phx-value-auth_mode=""
-                onclick="this.setAttribute('phx-value-display_name', document.getElementById('new_proxy_display_name').value); this.setAttribute('phx-value-auth_mode', document.getElementById('new_proxy_auth_mode').value)"
-                class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
-              >
-                Create Proxy User
-              </button>
-            </div>
+            <button
+              phx-click="show_create_proxy_user_modal"
+              class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
+            >
+              Create Proxy User
+            </button>
           </div>
 
           <%!-- New proxy user credentials display --%>
@@ -1290,15 +1812,18 @@
                           {Calendar.strftime(api_key.expires_at, "%Y-%m-%d")}
                         </td>
                         <td class="whitespace-nowrap px-6 py-4 text-sm">
-                          <%= if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt do %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
-                              Valid
-                            </span>
-                          <% else %>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200">
-                              Expired
-                            </span>
-                          <% end %>
+                          <.reactive_badge
+                            color={
+                              if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt,
+                                do: "green",
+                                else: "red"
+                            }
+                            variant="small"
+                          >
+                            {if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt,
+                              do: "Valid",
+                              else: "Expired"}
+                          </.reactive_badge>
                         </td>
                         <td class="whitespace-nowrap px-6 py-4 text-sm text-right">
                           <button
@@ -1481,9 +2006,1050 @@
         </div>
       <% end %>
 
+      <%!-- SSL Verification Tab --%>
+      <%= if @active_tab == "ssl_verification" do %>
+        <div class="space-y-6">
+          <%!-- Verification Mode Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Certificate Verification Mode
+              </h3>
+              <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                Control how the proxy verifies SSL/TLS certificates when making outbound HTTPS requests.
+              </p>
+
+              <div class="space-y-4">
+                <label class="flex items-start">
+                  <input
+                    type="radio"
+                    name="verification_mode"
+                    value="verify_peer"
+                    checked={@tenant.ssl_verification_mode == :verify_peer}
+                    phx-click="update_verification_mode"
+                    phx-value-mode="verify_peer"
+                    class="mt-1 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                  />
+                  <span class="ml-3">
+                    <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                      Verify with System CA Bundle (Recommended)
+                    </span>
+                    <span class="block text-sm text-gray-600 dark:text-gray-400">
+                      Use the operating system's trusted certificate authorities to verify server certificates.
+                    </span>
+                  </span>
+                </label>
+
+                <label class="flex items-start">
+                  <input
+                    type="radio"
+                    name="verification_mode"
+                    value="verify_peer_custom_ca"
+                    checked={@tenant.ssl_verification_mode == :verify_peer_custom_ca}
+                    phx-click="update_verification_mode"
+                    phx-value-mode="verify_peer_custom_ca"
+                    class="mt-1 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                  />
+                  <span class="ml-3">
+                    <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                      Verify with Custom CA Certificates
+                    </span>
+                    <span class="block text-sm text-gray-600 dark:text-gray-400">
+                      Use only your uploaded CA certificates to verify server certificates. Ideal for internal/private CAs.
+                    </span>
+                  </span>
+                </label>
+
+                <label class="flex items-start">
+                  <input
+                    type="radio"
+                    name="verification_mode"
+                    value="verify_none"
+                    checked={@tenant.ssl_verification_mode == :verify_none}
+                    phx-click="update_verification_mode"
+                    phx-value-mode="verify_none"
+                    class="mt-1 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                  />
+                  <span class="ml-3">
+                    <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                      No Verification (Insecure)
+                    </span>
+                    <span class="block text-sm text-gray-600 dark:text-gray-400">
+                      Accept all certificates without verification. Only use for development/testing.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <%!-- Hostname Skip List Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Skip Verification for Specific Hostnames
+              </h3>
+              <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                Disable certificate verification for specific hostnames. Supports wildcards (e.g., *.example.com).
+              </p>
+
+              <form
+                phx-submit="update_hostname_skip_list"
+                class="space-y-4"
+              >
+                <div>
+                  <label
+                    for="hostnames"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    Hostnames (one per line)
+                  </label>
+                  <textarea
+                    id="hostnames"
+                    name="hostnames"
+                    rows="6"
+                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    placeholder="*.dev.example.com\ntest.local"
+                  >{Enum.join(@tenant.ssl_skip_verification_hostnames || [], "\n")}</textarea>
+                  <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+                    Examples: localhost, *.internal.company.com, dev.example.com
+                  </p>
+                </div>
+
+                <div class="flex justify-end">
+                  <button
+                    type="submit"
+                    class="inline-flex justify-center rounded-md border border-transparent bg-blue-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                  >
+                    Save Hostname Skip List
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <%!-- CA Certificates Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <div class="flex justify-between items-center mb-6">
+                <div>
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Custom CA Certificates
+                  </h3>
+                  <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                    Upload CA certificates for verifying servers with custom or private certificate authorities.
+                  </p>
+                </div>
+                <div class="flex space-x-3">
+                  <button
+                    onclick="document.getElementById('ca-cert-extract-form').classList.toggle('hidden'); document.getElementById('ca-cert-upload-form').classList.add('hidden')"
+                    class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-green-600 hover:bg-green-700"
+                  >
+                    Extract from Host
+                  </button>
+                  <button
+                    onclick="document.getElementById('ca-cert-upload-form').classList.toggle('hidden'); document.getElementById('ca-cert-extract-form').classList.add('hidden')"
+                    class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+                  >
+                    Upload CA Certificate
+                  </button>
+                </div>
+              </div>
+
+              <%!-- Extract from Host Form --%>
+              <div
+                id="ca-cert-extract-form"
+                class="hidden mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
+              >
+                <h4 class="text-md font-medium text-gray-900 dark:text-white mb-4">
+                  Extract Certificate from Host
+                </h4>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  Connect to a remote host and extract its server certificate.
+                  This will retrieve the certificate information that you can review before adding to your trust store.
+                </p>
+                <form
+                  phx-submit="extract_certificate_from_host"
+                  class="space-y-4"
+                >
+                  <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div class="sm:col-span-2">
+                      <label
+                        for="extract_host"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Hostname
+                      </label>
+                      <input
+                        type="text"
+                        id="extract_host"
+                        name="extract[host]"
+                        required
+                        placeholder="example.com"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        for="extract_port"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Port
+                      </label>
+                      <input
+                        type="number"
+                        id="extract_port"
+                        name="extract[port]"
+                        value="443"
+                        required
+                        min="1"
+                        max="65535"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="flex justify-end space-x-3">
+                    <button
+                      type="button"
+                      onclick="document.getElementById('ca-cert-extract-form').classList.add('hidden')"
+                      class="inline-flex justify-center rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      class="inline-flex justify-center rounded-md border border-transparent bg-green-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+                    >
+                      Extract Certificate
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <%!-- Upload Form --%>
+              <div
+                id="ca-cert-upload-form"
+                class="hidden mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
+              >
+                <form
+                  phx-submit="upload_ca_certificate"
+                  class="space-y-4"
+                >
+                  <div>
+                    <label
+                      for="ca_cert_name"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Name
+                    </label>
+                    <input
+                      type="text"
+                      id="ca_cert_name"
+                      name="ca_certificate[name]"
+                      required
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      for="ca_cert_description"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Description (optional)
+                    </label>
+                    <input
+                      type="text"
+                      id="ca_cert_description"
+                      name="ca_certificate[description]"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      for="ca_cert_pem"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Certificate (PEM format)
+                    </label>
+                    <textarea
+                      id="ca_cert_pem"
+                      name="ca_certificate[cert_pem]"
+                      rows="10"
+                      required
+                      placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm font-mono dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                    ></textarea>
+                  </div>
+
+                  <div class="flex justify-end space-x-3">
+                    <button
+                      type="button"
+                      onclick="document.getElementById('ca-cert-upload-form').classList.add('hidden')"
+                      class="inline-flex justify-center rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      class="inline-flex justify-center rounded-md border border-transparent bg-blue-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                    >
+                      Upload Certificate
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <%!-- CA Certificates List --%>
+              <%= if Enum.empty?(@ca_certificates) do %>
+                <.reactive_empty_state
+                  icon="hero-shield-check"
+                  message="No CA certificates"
+                  description="Upload CA certificates to verify servers with custom certificate authorities."
+                />
+              <% else %>
+                <div class="overflow-x-auto shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+                  <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+                    <thead class="bg-gray-50 dark:bg-gray-900">
+                      <tr>
+                        <th
+                          scope="col"
+                          class="py-3.5 pl-4 pr-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100 sm:pl-6"
+                        >
+                          Name
+                        </th>
+                        <th
+                          scope="col"
+                          class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100"
+                        >
+                          Subject
+                        </th>
+                        <th
+                          scope="col"
+                          class="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100"
+                        >
+                          Valid Until
+                        </th>
+                        <th
+                          scope="col"
+                          class="py-3.5 pl-3 pr-4 text-right text-sm font-semibold text-gray-900 dark:text-gray-100 sm:pr-6"
+                        >
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-800 bg-white dark:bg-gray-800">
+                      <%= for cert <- @ca_certificates do %>
+                        <tr>
+                          <td class="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 dark:text-gray-100 sm:pl-6">
+                            {cert.name}
+                          </td>
+                          <td class="px-3 py-4 text-sm text-gray-500 dark:text-gray-400 max-w-md break-words">
+                            {cert.subject}
+                          </td>
+                          <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500 dark:text-gray-400">
+                            {Calendar.strftime(cert.valid_until, "%Y-%m-%d")}
+                          </td>
+                          <td class="relative whitespace-nowrap py-4 pl-3 pr-4 text-right text-sm font-medium sm:pr-6">
+                            <div class="relative inline-block text-left">
+                              <button
+                                type="button"
+                                onclick={"document.getElementById('ca-cert-menu-#{cert.id}').classList.toggle('hidden')"}
+                                class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 shadow-sm text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                              >
+                                Actions
+                                <svg
+                                  class="ml-2 -mr-0.5 h-4 w-4"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  viewBox="0 0 20 20"
+                                  fill="currentColor"
+                                >
+                                  <path
+                                    fill-rule="evenodd"
+                                    d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+                                    clip-rule="evenodd"
+                                  />
+                                </svg>
+                              </button>
+                              <div
+                                id={"ca-cert-menu-#{cert.id}"}
+                                class="hidden origin-top-right absolute right-0 mt-2 w-48 rounded-md shadow-lg bg-white dark:bg-gray-700 ring-1 ring-black ring-opacity-5 z-10"
+                              >
+                                <div class="py-1" role="menu">
+                                  <button
+                                    phx-click="view_ca_cert_details"
+                                    phx-value-id={cert.id}
+                                    class="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600"
+                                    role="menuitem"
+                                  >
+                                    View Details
+                                  </button>
+                                  <button
+                                    phx-click="download_ca_cert"
+                                    phx-value-id={cert.id}
+                                    class="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600"
+                                    role="menuitem"
+                                  >
+                                    Download
+                                  </button>
+                                  <button
+                                    phx-click="delete_ca_cert"
+                                    phx-value-id={cert.id}
+                                    data-confirm="Are you sure you want to delete this CA certificate?"
+                                    class="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-600"
+                                    role="menuitem"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      <% end %>
+                    </tbody>
+                  </table>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+
+        <%!-- CA Certificate Details Modal --%>
+        <%= if @selected_ca_cert do %>
+          <div
+            class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity z-50"
+            phx-click="close_ca_cert_modal"
+          >
+          </div>
+          <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+              <div
+                class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-3xl"
+                phx-click="stop_propagation"
+              >
+                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                  <div class="flex items-start justify-between mb-4">
+                    <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-white">
+                      CA Certificate Details
+                    </h3>
+                    <button
+                      phx-click="close_ca_cert_modal"
+                      class="text-gray-400 hover:text-gray-500"
+                    >
+                      <span class="sr-only">Close</span>
+                      <svg
+                        class="h-6 w-6"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M6 18L18 6M6 6l12 12"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div class="space-y-4">
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Name
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                        {@selected_ca_cert.name}
+                      </p>
+                    </div>
+
+                    <%= if @selected_ca_cert.description do %>
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Description
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {@selected_ca_cert.description}
+                        </p>
+                      </div>
+                    <% end %>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Subject
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                        {@selected_ca_cert.subject}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Issuer
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                        {@selected_ca_cert.issuer}
+                      </p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Valid From
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {Calendar.strftime(@selected_ca_cert.valid_from, "%Y-%m-%d %H:%M:%S")}
+                        </p>
+                      </div>
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Valid Until
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {Calendar.strftime(@selected_ca_cert.valid_until, "%Y-%m-%d %H:%M:%S")}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Fingerprint (SHA256)
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                        {@selected_ca_cert.fingerprint_sha256}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Serial Number
+                      </label>
+                      <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                        {@selected_ca_cert.serial_number}
+                      </p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Key Type
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {@selected_ca_cert.key_type}
+                        </p>
+                      </div>
+                      <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                          Key Size
+                        </label>
+                        <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                          {@selected_ca_cert.key_size} bits
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6">
+                  <button
+                    phx-click="close_ca_cert_modal"
+                    type="button"
+                    class="inline-flex w-full justify-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        <% end %>
+
+        <%!-- Extracted Certificate Review Modal --%>
+        <%= if @show_extracted_cert_review && @extracted_cert_info do %>
+          <div
+            class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity z-50"
+            phx-click="cancel_extracted_certificate"
+          >
+          </div>
+          <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+              <div
+                class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-3xl"
+                phx-click="stop_propagation"
+              >
+                <form phx-submit="save_extracted_certificate">
+                  <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                    <div class="flex items-start justify-between mb-4">
+                      <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-white">
+                        Review Extracted Certificate
+                      </h3>
+                      <button
+                        phx-click="cancel_extracted_certificate"
+                        type="button"
+                        class="text-gray-400 hover:text-gray-500"
+                      >
+                        <span class="sr-only">Close</span>
+                        <svg
+                          class="h-6 w-6"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            d="M6 18L18 6M6 6l12 12"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+
+                    <div class="space-y-4">
+                      <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-4">
+                        <div class="flex">
+                          <div class="flex-shrink-0">
+                            <svg
+                              class="h-5 w-5 text-blue-400"
+                              viewBox="0 0 20 20"
+                              fill="currentColor"
+                            >
+                              <path
+                                fill-rule="evenodd"
+                                d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                                clip-rule="evenodd"
+                              />
+                            </svg>
+                          </div>
+                          <div class="ml-3">
+                            <p class="text-sm text-blue-700 dark:text-blue-300">
+                              Certificate extracted from
+                              <strong>{@extracted_cert_info.extracted_from}</strong>
+                              . Review the details below and provide a name before saving.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="grid grid-cols-1 gap-4">
+                        <div>
+                          <label
+                            for="cert_name"
+                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            Certificate Name <span class="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            id="cert_name"
+                            name="name"
+                            required
+                            value={@extracted_cert_info.subject}
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            for="cert_description"
+                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            Description
+                          </label>
+                          <textarea
+                            id="cert_description"
+                            name="description"
+                            rows="2"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >Extracted from {@extracted_cert_info.extracted_from}</textarea>
+                        </div>
+                      </div>
+
+                      <div class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-4">
+                        <h4 class="text-md font-medium text-gray-900 dark:text-white">
+                          Certificate Details
+                        </h4>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Subject
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                            {@extracted_cert_info.subject}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Issuer
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                            {@extracted_cert_info.issuer}
+                          </p>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Valid From
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {Calendar.strftime(
+                                @extracted_cert_info.valid_from,
+                                "%Y-%m-%d %H:%M:%S"
+                              )}
+                            </p>
+                          </div>
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Valid Until
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {Calendar.strftime(
+                                @extracted_cert_info.valid_until,
+                                "%Y-%m-%d %H:%M:%S"
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Fingerprint (SHA256)
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono break-all">
+                            {@extracted_cert_info.fingerprint_sha256}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                            Serial Number
+                          </label>
+                          <p class="mt-1 text-sm text-gray-900 dark:text-white font-mono">
+                            {@extracted_cert_info.serial_number}
+                          </p>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Key Type
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {@extracted_cert_info.key_type}
+                            </p>
+                          </div>
+                          <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              Key Size
+                            </label>
+                            <p class="mt-1 text-sm text-gray-900 dark:text-white">
+                              {@extracted_cert_info.key_size} bits
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 space-x-3 space-x-reverse">
+                    <button
+                      type="submit"
+                      class="inline-flex w-full justify-center rounded-md border border-transparent bg-green-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm"
+                    >
+                      Save Certificate
+                    </button>
+                    <button
+                      phx-click="cancel_extracted_certificate"
+                      type="button"
+                      class="mt-3 inline-flex w-full justify-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-2 text-base font-medium text-gray-700 dark:text-gray-300 shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:mt-0 sm:w-auto sm:text-sm"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        <% end %>
+      <% end %>
+
       <%!-- Data Tab --%>
       <%= if @active_tab == "data" do %>
         <div class="space-y-6">
+          <%!-- Manual Cleanup Trigger (Super Admin Only) --%>
+          <%= if @is_super_admin do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                  Manual Cleanup
+                </h3>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                  Trigger an immediate cleanup job for this tenant based on the configured retention policies. The job will run in the background.
+                </p>
+                <div class="flex gap-3">
+                  <button
+                    type="button"
+                    phx-click="trigger_cleanup_job"
+                    class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  >
+                    <.icon name="hero-play" class="w-4 h-4 inline mr-1.5" /> Run Cleanup Now
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="refresh_data_stats"
+                    class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  >
+                    <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
+                  </button>
+                </div>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- Retention Policies Section (Super Admin Only) --%>
+          <%= if @is_super_admin do %>
+            <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+              <div class="px-4 py-5 sm:p-6">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                    Retention Policies
+                  </h3>
+                  <%= if @editing_section == "retention_policies" do %>
+                    <button
+                      type="button"
+                      phx-click="cancel_edit"
+                      class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                    >
+                      Cancel
+                    </button>
+                  <% else %>
+                    <button
+                      type="button"
+                      phx-click="edit_section"
+                      phx-value-section="retention_policies"
+                      class="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-200"
+                    >
+                      <.icon name="hero-pencil" class="w-4 h-4 inline mr-1" /> Edit
+                    </button>
+                  <% end %>
+                </div>
+
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                  Configure automatic data retention policies. Old data will be automatically cleaned up every 6 hours (00:00, 06:00, 12:00, 18:00 UTC).
+                  Set to 0 or leave empty to disable automatic cleanup for that data type.
+                </p>
+
+                <%= if @editing_section == "retention_policies" do %>
+                  <form phx-submit="save_retention_policies" class="space-y-4">
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <.reactive_input
+                        label="HTTP Exchanges (days)"
+                        type="number"
+                        name="retention_http_exchanges_days"
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_http_exchanges_days",
+                            @tenant.retention_http_exchanges_days
+                          )
+                        }
+                      />
+
+                      <.reactive_input
+                        label="WebSocket Sessions & Messages (days)"
+                        type="number"
+                        name="retention_websocket_sessions_days"
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_websocket_sessions_days",
+                            @tenant.retention_websocket_sessions_days
+                          )
+                        }
+                      />
+
+                      <.reactive_input
+                        label="Rule Executions (days)"
+                        type="number"
+                        name="retention_rule_executions_days"
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_rule_executions_days",
+                            @tenant.retention_rule_executions_days
+                          )
+                        }
+                      />
+
+                      <.reactive_input
+                        label="Passthrough Stats (days)"
+                        type="number"
+                        name="retention_passthrough_stats_days"
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_passthrough_stats_days",
+                            @tenant.retention_passthrough_stats_days
+                          )
+                        }
+                      />
+
+                      <.reactive_input
+                        label="Certificate Errors (days)"
+                        type="number"
+                        name="retention_certificate_errors_days"
+                        value={
+                          Map.get(
+                            @form_data,
+                            "retention_certificate_errors_days",
+                            @tenant.retention_certificate_errors_days
+                          )
+                        }
+                      />
+
+                      <%!-- Storage limits not yet implemented - hidden for now --%>
+                      <%!--
+                      <.reactive_input
+                        label="Max HTTP Exchanges Storage (MB)"
+                        type="number"
+                        name="max_http_exchanges_storage_mb"
+                        value={Map.get(@form_data, "max_http_exchanges_storage_mb", @tenant.max_http_exchanges_storage_mb)}
+                        placeholder="Leave empty for no limit"
+                      />
+
+                      <.reactive_input
+                        label="Max WebSocket Messages Storage (MB)"
+                        type="number"
+                        name="max_websocket_messages_storage_mb"
+                        value={Map.get(@form_data, "max_websocket_messages_storage_mb", @tenant.max_websocket_messages_storage_mb)}
+                        placeholder="Leave empty for no limit"
+                      />
+                      --%>
+                    </div>
+
+                    <div class="flex items-center gap-3 pt-4">
+                      <button
+                        type="submit"
+                        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                      >
+                        <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" />
+                        Save Retention Policies
+                      </button>
+                      <button
+                        type="button"
+                        phx-click="cancel_edit"
+                        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                <% else %>
+                  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        HTTP Exchanges
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_http_exchanges_days do %>
+                          {@tenant.retention_http_exchanges_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        WebSocket Sessions & Messages
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_websocket_sessions_days do %>
+                          {@tenant.retention_websocket_sessions_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Rule Executions
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_rule_executions_days do %>
+                          {@tenant.retention_rule_executions_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Passthrough Stats
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_passthrough_stats_days do %>
+                          {@tenant.retention_passthrough_stats_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Certificate Errors
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.retention_certificate_errors_days do %>
+                          {@tenant.retention_certificate_errors_days} days
+                        <% else %>
+                          <span class="text-gray-500">Disabled</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <%!-- Storage limits not yet implemented - hidden for now --%>
+                    <%!--
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Max HTTP Exchanges Storage
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.max_http_exchanges_storage_mb do %>
+                          {@tenant.max_http_exchanges_storage_mb} MB
+                        <% else %>
+                          <span class="text-gray-500">No limit</span>
+                        <% end %>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                        Max WebSocket Messages Storage
+                      </dt>
+                      <dd class="text-sm text-gray-900 dark:text-white">
+                        <%= if @tenant.max_websocket_messages_storage_mb do %>
+                          {@tenant.max_websocket_messages_storage_mb} MB
+                        <% else %>
+                          <span class="text-gray-500">No limit</span>
+                        <% end %>
+                      </dd>
+                    </div>
+                    --%>
+                  </dl>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+
           <%!-- Storage Section --%>
           <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
             <div class="px-4 py-5 sm:p-6">
@@ -1555,6 +3121,39 @@
               <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
                 HTTP Exchanges
               </h3>
+
+              <%= if @data_stats && @data_stats[:http_exchanges] do %>
+                <% stats = @data_stats.http_exchanges %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "exchange", else: "exchanges"}
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> exchanges older than {stats.retention_days} days.
+                          <% else %>
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "exchange is",
+                              else: "exchanges are"} older than {stats.retention_days} days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
                 Delete all HTTP exchange records for this organization. This will remove all request and response data including metadata.
                 This action cannot be undone.
@@ -1565,6 +3164,266 @@
                 class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
               >
                 <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Exchanges
+              </button>
+            </div>
+          </div>
+
+          <%!-- WebSocket Sessions Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                WebSocket Data - Sessions
+              </h3>
+
+              <%= if @data_stats && @data_stats[:websocket_sessions] do %>
+                <% stats = @data_stats.websocket_sessions %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "session", else: "sessions"}
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> sessions older than {stats.retention_days} days.
+                          <% else %>
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "session is",
+                              else: "sessions are"} older than {stats.retention_days} days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all WebSocket session records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_websocket_sessions"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Sessions
+              </button>
+            </div>
+          </div>
+
+          <%!-- WebSocket Messages Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                WebSocket Data - Messages
+              </h3>
+
+              <%= if @data_stats && @data_stats[:websocket_messages] do %>
+                <% stats = @data_stats.websocket_messages %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "message", else: "messages"}
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> messages older than {stats.retention_days} days.
+                          <% else %>
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "message is",
+                              else: "messages are"} older than {stats.retention_days} days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all WebSocket message records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_websocket_messages"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Messages
+              </button>
+            </div>
+          </div>
+
+          <%!-- Rule Executions Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Rule Executions
+              </h3>
+
+              <%= if @data_stats && @data_stats[:rule_executions] do %>
+                <% stats = @data_stats.rule_executions %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "execution", else: "executions"}
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> executions older than {stats.retention_days} days.
+                          <% else %>
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "execution is",
+                              else: "executions are"} older than {stats.retention_days} days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all rule execution records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_rule_executions"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Executions
+              </button>
+            </div>
+          </div>
+
+          <%!-- Passthrough Stats Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Passthrough Statistics
+              </h3>
+
+              <%= if @data_stats && @data_stats[:passthrough_stats] do %>
+                <% stats = @data_stats.passthrough_stats %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "record", else: "records"}
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> records older than {stats.retention_days} days.
+                          <% else %>
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "record is",
+                              else: "records are"} older than {stats.retention_days} days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all passthrough statistics records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_passthrough_stats"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Stats
+              </button>
+            </div>
+          </div>
+
+          <%!-- Certificate Errors Section --%>
+          <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+            <div class="px-4 py-5 sm:p-6">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+                Certificate Errors
+              </h3>
+
+              <%= if @data_stats && @data_stats[:certificate_errors] do %>
+                <% stats = @data_stats.certificate_errors %>
+                <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                      <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+                    </div>
+                    <div class="ml-3 space-y-1">
+                      <p class="text-sm text-blue-700 dark:text-blue-300">
+                        <strong>{stats.total}</strong>
+                        total {if stats.total == 1, do: "error", else: "errors"}
+                      </p>
+                      <%= if stats.retention_days && stats.retention_days > 0 do %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          <%= if stats.old == 0 do %>
+                            <strong>0</strong> errors older than {stats.retention_days} days.
+                          <% else %>
+                            <strong>{stats.old}</strong> {if stats.old == 1,
+                              do: "error is",
+                              else: "errors are"} older than {stats.retention_days} days.
+                          <% end %>
+                        </p>
+                      <% else %>
+                        <p class="text-sm text-blue-700 dark:text-blue-300">
+                          No retention policy configured.
+                        </p>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+
+              <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Delete all certificate error records for this organization. This action cannot be undone.
+              </p>
+              <button
+                type="button"
+                phx-click="delete_all_certificate_errors"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Errors
               </button>
             </div>
           </div>
@@ -1748,6 +3607,86 @@
               </div>
             </form>
           <% end %>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Create Proxy User Modal --%>
+  <%= if @show_create_proxy_user_modal do %>
+    <div class="fixed inset-0 z-50 overflow-y-auto bg-gray-500 bg-opacity-75">
+      <div class="flex items-center justify-center min-h-screen p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full">
+          <h2 class="text-lg font-bold mb-4 text-gray-900 dark:text-white">Create Proxy User</h2>
+
+          <form phx-submit="create_proxy_user" phx-change="update_create_proxy_user_form">
+            <div class="space-y-4">
+              <%= if @create_proxy_user_error do %>
+                <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                  <p class="text-sm text-red-800 dark:text-red-200">{@create_proxy_user_error}</p>
+                </div>
+              <% end %>
+
+              <div>
+                <label
+                  for="create_proxy_user_display_name"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Display Name <span class="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="create_proxy_user_display_name"
+                  name="create_proxy_user_form[display_name]"
+                  value={@create_proxy_user_form["display_name"]}
+                  required
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  placeholder="e.g., Mobile App, CI/CD Pipeline"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Name shown in logs to identify this proxy user
+                </p>
+              </div>
+
+              <div>
+                <label
+                  for="create_proxy_user_auth_mode"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Authentication Mode
+                </label>
+                <select
+                  id="create_proxy_user_auth_mode"
+                  name="create_proxy_user_form[auth_mode]"
+                  value={@create_proxy_user_form["auth_mode"]}
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="basic">Password Only</option>
+                  <option value="ip">IP Address Only</option>
+                  <option value="both">Password + IP Address</option>
+                </select>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  How this proxy user will authenticate
+                </p>
+              </div>
+
+              <div class="flex justify-end space-x-3 pt-4">
+                <button
+                  type="button"
+                  phx-click="hide_create_proxy_user_modal"
+                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                >
+                  Create Proxy User
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       </div>
     </div>
@@ -1987,6 +3926,114 @@
               Cancel
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Extract Certificate from Host Modal --%>
+  <%= if @show_extract_cert_form do %>
+    <div
+      class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity z-50"
+      phx-click="hide_extract_cert_form"
+    >
+    </div>
+    <div class="fixed inset-0 z-50 overflow-y-auto">
+      <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+        <div
+          class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-2xl"
+          phx-click="stop_propagation"
+        >
+          <form phx-submit="extract_certificate_from_host">
+            <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+              <div class="flex items-start justify-between mb-4">
+                <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-white">
+                  Extract Certificate from Host
+                </h3>
+                <button
+                  phx-click="hide_extract_cert_form"
+                  type="button"
+                  class="text-gray-400 hover:text-gray-500"
+                >
+                  <span class="sr-only">Close</span>
+                  <svg
+                    class="h-6 w-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M6 18L18 6M6 6l12 12"
+                    />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="space-y-4">
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  Connect to a remote host and extract its server certificate.
+                  This will retrieve the certificate information that you can review before adding to your trust store.
+                </p>
+
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div class="sm:col-span-2">
+                    <label
+                      for="modal_extract_host"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Hostname
+                    </label>
+                    <input
+                      type="text"
+                      id="modal_extract_host"
+                      name="extract[host]"
+                      value={@extract_form_data["host"] || ""}
+                      required
+                      placeholder="example.com"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      for="modal_extract_port"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Port
+                    </label>
+                    <input
+                      type="number"
+                      id="modal_extract_port"
+                      name="extract[port]"
+                      value={@extract_form_data["port"] || "443"}
+                      required
+                      min="1"
+                      max="65535"
+                      class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-gray-50 dark:bg-gray-900 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6">
+              <button
+                type="submit"
+                class="inline-flex w-full justify-center rounded-md border border-transparent bg-green-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm"
+              >
+                Extract Certificate
+              </button>
+              <button
+                type="button"
+                phx-click="hide_extract_cert_form"
+                class="mt-3 inline-flex w-full justify-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-2 text-base font-medium text-gray-700 dark:text-gray-300 shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 sm:mt-0 sm:w-auto sm:text-sm"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

@@ -26,7 +26,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert length(rule.request_transformations) == 1
       transformation = Enum.at(rule.request_transformations, 0)
@@ -34,7 +34,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
       assert transformation["target_host"] == "localhost:8089"
 
       # Retrieve the rule and verify transformation persisted
-      retrieved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      retrieved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant_id)
       assert length(retrieved_rule.request_transformations) == 1
       transformation = Enum.at(retrieved_rule.request_transformations, 0)
       assert transformation["type"] == "rewrite_host"
@@ -58,7 +58,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Update the target host
       updated_rule =
@@ -70,9 +70,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
               %{"type" => "rewrite_host", "target_host" => "updated.local:4000"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.request_transformations) == 1
       transformation = Enum.at(updated_rule.request_transformations, 0)
@@ -107,7 +108,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # Verify request transformations
       req_transform = Enum.at(rule.request_transformations, 0)
@@ -142,7 +143,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       transformation = Enum.at(rule.request_transformations, 0)
       assert transformation["type"] == "rewrite"
@@ -172,7 +173,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert length(rule.request_transformations) == 3
 
@@ -204,7 +205,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert rule.request_transformations == []
       assert rule.response_transformations == []
@@ -219,9 +220,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
               %{"type" => "rewrite_host", "target_host" => "added.local"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(updated_rule.request_transformations) == 1
       assert updated_rule.response_transformations == []
@@ -241,7 +243,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       # First update - add host rewrite
       rule =
@@ -253,9 +255,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
               %{"type" => "rewrite_host", "target_host" => "first.local"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(rule.request_transformations) == 1
 
@@ -271,14 +274,15 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
                   %{"type" => "headers", "add" => %{"X-Test" => "yes"}, "remove" => []}
                 ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant_id
         )
-        |> Ash.update!()
+        |> Ash.update!(tenant: tenant_id)
 
       assert length(rule.request_transformations) == 2
 
       # Verify both transformations are still there
-      retrieved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false)
+      retrieved_rule = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant_id)
       assert length(retrieved_rule.request_transformations) == 2
 
       host_transform =

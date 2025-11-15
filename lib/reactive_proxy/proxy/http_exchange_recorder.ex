@@ -10,12 +10,23 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Settings
 
   @doc """
   Broadcast a request without inserting it into the database.
   Returns request data that will be needed when recording the response.
+
+  ## Parameters
+  - `original_body_size`: The actual body size in bytes (for streaming uploads).
+    When nil, the body size is calculated from the body string.
   """
-  def broadcast_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
+  def broadcast_request(
+        request_data,
+        url,
+        user_id \\ nil,
+        auth_info \\ %{},
+        original_body_size \\ nil
+      ) do
     # Extract query parameters from URL and get clean URL
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
 
@@ -29,13 +40,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Generate a temporary ID for UI tracking
     temp_request_id = Ecto.UUID.generate()
 
-    # Prepare request data for broadcast (minimal fields for UI)
+    # Prepare request data for broadcast (include headers and query_params for filtering)
     request_for_broadcast = %{
       id: temp_request_id,
       method: request_data.method,
       url: clean_url,
       requested_at: DateTime.utc_now(),
-      client_ip: request_data.client_ip
+      client_ip: request_data.client_ip,
+      client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
+      # Include tenant_id for filtering support (needed by DataMasker)
+      tenant_id: tenant_id,
+      # Include redacted headers and query params for filter support in LiveView
+      request_headers: redacted_headers,
+      query_params: redacted_query_params
     }
 
     # Broadcast the request for real-time UI updates (tenant-specific)
@@ -51,16 +68,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         str when is_binary(str) -> str
       end
 
-    tenant_topic = "proxy:#{tenant_id_str}:requests"
+    # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
+    stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
 
-    Logger.info(
-      "[HttpExchangeRecorder] Broadcasting :new_request to topic #{tenant_topic} (tenant_id: #{tenant_id_str})"
-    )
+    Logger.info("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
 
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      tenant_topic,
-      {:new_request, request_for_broadcast}
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:new_request, request_for_broadcast},
+      %{tenant_id: tenant_id_str}
     )
 
     # Return the prepared request data for later use when recording the exchange
@@ -72,7 +88,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       query_params: redacted_query_params,
       body: request_data.body,
       client_ip: request_data.client_ip,
-      user_agent: Map.get(redacted_headers, "User-Agent"),
+      user_agent: get_header_value(redacted_headers, "User-Agent"),
       requested_at: DateTime.utc_now(),
       user_id: user_id,
       # user_id is actually the proxy_user_id from auth
@@ -80,6 +96,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
       auth_ip: Map.get(auth_info, :ip),
+      # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
+      client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Routing rules tracking
       routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
       matching_rules: Map.get(request_data, :matching_rules, []),
@@ -88,7 +106,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       rule_evaluation_time_us: Map.get(request_data, :rule_evaluation_time_us),
       rule_evaluation_mode: Map.get(request_data, :rule_evaluation_mode),
       # Flag to control whether to save rule execution records
-      record_execution: Map.get(request_data, :record_execution, false)
+      record_execution: Map.get(request_data, :record_execution, false),
+      # Original body size (for streaming uploads where body is a placeholder)
+      original_body_size: original_body_size
     }
   end
 
@@ -97,12 +117,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   This is called when the response is received.
   """
   def record_exchange_async(prepared_request, response, response_time_ms, retry_count \\ 0) do
+    # Rate limit check is now done earlier in the request flow (before broadcast)
+    # This function is only called when recording is allowed
     Task.start(fn ->
       try do
         record_exchange(prepared_request, response, response_time_ms, retry_count)
       rescue
         error ->
           Logger.error("Error recording HTTP exchange: #{inspect(error)}")
+          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
       end
     end)
   end
@@ -179,7 +202,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # Only save rule executions if record_execution flag is set
         should_record = Map.get(prepared_request, :record_execution, false)
 
-        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        if should_record && prepared_request[:matching_rules] &&
+             prepared_request.matching_rules != [] do
           Logger.info(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
@@ -190,15 +214,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             tenant_id
           )
         else
-          if !should_record do
-            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
-          else
-            Logger.debug("No matching_rules found, skipping RuleExecution creation")
-          end
+          # Skip RuleExecution creation when no rules matched or recording disabled
+          :ok
         end
 
-        # Broadcast the complete exchange
-        broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
+        # CRITICAL: Ash.create doesn't return lazy fields by default!
+        # We need to manually set the body fields from attrs so broadcast can display them
+        exchange_with_bodies =
+          exchange
+          |> Map.put(:request_binary_body, Map.get(attrs, :request_binary_body))
+          |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
+          |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
+          |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
+
+        # Broadcast the complete exchange with body fields populated
+        broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
 
       {:error, reason} ->
         Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
@@ -268,7 +298,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # Only save rule executions if record_execution flag is set
         should_record = Map.get(prepared_request, :record_execution, false)
 
-        if should_record && prepared_request[:matching_rules] && prepared_request.matching_rules != [] do
+        if should_record && prepared_request[:matching_rules] &&
+             prepared_request.matching_rules != [] do
           Logger.info(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
@@ -279,15 +310,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             tenant_id
           )
         else
-          if !should_record do
-            Logger.debug("Rule execution recording disabled, skipping RuleExecution creation")
-          else
-            Logger.debug("No matching_rules found, skipping RuleExecution creation")
-          end
+          # Skip RuleExecution creation when no rules matched or recording disabled
+          :ok
         end
 
-        # Broadcast the failed exchange
-        broadcast_complete_exchange(exchange, prepared_request.temp_request_id)
+        # CRITICAL: Ash.create doesn't return lazy fields by default!
+        # We need to manually set the body fields from attrs so broadcast can display them
+        exchange_with_bodies =
+          exchange
+          |> Map.put(:request_binary_body, Map.get(attrs, :request_binary_body))
+          |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
+          |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
+          |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
+
+        # Broadcast the failed exchange with body fields populated
+        broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
 
       {:error, reason} ->
         Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")
@@ -302,11 +339,61 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       "" ->
         create_empty_storage_result()
 
+      {:stream, _size_or_chunked, _socket, _collector, _result_pid} = streaming_tuple ->
+        # Streaming upload with body capture - extract captured body from Agent
+        {body_or_storage, original_body_size} =
+          ReactiveProxy.Proxy.HttpProxyServer.prepare_body_for_recording(streaming_tuple)
+
+        # If we got a storage result map (file-based storage), use it directly
+        case body_or_storage do
+          %{file_path: _} = storage_result ->
+            storage_result
+
+          # Binary body that was captured - store it
+          body when is_binary(body) ->
+            {decompressed_body, was_decompressed} =
+              BodyStorage.decompress_response_body(body, prepared_request.headers)
+
+            redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+
+            content_type =
+              ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+
+            case BodyStorage.store_body(
+                   redacted_body,
+                   content_type,
+                   record_id,
+                   tenant_id,
+                   prepared_request.headers,
+                   prepared_request.url,
+                   tenant,
+                   was_decompressed,
+                   original_body_size
+                 ) do
+              {:ok, result} ->
+                result
+
+              {:error, error} ->
+                Logger.error(
+                  "Failed to store request body for record #{record_id}: #{inspect(error)}"
+                )
+
+                %{create_empty_storage_result() | size: original_body_size || 0}
+            end
+        end
+
       body when is_binary(body) ->
-        redacted_body = DataRedactor.redact_body(body, tenant_id)
+        # Decompress request body if compressed (for consistency with response handling)
+        {decompressed_body, was_decompressed} =
+          BodyStorage.decompress_response_body(body, prepared_request.headers)
+
+        redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
 
         content_type =
           ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+
+        # Extract original_body_size for streaming uploads (where body is a placeholder)
+        original_body_size = Map.get(prepared_request, :original_body_size)
 
         case BodyStorage.store_body(
                redacted_body,
@@ -315,10 +402,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                tenant_id,
                prepared_request.headers,
                prepared_request.url,
-               tenant
+               tenant,
+               was_decompressed,
+               original_body_size
              ) do
-          {:ok, result} -> result
-          {:error, _} -> create_empty_storage_result()
+          {:ok, result} ->
+            result
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to store request body for record #{record_id}: #{inspect(error)}"
+            )
+
+            # Preserve original_body_size even when storage fails (e.g., body too large)
+            %{create_empty_storage_result() | size: original_body_size || 0}
         end
 
       _ ->
@@ -331,42 +428,103 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
-    case response.body do
-      nil ->
-        create_empty_storage_result()
-
-      "" ->
-        create_empty_storage_result()
-
-      body when is_binary(body) ->
-        redacted_body = DataRedactor.redact_body(body, tenant_id)
-        content_type = ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
-
-        case BodyStorage.store_body(
-               redacted_body,
-               content_type,
-               record_id,
-               tenant_id,
-               redacted_headers,
-               url,
-               tenant
-             ) do
-          {:ok, result} -> result
-          {:error, _} -> create_empty_storage_result()
-        end
+    # Check if response has pre-collected body storage (HTTP/2 streaming)
+    case Map.get(response, :body_storage) do
+      {:ok, storage_info} ->
+        # HTTP/2 streaming already collected the body
+        storage_info
 
       _ ->
-        create_empty_storage_result()
+        # Check if this was a streamed response with body capture (HTTP/1.1)
+        case Map.get(response, :body_capture_result_pid) do
+          nil ->
+            # Regular response body handling
+            case response.body do
+              nil ->
+                create_empty_storage_result()
+
+              "" ->
+                create_empty_storage_result()
+
+              body when is_binary(body) ->
+                # Decompress the response body for database storage and broadcasting
+                # The client receives the original compressed response
+                {decompressed_body, was_decompressed} =
+                  BodyStorage.decompress_response_body(body, normalized_headers)
+
+                redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+
+                content_type =
+                  ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+
+                case BodyStorage.store_body(
+                       redacted_body,
+                       content_type,
+                       record_id,
+                       tenant_id,
+                       redacted_headers,
+                       url,
+                       tenant,
+                       was_decompressed
+                     ) do
+                  {:ok, result} ->
+                    result
+
+                  {:error, error} ->
+                    Logger.error(
+                      "Failed to store response body for record #{record_id}: #{inspect(error)}"
+                    )
+
+                    create_empty_storage_result()
+                end
+
+              _ ->
+                create_empty_storage_result()
+            end
+
+          result_pid ->
+            # Streamed response with body capture
+            storage_result =
+              try do
+                Agent.get(result_pid, & &1)
+              rescue
+                error ->
+                  Logger.error(
+                    "Failed to retrieve response body result from Agent: #{inspect(error)}"
+                  )
+
+                  nil
+              end
+
+            case storage_result do
+              nil ->
+                Logger.warning("[RESPONSE STREAMING] No storage result available")
+                create_empty_storage_result()
+
+              result ->
+                result
+            end
+        end
     end
   end
 
   defp store_error_body(error_body, record_id, content_type, tenant_id, url, tenant) do
-    case BodyStorage.store_body(error_body, content_type, record_id, tenant_id, %{}, url, tenant) do
+    case BodyStorage.store_body(
+           error_body,
+           content_type,
+           record_id,
+           tenant_id,
+           %{},
+           url,
+           tenant,
+           false
+         ) do
       {:ok, result} ->
         Logger.debug("Error body storage result: #{inspect(result)}")
         result
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to store error body for record #{record_id}: #{inspect(error)}")
         create_empty_storage_result()
     end
   end
@@ -400,6 +558,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       requested_at: prepared_request.requested_at,
       auth_method: prepared_request.auth_method,
       auth_ip: prepared_request.auth_ip,
+      # Protocol information
+      client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
       # Response fields
       status_code: response.status,
       response_headers: redacted_response_headers,
@@ -407,7 +567,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
-      # user_id is legacy - don't set it
       proxy_user_id: prepared_request.proxy_user_id,
       tenant_id: prepared_request.tenant_id,
       # Routing rules tracking
@@ -441,6 +600,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       requested_at: prepared_request.requested_at,
       auth_method: prepared_request.auth_method,
       auth_ip: prepared_request.auth_ip,
+      # Protocol information
+      client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
       # Response fields (error)
       # Use provided status code (e.g., 502 for Bad Gateway)
       status_code: status_code,
@@ -449,7 +610,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
-      # user_id is legacy - don't set it
       proxy_user_id: prepared_request.proxy_user_id,
       tenant_id: prepared_request.tenant_id,
       # Routing rules tracking
@@ -481,7 +641,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       request_content_type: storage_result[:content_type],
       request_body_size: storage_result[:size] || 0,
       request_storage_type: storage_result[:storage_type],
-      request_is_truncated: storage_result[:is_truncated] || false
+      request_is_truncated: storage_result[:is_truncated] || false,
+      request_body_decompressed: storage_result[:was_decompressed] || false
     }
   end
 
@@ -502,7 +663,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       response_content_type: storage_result[:content_type],
       response_body_size: storage_result[:size] || 0,
       response_storage_type: storage_result[:storage_type],
-      response_is_truncated: storage_result[:is_truncated] || false
+      response_is_truncated: storage_result[:is_truncated] || false,
+      response_body_decompressed: storage_result[:was_decompressed] || false
     }
   end
 
@@ -585,20 +747,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         str when is_binary(str) -> str
       end
 
-    tenant_topic = "proxy:#{tenant_id_str}:responses"
+    # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
+    stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
 
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      tenant_topic,
-      {:new_exchange, temp_request_id, exchange}
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:new_exchange, temp_request_id, exchange},
+      %{tenant_id: tenant_id_str}
     )
   end
 
   defp load_tenant_settings(nil), do: nil
 
   defp load_tenant_settings(tenant_id) do
-    # Get tenant settings from cache instead of database
-    ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    Settings.get_settings(tenant_id)
   end
 
   # Extract rule IDs from the matching rules list
@@ -617,12 +779,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       end)
       |> Enum.reject(&is_nil/1)
 
-    Logger.debug("Extracted rule IDs: #{inspect(rule_ids)} from #{length(matching_rules)} rules")
     rule_ids
   end
 
-  defp extract_rule_ids(other) do
-    Logger.debug("extract_rule_ids called with non-list: #{inspect(other)}")
+  defp extract_rule_ids(_other) do
     []
   end
 
@@ -650,4 +810,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       http2_multiplexed: false
     }
   end
+
+  # Helper to get header value from list of tuples
+  defp get_header_value(headers, key) when is_list(headers) do
+    case List.keyfind(headers, key, 0) do
+      {^key, value} -> value
+      nil -> nil
+    end
+  end
+
+  defp get_header_value(_headers, _key), do: nil
 end
