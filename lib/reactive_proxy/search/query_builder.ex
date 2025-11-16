@@ -873,11 +873,48 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       {"exchange_id", "not_eq"} ->
         filter(query, id != ^value)
 
+      {"is_mocked", "eq"} ->
+        bool_value = parse_boolean(value)
+
+        if negate do
+          filter(query, is_mocked != ^bool_value)
+        else
+          filter(query, is_mocked == ^bool_value)
+        end
+
+      {"is_mocked", "not_eq"} ->
+        bool_value = parse_boolean(value)
+        filter(query, is_mocked != ^bool_value)
+
+      {"rules_applied", "eq"} ->
+        bool_value = parse_boolean(value)
+
+        if negate do
+          filter(query, rules_applied != ^bool_value)
+        else
+          filter(query, rules_applied == ^bool_value)
+        end
+
+      {"rules_applied", "not_eq"} ->
+        bool_value = parse_boolean(value)
+        filter(query, rules_applied != ^bool_value)
+
       _ ->
         Logger.warning("Unknown field/operator combination: #{field} #{operator}")
         query
     end
   end
+
+  # Helper to parse boolean values
+  defp parse_boolean(true), do: true
+  defp parse_boolean(false), do: false
+  defp parse_boolean("true"), do: true
+  defp parse_boolean("false"), do: false
+  defp parse_boolean(1), do: true
+  defp parse_boolean(0), do: false
+  defp parse_boolean("1"), do: true
+  defp parse_boolean("0"), do: false
+  defp parse_boolean(_), do: false
 
   # Helper to parse list values
   defp parse_list_value(value) when is_list(value), do: value
@@ -937,7 +974,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "request_body_size",
       "response_body_size",
       "client_protocol",
-      "protocol_version"
+      "protocol_version",
+      "is_mocked",
+      "rules_applied"
     ]
   end
 
@@ -1017,6 +1056,18 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq, :not_eq, :in, :not_in],
         values: ["HTTP/1.0", "HTTP/1.1", "HTTP/2"],
         label: "Client Protocol"
+      },
+      "is_mocked" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: ["true", "false"],
+        label: "Is Mocked"
+      },
+      "rules_applied" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: ["true", "false"],
+        label: "Rules Applied"
       },
       "exchange_id" => %{
         type: :string,
