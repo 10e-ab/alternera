@@ -197,9 +197,6 @@
                   <div class="text-sm text-gray-500 dark:text-gray-400">
                     {test.description || ""}
                   </div>
-                  <div :if={test.url} class="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                    {test.method || ""} {test.url}
-                  </div>
                 </td>
                 <td class="px-6 py-4 whitespace-nowrap">
                   <span class={[
@@ -366,12 +363,12 @@
   <%= if @show_editor do %>
     <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
       <div
-        class="relative top-20 mx-auto p-5 border max-w-2xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
+        class="relative top-20 mx-auto p-5 border max-w-7xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
         phx-click-away="close_editor"
       >
         <.live_component
           module={ReactiveProxyWeb.TestsLive.Editor}
-          id={@selected_test.id || :new}
+          id={Map.get(@selected_test, :id, :new)}
           test={@selected_test}
           tenant_id={@tenant_id}
           current_user={@current_user}

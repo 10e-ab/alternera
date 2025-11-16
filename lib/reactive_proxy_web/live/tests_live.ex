@@ -78,7 +78,11 @@ defmodule ReactiveProxyWeb.TestsLive do
       enabled: true,
       priority: 100,
       conditions: %{},
-      assertions: %{}
+      assertions: %{},
+      response_headers: %{},
+      response_text_body: "",
+      status_code: 200,
+      response_delay_ms: 0
     })
     |> assign(:show_editor, true)
   end
@@ -327,6 +331,11 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  def handle_info({:update_test_conditions, updated_test}, socket) do
+    # Update the selected_test with the new conditions from the editor
+    {:noreply, assign(socket, :selected_test, updated_test)}
+  end
+
   # Private functions
 
   defp load_tests(socket) do
@@ -396,8 +405,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     Enum.filter(tests, fn test ->
       String.contains?(String.downcase(test.name || ""), search_term) ||
-        String.contains?(String.downcase(test.description || ""), search_term) ||
-        String.contains?(String.downcase(test.url || ""), search_term)
+        String.contains?(String.downcase(test.description || ""), search_term)
     end)
   end
 
