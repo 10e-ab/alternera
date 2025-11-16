@@ -226,6 +226,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
           |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
           |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
+          |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
+          |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
         # Broadcast the complete exchange with body fields populated
         broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
@@ -322,6 +324,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
           |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
           |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
+          |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
+          |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
         # Broadcast the failed exchange with body fields populated
         broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
