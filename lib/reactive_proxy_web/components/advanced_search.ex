@@ -461,10 +461,10 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-value-filter-key={if @key, do: @key, else: ""}
         phx-value-filter-value={@value}
         phx-value-operator={@include_op}
-        class="inline-flex items-center p-1 text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors duration-150"
+        class="inline-flex items-center p-1 text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
         title={"Include: add filter for this #{@field}"}
       >
-        <.icon name="hero-check-circle" class="w-4 h-4" />
+        <.icon name="hero-plus-small" class="w-5 h-5" />
       </button>
       <button
         type="button"
@@ -473,10 +473,10 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-value-filter-key={if @key, do: @key, else: ""}
         phx-value-filter-value={@value}
         phx-value-operator={@exclude_op}
-        class="inline-flex items-center p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors duration-150"
+        class="inline-flex items-center p-1 text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
         title={"Exclude: add NOT filter for this #{@field}"}
       >
-        <.icon name="hero-x-circle" class="w-4 h-4" />
+        <.icon name="hero-minus-small" class="w-5 h-5" />
       </button>
     </div>
     """
