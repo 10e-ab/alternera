@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Repo.Migrations.AddMultitenancySupport do
       add :id, :binary_id, primary_key: true, default: fragment("gen_random_uuid()")
       add :user_id, references(:users, type: :binary_id, on_delete: :delete_all), null: false
       add :tenant_id, references(:tenants, type: :binary_id, on_delete: :delete_all), null: false
-      # Will be validated at app level: tenant_admin, mock_admin, log_viewer, proxy_user
+      # Will be validated at app level: tenant_admin, test_admin, log_viewer, proxy_user
       add :role, :string, null: false
       add :joined_at, :utc_datetime_usec, default: fragment("now()")
 

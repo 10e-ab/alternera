@@ -197,7 +197,7 @@ defmodule ReactiveProxy.TestHelpers do
 
   @doc """
   Create a user-tenant membership.
-  Valid roles: tenant_admin, mock_admin, log_viewer, proxy_user
+  Valid roles: tenant_admin, test_admin, log_viewer, proxy_user
   """
   def create_membership(user, tenant, role \\ "tenant_admin") do
     ReactiveProxy.Accounts.UserTenantMembership
