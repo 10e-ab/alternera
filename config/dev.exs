@@ -75,40 +75,13 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
-# Configure logger with file backends
+# Configure logger (file backends are configured in application.ex)
 config :logger,
-  level: :debug,
-  backends: [
-    :console,
-    {LoggerFileBackend, :debug_log},
-    {LoggerFileBackend, :info_log},
-    {LoggerFileBackend, :error_log}
-  ]
+  level: :debug
 
 # Console configuration
 config :logger, :console,
   format: "[$level] $message\n",
-  metadata: [:request_id]
-
-# Debug log file configuration
-config :logger, :debug_log,
-  path: "logs/debug.log",
-  level: :debug,
-  format: "$date $time [$level] $message\n",
-  metadata: [:request_id]
-
-# Info log file configuration
-config :logger, :info_log,
-  path: "logs/reactive_proxy.log",
-  level: :info,
-  format: "$date $time [$level] $message\n",
-  metadata: [:request_id]
-
-# Error log file configuration
-config :logger, :error_log,
-  path: "logs/error.log",
-  level: :error,
-  format: "$date $time [$level] $message\n",
   metadata: [:request_id]
 
 # Set a higher stacktrace during development. Avoid configuring such

@@ -24,26 +24,26 @@ defmodule ReactiveProxy.Application do
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
 
-    # Add logger file backends (Elixir 1.18 approach)
-    Logger.add_backend({LoggerFileBackend, :debug_log})
-    Logger.add_backend({LoggerFileBackend, :info_log})
-    Logger.add_backend({LoggerFileBackend, :error_log})
+    # Add logger file backends (Elixir 1.19/OTP 28 approach)
+    LoggerBackends.add({LoggerFileBackend, :debug_log})
+    LoggerBackends.add({LoggerFileBackend, :info_log})
+    LoggerBackends.add({LoggerFileBackend, :error_log})
 
-    Logger.configure_backend({LoggerFileBackend, :debug_log},
+    LoggerBackends.configure({LoggerFileBackend, :debug_log},
       path: "logs/debug.log",
       level: :debug,
       format: "$date $time [$level] $message\n",
       metadata: [:request_id]
     )
 
-    Logger.configure_backend({LoggerFileBackend, :info_log},
+    LoggerBackends.configure({LoggerFileBackend, :info_log},
       path: "logs/reactive_proxy.log",
       level: :info,
       format: "$date $time [$level] $message\n",
       metadata: [:request_id]
     )
 
-    Logger.configure_backend({LoggerFileBackend, :error_log},
+    LoggerBackends.configure({LoggerFileBackend, :error_log},
       path: "logs/error.log",
       level: :error,
       format: "$date $time [$level] $message\n",
