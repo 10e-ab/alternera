@@ -873,36 +873,36 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       {"exchange_id", "not_eq"} ->
         filter(query, id != ^value)
 
-      {"is_mocked", "eq"} ->
+      {"test_executed", "eq"} ->
         bool_value = parse_boolean(value)
 
         if negate do
           if bool_value do
             # NOT true = false or NULL
-            filter(query, is_nil(is_mocked) or is_mocked == false)
+            filter(query, is_nil(test_executed) or test_executed == false)
           else
             # NOT false = true
-            filter(query, is_mocked == true)
+            filter(query, test_executed == true)
           end
         else
           if bool_value do
             # true = exactly true
-            filter(query, is_mocked == true)
+            filter(query, test_executed == true)
           else
             # false = false or NULL (treat NULL as false)
-            filter(query, is_nil(is_mocked) or is_mocked == false)
+            filter(query, is_nil(test_executed) or test_executed == false)
           end
         end
 
-      {"is_mocked", "not_eq"} ->
+      {"test_executed", "not_eq"} ->
         bool_value = parse_boolean(value)
 
         if bool_value do
           # NOT true = false or NULL
-          filter(query, is_nil(is_mocked) or is_mocked == false)
+          filter(query, is_nil(test_executed) or test_executed == false)
         else
           # NOT false = true
-          filter(query, is_mocked == true)
+          filter(query, test_executed == true)
         end
 
       {"rules_applied", "eq"} ->
@@ -1013,7 +1013,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "response_body_size",
       "client_protocol",
       "protocol_version",
-      "is_mocked",
+      "test_executed",
       "rules_applied"
     ]
   end
@@ -1095,11 +1095,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         values: ["HTTP/1.0", "HTTP/1.1", "HTTP/2"],
         label: "Client Protocol"
       },
-      "is_mocked" => %{
+      "test_executed" => %{
         type: :enum,
         operators: [:eq],
         values: ["true", "false"],
-        label: "Is Mocked"
+        label: "Test Executed"
       },
       "rules_applied" => %{
         type: :enum,
