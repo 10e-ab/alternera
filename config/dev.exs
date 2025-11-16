@@ -75,9 +75,15 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
-# Configure logger level (backends configured in application.ex for Elixir 1.19+)
+# Configure logger with file backends
 config :logger,
-  level: :debug
+  level: :debug,
+  backends: [
+    :console,
+    {LoggerFileBackend, :debug_log},
+    {LoggerFileBackend, :info_log},
+    {LoggerFileBackend, :error_log}
+  ]
 
 # Console configuration
 config :logger, :console,
