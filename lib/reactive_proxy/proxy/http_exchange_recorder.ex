@@ -98,6 +98,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       auth_ip: Map.get(auth_info, :ip),
       # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
+      # Assertion test info (if this request matched an assertion test)
+      assert_test_info: Map.get(request_data, :assert_test_info),
       # Routing rules tracking
       routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
       matching_rules: Map.get(request_data, :matching_rules, []),
@@ -579,7 +581,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Compiled rules tracking
       compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
-      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode)
+      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode),
+      # Test execution tracking (for assertion tests)
+      test_executed: has_test_execution?(prepared_request),
+      executed_test_id: get_executed_test_id(prepared_request),
+      test_execution_id: get_test_execution_id(prepared_request)
     }
     |> Map.merge(protocol_info)
     |> Map.merge(convert_request_storage(request_storage))
@@ -622,7 +628,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Compiled rules tracking
       compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
-      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode)
+      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode),
+      # Test execution tracking (for assertion tests)
+      test_executed: has_test_execution?(prepared_request),
+      executed_test_id: get_executed_test_id(prepared_request),
+      test_execution_id: get_test_execution_id(prepared_request)
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))
@@ -824,4 +834,35 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp get_header_value(_headers, _key), do: nil
+
+  # Helper functions to extract test execution info from prepared_request
+  defp has_test_execution?(prepared_request) do
+    case Map.get(prepared_request, :assert_test_info) do
+      nil ->
+        false
+
+      assert_info when is_map(assert_info) ->
+        case Map.get(assert_info, :test_execution_id) do
+          nil -> false
+          _ -> true
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp get_executed_test_id(prepared_request) do
+    case Map.get(prepared_request, :assert_test_info) do
+      %{test_id: test_id} -> test_id
+      _ -> nil
+    end
+  end
+
+  defp get_test_execution_id(prepared_request) do
+    case Map.get(prepared_request, :assert_test_info) do
+      %{test_execution_id: test_execution_id} -> test_execution_id
+      _ -> nil
+    end
+  end
 end

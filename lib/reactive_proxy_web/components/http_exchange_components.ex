@@ -59,26 +59,29 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
-              JS.push("add_to_mocks", value: %{request_id: @exchange.id})
+              JS.push("create_mock", value: %{request_id: @exchange.id})
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
           >
-            <.icon name="hero-plus-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Add to Mocks</span>
+            <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Create Mock</span>
           </button>
 
           <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
-              JS.push("add_to_tests", value: %{request_id: @exchange.id})
+              JS.push("create_assertion", value: %{request_id: @exchange.id})
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
           >
-            <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400" />
-            <span>Add to Tests</span>
+            <.icon
+              name="hero-clipboard-document-check"
+              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+            />
+            <span>Create Assertion</span>
           </button>
         </div>
 
@@ -2165,7 +2168,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
                actor: :system,
                authorize?: false,
-               tenant: assigns.tenant_id
+               tenant: assigns.tenant_id,
+               domain: ReactiveProxy.Testing
              ) do
           {:ok, test} -> test
           _ -> nil

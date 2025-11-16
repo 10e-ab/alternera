@@ -2198,6 +2198,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 send_ssl_response_to_client(ssl_socket, response)
                 handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
 
+              {:assert_and_continue, assert_info} ->
+                # Found a matching assertion test - let request proceed normally
+                # but mark it for assertion evaluation after receiving response
+                Logger.info(
+                  "🔍 Assertion test matched! Continuing with request for validation: #{assert_info.test_name}"
+                )
+
+                # Add assertion info to request_data for post-response evaluation
+                request_data_with_assert = Map.put(request_data, :assert_test_info, assert_info)
+
+                process_normal_ssl_request(
+                  ssl_socket,
+                  request_data_with_assert,
+                  host,
+                  port,
+                  client_ip,
+                  user_id,
+                  auth_info
+                )
+
               {:error, reason} ->
                 # No test match, continue with normal SSL request processing
                 Logger.info("❌ No test matched for HTTPS request: #{inspect(reason)}")
@@ -2397,13 +2417,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_response_to_client(socket, response)
         handle_http_connection_loop(socket, %{client_ip: request_data.client_ip})
 
+      {:assert_and_continue, assert_info} ->
+        # Found a matching assertion test - let request proceed normally
+        # but mark it for assertion evaluation after receiving response
+        Logger.info(
+          "🔍 Assertion test matched! Continuing with request for validation: #{assert_info.test_name}"
+        )
+
+        # Add assertion info to request_data for post-response evaluation
+        request_data_with_assert = Map.put(request_data, :assert_test_info, assert_info)
+
+        handle_normal_http_request(socket, request_data_with_assert)
+
       {:error, reason} ->
         # No test match, continue with normal request processing
         Logger.info("❌ No test matched for HTTP request: #{inspect(reason)}")
         handle_normal_http_request(socket, request_data)
     end
   end
-
 
   defp process_normal_ssl_request(
          ssl_socket,
@@ -2669,6 +2700,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response_time,
         retry_count
       )
+
+      # If this was an assertion test, evaluate the assertions now that we have the response
+      if assert_test_info = Map.get(request_data_with_rules, :assert_test_info) do
+        Task.start(fn ->
+          case Ash.get(
+                 ReactiveProxy.Testing.Test,
+                 assert_test_info.test_id,
+                 actor: :system,
+                 authorize?: false,
+                 tenant: tenant_id
+               ) do
+            {:ok, test} ->
+              ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+                test,
+                prepared_request,
+                final_response,
+                response_time,
+                tenant_id
+              )
+
+            {:error, error} ->
+              Logger.error(
+                "[HTTPS] Failed to load test for assertion evaluation: #{inspect(error)}"
+              )
+          end
+        end)
+      end
     else
       # Not recording - log to passthrough stats (e.g., rate limited)
       record_passthrough_stats(
@@ -3053,6 +3111,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               response_time,
               retry_count
             )
+
+            # If this was an assertion test, evaluate the assertions now that we have the response
+            if assert_test_info = Map.get(request_data, :assert_test_info) do
+              Task.start(fn ->
+                case Ash.get(
+                       ReactiveProxy.Testing.Test,
+                       assert_test_info.test_id,
+                       actor: :system,
+                       authorize?: false,
+                       tenant: tenant_id
+                     ) do
+                  {:ok, test} ->
+                    ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+                      test,
+                      prepared_request,
+                      final_response,
+                      response_time,
+                      tenant_id
+                    )
+
+                  {:error, error} ->
+                    Logger.error(
+                      "[HTTP] Failed to load test for assertion evaluation: #{inspect(error)}"
+                    )
+                end
+              end)
+            end
           else
             # Not recording - log to passthrough stats (e.g., rate limited)
             record_passthrough_stats(

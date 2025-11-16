@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
   code_interface do
     domain ReactiveProxy.Testing
     define :create
+    define :update
     define :read
     define :list_by_test
     define :list_by_tenant
@@ -44,6 +45,19 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :execution_duration_ms,
         :response_time_ms,
         :request_snapshot
+      ]
+    end
+
+    update :update do
+      primary? true
+
+      accept [
+        :http_exchange_id,
+        :execution_result,
+        :assertion_results,
+        :failure_reason,
+        :execution_duration_ms,
+        :response_time_ms
       ]
     end
 

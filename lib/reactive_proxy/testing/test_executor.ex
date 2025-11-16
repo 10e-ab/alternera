@@ -114,21 +114,200 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   @doc """
-  Executes an assert test - validates the request/response.
-  For now, just logs that assertion would be performed.
-  Full implementation will come in Phase 4.
-  """
-  def execute_assert(test, _request, _tenant_id) do
-    Logger.info("[TestExecutor] Would execute assert test: #{test.name || test.id}")
+  Executes an assert test - marks the request for assertion validation.
 
-    # Increment match count
+  Unlike mock tests which return a predefined response, assert tests allow
+  the request to proceed normally to the target server. The response is then
+  validated against the test's assertion criteria after it's received.
+
+  Returns `{:assert_and_continue, info}` to signal the proxy to:
+  1. Let the request proceed to the target server
+  2. Mark the request with test info for later assertion evaluation
+  3. Evaluate assertions after receiving the response
+
+  The actual assertion evaluation happens in `evaluate_assertions_post_response/5`.
+  """
+  def execute_assert(test, request, tenant_id) do
+    Logger.info("[TestExecutor] Marking request for assertion test: #{test.name || test.id}")
+
+    # Increment match count asynchronously
     Task.start(fn ->
       increment_match_count(test)
     end)
 
-    # TODO: Implement actual assertion logic
-    # For now, just return success to not interfere with the request
-    {:assert, :success, %{test_id: test.id, test_name: test.name}}
+    # Create a preliminary test execution record synchronously so we can link it to the exchange
+    # Note: We set execution_result to :error initially, it will be updated after evaluation
+    execution_data = %{
+      tenant_id: tenant_id,
+      test_id: test.id,
+      http_exchange_id: request[:id],
+      match_type: :conditions,
+      matched_conditions: %{},
+      execution_type: :assert,
+      execution_result: :error,
+      matching_duration_ms: 0,
+      execution_duration_ms: 0,
+      request_snapshot: build_request_snapshot(request)
+    }
+
+    test_execution_id =
+      try do
+        execution =
+          TestExecution.create!(execution_data,
+            actor: :system,
+            authorize?: false,
+            tenant: tenant_id
+          )
+
+        Logger.debug("[TestExecutor] Created preliminary assertion execution: #{execution.id}")
+        execution.id
+      rescue
+        error ->
+          Logger.error(
+            "[TestExecutor] Failed to create preliminary assertion execution: #{inspect(error)}"
+          )
+
+          nil
+      end
+
+    # Return info for the proxy to continue with the request
+    {:assert_and_continue,
+     %{
+       test_id: test.id,
+       test_name: test.name,
+       assertions: test.assertions,
+       tenant_id: tenant_id,
+       test_execution_id: test_execution_id
+     }}
+  end
+
+  @doc """
+  Evaluates assertions against the actual request and response.
+
+  This is called AFTER the response is received from the target server.
+  It evaluates all configured assertions and records the results without
+  modifying the response sent to the client.
+
+  ## Parameters
+
+  - `test` - The test resource with assertion configuration
+  - `request` - The request data map
+  - `response` - The response data map (including status, headers, body, response_time_ms)
+  - `response_time_ms` - The time taken to receive the response
+  - `tenant_id` - The tenant ID for multi-tenancy
+
+  ## Returns
+
+  `:ok` - Assertions are evaluated asynchronously and don't affect the response
+  """
+  def evaluate_assertions_post_response(test, request, response, response_time_ms, tenant_id) do
+    start_time = System.monotonic_time(:millisecond)
+
+    Logger.debug("[TestExecutor] Evaluating assertions for test: #{test.name || test.id}")
+
+    # Add response time to response data for ResponseTimeAssertion
+    response_with_time = Map.put(response, :response_time_ms, response_time_ms)
+
+    # Evaluate all assertions using the Evaluator
+    {status, assertion_results} =
+      ReactiveProxy.Testing.Assertions.Evaluator.evaluate(
+        test.assertions,
+        request,
+        response_with_time
+      )
+
+    evaluation_duration = System.monotonic_time(:millisecond) - start_time
+
+    # Log results
+    case status do
+      :success ->
+        Logger.info(
+          "[TestExecutor] Assertion test PASSED: #{test.name || test.id} (#{evaluation_duration}ms)"
+        )
+
+      :failure ->
+        Logger.warning(
+          "[TestExecutor] Assertion test FAILED: #{test.name || test.id} (#{evaluation_duration}ms)"
+        )
+
+        Logger.warning(
+          "[TestExecutor] Assertion failures: #{inspect(assertion_results, pretty: true)}"
+        )
+    end
+
+    # Record execution asynchronously (don't block the response)
+    Task.start(fn ->
+      record_assertion_execution(
+        test,
+        request,
+        response,
+        status,
+        assertion_results,
+        evaluation_duration,
+        tenant_id
+      )
+    end)
+
+    :ok
+  end
+
+  # Updates assertion test execution in the database with evaluation results
+  defp record_assertion_execution(
+         test,
+         request,
+         _response,
+         status,
+         assertion_results,
+         evaluation_duration,
+         tenant_id
+       ) do
+    # Get the test_execution_id from the request's assert_test_info
+    test_execution_id = get_in(request, [:assert_test_info, :test_execution_id])
+
+    if test_execution_id do
+      # Update the existing execution with the results
+      try do
+        case Ash.get(TestExecution, test_execution_id,
+               actor: :system,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, execution} ->
+            # Update the execution with results
+            case Ash.update(
+                   execution,
+                   %{
+                     execution_result: if(status == :success, do: :success, else: :failure),
+                     execution_duration_ms: evaluation_duration,
+                     assertion_results: assertion_results,
+                     http_exchange_id: request[:id]
+                   },
+                   actor: :system,
+                   authorize?: false
+                 ) do
+              {:ok, updated_execution} ->
+                Logger.debug(
+                  "[TestExecutor] Updated assertion execution: #{updated_execution.id} with result: #{updated_execution.execution_result}"
+                )
+
+              {:error, error} ->
+                Logger.error(
+                  "[TestExecutor] Failed to update assertion execution: #{inspect(error)}"
+                )
+            end
+
+          {:error, error} ->
+            Logger.error(
+              "[TestExecutor] Failed to find assertion execution #{test_execution_id}: #{inspect(error)}"
+            )
+        end
+      rescue
+        error ->
+          Logger.error("[TestExecutor] Exception updating assertion execution: #{inspect(error)}")
+      end
+    else
+      Logger.warning("[TestExecutor] No test_execution_id found in request for assertion update")
+    end
   end
 
   # Private functions

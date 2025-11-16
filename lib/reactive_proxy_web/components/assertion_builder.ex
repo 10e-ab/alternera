@@ -1,0 +1,551 @@
+defmodule ReactiveProxyWeb.Components.AssertionBuilder do
+  @moduledoc """
+  Assertion builder component for creating test assertions.
+
+  Provides a visual interface for building complex assertions with:
+  - Multiple assertions with type/operator/value selectors
+  - AND/OR combinators
+  - NOT operators on groups
+  - Nested groups for complex logic
+  - Dynamic add/remove assertions and groups
+
+  Similar to AdvancedSearch but adapted for assertion validation.
+  """
+
+  use Phoenix.Component
+  use ReactiveProxyWeb.Components.MishkaComponents
+
+  @doc """
+  Renders the assertion builder.
+
+  ## Attributes
+
+    * `assertions` - The assertions structure map (required)
+    * `target` - The LiveComponent target for event routing (required)
+    * `path` - The path to this group in the structure (default: "")
+    * `depth` - Current nesting depth (default: 0)
+
+  ## Examples
+
+      <.assertion_builder assertions={@assertions} target={@myself} />
+
+  """
+  attr :assertions, :map, required: true
+  attr :target, :any, required: true
+  attr :path, :string, default: ""
+  attr :depth, :integer, default: 0
+
+  def assertion_builder(assigns) do
+    # Ensure all attributes are properly set with defaults
+    assigns =
+      assigns
+      |> assign_new(:path, fn -> "" end)
+      |> assign_new(:depth, fn -> 0 end)
+      |> assign_new(:target, fn -> nil end)
+
+    ~H"""
+    <div class="assertion-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
+      <div class="mb-4">
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+          Assertions
+        </h3>
+        <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
+          Define validation criteria for this test with AND/OR logic and nested groups
+        </p>
+      </div>
+
+      <.assertion_group assertions={@assertions} target={@target} path={@path} depth={@depth} />
+    </div>
+    """
+  end
+
+  @doc """
+  Renders an assertion group with combinator toggle, assertions, and nested groups.
+  """
+  attr :assertions, :map, required: true
+  attr :target, :any, required: true
+  attr :path, :string, required: true
+  attr :depth, :integer, default: 0
+
+  def assertion_group(assigns) do
+    assertions = Map.get(assigns.assertions, "assertions", [])
+
+    assigns =
+      assigns
+      |> assign(:combinator, Map.get(assigns.assertions, "combinator", "and"))
+      |> assign(:not_flag, Map.get(assigns.assertions, "not", false))
+      |> assign(:enabled, Map.get(assigns.assertions, "enabled", true))
+      |> assign(:assertion_list, assertions)
+      |> assign(:groups, Map.get(assigns.assertions, "groups", []))
+      |> assign(:is_root, assigns.depth == 0)
+
+    ~H"""
+    <div
+      class={[
+        "assertion-group rounded-lg p-4 transition-opacity",
+        @depth > 0 && "mt-3 border-l-4 max-w-fit",
+        @enabled && @combinator == "and" && @depth > 0 &&
+          "border-blue-400 bg-blue-50 dark:bg-blue-900/20",
+        @enabled && @combinator == "or" && @depth > 0 &&
+          "border-green-400 bg-green-50 dark:bg-green-900/20",
+        !@enabled && @depth > 0 && "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
+        @is_root && "border border-gray-200 dark:border-gray-700"
+      ]}
+      id={"assertion-group-#{@path}"}
+    >
+      <%!-- Group header with enable/disable, combinator toggle and NOT toggle --%>
+      <div class="flex items-center gap-3 mb-3">
+        <%!-- Enable/disable checkbox (not for root) --%>
+        <label
+          :if={!@is_root}
+          class="flex items-center cursor-pointer"
+          title={if @enabled, do: "Disable this group", else: "Enable this group"}
+        >
+          <input
+            type="checkbox"
+            checked={@enabled}
+            phx-click="toggle_assertion_group_enabled"
+            phx-value-path={@path}
+            phx-target={@target}
+            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          />
+        </label>
+
+        <%!-- Combinator toggle (AND/OR) --%>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="toggle_assertion_combinator"
+            phx-value-path={@path}
+            phx-target={@target}
+            class={[
+              "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
+              @combinator == "and" &&
+                "bg-blue-600 text-white hover:bg-blue-700",
+              @combinator == "or" && "bg-green-600 text-white hover:bg-green-700"
+            ]}
+          >
+            {String.upcase(@combinator)}
+          </button>
+
+          <%!-- NOT toggle button --%>
+          <button
+            type="button"
+            phx-click="toggle_assertion_group_not"
+            phx-value-path={@path}
+            phx-target={@target}
+            class={[
+              "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
+              @not_flag && "bg-red-600 text-white shadow-sm",
+              !@not_flag &&
+                "bg-gray-200 text-gray-500 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+            ]}
+            title={
+              if @not_flag,
+                do: "Click to remove NOT (negate group)",
+                else: "Click to add NOT (negate entire group)"
+            }
+          >
+            NOT
+          </button>
+        </div>
+
+        <%!-- Remove group button (not for root) --%>
+        <button
+          :if={!@is_root}
+          type="button"
+          phx-click="remove_assertion_group"
+          phx-value-path={@path}
+          phx-target={@target}
+          class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+        >
+          Remove Group
+        </button>
+      </div>
+
+      <%!-- Assertions list --%>
+      <div class="space-y-2" id={"assertions-#{@path}"}>
+        <.assertion_row
+          :for={{assertion, idx} <- Enum.with_index(@assertion_list)}
+          assertion={assertion}
+          path={@path}
+          index={idx}
+          target={@target}
+        />
+      </div>
+
+      <%!-- Nested groups --%>
+      <div :if={@groups != []} class="mt-3">
+        <.assertion_group
+          :for={{group, idx} <- Enum.with_index(@groups)}
+          assertions={group}
+          target={@target}
+          path={build_group_path(@path, idx)}
+          depth={@depth + 1}
+        />
+      </div>
+
+      <%!-- Add assertion/group buttons --%>
+      <div class="flex gap-2 mt-3">
+        <button
+          type="button"
+          phx-click="add_assertion"
+          phx-value-path={@path}
+          phx-target={@target}
+          class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-gray-100 rounded-md font-medium transition-colors"
+        >
+          + Add Assertion
+        </button>
+        <button
+          type="button"
+          phx-click="add_assertion_group"
+          phx-value-path={@path}
+          phx-target={@target}
+          class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-gray-100 rounded-md font-medium transition-colors"
+        >
+          + Add Group
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a single assertion row with type/operator/value selectors.
+  """
+  attr :assertion, :map, required: true
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :target, :any, required: true
+
+  def assertion_row(assigns) do
+    assigns =
+      assigns
+      |> assign(:assertion_type, Map.get(assigns.assertion, "type", "response_time"))
+      |> assign(:operator, Map.get(assigns.assertion, "operator", "less_than"))
+      |> assign(:value, Map.get(assigns.assertion, "value", ""))
+      |> assign(:header_name, Map.get(assigns.assertion, "header_name", ""))
+      |> assign(:description, Map.get(assigns.assertion, "description", ""))
+      |> assign(:enabled, Map.get(assigns.assertion, "enabled", true))
+
+    # Get available operators for this assertion type
+    operators = get_operators_for_type(assigns.assertion_type)
+
+    assigns = assign(assigns, :available_operators, operators)
+
+    ~H"""
+    <div
+      class={[
+        "assertion-row flex flex-col gap-2 p-3 rounded-md border transition-colors",
+        @enabled &&
+          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
+        !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
+      ]}
+      id={"assertion-#{@path}-#{@index}"}
+    >
+      <%!-- First row: Enable checkbox, Type selector, Operator selector, Remove button --%>
+      <div class="flex items-center gap-2">
+        <%!-- Enable/disable checkbox --%>
+        <label
+          class="flex items-center cursor-pointer"
+          title={if @enabled, do: "Disable this assertion", else: "Enable this assertion"}
+        >
+          <input
+            type="checkbox"
+            checked={@enabled}
+            phx-click="toggle_assertion_enabled"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          />
+        </label>
+
+        <%!-- Assertion type selector --%>
+        <select
+          name="type"
+          phx-change="update_assertion_type"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        >
+          <option value="response_time" selected={@assertion_type == "response_time"}>
+            Response Time
+          </option>
+          <option value="status_code" selected={@assertion_type == "status_code"}>
+            Status Code
+          </option>
+          <option value="response_header" selected={@assertion_type == "response_header"}>
+            Response Header
+          </option>
+        </select>
+
+        <%!-- Operator selector --%>
+        <select
+          name="operator"
+          phx-change="update_assertion_operator"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        >
+          <option
+            :for={op <- @available_operators}
+            value={op}
+            selected={op == @operator}
+          >
+            {format_operator_label(op)}
+          </option>
+        </select>
+
+        <%!-- Remove button --%>
+        <button
+          type="button"
+          phx-click="remove_assertion"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
+          title="Remove assertion"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M6 18L18 6M6 6l12 12"
+            />
+          </svg>
+        </button>
+      </div>
+
+      <%!-- Second row: Type-specific value inputs --%>
+      <div class="flex items-center gap-2 ml-8">
+        <%= case @assertion_type do %>
+          <% "response_time" -> %>
+            <.response_time_inputs path={@path} index={@index} value={@value} target={@target} />
+          <% "status_code" -> %>
+            <.status_code_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              value={@value}
+              target={@target}
+            />
+          <% "response_header" -> %>
+            <.response_header_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              header_name={@header_name}
+              value={@value}
+              target={@target}
+            />
+          <% _ -> %>
+            <span class="text-sm text-gray-500">Unknown assertion type</span>
+        <% end %>
+      </div>
+
+      <%!-- Third row: Description --%>
+      <div class="ml-8">
+        <input
+          type="text"
+          name="description"
+          value={@description}
+          placeholder="Description (optional)"
+          phx-change="update_assertion_description"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-full h-8 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # Type-specific input components
+
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :value, :any, required: true
+  attr :target, :any, required: true
+
+  defp response_time_inputs(assigns) do
+    ~H"""
+    <div class="flex items-center gap-2">
+      <input
+        type="number"
+        name="value"
+        value={@value}
+        placeholder="500"
+        min="1"
+        phx-change="update_assertion_value"
+        phx-value-path={@path}
+        phx-value-index={@index}
+        phx-target={@target}
+        class="w-32 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+      />
+      <span class="text-sm text-gray-600 dark:text-gray-400">milliseconds</span>
+    </div>
+    """
+  end
+
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :operator, :string, required: true
+  attr :value, :any, required: true
+  attr :target, :any, required: true
+
+  defp status_code_inputs(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% @operator in ["equals", "not_equals"] -> %>
+        <input
+          type="number"
+          name="value"
+          value={@value}
+          placeholder="200"
+          min="100"
+          max="599"
+          phx-change="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-32 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+      <% @operator == "in_range" -> %>
+        <div class="flex items-center gap-2">
+          <input
+            type="number"
+            name="min"
+            value={if is_list(@value), do: Enum.at(@value, 0), else: "200"}
+            placeholder="200"
+            min="100"
+            max="599"
+            phx-change="update_assertion_value"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-24 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+          <span class="text-sm text-gray-600 dark:text-gray-400">to</span>
+          <input
+            type="number"
+            name="max"
+            value={if is_list(@value), do: Enum.at(@value, 1), else: "299"}
+            placeholder="299"
+            min="100"
+            max="599"
+            phx-change="update_assertion_value"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-24 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+        </div>
+      <% @operator == "one_of" -> %>
+        <div class="flex items-center gap-2">
+          <input
+            type="text"
+            name="value"
+            value={if is_list(@value), do: Enum.join(@value, ","), else: @value}
+            placeholder="200,201,204"
+            phx-change="update_assertion_value"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+          <span class="text-sm text-gray-600 dark:text-gray-400">(comma-separated)</span>
+        </div>
+      <% true -> %>
+        <input
+          type="number"
+          name="value"
+          value={@value}
+          placeholder="200"
+          phx-change="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-32 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+    <% end %>
+    """
+  end
+
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :operator, :string, required: true
+  attr :header_name, :string, required: true
+  attr :value, :any, required: true
+  attr :target, :any, required: true
+
+  defp response_header_inputs(assigns) do
+    ~H"""
+    <div class="flex items-center gap-2">
+      <%!-- Header name input --%>
+      <input
+        type="text"
+        name="header_name"
+        value={@header_name}
+        placeholder="content-type"
+        phx-change="update_assertion_header_name"
+        phx-value-path={@path}
+        phx-value-index={@index}
+        phx-target={@target}
+        class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+      />
+
+      <%!-- Value input (only for operators that need it) --%>
+      <%= if @operator not in ["exists", "not_exists"] do %>
+        <input
+          type="text"
+          name="value"
+          value={@value}
+          placeholder={get_header_value_placeholder(@operator)}
+          phx-change="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+      <% end %>
+    </div>
+    """
+  end
+
+  # Helper functions
+
+  defp build_group_path("", idx), do: "groups.#{idx}"
+  defp build_group_path(path, idx), do: "#{path}.groups.#{idx}"
+
+  defp get_operators_for_type("response_time"), do: ["less_than", "less_than_or_equal"]
+
+  defp get_operators_for_type("status_code"),
+    do: ["equals", "not_equals", "one_of", "in_range"]
+
+  defp get_operators_for_type("response_header"),
+    do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
+
+  defp get_operators_for_type(_), do: []
+
+  defp format_operator_label("less_than"), do: "Less Than (<)"
+  defp format_operator_label("less_than_or_equal"), do: "Less Than or Equal (≤)"
+  defp format_operator_label("equals"), do: "Equals (=)"
+  defp format_operator_label("not_equals"), do: "Not Equals (≠)"
+  defp format_operator_label("one_of"), do: "One Of"
+  defp format_operator_label("in_range"), do: "In Range"
+  defp format_operator_label("exists"), do: "Exists"
+  defp format_operator_label("not_exists"), do: "Does Not Exist"
+  defp format_operator_label("contains"), do: "Contains"
+  defp format_operator_label("matches_regex"), do: "Matches Regex"
+  defp format_operator_label(op), do: op
+
+  defp get_header_value_placeholder("equals"), do: "application/json"
+  defp get_header_value_placeholder("contains"), do: "json"
+  defp get_header_value_placeholder("matches_regex"), do: "application/(json|xml)"
+  defp get_header_value_placeholder(_), do: "value"
+end
