@@ -877,27 +877,65 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         bool_value = parse_boolean(value)
 
         if negate do
-          filter(query, is_mocked != ^bool_value)
+          if bool_value do
+            # NOT true = false or NULL
+            filter(query, is_nil(is_mocked) or is_mocked == false)
+          else
+            # NOT false = true
+            filter(query, is_mocked == true)
+          end
         else
-          filter(query, is_mocked == ^bool_value)
+          if bool_value do
+            # true = exactly true
+            filter(query, is_mocked == true)
+          else
+            # false = false or NULL (treat NULL as false)
+            filter(query, is_nil(is_mocked) or is_mocked == false)
+          end
         end
 
       {"is_mocked", "not_eq"} ->
         bool_value = parse_boolean(value)
-        filter(query, is_mocked != ^bool_value)
+
+        if bool_value do
+          # NOT true = false or NULL
+          filter(query, is_nil(is_mocked) or is_mocked == false)
+        else
+          # NOT false = true
+          filter(query, is_mocked == true)
+        end
 
       {"rules_applied", "eq"} ->
         bool_value = parse_boolean(value)
 
         if negate do
-          filter(query, rules_applied != ^bool_value)
+          if bool_value do
+            # NOT true = false or NULL
+            filter(query, is_nil(rules_applied) or rules_applied == false)
+          else
+            # NOT false = true
+            filter(query, rules_applied == true)
+          end
         else
-          filter(query, rules_applied == ^bool_value)
+          if bool_value do
+            # true = exactly true
+            filter(query, rules_applied == true)
+          else
+            # false = false or NULL (treat NULL as false)
+            filter(query, is_nil(rules_applied) or rules_applied == false)
+          end
         end
 
       {"rules_applied", "not_eq"} ->
         bool_value = parse_boolean(value)
-        filter(query, rules_applied != ^bool_value)
+
+        if bool_value do
+          # NOT true = false or NULL
+          filter(query, is_nil(rules_applied) or rules_applied == false)
+        else
+          # NOT false = true
+          filter(query, rules_applied == true)
+        end
 
       _ ->
         Logger.warning("Unknown field/operator combination: #{field} #{operator}")
