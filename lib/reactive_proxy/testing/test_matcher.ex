@@ -92,27 +92,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   # Private functions
 
-  defp find_test_by_id(test_id, tenant_id) do
-    case Ash.get(ReactiveProxy.Testing.Test, test_id,
-           actor: :system,
-           authorize?: false,
-           tenant: tenant_id
-         ) do
-      {:ok, test} when not is_nil(test) and test.enabled == true ->
-        # Note: When found by header, we still return the test
-        # The actual condition evaluation happens in find_matching_test
-        {:ok, test, %{match_type: :header_lookup, test_id: test_id}}
-
-      {:ok, test} when not is_nil(test) ->
-        {:error, :test_disabled}
-
-      _ ->
-        {:error, :test_not_found}
-    end
-  rescue
-    _ -> {:error, :test_not_found}
-  end
-
   defp find_test_by_conditions(request, tenant_id) do
     # Get all enabled tests for the tenant, ordered by priority
     tests =
