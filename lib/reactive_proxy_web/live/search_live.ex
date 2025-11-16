@@ -5,9 +5,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   use ReactiveProxyWeb, :live_view
   require Logger
+  require Ash.Query
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch}
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
+  import ReactiveProxyWeb.Components.AdvancedSearch
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -51,7 +54,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       "request_body_size" => params["request_body_size"] || "",
       "response_body_size" => params["response_body_size"] || "",
       "row_limit" => params["row_limit"] || "100",
-      "time_range" => params["time_range"] || "",
+      "time_range" => params["time_range"] || "5",
       "date_from" => params["date_from"] || "",
       "date_to" => params["date_to"] || ""
     }
@@ -63,6 +66,25 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Check if we have active filters from URL params
     active_count = count_active_filters(initial_filters)
     has_filters = active_count > 0
+
+    # Determine search mode from params (simple or advanced)
+    search_mode = Map.get(params, "search_tab", "simple")
+
+    # Load or initialize advanced query structure
+    query_structure =
+      case params["advanced_query"] do
+        nil ->
+          QueryHelper.default_query()
+
+        encoded ->
+          case QueryEncoder.decode(encoded) do
+            {:ok, query} -> query
+            _ -> QueryHelper.default_query()
+          end
+      end
+
+    # Load saved searches for this tenant and user
+    saved_searches = load_saved_searches(tenant_id, socket.assigns.current_user.id)
 
     # Initialize assigns
     socket =
@@ -88,6 +110,14 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
+      |> assign(:search_mode, search_mode)
+      |> assign(:query_structure, query_structure)
+      |> assign(:saved_searches, saved_searches)
+      |> assign(:current_saved_search, nil)
+      |> assign(:show_save_dialog, false)
+      |> assign(:show_load_dialog, false)
+      |> assign(:save_form, to_form(%{"name" => "", "description" => "", "shared" => "false"}))
+      |> assign(:search_shared, false)
       |> stream(:http_exchanges, [], reset: true)
 
     # Defer data loading to after mount completes
@@ -103,18 +133,57 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Handle URL parameter changes from push_patch
     filters = load_filters_from_params(params, socket.assigns.filters)
 
-    if filters != socket.assigns.filters do
+    # Check for search mode change
+    new_search_mode = Map.get(params, "search_tab", "simple")
+    search_mode_changed = new_search_mode != socket.assigns.search_mode
+
+    # Load or update advanced query structure from URL
+    new_query_structure =
+      case params["advanced_query"] do
+        nil ->
+          socket.assigns.query_structure
+
+        encoded ->
+          case QueryEncoder.decode(encoded) do
+            {:ok, query} -> query
+            _ -> socket.assigns.query_structure
+          end
+      end
+
+    query_structure_changed = new_query_structure != socket.assigns.query_structure
+    filters_changed = filters != socket.assigns.filters
+    timestamp_changed = Map.get(socket.assigns, :search_timestamp) != Map.get(socket.assigns, :last_search_timestamp)
+
+    # In advanced mode, always reload if timestamp changed (Search button clicked)
+    # This ensures errors show up even if query hasn't changed
+    should_reload = filters_changed || search_mode_changed || query_structure_changed ||
+                    (new_search_mode == "advanced" && timestamp_changed)
+
+    if should_reload do
       active_count = count_active_filters(filters)
       # Preserve all params including non-search ones like tab
       current_uri = build_uri_with_all_params("/search", params, filters)
 
-      {:noreply,
-       socket
-       |> assign(:url_params, params)
-       |> assign(:filters, filters)
-       |> assign(:filter_form, to_form(filters))
-       |> assign(:active_filter_count, active_count)
-       |> assign(:current_uri, current_uri)}
+      socket =
+        socket
+        |> assign(:url_params, params)
+        |> assign(:filters, filters)
+        |> assign(:filter_form, to_form(filters))
+        |> assign(:active_filter_count, active_count)
+        |> assign(:current_uri, current_uri)
+        |> assign(:search_mode, new_search_mode)
+        |> assign(:query_structure, new_query_structure)
+        |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
+
+      # Trigger data load if connected
+      socket =
+        if connected?(socket) do
+          load_and_filter_data(socket)
+        else
+          socket
+        end
+
+      {:noreply, socket}
     else
       {:noreply, socket}
     end
@@ -128,9 +197,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   @impl true
   def handle_event("search", _params, socket) do
     try do
+      Logger.info("[Search] Search triggered, mode: #{socket.assigns.search_mode}")
+
       filters = socket.assigns.filters
-      # Use url_params to preserve non-search params like tab
-      path = build_uri_with_all_params("/search", socket.assigns.url_params, filters)
+      # Use url_params to preserve non-search params like tab and search_tab
+      url_params = Map.put(socket.assigns.url_params, "search_tab", socket.assigns.search_mode)
+      path = build_uri_with_all_params("/search", url_params, filters)
 
       socket =
         socket
@@ -142,6 +214,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> load_and_filter_data()
         |> push_patch(to: path, replace: true)
 
+      Logger.info("[Search] Search completed, displayed: #{socket.assigns.displayed_count}")
       {:noreply, socket}
     rescue
       e ->
@@ -211,7 +284,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       "request_body_size" => "",
       "response_body_size" => "",
       "row_limit" => "100",
-      "time_range" => "",
+      "time_range" => "5",
       "date_from" => "",
       "date_to" => ""
     }
@@ -253,25 +326,12 @@ defmodule ReactiveProxyWeb.SearchLive do
         filters
       end
 
-    # Update URL params with new time_range
-    time_range = updated_filters["time_range"]
-
-    updated_url_params =
-      if time_range != "" and time_range != "custom" do
-        Map.put(socket.assigns.url_params, "time_range", time_range)
-      else
-        Map.put(socket.assigns.url_params, "time_range", "")
-      end
-
-    current_uri = build_uri_with_all_params("/search", updated_url_params, updated_filters)
-
+    # Just update the filters without triggering a search
+    # The search will be triggered when the user clicks the Search button
     socket =
       socket
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
-      |> assign(:url_params, updated_url_params)
-      |> assign(:current_uri, current_uri)
-      |> push_patch(to: current_uri)
 
     {:noreply, socket}
   end
@@ -693,6 +753,454 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # Advanced Search Event Handlers
+
+  def handle_event("toggle_search_mode", _, socket) do
+    new_mode = if socket.assigns.search_mode == "simple", do: "advanced", else: "simple"
+    socket = assign(socket, :search_mode, new_mode)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("add_condition", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.add_condition(query, path)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("remove_condition", %{"path" => path, "index" => index_str}, socket) do
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.remove_condition(query, path, index)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("update_condition_field", params, socket) do
+    path = params["path"]
+    index_str = params["index"]
+    field = params["field"] || ""
+
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.update_condition_field(query, path, index, field)
+
+    Logger.debug("[Search] Updated query structure after field change: #{inspect(updated_query)}")
+
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("update_condition_operator", params, socket) do
+    path = params["path"]
+    index_str = params["index"]
+    operator = params["operator"] || ""
+
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.update_condition_operator(query, path, index, operator)
+
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("update_condition_value", params, socket) do
+    path = params["path"]
+    index_str = params["index"]
+
+    # Determine the value based on whether we have key/value_field or single value
+    value =
+      cond do
+        # Two-field input (key + value) for headers/query_params with eq/not_eq
+        Map.has_key?(params, "key") or Map.has_key?(params, "value_field") ->
+          key = params["key"] || ""
+          val = params["value_field"] || ""
+
+          # Only create map if at least one field has a value
+          if key != "" or val != "" do
+            %{"key" => key, "value" => val}
+          else
+            ""
+          end
+
+        # Multi-select (comes as list)
+        is_list(params["value"]) ->
+          Enum.join(params["value"], ",")
+
+        # Single value
+        is_binary(params["value"]) ->
+          params["value"]
+
+        true ->
+          ""
+      end
+
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.update_condition_value(query, path, index, value)
+
+    Logger.debug("[Search] Updated query structure after value change: #{inspect(updated_query)}")
+
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("toggle_combinator", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_combinator(query, path)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("toggle_group_not", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_group_not(query, path)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("toggle_condition_enabled", %{"path" => path, "index" => index_str}, socket) do
+    index = String.to_integer(index_str)
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_condition_enabled(query, path, index)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("toggle_group_enabled", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_group_enabled(query, path)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("add_group", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.add_group(query, path)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("remove_group", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.remove_group(query, path)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("clear_advanced_query", _, socket) do
+    socket = assign(socket, query_structure: QueryHelper.default_query())
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event(
+        "reorder_condition",
+        %{"path" => path, "from_index" => from_idx, "to_index" => to_idx},
+        socket
+      ) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.reorder_condition(query, path, from_idx, to_idx)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event(
+        "move_condition",
+        %{
+          "from_path" => from_path,
+          "to_path" => to_path,
+          "from_index" => from_idx,
+          "to_index" => to_idx
+        },
+        socket
+      ) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.move_condition(query, from_path, to_path, from_idx, to_idx)
+    socket = assign(socket, query_structure: updated_query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event(
+        "add_filter",
+        %{"field" => field, "filter-value" => filter_value, "operator" => operator} = params,
+        socket
+      ) do
+    require Logger
+
+    # Check if we have a key parameter for headers/query_params
+    filter_key = Map.get(params, "filter-key", "")
+
+    # Build the value - use map for headers/query_params with eq/not_eq when key is present
+    value =
+      if filter_key != "" and filter_value != "" and field in ["headers", "query_params"] and
+           operator in ["eq", "not_eq"] do
+        %{"key" => filter_key, "value" => filter_value}
+      else
+        filter_value
+      end
+
+    Logger.debug(
+      "[Search] add_filter - field: #{field}, value: #{inspect(value)}, operator: #{operator}"
+    )
+
+    # Don't add filter if value is nil or empty (for non-map values)
+    if (is_binary(value) and value == "") or is_nil(value) do
+      Logger.debug("[Search] Skipping add_filter - value is empty")
+      {:noreply, socket}
+    else
+      query = socket.assigns.query_structure
+
+      # Add the condition to the root level (path = "")
+      updated_query = QueryHelper.add_condition_with_value(query, "", field, operator, value)
+
+      # Switch to advanced search mode and update the query
+      socket =
+        socket
+        |> assign(:search_mode, "advanced")
+        |> assign(:query_structure, updated_query)
+
+      {:noreply, push_patch(socket, to: build_search_url(socket))}
+    end
+  end
+
+  def handle_event("add_filter_for_url", %{"url" => url, "operator" => operator}, socket) do
+    require Logger
+    Logger.debug("[Search] add_filter_for_url - url: #{inspect(url)}, operator: #{operator}")
+
+    query = socket.assigns.query_structure
+
+    # Add the condition to the root level (path = "")
+    updated_query = QueryHelper.add_condition_with_value(query, "", "url", operator, url)
+
+    # Switch to advanced search mode and update the query
+    socket =
+      socket
+      |> assign(:search_mode, "advanced")
+      |> assign(:query_structure, updated_query)
+
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_event("advanced_search", _, socket) do
+    Logger.info("[Search] Advanced search triggered")
+
+    # Add a timestamp to force handle_params to trigger even if query unchanged
+    # This ensures the search always executes when the button is clicked
+    socket = assign(socket, :search_timestamp, System.system_time(:millisecond))
+
+    # Build URL with current query
+    path = build_search_url(socket)
+
+    # Just navigate - let handle_params load the data
+    # This ensures flash messages from load_and_filter_data persist
+    {:noreply,
+      socket
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:current_page, 1)
+      |> push_patch(to: path)}
+  end
+
+  # Saved Searches Event Handlers
+
+  def handle_event("show_save_dialog", _, socket) do
+    # Pre-fill name if updating an existing saved search
+    form_data =
+      if socket.assigns.current_saved_search do
+        %{
+          "name" => socket.assigns.current_saved_search.name,
+          "description" => socket.assigns.current_saved_search.description || ""
+        }
+      else
+        %{"name" => "", "description" => ""}
+      end
+
+    socket =
+      socket
+      |> assign(:show_save_dialog, true)
+      |> assign(:save_form, to_form(form_data))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_save_dialog", _, socket) do
+    {:noreply, assign(socket, show_save_dialog: false)}
+  end
+
+  def handle_event("show_load_dialog", _, socket) do
+    {:noreply, assign(socket, show_load_dialog: true)}
+  end
+
+  def handle_event("hide_load_dialog", _, socket) do
+    {:noreply, assign(socket, show_load_dialog: false)}
+  end
+
+  def handle_event("save_search", params, socket) do
+    %{"name" => name, "description" => description} = params
+    shared = params["shared"] == "true"
+    tenant_id = socket.assigns.current_tenant_id
+    user_id = socket.assigns.current_user.id
+
+    result =
+      if socket.assigns.current_saved_search do
+        # Update existing search - don't include tenant_id or user_id
+        attrs = %{
+          name: name,
+          description: description,
+          query_structure: socket.assigns.query_structure,
+          search_mode: socket.assigns.search_mode,
+          simple_query:
+            if(socket.assigns.search_mode == "simple",
+              do: socket.assigns.filters["all"],
+              else: nil
+            ),
+          shared: shared
+        }
+
+        SavedSearch.update(socket.assigns.current_saved_search, attrs)
+      else
+        # Create new search - include tenant_id and user_id
+        attrs = %{
+          name: name,
+          description: description,
+          query_structure: socket.assigns.query_structure,
+          search_mode: socket.assigns.search_mode,
+          simple_query:
+            if(socket.assigns.search_mode == "simple",
+              do: socket.assigns.filters["all"],
+              else: nil
+            ),
+          tenant_id: tenant_id,
+          user_id: user_id,
+          shared: shared
+        }
+
+        SavedSearch.create(attrs)
+      end
+
+    case result do
+      {:ok, saved_search} ->
+        # Reload saved searches list
+        saved_searches = load_saved_searches(tenant_id, user_id)
+
+        socket =
+          socket
+          |> assign(:saved_searches, saved_searches)
+          |> assign(:current_saved_search, saved_search)
+          |> assign(:show_save_dialog, false)
+          |> notify_info("Search saved successfully!")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to save search: #{inspect(error)}")
+
+        socket =
+          socket
+          |> notify_error("Failed to save search")
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("load_search", %{"id" => id}, socket) do
+    case Ash.get(SavedSearch, id) do
+      {:ok, saved_search} ->
+        # Build URL with the loaded search
+        url =
+          build_search_url(%{
+            socket
+            | assigns:
+                Map.merge(socket.assigns, %{
+                  query_structure: saved_search.query_structure,
+                  search_mode: saved_search.search_mode
+                })
+          })
+
+        socket =
+          socket
+          |> assign(:query_structure, saved_search.query_structure)
+          |> assign(:search_mode, saved_search.search_mode)
+          |> assign(:current_saved_search, saved_search)
+          |> assign(:show_load_dialog, false)
+          |> assign(:current_page, 1)
+          |> assign(:expanded_rows, MapSet.new())
+          |> notify_info("Loaded search: #{saved_search.name}")
+          |> load_and_filter_data()
+          |> push_patch(to: url)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to load search: #{inspect(error)}")
+
+        socket =
+          socket
+          |> notify_error("Failed to load search")
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_search", %{"id" => id}, socket) do
+    case Ash.get(SavedSearch, id) do
+      {:ok, saved_search} ->
+        case SavedSearch.destroy(saved_search) do
+          :ok ->
+            # Reload saved searches list
+            saved_searches =
+              load_saved_searches(
+                socket.assigns.current_tenant_id,
+                socket.assigns.current_user.id
+              )
+
+            # Clear current_saved_search if it was the one deleted
+            current_saved_search =
+              if socket.assigns.current_saved_search &&
+                   socket.assigns.current_saved_search.id == id do
+                nil
+              else
+                socket.assigns.current_saved_search
+              end
+
+            socket =
+              socket
+              |> assign(:saved_searches, saved_searches)
+              |> assign(:current_saved_search, current_saved_search)
+              |> notify_info("Search deleted")
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to delete search: #{inspect(error)}")
+
+            socket =
+              socket
+              |> notify_error("Failed to delete search")
+
+            {:noreply, socket}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to find search to delete: #{inspect(error)}")
+
+        socket =
+          socket
+          |> notify_error("Failed to find search")
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("new_search", _, socket) do
+    socket =
+      socket
+      |> assign(:current_saved_search, nil)
+      |> assign(:query_structure, QueryHelper.default_query())
+      |> push_patch(to: build_search_url(socket))
+
+    {:noreply, socket}
+  end
+
   defp load_and_filter_data(socket) do
     # Get page size from row_limit filter
     per_page = @page_size
@@ -704,8 +1212,54 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_page = socket.assigns.current_page
     offset = (current_page - 1) * per_page
 
-    # Build query with all filters applied at database level
-    query = build_filtered_query(socket.assigns.filters, date_range)
+    # Build query based on search mode
+    base_query = ReactiveProxy.Proxy.HttpExchange
+
+    {query, query_error} =
+      case socket.assigns.search_mode do
+        "advanced" ->
+          # Use advanced query builder
+          Logger.debug(
+            "[Search] Building advanced query from structure: #{inspect(socket.assigns.query_structure)}"
+          )
+
+          Logger.debug(
+            "[Search] About to call QueryBuilder.build_query with base_query=#{inspect(base_query)}"
+          )
+
+          result = QueryBuilder.build_query(base_query, socket.assigns.query_structure)
+          Logger.debug("[Search] QueryBuilder.build_query returned: #{inspect(result)}")
+
+          case result do
+            {:ok, advanced_query} ->
+              Logger.debug(
+                "[Search] Advanced query built successfully, query: #{inspect(advanced_query)}"
+              )
+
+              # Apply date range filter to advanced query
+              advanced_query_with_date =
+                case date_range do
+                  {from, to} when from != nil and to != nil ->
+                    Logger.debug("[Search] Applying date range to advanced query: #{from} to #{to}")
+                    import Ash.Query
+                    filter(advanced_query, requested_at >= ^from and requested_at <= ^to)
+
+                  {nil, nil} ->
+                    advanced_query
+                end
+
+              {advanced_query_with_date, nil}
+
+            {:error, error} ->
+              Logger.error("[Search] Advanced query build failed: #{inspect(error)}")
+              # Fall back to base query
+              {Ash.Query.new(base_query), error}
+          end
+
+        "simple" ->
+          # Use existing simple search filters
+          {build_filtered_query(socket.assigns.filters, date_range), nil}
+      end
 
     # Get current tenant from socket
     current_tenant = socket.assigns[:current_tenant]
@@ -714,39 +1268,50 @@ defmodule ReactiveProxyWeb.SearchLive do
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
     # Get total count (without pagination)
-    total_count =
+    {total_count, count_error} =
       case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 30_000) do
         {:ok, count} ->
-          count
+          {count, nil}
 
         {:error, error} ->
           Logger.error("[Search] Failed to count results: #{inspect(error)}")
-          0
+          {0, error}
       end
 
     # Get paginated results - need to load proxy_user relationship
     paginated_query =
       query
+      |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(per_page)
       |> Ash.Query.offset(offset)
       |> Ash.Query.load(:proxy_user)
 
-    exchanges =
+    {exchanges, read_error} =
       case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
         {:ok, results} ->
-          results
-          |> Enum.map(fn exchange ->
-            # Pass the exchange directly, just add proxy_user_name and expanded state
-            exchange
-            |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
-            |> Map.put(:expanded, false)
-          end)
-          # Apply filters that can't be done in database
-          |> apply_complex_filters(socket.assigns.filters)
+          results =
+            results
+            |> Enum.map(fn exchange ->
+              # Pass the exchange directly, just add proxy_user_name and expanded state
+              exchange
+              |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
+              |> Map.put(:expanded, false)
+            end)
+
+          # Apply complex filters only in simple mode
+          # (advanced mode already has all filters in the query)
+          filtered_results =
+            if socket.assigns.search_mode == "simple" do
+              apply_complex_filters(results, socket.assigns.filters)
+            else
+              results
+            end
+
+          {filtered_results, nil}
 
         {:error, error} ->
           Logger.error("[Search] Failed to load requests: #{inspect(error)}")
-          []
+          {[], error}
       end
 
     Logger.info(
@@ -757,13 +1322,35 @@ defmodule ReactiveProxyWeb.SearchLive do
     total_pages = max(1, div(total_count + per_page - 1, per_page))
     current_page = min(current_page, total_pages)
 
+    socket =
+      socket
+      |> stream(:http_exchanges, exchanges, reset: true)
+      |> assign(:total_count, total_count)
+      |> assign(:displayed_count, length(exchanges))
+      |> assign(:current_page, current_page)
+      |> assign(:total_pages, total_pages)
+      |> assign(:per_page, per_page)
+
+    # Add notification if any step failed
+    socket =
+      cond do
+        query_error ->
+          Logger.error("[Search] Query build failed, notifying user: #{inspect(query_error)}")
+          notify_error(socket, "Search query failed: #{query_error}")
+
+        count_error ->
+          Logger.error("[Search] Count query failed, notifying user: #{inspect(count_error)}")
+          notify_error(socket, "Failed to count results: #{inspect(count_error)}")
+
+        read_error ->
+          Logger.error("[Search] Read query failed, notifying user: #{inspect(read_error)}")
+          notify_error(socket, "Failed to load results: #{inspect(read_error)}")
+
+        true ->
+          socket
+      end
+
     socket
-    |> stream(:http_exchanges, exchanges, reset: true)
-    |> assign(:total_count, total_count)
-    |> assign(:displayed_count, length(exchanges))
-    |> assign(:current_page, current_page)
-    |> assign(:total_pages, total_pages)
-    |> assign(:per_page, per_page)
   end
 
   # Build a filtered query with all search filters applied at the database level
@@ -795,7 +1382,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       :protocol_negotiated,
       :alpn_protocol,
       :http2_stream_id,
-      :http2_multiplexed
+      :http2_multiplexed,
+      :client_ip,
+      :proxy_user_id
     ]
 
     # Add fields needed for filtering
@@ -1501,6 +2090,38 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # Build search URL with mode and query structure
+  defp build_search_url(socket) do
+    # Start with existing URL params to preserve them
+    existing_params = socket.assigns[:url_params] || %{}
+
+    params = %{
+      "search_tab" => socket.assigns.search_mode
+    }
+
+    # Add advanced query structure if in advanced mode
+    params =
+      if socket.assigns.search_mode == "advanced" do
+        encoded = QueryEncoder.encode(socket.assigns.query_structure)
+        Map.put(params, "advanced_query", encoded)
+      else
+        params
+      end
+
+    # Add time_range from filters if present
+    params =
+      if socket.assigns.filters["time_range"] not in [nil, ""] do
+        Map.put(params, "time_range", socket.assigns.filters["time_range"])
+      else
+        params
+      end
+
+    # Merge with existing params (new params take precedence)
+    combined_params = Map.merge(existing_params, params)
+
+    build_uri_with_all_params("/search", combined_params, %{})
+  end
+
   # Extract top-level domain from host
   defp extract_top_domain(host) when is_binary(host) do
     parts = String.split(host, ".")
@@ -1526,5 +2147,28 @@ defmodule ReactiveProxyWeb.SearchLive do
           Enum.slice(parts, -2, 2) |> Enum.join(".")
         end
     end
+  end
+
+  # Load saved searches for a tenant and user
+  # Returns both personal searches (user's own) and shared searches (tenant-wide)
+  defp load_saved_searches(nil, _user_id), do: []
+  defp load_saved_searches(_tenant_id, nil), do: []
+
+  defp load_saved_searches(tenant_id, user_id) when is_binary(tenant_id) and is_binary(user_id) do
+    import Ash.Query, only: [filter: 2, sort: 2]
+    import Ash.Expr
+
+    SavedSearch
+    |> Ash.Query.for_read(:read)
+    # Get searches that are either:
+    # 1. Created by this user in this tenant, OR
+    # 2. Shared searches in this tenant
+    |> filter(expr(tenant_id == ^tenant_id and (user_id == ^user_id or shared == true)))
+    |> sort(updated_at: :desc)
+    |> Ash.read!()
+  rescue
+    error ->
+      Logger.error("Failed to load saved searches: #{inspect(error)}")
+      []
   end
 end

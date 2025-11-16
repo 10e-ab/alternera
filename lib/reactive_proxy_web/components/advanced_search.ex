@@ -1,0 +1,513 @@
+defmodule ReactiveProxyWeb.Components.AdvancedSearch do
+  @moduledoc """
+  Advanced search query builder component.
+
+  Provides a visual interface for building complex search queries with:
+  - Multiple conditions with field/operator/value selectors
+  - AND/OR combinators
+  - NOT operators on conditions and groups
+  - Nested groups for complex logic
+  - Dynamic add/remove conditions and groups
+  """
+
+  use Phoenix.Component
+  use ReactiveProxyWeb.Components.MishkaComponents
+
+  alias ReactiveProxy.Search.QueryBuilder
+
+  @doc """
+  Renders the advanced search query builder.
+
+  ## Attributes
+
+    * `query` - The query structure map (required)
+    * `path` - The path to this group in the query structure (default: "")
+    * `depth` - Current nesting depth (default: 0)
+
+  ## Examples
+
+      <.advanced_search query={@query_structure} />
+
+  """
+  attr :query, :map, required: true
+  attr :path, :string, default: ""
+  attr :depth, :integer, default: 0
+
+  slot :time_range_filter, required: false
+
+  def advanced_search(assigns) do
+    ~H"""
+    <div class="advanced-search-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
+      <div class="mb-4">
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+          Advanced Search
+        </h3>
+        <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
+          Build complex queries with AND/OR logic and nested groups
+        </p>
+      </div>
+
+      <.query_group query={@query} path={@path} depth={@depth} />
+
+      <%= if @time_range_filter != [] do %>
+        <div class="mt-3">
+          <%= render_slot(@time_range_filter) %>
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a query group with combinator toggle, conditions, and nested groups.
+  """
+  attr :query, :map, required: true
+  attr :path, :string, required: true
+  attr :depth, :integer, default: 0
+
+  def query_group(assigns) do
+    conditions = Map.get(assigns.query, "conditions", [])
+    require Logger
+
+    Logger.debug(
+      "[AdvancedSearch] query_group rendering with #{length(conditions)} conditions: #{inspect(conditions)}"
+    )
+
+    assigns =
+      assigns
+      |> assign(:combinator, Map.get(assigns.query, "combinator", "and"))
+      |> assign(:not_flag, Map.get(assigns.query, "not", false))
+      |> assign(:enabled, Map.get(assigns.query, "enabled", true))
+      |> assign(:conditions, conditions)
+      |> assign(:groups, Map.get(assigns.query, "groups", []))
+      |> assign(:is_root, assigns.depth == 0)
+
+    ~H"""
+    <div
+      class={[
+        "query-group rounded-lg p-4 transition-opacity",
+        @depth > 0 && "mt-3 border-l-4 max-w-fit",
+        @enabled && @combinator == "and" && @depth > 0 &&
+          "border-blue-400 bg-blue-50 dark:bg-blue-900/20",
+        @enabled && @combinator == "or" && @depth > 0 &&
+          "border-green-400 bg-green-50 dark:bg-green-900/20",
+        !@enabled && @depth > 0 && "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
+        @is_root && "border border-gray-200 dark:border-gray-700"
+      ]}
+      id={"group-#{@path}"}
+    >
+      <%!-- Group header with enable/disable, combinator toggle and NOT toggle --%>
+      <div class="flex items-center gap-3 mb-3">
+        <%!-- Enable/disable checkbox (not for root) --%>
+        <label
+          :if={!@is_root}
+          class="flex items-center cursor-pointer"
+          title={if @enabled, do: "Disable this group", else: "Enable this group"}
+        >
+          <input
+            type="checkbox"
+            checked={@enabled}
+            phx-click="toggle_group_enabled"
+            phx-value-path={@path}
+            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          />
+        </label>
+
+        <%!-- Combinator toggle (AND/OR) --%>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="toggle_combinator"
+            phx-value-path={@path}
+            class={[
+              "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
+              @combinator == "and" &&
+                "bg-blue-600 text-white hover:bg-blue-700",
+              @combinator == "or" && "bg-green-600 text-white hover:bg-green-700"
+            ]}
+          >
+            {String.upcase(@combinator)}
+          </button>
+
+          <%!-- NOT toggle button --%>
+          <button
+            type="button"
+            phx-click="toggle_group_not"
+            phx-value-path={@path}
+            class={[
+              "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
+              @not_flag && "bg-red-600 text-white shadow-sm",
+              !@not_flag &&
+                "bg-gray-200 text-gray-500 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+            ]}
+            title={
+              if @not_flag,
+                do: "Click to remove NOT (negate group)",
+                else: "Click to add NOT (negate entire group)"
+            }
+          >
+            NOT
+          </button>
+        </div>
+
+        <%!-- Remove group button (not for root) --%>
+        <button
+          :if={!@is_root}
+          type="button"
+          phx-click="remove_group"
+          phx-value-path={@path}
+          class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+        >
+          Remove Group
+        </button>
+      </div>
+
+      <%!-- Conditions list - wrapped with Sortable hook --%>
+      <div
+        class="space-y-2"
+        id={"conditions-#{@path}"}
+        phx-hook="SortableConditions"
+        data-group-path={@path}
+      >
+        <.condition_row
+          :for={{condition, idx} <- Enum.with_index(@conditions)}
+          condition={condition}
+          path={@path}
+          index={idx}
+        />
+      </div>
+
+      <%!-- Nested groups --%>
+      <div :if={@groups != []} class="mt-3">
+        <.query_group
+          :for={{group, idx} <- Enum.with_index(@groups)}
+          query={group}
+          path={build_group_path(@path, idx)}
+          depth={@depth + 1}
+        />
+      </div>
+
+      <%!-- Add condition/group buttons --%>
+      <div class="flex gap-2 mt-3">
+        <button
+          type="button"
+          phx-click="add_condition"
+          phx-value-path={@path}
+          class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-gray-100 rounded-md font-medium transition-colors"
+        >
+          + Add Condition
+        </button>
+        <button
+          type="button"
+          phx-click="add_group"
+          phx-value-path={@path}
+          class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-gray-100 rounded-md font-medium transition-colors"
+        >
+          + Add Group
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a single condition row with field/operator/value selectors.
+  """
+  attr :condition, :map, required: true
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+
+  def condition_row(assigns) do
+    assigns =
+      assigns
+      |> assign(:field, Map.get(assigns.condition, "field", "url"))
+      |> assign(:operator, Map.get(assigns.condition, "operator", "contains"))
+      |> assign(:value, Map.get(assigns.condition, "value", ""))
+      |> assign(:enabled, Map.get(assigns.condition, "enabled", true))
+
+    # Get field configuration
+    fields = QueryBuilder.supported_fields()
+    field_config = Map.get(fields, assigns.field, %{operators: [], type: :string})
+
+    # Debug logging
+    require Logger
+    Logger.debug("Field: #{assigns.field}, Config: #{inspect(field_config)}")
+
+    assigns =
+      assigns
+      |> assign(:field_config, field_config)
+      |> assign(:available_operators, field_config[:operators] || [])
+      |> assign(:field_type, field_config[:type] || :string)
+      |> assign(:enum_values, field_config[:values] || [])
+
+    ~H"""
+    <div
+      class={[
+        "condition-row flex items-center gap-2 p-3 rounded-md border transition-colors cursor-move",
+        @enabled &&
+          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
+        !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
+      ]}
+      data-condition-index={@index}
+      data-condition-path={@path}
+      id={"condition-#{@path}-#{@index}"}
+    >
+      <%!-- Drag handle --%>
+      <div
+        class="drag-handle cursor-move text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+        title="Drag to reorder or move to another group"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          class="h-5 w-5"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+        >
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16" />
+        </svg>
+      </div>
+
+      <%!-- Enable/disable checkbox --%>
+      <label
+        class="flex items-center cursor-pointer"
+        title={if @enabled, do: "Disable this condition", else: "Enable this condition"}
+      >
+        <input
+          type="checkbox"
+          checked={@enabled}
+          phx-click="toggle_condition_enabled"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+        />
+      </label>
+
+      <%!-- Field selector --%>
+      <form phx-change="update_condition_field">
+        <input type="hidden" name="path" value={@path} />
+        <input type="hidden" name="index" value={@index} />
+        <select
+          name="field"
+          size="1"
+          class="w-40 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        >
+          <option
+            :for={{field_key, field_info} <- QueryBuilder.supported_fields()}
+            value={field_key}
+            selected={field_key == @field}
+          >
+            {field_info.label}
+          </option>
+        </select>
+      </form>
+
+      <%!-- Operator selector --%>
+      <form phx-change="update_condition_operator">
+        <input type="hidden" name="path" value={@path} />
+        <input type="hidden" name="index" value={@index} />
+        <select
+          name="operator"
+          size="1"
+          class="w-40 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          title={"Available operators: #{inspect(@available_operators)}"}
+        >
+          <option
+            :for={op <- @available_operators}
+            value={to_string(op)}
+            selected={to_string(op) == @operator}
+          >
+            {QueryBuilder.operator_label(to_string(op))}
+          </option>
+        </select>
+      </form>
+
+      <%!-- Value input --%>
+      <%= if @field_type == :json and @operator in ["eq", "not_eq"] do %>
+        <%!-- Two-field input for headers/query_params with eq/not_eq --%>
+        <form phx-change="update_condition_value">
+          <input type="hidden" name="path" value={@path} />
+          <input type="hidden" name="index" value={@index} />
+          <div class="flex gap-2 items-center">
+            <input
+              type="text"
+              name="key"
+              value={if is_map(@value), do: Map.get(@value, "key", ""), else: ""}
+              placeholder="Key (optional)"
+              class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            />
+            <span class="text-gray-500 dark:text-gray-400">=</span>
+            <input
+              type="text"
+              name="value_field"
+              value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
+              placeholder="Value (optional)"
+              class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            />
+          </div>
+        </form>
+      <% else %>
+        <%= if @field_type == :enum do %>
+        <%= if @operator in ["in", "not_in"] do %>
+          <%!-- Multi-select for 'in' and 'not_in' operators --%>
+          <form phx-change="update_condition_value">
+            <input type="hidden" name="path" value={@path} />
+            <input type="hidden" name="index" value={@index} />
+            <select
+              name="value[]"
+              multiple
+              class="w-48 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              size="3"
+            >
+              <option
+                :for={val <- @enum_values}
+                value={val}
+                selected={val in parse_multi_value(@value)}
+              >
+                {val}
+              </option>
+            </select>
+          </form>
+        <% else %>
+          <%!-- Single-select for 'eq' and 'not_eq' operators --%>
+          <form phx-change="update_condition_value">
+            <input type="hidden" name="path" value={@path} />
+            <input type="hidden" name="index" value={@index} />
+            <select
+              name="value"
+              size="1"
+              class="w-48 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            >
+              <option value="">Select...</option>
+              <option :for={val <- @enum_values} value={val} selected={val == @value}>
+                {val}
+              </option>
+            </select>
+          </form>
+        <% end %>
+      <% else %>
+        <%!-- Text/Number input --%>
+        <form phx-change="update_condition_value">
+          <input type="hidden" name="path" value={@path} />
+          <input type="hidden" name="index" value={@index} />
+          <input
+            type={if @field_type == :integer, do: "number", else: "text"}
+            name="value"
+            value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
+            placeholder={get_placeholder(@field_type, @operator)}
+            size={max(20, String.length((if is_map(@value), do: Map.get(@value, "value", ""), else: @value) || ""))}
+            class="min-w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+        </form>
+        <% end %>
+      <% end %>
+
+      <%!-- Remove button --%>
+      <button
+        type="button"
+        phx-click="remove_condition"
+        phx-value-path={@path}
+        phx-value-index={@index}
+        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
+        title="Remove condition"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            d="M6 18L18 6M6 6l12 12"
+          />
+        </svg>
+      </button>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders include/exclude filter buttons for a field value.
+
+  ## Attributes
+
+    * `field` - The field name (e.g., "url", "method")
+    * `value` - The value to filter on
+    * `key` - Optional key for headers/query_params (e.g., header name)
+    * `event` - Optional event name (default: "add_filter")
+  """
+  attr :field, :string, required: true
+  attr :value, :string, required: true
+  attr :key, :string, default: nil
+  attr :event, :string, default: "add_filter"
+
+  def filter_buttons(assigns) do
+    # Determine the appropriate operators based on field type
+    {include_op, exclude_op} =
+      case assigns.field do
+        field when field in ["request_body", "response_body"] ->
+          {"contains", "not_contains"}
+
+        _ ->
+          {"eq", "not_eq"}
+      end
+
+    assigns = assign(assigns, include_op: include_op, exclude_op: exclude_op)
+
+    ~H"""
+    <div class="flex items-center gap-1">
+      <button
+        type="button"
+        phx-click={@event}
+        phx-value-field={@field}
+        phx-value-filter-key={if @key, do: @key, else: ""}
+        phx-value-filter-value={@value}
+        phx-value-operator={@include_op}
+        class="inline-flex items-center p-1 text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors duration-150"
+        title={"Include: add filter for this #{@field}"}
+      >
+        <.icon name="hero-plus-circle" class="w-4 h-4" />
+      </button>
+      <button
+        type="button"
+        phx-click={@event}
+        phx-value-field={@field}
+        phx-value-filter-key={if @key, do: @key, else: ""}
+        phx-value-filter-value={@value}
+        phx-value-operator={@exclude_op}
+        class="inline-flex items-center p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors duration-150"
+        title={"Exclude: add NOT filter for this #{@field}"}
+      >
+        <.icon name="hero-minus-circle" class="w-4 h-4" />
+      </button>
+    </div>
+    """
+  end
+
+  # Helper function to build group path
+  defp build_group_path("", idx), do: "groups.#{idx}"
+  defp build_group_path(path, idx), do: "#{path}.groups.#{idx}"
+
+  # Helper function to parse multi-value (comma-separated or list)
+  defp parse_multi_value(value) when is_list(value), do: value
+
+  defp parse_multi_value(value) when is_binary(value) do
+    value
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp parse_multi_value(_), do: []
+
+  # Helper function to get placeholder text based on field type and operator
+  defp get_placeholder(:string, "contains"), do: "Enter text to search for..."
+  defp get_placeholder(:string, "not_contains"), do: "Enter text to exclude..."
+  defp get_placeholder(:string, "eq"), do: "Enter exact value..."
+  defp get_placeholder(:string, "starts_with"), do: "Starts with..."
+  defp get_placeholder(:string, "ends_with"), do: "Ends with..."
+  defp get_placeholder(:integer, "in"), do: "Enter values separated by commas"
+  defp get_placeholder(:integer, "not_in"), do: "Enter values separated by commas"
+  defp get_placeholder(:integer, _), do: "Enter number..."
+  defp get_placeholder(:json, _), do: "Enter search text..."
+  defp get_placeholder(:text, _), do: "Enter text to search..."
+  defp get_placeholder(_, _), do: "Enter value..."
+end

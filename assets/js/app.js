@@ -21,6 +21,7 @@ import "phoenix_html";
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
+import Sortable from "sortablejs";
 
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
@@ -764,6 +765,54 @@ const CopyContent = {
 // Unified CopyContent hook is used for all copy functionality
 // Old ClipboardHook and CopyBodyContentHook have been removed
 
+// Sortable Hook for drag and drop reordering of conditions in advanced search
+const SortableConditions = {
+  mounted() {
+    const hook = this;
+    const groupPath = this.el.dataset.groupPath;
+
+    new Sortable(this.el, {
+      group: 'conditions',  // Enable cross-group dragging
+      animation: 150,
+      delay: 100,
+      handle: '.drag-handle',  // Only allow dragging from the drag handle
+      draggable: '.condition-row',  // Only these elements are draggable
+      ghostClass: 'opacity-50',  // Class for the drop placeholder
+      dragClass: 'opacity-75',  // Class for the item being dragged
+      forceFallback: true,
+
+      onEnd: function(evt) {
+        const oldIndex = evt.oldIndex;
+        const newIndex = evt.newIndex;
+        const fromContainer = evt.from;
+        const toContainer = evt.to;
+
+        // Get paths from the containers
+        const fromPath = fromContainer.dataset.groupPath;
+        const toPath = toContainer.dataset.groupPath;
+
+        // Check if moved between groups or within same group
+        if (fromPath !== toPath) {
+          // Cross-group move
+          hook.pushEvent("move_condition", {
+            from_path: fromPath,
+            to_path: toPath,
+            from_index: oldIndex,
+            to_index: newIndex
+          });
+        } else if (oldIndex !== newIndex) {
+          // Same group reorder
+          hook.pushEvent("reorder_condition", {
+            path: fromPath,
+            from_index: oldIndex,
+            to_index: newIndex
+          });
+        }
+      }
+    });
+  }
+};
+
 // Modal Hook to handle reactive show/hide
 const ModalHook = {
   mounted() {
@@ -867,6 +916,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Notification: NotificationHook,
     CopyContent: CopyContent,
     Modal: ModalHook,
+    SortableConditions: SortableConditions,
   },
 });
 // Show progress bar on live navigation and form submits

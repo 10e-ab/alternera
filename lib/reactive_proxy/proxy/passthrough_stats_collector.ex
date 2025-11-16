@@ -283,6 +283,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     stats
   end
 
+  defp update_host_count(hosts, host_or_nil, reason)
+
   defp update_host_count(hosts, nil, _reason), do: hosts
 
   defp update_host_count(hosts, host, reason) do
@@ -916,12 +918,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end)
   end
 
-  defp get_historical_hosts_from_db_with_time_range(
-         tenant_id,
-         start_time,
-         end_time,
-         _reason_filter
-       ) do
+  defp get_historical_hosts_from_db_with_time_range(tenant_id, start_time, end_time, _reason_filter) do
     # Query database for historical data within time range
     import Ash.Query
 

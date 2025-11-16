@@ -403,16 +403,37 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
                   {@request.url}
                 </p>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-url-#{@request.id}"}
-                  data-copy-text={@request.url}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy URL to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
+                <div class="flex items-center gap-1 flex-shrink-0">
+                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    field="url"
+                    value={@request.url}
+                    event="add_filter"
+                  />
+                  <button
+                    type="button"
+                    phx-hook="CopyContent"
+                    id={"copy-url-#{@request.id}"}
+                    data-copy-text={@request.url}
+                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                    title="Copy URL to clipboard"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Method:</span>
+              <div class="mt-1 flex items-center gap-2">
+                <.method_badge method={@request.method} />
+                <div class="flex items-center gap-1 flex-shrink-0">
+                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    field="method"
+                    value={@request.method}
+                    event="add_filter"
+                  />
+                </div>
               </div>
             </div>
 
@@ -427,10 +448,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <div :if={@request.client_ip}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP:</span>
-              <div class="mt-1">
+              <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
                   {@request.client_ip}
                 </p>
+                <div class="flex items-center gap-1 flex-shrink-0">
+                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    field="client_ip"
+                    value={@request.client_ip}
+                    event="add_filter"
+                  />
+                </div>
               </div>
             </div>
 
@@ -459,12 +487,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
-            <div :if={Map.get(@request, :proxy_user_name)}>
+            <div :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
-              <div class="mt-1">
+              <div class="mt-1 flex items-center gap-2">
                 <p class="text-sm text-gray-600 dark:text-gray-400">
                   {@request.proxy_user_name}
                 </p>
+                <div class="flex items-center gap-1 flex-shrink-0">
+                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    field="proxy_user_name"
+                    value={@request.proxy_user_name}
+                    event="add_filter"
+                  />
+                </div>
               </div>
             </div>
 
@@ -496,6 +531,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 >
                   <.icon name="hero-clipboard-document" class="w-4 h-4" />
                 </button>
+                <div class="flex items-center gap-1 flex-shrink-0">
+                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    field="id"
+                    value={@request.id}
+                    event="add_filter"
+                  />
+                </div>
               </div>
             </div>
             
@@ -612,7 +654,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values --%>
                       <%= for single_value <- value do %>
-                        <div class="flex items-start">
+                        <div class="flex items-start gap-2">
                           <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                             {key}:
                           </dt>
@@ -624,11 +666,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           ]}>
                             {single_value}
                           </dd>
+                          <div class="flex items-center gap-1 flex-shrink-0">
+                            <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                              field="headers"
+                              key={key}
+                              value={single_value}
+                              event="add_filter"
+                            />
+                          </div>
                         </div>
                       <% end %>
                     <% else %>
                       <%!-- Handle single value headers --%>
-                      <div class="flex items-start">
+                      <div class="flex items-start gap-2">
                         <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                           {key}:
                         </dt>
@@ -640,6 +690,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         ]}>
                           {value}
                         </dd>
+                        <div class="flex items-center gap-1 flex-shrink-0">
+                          <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                            field="headers"
+                            key={key}
+                            value={value}
+                            event="add_filter"
+                          />
+                        </div>
                       </div>
                     <% end %>
                   <% end %>
@@ -680,7 +738,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           :query_params
                         )
                     }
-                    class="flex items-start"
+                    class="flex items-start gap-2"
                   >
                     <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
                       {key}:
@@ -693,6 +751,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     ]}>
                       {value}
                     </dd>
+                    <div class="flex items-center gap-1 flex-shrink-0">
+                      <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                        field="query_params"
+                        key={key}
+                        value={value}
+                        event="add_filter"
+                      />
+                    </div>
                   </div>
                 </dl>
               </div>
@@ -741,8 +807,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <div class="grid grid-cols-1 gap-4">
               <div>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
-                <div class="mt-1">
+                <div class="mt-1 flex items-center gap-2">
                   <.status_badge status_code={@response.status_code} />
+                  <div class="flex items-center gap-1 flex-shrink-0">
+                    <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                      field="status_code"
+                      value={to_string(@response.status_code)}
+                      event="add_filter"
+                    />
+                  </div>
                 </div>
               </div>
               <div>
@@ -1903,14 +1976,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     rule_ids = get_applied_rule_ids(exchange)
     Logger.debug("get_applied_rules_info: rule_ids = #{inspect(rule_ids)}")
 
-    result = Enum.map(rule_ids, &fetch_rule_info/1)
+    # Get tenant_id from exchange for multi-tenant rule lookup
+    tenant_id = Map.get(exchange, :tenant_id)
+
+    result = Enum.map(rule_ids, &fetch_rule_info(&1, tenant_id))
     Logger.debug("get_applied_rules_info: result = #{inspect(result)}")
 
     result
   end
 
-  defp fetch_rule_info(rule_id) do
-    Logger.debug("fetch_rule_info: Fetching rule #{rule_id}")
+  defp fetch_rule_info(rule_id, tenant_id) do
+    Logger.debug("fetch_rule_info: Fetching rule #{rule_id} for tenant #{tenant_id}")
 
     # Try to fetch the rule info from cache or database
     case get_cached_rule_info(rule_id) do
@@ -1918,8 +1994,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         Logger.debug("fetch_rule_info: Rule #{rule_id} not in cache, fetching from database")
 
         # If not in cache, try to fetch from database
-        # Use authorize?: false to bypass authorization
-        case ReactiveProxy.RoutingRules.get_rule(rule_id, authorize?: false) do
+        # Use authorize?: false to bypass authorization, and pass tenant
+        case ReactiveProxy.RoutingRules.get_rule(rule_id, authorize?: false, tenant: tenant_id) do
           {:ok, rule} ->
             Logger.debug("fetch_rule_info: Found rule #{rule_id} - name: #{rule.name}")
 
