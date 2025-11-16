@@ -360,6 +360,17 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     _ -> :no_match
   end
 
+  defp evaluate_condition(%{"type" => "boolean", "field" => field, "value" => expected_value}, request) do
+    actual_value = get_boolean_field(field, request)
+    expected_bool = parse_boolean(expected_value)
+
+    if actual_value == expected_bool do
+      {:match, %{boolean: %{field: field, expected: expected_bool, actual: actual_value}}}
+    else
+      :no_match
+    end
+  end
+
   defp evaluate_condition(condition, _request) do
     Logger.debug("Unknown condition type: #{inspect(condition)}")
     # Unknown conditions don't match
@@ -489,6 +500,41 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp normalize_headers(headers) do
     HttpUtils.normalize_headers(headers)
   end
+
+  # Helper function to get boolean field value from request
+  defp get_boolean_field("ssl", request) do
+    # Check if request is over HTTPS/SSL
+    scheme = request[:scheme] || "http"
+    String.downcase(to_string(scheme)) == "https"
+  end
+
+  defp get_boolean_field("has_request_body", request) do
+    # Check if request has a body
+    body = request[:body] || request[:request_body]
+    body != nil and body != ""
+  end
+
+  defp get_boolean_field("has_query_params", request) do
+    # Check if request has query parameters
+    query_string = request[:query_string] || ""
+    query_string != nil and query_string != ""
+  end
+
+  defp get_boolean_field(_field, _request) do
+    # Unknown field defaults to false
+    false
+  end
+
+  # Helper function to parse boolean value
+  defp parse_boolean(true), do: true
+  defp parse_boolean(false), do: false
+  defp parse_boolean("true"), do: true
+  defp parse_boolean("false"), do: false
+  defp parse_boolean(1), do: true
+  defp parse_boolean(0), do: false
+  defp parse_boolean("1"), do: true
+  defp parse_boolean("0"), do: false
+  defp parse_boolean(_), do: false
 
   @doc """
   Initializes the ETS cache for compiled patterns.

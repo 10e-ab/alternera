@@ -464,7 +464,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         class="inline-flex items-center p-1 text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors duration-150"
         title={"Include: add filter for this #{@field}"}
       >
-        <.icon name="hero-plus-circle" class="w-4 h-4" />
+        <.icon name="hero-check-circle" class="w-4 h-4" />
       </button>
       <button
         type="button"
@@ -476,7 +476,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         class="inline-flex items-center p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors duration-150"
         title={"Exclude: add NOT filter for this #{@field}"}
       >
-        <.icon name="hero-minus-circle" class="w-4 h-4" />
+        <.icon name="hero-x-circle" class="w-4 h-4" />
       </button>
     </div>
     """

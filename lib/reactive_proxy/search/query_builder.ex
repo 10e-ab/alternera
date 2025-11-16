@@ -1018,11 +1018,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         values: ["HTTP/1.0", "HTTP/1.1", "HTTP/2"],
         label: "Client Protocol"
       },
-      "proxy_user" => %{
-        type: :string,
-        operators: [:contains, :not_contains, :eq, :not_eq],
-        label: "Proxy User"
-      },
       "exchange_id" => %{
         type: :string,
         operators: [:eq, :not_eq],
