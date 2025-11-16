@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
   - `masking_enabled` - Whether to mask sensitive data
   - `mask_headers` - List of header names to mask
   - `mask_query_params` - List of query param names to mask
+  - `tenant_id` - Tenant ID for data masking
   - `id` - Optional table ID
   """
   attr :stream, :any, required: true
@@ -36,6 +37,7 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
   attr :masking_enabled, :boolean, default: false
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
+  attr :tenant_id, :string, default: nil
   attr :id, :string, default: "mocks-stream"
 
   def mock_table(assigns) do
@@ -197,6 +199,7 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
                     masking_enabled={@masking_enabled}
                     mask_headers={@mask_headers}
                     mask_query_params={@mask_query_params}
+                    tenant_id={@tenant_id}
                   />
                 </div>
               </td>
@@ -220,6 +223,7 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
   attr :masking_enabled, :boolean, default: false
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
+  attr :tenant_id, :string, default: nil
 
   def mock_details(assigns) do
     ~H"""
@@ -350,7 +354,7 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
               </span>
               <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data(@mock.request_headers, @masking_enabled, :headers) do %>
+                  <%= for {key, value} <- mask_sensitive_data(@mock.request_headers, @masking_enabled, :headers, @tenant_id) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values --%>
                       <%= for single_value <- value do %>
@@ -400,7 +404,12 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
                   <div
                     :for={
                       {key, value} <-
-                        mask_sensitive_data(@mock.query_params, @masking_enabled, :query_params)
+                        mask_sensitive_data(
+                          @mock.query_params,
+                          @masking_enabled,
+                          :query_params,
+                          @tenant_id
+                        )
                     }
                     class="flex"
                   >
@@ -457,7 +466,7 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
               </span>
               <div class="mt-1 bg-gray-50 dark:bg-gray-800 rounded p-3 max-h-48 overflow-y-auto">
                 <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data(@mock.response_headers, @masking_enabled, :headers) do %>
+                  <%= for {key, value} <- mask_sensitive_data(@mock.response_headers, @masking_enabled, :headers, @tenant_id) do %>
                     <%= if is_list(value) do %>
                       <%!-- Handle headers with multiple values (like Set-Cookie) --%>
                       <%= for single_value <- value do %>
@@ -586,22 +595,22 @@ defmodule ReactiveProxyWeb.Components.MockDetailsComponents do
   defp show_value(value), do: to_string(value)
 
   # Helper functions for masking - using DataMasker like proxy_request_components
-  defp mask_sensitive_data(data, true, :headers) when is_map(data) do
+  defp mask_sensitive_data(data, true, :headers, tenant_id) when is_map(data) do
     # When masking is enabled for headers, use DataMasker
-    DataMasker.mask_headers(data)
+    DataMasker.mask_headers(data, tenant_id)
   end
 
-  defp mask_sensitive_data(data, true, :query_params) when is_map(data) do
+  defp mask_sensitive_data(data, true, :query_params, tenant_id) when is_map(data) do
     # When masking is enabled for query params, use DataMasker
-    DataMasker.mask_query_params(data)
+    DataMasker.mask_query_params(data, tenant_id)
   end
 
-  defp mask_sensitive_data(data, false, _type) when is_map(data) do
+  defp mask_sensitive_data(data, false, _type, _tenant_id) when is_map(data) do
     # When masking is disabled, return data as-is
     data
   end
 
-  defp mask_sensitive_data(data, _, _), do: data
+  defp mask_sensitive_data(data, _, _, _), do: data
 
   defp is_masked_value?(value) do
     # Use DataMasker's mask value

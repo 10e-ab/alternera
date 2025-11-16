@@ -19,11 +19,13 @@ defmodule ReactiveProxyWeb.MocksLive do
   def mount(params, _session, socket) do
     Logger.info("[Mocks] Mounting MocksLive")
 
+    current_user = socket.assigns[:current_user]
+    tenant_id = current_user && current_user.current_tenant_id
+
     # Load settings for timezone and masking
-    # Note: MocksLive uses default/legacy settings (no multitenancy)
     timezone = Settings.default_timezone()
-    mask_headers = Settings.get_mask_headers()
-    mask_query_params = Settings.get_mask_query_params()
+    mask_headers = Settings.get_mask_headers(tenant_id)
+    mask_query_params = Settings.get_mask_query_params(tenant_id)
 
     # Initialize filters - load from URL params if present
     initial_filters = %{
@@ -50,6 +52,7 @@ defmodule ReactiveProxyWeb.MocksLive do
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
       |> assign(:timezone, timezone)
+      |> assign(:tenant_id, tenant_id)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, active_count)

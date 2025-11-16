@@ -1,0 +1,182 @@
+defmodule ReactiveProxy.Testing.TestExecution do
+  @moduledoc """
+  Records the execution of a test (mock or assert) against a request.
+  Tracks match information, execution results, and performance metrics.
+  """
+
+  use Ash.Resource,
+    otp_app: :reactive_proxy,
+    domain: ReactiveProxy.Testing,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "test_executions"
+    repo ReactiveProxy.Repo
+  end
+
+  code_interface do
+    domain ReactiveProxy.Testing
+    define :create
+    define :read
+    define :list_by_test
+    define :list_by_tenant
+    define :list_recent
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :test_id,
+        :http_exchange_id,
+        :match_type,
+        :matched_conditions,
+        :execution_type,
+        :execution_result,
+        :assertion_results,
+        :failure_reason,
+        :matching_duration_ms,
+        :execution_duration_ms,
+        :response_time_ms,
+        :request_snapshot
+      ]
+    end
+
+    read :list_by_test do
+      argument :test_id, :uuid, allow_nil?: false
+
+      filter expr(test_id == ^arg(:test_id))
+
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :list_by_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :list_recent do
+      argument :limit, :integer, default: 100
+
+      prepare build(sort: [inserted_at: :desc], limit: arg(:limit))
+    end
+  end
+
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can view all executions
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Users can view executions in their tenant
+    policy action_type(:read) do
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id)
+                     )
+                   )
+    end
+
+    # For create, handled by multitenancy
+    policy action_type(:create) do
+      authorize_if always()
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    # Match information
+    attribute :match_type, :atom do
+      allow_nil? false
+      constraints one_of: [:header, :conditions]
+      description "How the test was matched - via header or conditions"
+    end
+
+    attribute :matched_conditions, :map do
+      default %{}
+      description "Details of which conditions matched"
+    end
+
+    # Execution details
+    attribute :execution_type, :atom do
+      allow_nil? false
+      constraints one_of: [:mock, :assert]
+      description "Type of test execution"
+    end
+
+    attribute :execution_result, :atom do
+      allow_nil? false
+      constraints one_of: [:success, :failure, :error]
+      description "Result of the execution"
+    end
+
+    # Assertion details
+    attribute :assertion_results, :map do
+      default %{}
+      description "Individual assertion results for assert-type tests"
+    end
+
+    attribute :failure_reason, :string do
+      description "Human-readable failure explanation"
+    end
+
+    # Performance metrics
+    attribute :matching_duration_ms, :integer do
+      description "Time taken to match the test in milliseconds"
+    end
+
+    attribute :execution_duration_ms, :integer do
+      description "Time taken to execute the test in milliseconds"
+    end
+
+    attribute :response_time_ms, :integer do
+      description "Actual response time for assert-type tests"
+    end
+
+    # Request snapshot
+    attribute :request_snapshot, :map do
+      default %{}
+      description "Snapshot of key request details for debugging"
+    end
+
+    create_timestamp :inserted_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+    end
+
+    belongs_to :test, ReactiveProxy.Testing.Test do
+      allow_nil? false
+    end
+
+    belongs_to :http_exchange, ReactiveProxy.Proxy.HttpExchange do
+      description "The HTTP exchange this execution relates to"
+    end
+  end
+
+  calculations do
+    calculate :test_name, :string, expr(test.name)
+    calculate :test_type, :atom, expr(test.type)
+  end
+end

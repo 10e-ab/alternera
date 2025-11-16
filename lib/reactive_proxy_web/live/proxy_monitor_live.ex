@@ -966,7 +966,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  @impl true
   # Handler for new requests (pending - no response yet)
 
   # Handler for the new combined exchange message from HttpExchangeRecorder
@@ -1532,7 +1531,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Removed unused batch processing functions (process_batch_update, process_requests, process_responses)
 
-  @impl true
   def handle_info({:apply_filters, _filters_from_message}, socket) do
     # Use the filters from the socket assigns, not the ones from the message
     # because the socket may have been updated multiple times during the debounce period
@@ -3495,7 +3493,55 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  def handle_event("add_to_mocks", %{"request-id" => request_id}, socket) do
+  # Handle add_to_tests from Actions dropdown (sends request_id with underscore)
+  def handle_event("add_to_tests", %{"request_id" => request_id}, socket) do
+    handle_add_to_tests(request_id, socket)
+  end
+
+  # Handle add_to_tests from old format (sends request-id with hyphen)
+  def handle_event("add_to_tests", %{"request-id" => request_id}, socket) do
+    handle_add_to_tests(request_id, socket)
+  end
+
+  # Convert headers map to structured list with auto_managed flags
+  # Auto-managed/illegal headers are included but disabled and cannot be enabled
+  defp convert_headers_to_structured_list(headers) when is_map(headers) do
+    # List of headers that should not be manually managed
+    illegal_headers = [
+      "content-length",
+      "transfer-encoding",
+      "date",
+      "connection",
+      "keep-alive",
+      "host",
+      "upgrade",
+      "te",
+      "trailer",
+      "proxy-connection",
+      "proxy-authenticate",
+      "proxy-authorization"
+    ]
+
+    headers
+    |> Enum.with_index()
+    |> Enum.map(fn {{name, value}, idx} ->
+      is_illegal = String.downcase(name) in illegal_headers
+
+      {Integer.to_string(idx),
+       %{
+         "name" => name,
+         "value" => value,
+         # Illegal headers are disabled by default
+         "enabled" => !is_illegal,
+         "auto_managed" => is_illegal
+       }}
+    end)
+    |> Map.new()
+  end
+
+  defp convert_headers_to_structured_list(_headers), do: %{}
+
+  defp handle_add_to_tests(request_id, socket) do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -3506,14 +3552,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       {:ok, exchange} ->
         # Check if the exchange has a response (status_code present)
         if exchange.status_code do
-          # Create mock from exchange data
-          mock_params = %{
+          # Create test (defaulting to mock type) from exchange data
+          # Strip query parameters from URL for cleaner test name
+          url_without_query = exchange.url |> String.split("?") |> List.first()
+
+          test_params = %{
             tenant_id: tenant_id,
-            name: nil,
-            description: nil,
+            name: "Test from #{exchange.method} #{url_without_query}",
+            description: "Created from request #{exchange.id}",
             enabled: true,
-            method: exchange.method,
-            url: exchange.url,
+            # Default to mock type
+            type: :mock,
+            priority: 100,
+            method: exchange.method || "GET",
+            # Start with no conditions, we'll add them after creation
+            conditions: %{},
             request_headers: exchange.request_headers,
             query_params: exchange.query_params,
             request_text_body: exchange.request_text_body,
@@ -3524,7 +3577,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             request_storage_type: exchange.request_storage_type,
             request_is_truncated: exchange.request_is_truncated,
             status_code: exchange.status_code,
-            response_headers: exchange.response_headers,
+            response_headers: convert_headers_to_structured_list(exchange.response_headers),
             response_text_body: exchange.response_text_body,
             response_binary_body: exchange.response_binary_body,
             response_body_file_path: exchange.response_body_file_path,
@@ -3533,25 +3586,103 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             response_storage_type: exchange.response_storage_type,
             response_is_truncated: exchange.response_is_truncated,
             response_time_ms: exchange.response_time_ms,
+            # No delay by default
+            response_delay_ms: 0,
+            # Empty for mock type
+            assertions: %{},
             client_ip: exchange.client_ip,
             user_agent: exchange.user_agent,
             created_from_request_id: exchange.id
           }
 
-          case ReactiveProxy.Proxy.Mock.create(mock_params,
+          case Ash.create(ReactiveProxy.Testing.Test, test_params,
                  actor: current_user,
-                 tenant: tenant_id
+                 tenant: tenant_id,
+                 authorize?: true
                ) do
-            {:ok, _mock} ->
-              socket = notify_success(socket, "Mock created successfully")
-              {:noreply, socket}
+            {:ok, created_test} ->
+              # Build conditions: URL + any reactive-proxy-* headers
+              # Start with URL condition
+              base_conditions = %{
+                "0" => %{
+                  "type" => "url",
+                  "operator" => "equals_without_query",
+                  "pattern" => exchange.url || "/"
+                }
+              }
 
-            {:error, _changeset} ->
-              socket = notify_error(socket, "Failed to create mock")
+              # Add header conditions for any reactive-proxy-* headers
+              request_headers = exchange.request_headers || %{}
+
+              reactive_headers =
+                request_headers
+                |> Enum.filter(fn {key, _value} ->
+                  String.downcase(key) |> String.starts_with?("reactive-proxy-")
+                end)
+                |> Enum.with_index(1)
+                |> Enum.map(fn {{key, value}, index} ->
+                  {Integer.to_string(index),
+                   %{
+                     "type" => "header",
+                     "field" => key,
+                     "operator" => "equals",
+                     "value" => value
+                   }}
+                end)
+                |> Map.new()
+
+              updated_conditions = Map.merge(base_conditions, reactive_headers)
+
+              case Ash.update(created_test, %{"conditions" => updated_conditions},
+                     actor: current_user,
+                     tenant: tenant_id,
+                     authorize?: true
+                   ) do
+                {:ok, updated_test} ->
+                  header_count = map_size(reactive_headers)
+
+                  condition_desc =
+                    if header_count > 0 do
+                      "URL + #{header_count} header condition(s)"
+                    else
+                      "URL condition"
+                    end
+
+                  # Create a notification with a link to edit the test
+                  message = "Test created with #{condition_desc}"
+
+                  socket =
+                    socket
+                    |> put_flash(:info, message)
+                    |> push_event("notification", %{
+                      type: "success",
+                      message: message,
+                      link: "/tests/#{updated_test.id}/edit",
+                      link_text: "Edit test",
+                      duration: 10000
+                    })
+
+                  {:noreply, socket}
+
+                {:error, update_error} ->
+                  Logger.error(
+                    "[ProxyMonitorLive] Failed to update test conditions: #{inspect(update_error)}"
+                  )
+
+                  # Still created successfully, just without the condition
+                  socket =
+                    notify_success(socket, "Test created (without conditions)")
+
+                  {:noreply, socket}
+              end
+
+            {:error, error} ->
+              Logger.error("[ProxyMonitorLive] Failed to create test: #{inspect(error)}")
+              socket = notify_error(socket, "Failed to create test")
               {:noreply, socket}
           end
         else
-          socket = notify_error(socket, "Request must have a response to create a mock")
+          socket = notify_error(socket, "Request must have a response to create a test")
           {:noreply, socket}
         end
 
@@ -4042,6 +4173,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :proxy_user_id,
       :rules_applied,
       :applied_rule_ids,
+      :rule_evaluation_mode,
+      :rule_evaluation_time_us,
+      :compiled_rules_version,
+      :test_executed,
+      :executed_test_id,
       :protocol_version,
       :client_protocol,
       :protocol_negotiated,
@@ -6214,7 +6350,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  :rule_evaluation_time_us,
                  :rule_evaluation_mode,
                  :request_body_decompressed,
-                 :response_body_decompressed
+                 :response_body_decompressed,
+                 :test_executed,
+                 :executed_test_id
                ],
                load_opts
              ) do
@@ -6880,15 +7018,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp process_new_exchange(socket, temp_request_id, exchange) do
+    Logger.debug(
+      "[ProxyMonitor] process_new_exchange called - exchange_id: #{exchange.id}, temp_request_id: #{inspect(temp_request_id)}, test_executed: #{Map.get(exchange, :test_executed, false)}"
+    )
+
     # Skip if paused, wrong tab, or wrong page
     cond do
       socket.assigns.paused ->
+        Logger.debug("[ProxyMonitor] Skipping - paused")
         socket
 
       socket.assigns.active_tab != "recorded" ->
+        Logger.debug("[ProxyMonitor] Skipping - wrong tab: #{socket.assigns.active_tab}")
         socket
 
       socket.assigns.recorded_page != 1 ->
+        Logger.debug("[ProxyMonitor] Skipping - wrong page: #{socket.assigns.recorded_page}")
         socket
 
       true ->
@@ -6905,10 +7050,32 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
         # Check filters against the real database ID (exchange.id)
         if passes_all_filters(updated_exchange, socket.assigns.filters) do
-          # Update the existing row - LiveView uses row_id for DOM matching (via stream_configure)
+          Logger.debug(
+            "[ProxyMonitor] Inserting exchange into stream - test_executed: #{Map.get(updated_exchange, :test_executed)}, executed_test_id: #{inspect(Map.get(updated_exchange, :executed_test_id))}"
+          )
+
+          Logger.debug("[ProxyMonitor] Exchange keys: #{inspect(Map.keys(updated_exchange))}")
+
+          # For mocked exchanges (where temp_request_id == exchange.id), there's no pending request
+          # so we need to insert at position 0 instead of trying to update a non-existent row
+          # Compare as strings since exchange.id might be Ash UUID and temp_request_id is string
+          is_mocked = to_string(temp_request_id) == to_string(exchange.id)
+
+          socket =
+            if is_mocked do
+              Logger.debug("[ProxyMonitor] Mocked exchange - inserting at top")
+
+              socket
+              |> stream_insert(:http_exchanges, updated_exchange, at: 0, limit: @page_size)
+            else
+              # Normal exchange - update the existing pending request row
+              socket
+              |> stream_insert(:http_exchanges, updated_exchange, limit: @page_size)
+            end
+
           socket
-          |> stream_insert(:http_exchanges, updated_exchange, limit: @page_size)
         else
+          Logger.debug("[ProxyMonitor] Exchange filtered out")
           # Remove the temporary request since the complete exchange doesn't pass filters
           # Note: still need to delete by id since the initial request used id
           stream_delete(socket, :http_exchanges, %{id: temp_request_id})

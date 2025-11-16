@@ -1,0 +1,379 @@
+<Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+  <div class="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div class="w-full px-4 py-2">
+      <div class="mb-4">
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+          Test Management
+        </h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Manage test mocks and assertions for API testing
+        </p>
+      </div>
+
+      <%!-- Filter Panel --%>
+      <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+        <.form for={@filter_form} phx-change="update_filters" phx-submit="search" id="filter-form">
+          <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
+            <%!-- All Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Search
+              </label>
+              <input
+                type="text"
+                name="filters[all]"
+                value={@filters["all"] || ""}
+                placeholder="Search all fields..."
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Name Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Name/Description
+              </label>
+              <input
+                type="text"
+                name="filters[name]"
+                value={@filters["name"] || ""}
+                placeholder="Search name..."
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Type Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Type
+              </label>
+              <select
+                name="filters[type]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="all" selected={@filters["type"] == "all"}>All</option>
+                <option value="mock" selected={@filters["type"] == "mock"}>Mock</option>
+                <option value="assert" selected={@filters["type"] == "assert"}>Assert</option>
+              </select>
+            </div>
+
+            <%!-- Enabled Filter --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Status
+              </label>
+              <select
+                name="filters[enabled]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="all" selected={@filters["enabled"] == "all"}>All</option>
+                <option value="enabled" selected={@filters["enabled"] == "enabled"}>
+                  Enabled
+                </option>
+                <option value="disabled" selected={@filters["enabled"] == "disabled"}>
+                  Disabled
+                </option>
+              </select>
+            </div>
+
+            <%!-- Page Size --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Page Size
+              </label>
+              <select
+                name="filters[row_limit]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="20" selected={@filters["row_limit"] == "20"}>20</option>
+                <option value="50" selected={@filters["row_limit"] == "50"}>50</option>
+                <option
+                  value="100"
+                  selected={@filters["row_limit"] == "100" || @filters["row_limit"] == nil}
+                >
+                  100
+                </option>
+                <option value="200" selected={@filters["row_limit"] == "200"}>200</option>
+                <option value="500" selected={@filters["row_limit"] == "500"}>500</option>
+              </select>
+            </div>
+
+            <%!-- Add New Test Button --%>
+            <div class="flex items-end">
+              <.link
+                navigate={~p"/tests/new"}
+                class="w-full px-4 py-2 bg-green-600 text-white text-center rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500"
+              >
+                <.icon name="hero-plus" class="w-4 h-4 mr-1 inline" /> New Test
+              </.link>
+            </div>
+          </div>
+
+          <div class="mt-4 flex justify-between items-center">
+            <div class="text-sm text-gray-600 dark:text-gray-400">
+              Showing {@displayed_count} of {@total_count} tests
+              <span
+                :if={@active_filter_count > 0}
+                class="ml-2 px-2 py-1 text-xs bg-blue-600 text-white rounded-full"
+              >
+                {@active_filter_count} active filters
+              </span>
+            </div>
+            <div class="flex items-center space-x-2">
+              <button
+                type="button"
+                phx-click="clear_filters"
+                class="px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
+              >
+                Clear Filters
+              </button>
+              <button
+                type="submit"
+                phx-disable-with="Searching..."
+                class="px-4 py-2 min-w-[120px] bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <.icon name="hero-magnifying-glass" class="w-4 h-4 mr-1 inline" /> Search
+              </button>
+            </div>
+          </div>
+        </.form>
+      </div>
+
+      <%!-- Tests Table --%>
+      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <thead class="bg-gray-50 dark:bg-gray-900">
+            <tr>
+              <th class="w-8 px-4 py-3 text-left">
+                <%!-- Expand icon column --%>
+              </th>
+              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+                Name / Description
+              </th>
+              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+                Type
+              </th>
+              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+                Priority
+              </th>
+              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+                Matches
+              </th>
+              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+                Status
+              </th>
+              <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+                Actions
+              </th>
+            </tr>
+          </thead>
+          <tbody
+            class="bg-white divide-y divide-gray-200 dark:bg-gray-800 dark:divide-gray-700"
+            id="tests-list"
+            phx-update="stream"
+          >
+            <%= for {dom_id, test} <- @streams.tests do %>
+              <tr id={dom_id}>
+                <td class="px-4 py-4 whitespace-nowrap">
+                  <button
+                    phx-click="toggle_expand"
+                    phx-value-test-id={test.id}
+                    class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                  >
+                    <.icon
+                      name={
+                        if MapSet.member?(@expanded_rows, test.id),
+                          do: "hero-chevron-down",
+                          else: "hero-chevron-right"
+                      }
+                      class="w-4 h-4"
+                    />
+                  </button>
+                </td>
+                <td class="px-6 py-4">
+                  <div class="text-sm font-medium text-gray-900 dark:text-white">
+                    {test.name || "Unnamed Test"}
+                  </div>
+                  <div class="text-sm text-gray-500 dark:text-gray-400">
+                    {test.description || ""}
+                  </div>
+                </td>
+                <td class="px-6 py-4 whitespace-nowrap">
+                  <span class={[
+                    "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
+                    test.type == :mock &&
+                      "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+                    test.type == :assert &&
+                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                  ]}>
+                    {String.capitalize(to_string(test.type))}
+                  </span>
+                </td>
+                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                  {test.priority}
+                </td>
+                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                  {test.match_count || 0}
+                </td>
+                <td class="px-6 py-4 whitespace-nowrap">
+                  <button
+                    phx-click="toggle_enabled"
+                    phx-value-test-id={test.id}
+                    class={[
+                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
+                      test.enabled &&
+                        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                      !test.enabled &&
+                        "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                    ]}
+                  >
+                    {if test.enabled, do: "Enabled", else: "Disabled"}
+                  </button>
+                </td>
+                <td class="px-6 py-4 whitespace-nowrap text-center text-sm font-medium">
+                  <.link
+                    navigate={~p"/tests/#{test.id}/edit"}
+                    class="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300 mr-3"
+                  >
+                    Edit
+                  </.link>
+                  <button
+                    phx-click="delete_test"
+                    phx-value-test-id={test.id}
+                    data-confirm="Are you sure you want to delete this test?"
+                    class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+
+              <%!-- Expanded Row Details --%>
+              <%= if MapSet.member?(@expanded_rows, test.id) do %>
+                <tr
+                  id={"#{dom_id}-details"}
+                  class="bg-gray-50 dark:bg-gray-900"
+                >
+                  <td colspan="7" class="px-6 py-4">
+                    <div class="grid grid-cols-2 gap-4 text-sm">
+                      <%!-- Conditions --%>
+                      <div>
+                        <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                          Conditions
+                        </h4>
+                        <%= if test.conditions && is_map(test.conditions) && map_size(test.conditions) > 0 do %>
+                          <ul class="space-y-1">
+                            <%= for {_key, condition} <- test.conditions do %>
+                              <li class="text-gray-600 dark:text-gray-400">
+                                • {ReactiveProxyWeb.TestsLive.format_condition(condition)}
+                              </li>
+                            <% end %>
+                          </ul>
+                        <% else %>
+                          <p class="text-gray-500 dark:text-gray-500 italic">
+                            No conditions defined
+                          </p>
+                        <% end %>
+                      </div>
+
+                      <%!-- Response/Assertions --%>
+                      <div>
+                        <%= if test.type == :mock do %>
+                          <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                            Response
+                          </h4>
+                          <div class="text-gray-600 dark:text-gray-400">
+                            <p>Status: {test.status_code || 200}</p>
+                            <p>Delay: {test.response_delay_ms || 0}ms</p>
+                          </div>
+                        <% else %>
+                          <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                            Assertions
+                          </h4>
+                          <%= if test.assertions && is_map(test.assertions) && map_size(test.assertions) > 0 do %>
+                            <ul class="space-y-1">
+                              <%= for {_key, assertion} <- test.assertions do %>
+                                <li class="text-gray-600 dark:text-gray-400">
+                                  • {assertion["type"] || "unknown"}: {assertion["expected"] || ""}
+                                </li>
+                              <% end %>
+                            </ul>
+                          <% else %>
+                            <p class="text-gray-500 dark:text-gray-500 italic">
+                              No assertions defined
+                            </p>
+                          <% end %>
+                        <% end %>
+                      </div>
+                    </div>
+
+                    <%!-- Timestamps --%>
+                    <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-500">
+                      Created: {test.inserted_at} | Updated: {test.updated_at} | Last matched: {test.last_matched_at ||
+                        "Never"}
+                    </div>
+                  </td>
+                </tr>
+              <% end %>
+            <% end %>
+          </tbody>
+        </table>
+
+        <%!-- Pagination --%>
+        <div
+          :if={@total_pages > 1}
+          class="bg-white dark:bg-gray-800 px-4 py-3 border-t border-gray-200 dark:border-gray-700 sm:px-6"
+        >
+          <div class="flex items-center justify-between">
+            <div class="flex flex-1 items-center justify-between">
+              <div>
+                <p class="text-sm text-gray-700 dark:text-gray-400">
+                  Showing page <span class="font-medium">{@current_page}</span>
+                  of <span class="font-medium">{@total_pages}</span>
+                </p>
+              </div>
+              <div>
+                <nav class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px">
+                  <button
+                    :if={@current_page > 1}
+                    phx-click="page"
+                    phx-value-page={@current_page - 1}
+                    class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    :if={@current_page < @total_pages}
+                    phx-click="page"
+                    phx-value-page={@current_page + 1}
+                    class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
+                  >
+                    Next
+                  </button>
+                </nav>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Test Editor Modal --%>
+  <%= if @show_editor do %>
+    <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+      <div
+        class="relative top-20 mx-auto p-5 border max-w-7xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
+        phx-click-away="close_editor"
+      >
+        <.live_component
+          module={ReactiveProxyWeb.TestsLive.Editor}
+          id={Map.get(@selected_test, :id, :new)}
+          test={@selected_test}
+          tenant_id={@tenant_id}
+          current_user={@current_user}
+        />
+      </div>
+    </div>
+  <% end %>
+</Layouts.app>

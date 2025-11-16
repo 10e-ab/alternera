@@ -1,0 +1,1462 @@
+defmodule ReactiveProxyWeb.TestsLive.Editor do
+  use ReactiveProxyWeb, :live_component
+  require Logger
+
+  alias ReactiveProxy.Testing
+
+  # Convert list to map for UI editing
+  defp list_to_map_for_ui(nil), do: %{}
+  defp list_to_map_for_ui([]), do: %{}
+
+  defp list_to_map_for_ui(list) when is_list(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.into(%{}, fn {item, idx} -> {"item_#{idx}", item} end)
+  end
+
+  defp list_to_map_for_ui(map) when is_map(map), do: map
+
+  # Convert old-style headers map to new structured format
+  defp normalize_headers_for_ui(headers) when is_map(headers) do
+    # Check if already in structured format (has "name" and "value" keys)
+    if Enum.any?(headers, fn {_k, v} -> is_map(v) && Map.has_key?(v, "name") end) do
+      headers
+    else
+      # Convert from old %{"header-name" => "value"} to new structured format
+      headers
+      |> Enum.with_index()
+      |> Enum.map(fn {{name, value}, idx} ->
+        {Integer.to_string(idx),
+         %{
+           "name" => name,
+           "value" => value,
+           "enabled" => true,
+           "auto_managed" => false
+         }}
+      end)
+      |> Map.new()
+    end
+  end
+
+  defp normalize_headers_for_ui(_), do: %{}
+
+  # List of illegal/reserved headers that should never be set manually
+  @illegal_headers [
+    "content-length",
+    "transfer-encoding",
+    "date",
+    "connection",
+    "keep-alive",
+    "host",
+    "upgrade",
+    "te",
+    "trailer",
+    "proxy-connection",
+    "proxy-authenticate",
+    "proxy-authorization"
+  ]
+
+  # Check if a header name is valid
+  defp valid_header_name?(name) when is_binary(name) do
+    trimmed = String.trim(name)
+    # Must not be empty
+    # Must not be in illegal headers list (case-insensitive)
+    # Must contain only valid characters (RFC 7230)
+    trimmed != "" &&
+      String.downcase(trimmed) not in @illegal_headers &&
+      Regex.match?(~r/^[a-zA-Z0-9!#$%&'*+\-.^_`|~]+$/, trimmed)
+  end
+
+  defp valid_header_name?(_), do: false
+
+  # Convert structured headers back to flat map for storage
+  # Only include headers that are enabled and valid
+  defp convert_headers_to_flat_map(headers) when is_map(headers) do
+    headers
+    |> Map.values()
+    |> Enum.filter(fn header ->
+      Map.get(header, "enabled", true) == true
+    end)
+    |> Enum.map(fn header ->
+      {Map.get(header, "name", ""), Map.get(header, "value", "")}
+    end)
+    |> Enum.reject(fn {name, _value} ->
+      name == "" || !valid_header_name?(name)
+    end)
+    |> Map.new()
+  end
+
+  defp convert_headers_to_flat_map(_), do: %{}
+
+  # Validate all response headers
+  # Returns :ok if all headers are valid, or {:error, [invalid_header_names]} if any are invalid
+  defp validate_response_headers(headers) when is_map(headers) do
+    invalid_headers =
+      headers
+      |> Map.values()
+      |> Enum.filter(fn header ->
+        # Only validate enabled headers (disabled headers won't be saved anyway)
+        Map.get(header, "enabled", true) == true
+      end)
+      |> Enum.map(fn header -> Map.get(header, "name", "") end)
+      |> Enum.reject(fn name ->
+        name == "" || valid_header_name?(name)
+      end)
+
+    if invalid_headers == [] do
+      :ok
+    else
+      {:error, invalid_headers}
+    end
+  end
+
+  defp validate_response_headers(_), do: :ok
+
+  @impl true
+  def update(%{test: test} = assigns, socket) do
+    # Check if we have a locally modified test in the process dictionary
+    # This persists across update/2 calls even when assigns are reset
+    local_test = Process.get({__MODULE__, :local_test})
+
+    # Only update the test data if we're switching to a different test
+    # This prevents parent re-renders from overwriting local edits
+    current_test = local_test || Map.get(socket.assigns, :test)
+    current_test_id = if current_test, do: Map.get(current_test, :id), else: nil
+    new_test_id = Map.get(test, :id)
+
+    # Update test data only if:
+    # 1. No current test (first mount)
+    # 2. Test ID changed (switching to edit a different test)
+    # 3. Current test has more recent changes (check if conditions are different)
+    should_update_test =
+      cond do
+        is_nil(current_test) ->
+          true
+
+        current_test_id != new_test_id ->
+          # Switching to a different test - clear local edits
+          Process.delete({__MODULE__, :local_test})
+          true
+
+        # If IDs match, don't reload - keep local edits
+        true ->
+          false
+      end
+
+    Logger.info(
+      "[TestEditor.update] Current: #{inspect(current_test_id)}, New: #{inspect(new_test_id)}, Should update: #{should_update_test}"
+    )
+
+    test =
+      if should_update_test do
+        # Convert lists to maps for UI if needed
+        conditions = list_to_map_for_ui(test.conditions)
+
+        # For new mocks, add default REACTIVE-PROXY-MOCK-ID header condition with generated UUID
+        conditions =
+          if is_nil(Map.get(test, :id)) && test.type == :mock && map_size(conditions) == 0 do
+            %{
+              "item_0" => %{
+                "type" => "header",
+                "field" => "REACTIVE-PROXY-MOCK-ID",
+                "operator" => "equals",
+                "value" => Ecto.UUID.generate()
+              }
+            }
+          else
+            conditions
+          end
+
+        %{
+          test
+          | conditions: conditions,
+            assertions: list_to_map_for_ui(test.assertions),
+            response_headers: normalize_headers_for_ui(test.response_headers)
+        }
+      else
+        # Keep the current test to preserve local edits
+        current_test
+      end
+
+    socket =
+      if should_update_test do
+        # Full update - use new test from parent
+        socket
+        |> assign(Map.delete(assigns, :test))
+        |> assign(:test, test)
+        |> assign(:form_error, nil)
+        |> assign(:condition_types, condition_types())
+        |> assign(:add_condition_select, "")
+      else
+        # Keep existing test - don't overwrite socket.assigns
+        # Just ensure we have the test assigned if it's the first update with matching ID
+        if Map.has_key?(socket.assigns, :test) do
+          socket
+        else
+          socket
+          |> assign(:test, test)
+          |> assign(:form_error, nil)
+          |> assign(:condition_types, condition_types())
+        end
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("validate", %{"test" => _test_params}, socket) do
+    # Don't update the test during validation to avoid JSON re-encoding issues
+    # The form values are already preserved through the form inputs
+    {:noreply, socket}
+  end
+
+  # Response header event handlers
+  def handle_event("add_response_header", _, socket) do
+    test = socket.assigns.test
+    headers = Map.get(test, :response_headers, %{})
+
+    new_header = %{
+      "name" => "",
+      "value" => "",
+      "enabled" => true,
+      "auto_managed" => false
+    }
+
+    # Add new header at key "0" and shift all others down
+    updated_headers =
+      headers
+      |> Enum.map(fn {key, header} ->
+        {Integer.to_string(String.to_integer(key) + 1), header}
+      end)
+      |> Map.new()
+      |> Map.put("0", new_header)
+
+    updated_test = %{test | response_headers: updated_headers}
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("remove_response_header", %{"key" => key}, socket) do
+    test = socket.assigns.test
+    headers = Map.get(test, :response_headers, %{})
+    updated_headers = Map.delete(headers, key)
+    updated_test = %{test | response_headers: updated_headers}
+
+    # Clear form error when removing headers (might fix validation issues)
+    {:noreply, socket |> assign(:test, updated_test) |> assign(:form_error, nil)}
+  end
+
+  def handle_event("toggle_response_header", %{"key" => key}, socket) do
+    test = socket.assigns.test
+    headers = Map.get(test, :response_headers, %{})
+    header = Map.get(headers, key, %{})
+
+    # Don't allow toggling auto-managed headers
+    if Map.get(header, "auto_managed", false) do
+      {:noreply, socket}
+    else
+      updated_header = Map.update(header, "enabled", true, &(!&1))
+      updated_headers = Map.put(headers, key, updated_header)
+      updated_test = %{test | response_headers: updated_headers}
+
+      # Clear form error when toggling headers (might fix validation issues)
+      {:noreply, socket |> assign(:test, updated_test) |> assign(:form_error, nil)}
+    end
+  end
+
+  def handle_event(
+        "update_response_header",
+        %{"key" => key, "field" => field, "value" => value},
+        socket
+      ) do
+    test = socket.assigns.test
+    headers = Map.get(test, :response_headers, %{})
+    header = Map.get(headers, key, %{})
+
+    updated_header = Map.put(header, field, value)
+    updated_headers = Map.put(headers, key, updated_header)
+    updated_test = %{test | response_headers: updated_headers}
+
+    # Clear form error when user updates headers (they might be fixing validation issues)
+    {:noreply, socket |> assign(:test, updated_test) |> assign(:form_error, nil)}
+  end
+
+  def handle_event("save", %{"test" => test_params}, socket) do
+    test = socket.assigns.test
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    # Validate response headers before saving
+    case validate_response_headers(test.response_headers) do
+      {:error, invalid_headers} ->
+        error_message =
+          "Cannot save test with invalid headers: #{Enum.join(invalid_headers, ", ")}. " <>
+            "Please fix or remove the invalid headers before saving."
+
+        {:noreply, assign(socket, :form_error, error_message)}
+
+      :ok ->
+        # Conditions and assertions should stay as maps, not lists
+        # Get conditions from the test struct (which has UI updates)
+        conditions = test.conditions || %{}
+        assertions = Map.get(test_params, "assertions", "{}") |> decode_json()
+
+        # Convert structured response_headers back to flat map (only enabled headers)
+        response_headers = convert_headers_to_flat_map(test.response_headers)
+
+        # Prepare final params
+        final_params =
+          test_params
+          |> Map.put("conditions", conditions)
+          |> Map.put("assertions", assertions)
+          |> Map.put("response_headers", response_headers)
+          |> prepare_test_params()
+
+        perform_save(test, final_params, test_params, tenant_id, current_user, socket)
+    end
+  end
+
+  def handle_event("add_condition", %{"condition_type" => type}, socket) when type != "" do
+    test = socket.assigns.test
+    conditions = test.conditions || %{}
+
+    Logger.info("[TestEditor] Adding condition of type: #{type}")
+    Logger.info("[TestEditor] Current conditions: #{inspect(conditions)}")
+
+    # Find the highest number in existing keys and add 1
+    max_num =
+      conditions
+      |> Map.keys()
+      |> Enum.map(fn key ->
+        case key do
+          "0" -> 0
+          "item_" <> num -> String.to_integer(num)
+          num when is_binary(num) -> String.to_integer(num)
+          _ -> 0
+        end
+      end)
+      |> Enum.max(fn -> -1 end)
+
+    next_num = max_num + 1
+    next_key = if next_num == 0, do: "0", else: "item_#{next_num}"
+
+    Logger.info("[TestEditor] Next key: #{next_key}")
+
+    # Extract smart defaults from test data
+    host = get_host_from_test(test)
+    path = get_path_from_description(test)
+    url = build_url_from_test(test, host, path)
+    method = test.method || "GET"
+    protocol = guess_protocol_from_test(test)
+
+    # Create new condition based on type with smart defaults
+    new_condition =
+      case type do
+        "url" -> %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
+        "host" -> %{"type" => "host", "operator" => "matches", "pattern" => host}
+        "path" -> %{"type" => "path", "operator" => "matches", "pattern" => path}
+        "method" -> %{"type" => "method", "value" => method}
+        "protocol" -> %{"type" => "protocol", "value" => protocol}
+        "header" -> %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
+        "query" -> %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
+        "port" -> %{"type" => "port", "operator" => "equals", "value" => ""}
+        _ -> %{"type" => type}
+      end
+
+    updated_conditions = Map.put(conditions, next_key, new_condition)
+    Logger.info("[TestEditor] Updated conditions: #{inspect(updated_conditions)}")
+
+    updated_test = Map.put(test, :conditions, updated_conditions)
+    Logger.info("[TestEditor] Updated test conditions field: #{inspect(updated_test.conditions)}")
+
+    socket =
+      socket
+      |> assign(:test, updated_test)
+      |> assign(:add_condition_select, "")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_condition", _params, socket), do: {:noreply, socket}
+
+  def handle_event("remove_condition", %{"key" => key}, socket) do
+    test = socket.assigns.test
+    updated_conditions = Map.delete(test.conditions || %{}, key)
+    updated_test = %{test | conditions: updated_conditions}
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("toggle_condition", %{"key" => key}, socket) do
+    test = socket.assigns.test
+    conditions = test.conditions || %{}
+
+    updated_condition =
+      conditions
+      |> Map.get(key, %{})
+      |> Map.update("enabled", true, &(!&1))
+
+    updated_conditions = Map.put(conditions, key, updated_condition)
+    updated_test = %{test | conditions: updated_conditions}
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("update_url_operator", params, socket) do
+    Logger.info("[TestEditor] update_url_operator params: #{inspect(params)}")
+
+    # Extract key from the _target field: ["condition-1-operator"] -> "1"
+    {key, value} =
+      case params["_target"] do
+        [target_name] ->
+          # Parse "condition-KEY-operator" to extract KEY
+          case Regex.run(~r/^condition-(.+)-operator$/, target_name) do
+            [_, key] -> {key, params[target_name]}
+            _ -> {nil, nil}
+          end
+
+        _ ->
+          {nil, nil}
+      end
+
+    Logger.info("[TestEditor] URL operator - key: #{inspect(key)}, value: #{inspect(value)}")
+
+    if key && value do
+      test = socket.assigns.test
+
+      Logger.info(
+        "[TestEditor] Test before update - ID: #{inspect(Map.get(test, :id))}, struct?: #{is_struct(test)}"
+      )
+
+      conditions = test.conditions || %{}
+
+      updated_condition =
+        conditions
+        |> Map.get(key, %{})
+        |> Map.put("operator", value)
+
+      updated_conditions = Map.put(conditions, key, updated_condition)
+      # Use struct update syntax to preserve all fields including :id
+      updated_test = %{test | conditions: updated_conditions}
+
+      Logger.info("[TestEditor] Test after update - ID: #{inspect(Map.get(updated_test, :id))}")
+      Logger.info("[TestEditor] Updated URL operator for condition #{key}: #{value}")
+
+      # Store in process dictionary to persist across update/2 calls
+      Process.put({__MODULE__, :local_test}, updated_test)
+
+      # Send the updated test to the parent immediately to prevent it from being overwritten
+      send(self(), {:update_test_conditions, updated_test})
+
+      {:noreply, assign(socket, :test, updated_test)}
+    else
+      Logger.warning("[TestEditor] update_url_operator called with incomplete params")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_condition", params, socket) do
+    Logger.info("[TestEditor] update_condition params: #{inspect(params)}")
+
+    # Extract parameters - handle multiple patterns:
+    # 1. phx-value-* pattern (from blur events): %{"key" => "...", "field" => "...", "value" => "..."}
+    # 2. Select change pattern: %{"_target" => ["operator"], "operator" => "value", "key" => "...", "field" => "..."}
+    {key, field, value} =
+      cond do
+        # Pattern 1: Direct key/field/value from phx-value-*
+        params["key"] && params["field"] && params["value"] ->
+          {params["key"], params["field"], params["value"]}
+
+        # Pattern 2: Select change with phx-value-key and phx-value-field
+        params["key"] && params["field"] ->
+          # For select changes, the value is under params[field]
+          field_name = params["field"]
+          {params["key"], field_name, params[field_name]}
+
+        true ->
+          {nil, nil, nil}
+      end
+
+    Logger.info(
+      "[TestEditor] Extracted - key: #{inspect(key)}, field: #{inspect(field)}, value: #{inspect(value)}"
+    )
+
+    if key && field && value do
+      test = socket.assigns.test
+      conditions = test.conditions || %{}
+
+      updated_condition =
+        conditions
+        |> Map.get(key, %{})
+        |> Map.put(field, value)
+
+      updated_conditions = Map.put(conditions, key, updated_condition)
+      updated_test = Map.put(test, :conditions, updated_conditions)
+
+      Logger.info("[TestEditor] Updated condition: #{inspect(updated_condition)}")
+
+      {:noreply, assign(socket, :test, updated_test)}
+    else
+      Logger.warning(
+        "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  defp perform_save(test, final_params, _test_params, tenant_id, current_user, socket) do
+    # Add tenant_id only for create, not for update
+    final_params_with_tenant =
+      if Map.get(test, :id) do
+        # For update, don't include tenant_id
+        final_params
+      else
+        # For create, include tenant_id
+        Map.put(final_params, "tenant_id", tenant_id)
+      end
+
+    result =
+      if Map.get(test, :id) do
+        Ash.update(test, final_params,
+          actor: current_user,
+          tenant: tenant_id,
+          authorize?: true
+        )
+      else
+        Ash.create(Testing.Test, final_params_with_tenant,
+          actor: current_user,
+          tenant: tenant_id,
+          authorize?: true
+        )
+      end
+
+    case result do
+      {:ok, _test} ->
+        send(self(), {:test_saved, if(Map.get(test, :id), do: :updated, else: :created)})
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        Logger.error("[TestEditor] Failed to save test: #{inspect(changeset)}")
+        socket = assign(socket, :form_error, "Failed to save test")
+        {:noreply, socket}
+    end
+  end
+
+  # Helper functions
+
+  defp condition_types do
+    [
+      {"URL Pattern", "url"},
+      {"Host Pattern", "host"},
+      {"Path Pattern", "path"},
+      {"HTTP Method", "method"},
+      {"Protocol", "protocol"},
+      {"Header", "header"},
+      {"Query Parameter", "query"},
+      {"Port", "port"}
+    ]
+  end
+
+  # Removed unused function map_to_list/1
+
+  # Removed unused function atomize_keys/1
+
+  # Helper functions for smart condition defaults
+
+  defp get_host_from_test(test) do
+    # Try to get host from request headers
+    headers = test.request_headers || %{}
+    host = headers["host"] || headers["Host"] || ""
+
+    # If host includes port, keep it for now (user can edit)
+    host
+  end
+
+  defp get_path_from_description(test) do
+    # Try to extract path from name like "Test from GET https://example.com/api/users"
+    name = test.name || ""
+    description = test.description || ""
+
+    # Try name first
+    case Regex.run(~r/https?:\/\/[^\/]+(\/.*)/, name) do
+      [_, path] ->
+        path
+
+      _ ->
+        # Fallback to description
+        case Regex.run(~r/https?:\/\/[^\/]+(\/.*)/, description) do
+          [_, path] -> path
+          _ -> "/"
+        end
+    end
+  end
+
+  defp build_url_from_test(test, host, path) do
+    # Build full URL from available information
+    # Check name first as it contains "Test from GET https://..."
+    name = test.name || ""
+    description = test.description || ""
+
+    # Try to extract full URL from name (preferred source)
+    # Matches patterns like "Test from GET https://erp.example.test:443/main/erpapplications/..."
+    case Regex.run(~r/(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(https?:\/\/\S+)/, name) do
+      [_, url] ->
+        url
+
+      _ ->
+        # Fallback: try description
+        case Regex.run(
+               ~r/(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(https?:\/\/\S+)/,
+               description
+             ) do
+          [_, url] ->
+            url
+
+          _ ->
+            # Try simpler URL pattern in name
+            case Regex.run(~r/(https?:\/\/\S+)/, name) do
+              [_, url] ->
+                url
+
+              _ ->
+                # Try simpler URL pattern in description
+                case Regex.run(~r/(https?:\/\/\S+)/, description) do
+                  [_, url] ->
+                    url
+
+                  _ ->
+                    # Last resort: build from host and path
+                    protocol = guess_protocol_from_test(test)
+
+                    if host != "" do
+                      "#{protocol}://#{host}#{path}"
+                    else
+                      ""
+                    end
+                end
+            end
+        end
+    end
+  end
+
+  defp guess_protocol_from_test(test) do
+    # Check description for https
+    description = test.description || ""
+
+    cond do
+      String.contains?(description, "https://") -> "https"
+      String.contains?(description, "http://") -> "http"
+      # Default to https
+      true -> "https"
+    end
+  end
+
+  defp prepare_test_params(params) do
+    params
+    |> Map.update("enabled", true, fn v -> v == "true" end)
+    |> Map.update("priority", 100, &to_integer/1)
+    |> Map.update("status_code", 200, &to_integer/1)
+    |> Map.update("response_delay_ms", 0, &to_integer/1)
+    |> decode_json_fields()
+  end
+
+  defp to_integer(value) when is_binary(value), do: String.to_integer(value)
+  defp to_integer(value) when is_integer(value), do: value
+  defp to_integer(_), do: 0
+
+  defp decode_json_fields(params) do
+    params
+    |> Map.update("response_headers", %{}, &decode_json/1)
+
+    # Don't decode assertions here as it's already handled in map_to_list
+  end
+
+  defp decode_json(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, decoded} -> decoded
+      _ -> if String.contains?(value, "["), do: [], else: %{}
+    end
+  end
+
+  defp decode_json(value), do: value
+
+  # Removed unused function update_mock_id_condition/2
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div class="mt-3">
+      <%= if @form_error do %>
+        <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+          {@form_error}
+        </div>
+      <% end %>
+
+      <form phx-target={@myself} phx-change="validate" phx-submit="save">
+        <%!-- Column headers --%>
+        <div class="flex flex-wrap gap-6 mb-4">
+          <div class="flex-1 min-w-[500px]">
+            <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+              {if Map.get(@test, :id), do: "Edit Test", else: "Create New Test"}
+            </h3>
+          </div>
+          <div class="flex-1 min-w-[500px]">
+            <h3
+              :if={to_string(Map.get(@test, :type)) != "assert"}
+              class="text-lg font-bold text-gray-900 dark:text-white"
+            >
+              Mock Response Configuration
+            </h3>
+            <h3
+              :if={to_string(Map.get(@test, :type)) == "assert"}
+              class="text-lg font-bold text-gray-900 dark:text-white"
+            >
+              Assertion Configuration
+            </h3>
+          </div>
+        </div>
+
+        <%!-- Two column layout with flex - automatically wraps to single column when screen is too small --%>
+        <div class="flex flex-wrap gap-6">
+          <%!-- LEFT COLUMN: Basic fields and conditions --%>
+          <div class="flex-1 min-w-[500px] space-y-4 self-start">
+            <%!-- Test ID (non-editable, only shown for existing tests) --%>
+            <%= if Map.get(@test, :id) do %>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Test ID
+                </label>
+                <div class="flex items-center gap-2 w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 dark:bg-gray-800 dark:border-gray-600">
+                  <code class="flex-1 text-sm font-mono text-gray-900 dark:text-gray-100">
+                    {@test.id}
+                  </code>
+                  <button
+                    type="button"
+                    phx-hook="CopyContent"
+                    id={"copy-test-id-#{@test.id}"}
+                    data-copy-text={@test.id}
+                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                    title="Copy test ID to clipboard"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Basic Fields --%>
+            <div>
+              <label
+                for="test_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Name
+              </label>
+              <input
+                type="text"
+                id="test_name"
+                name="test[name]"
+                value={Map.get(@test, :name, "")}
+                required
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="Enter test name"
+              />
+            </div>
+
+            <div>
+              <label
+                for="test_type"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Type
+              </label>
+              <select
+                id="test_type"
+                name="test[type]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="mock" selected={to_string(Map.get(@test, :type)) == "mock"}>
+                  Mock - Return predefined response
+                </option>
+                <option value="assert" selected={to_string(Map.get(@test, :type)) == "assert"}>
+                  Assert - Validate exchange
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                for="test_description"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Description
+              </label>
+              <textarea
+                id="test_description"
+                name="test[description]"
+                rows="2"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="Describe what this test does"
+              ><%= Map.get(@test, :description, "") %></textarea>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label
+                  for="test_priority"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Priority
+                </label>
+                <input
+                  type="number"
+                  id="test_priority"
+                  name="test[priority]"
+                  value={Map.get(@test, :priority, 100)}
+                  min="1"
+                  max="1000"
+                  required
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  placeholder="100"
+                />
+              </div>
+
+              <div>
+                <label
+                  for="test_method"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  HTTP Method
+                </label>
+                <select
+                  id="test_method"
+                  name="test[method]"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option
+                    value=""
+                    selected={Map.get(@test, :method) == "" || is_nil(Map.get(@test, :method))}
+                  >
+                    Any Method
+                  </option>
+                  <option value="GET" selected={Map.get(@test, :method) == "GET"}>GET</option>
+                  <option value="POST" selected={Map.get(@test, :method) == "POST"}>POST</option>
+                  <option value="PUT" selected={Map.get(@test, :method) == "PUT"}>PUT</option>
+                  <option value="PATCH" selected={Map.get(@test, :method) == "PATCH"}>PATCH</option>
+                  <option value="DELETE" selected={Map.get(@test, :method) == "DELETE"}>
+                    DELETE
+                  </option>
+                  <option value="HEAD" selected={Map.get(@test, :method) == "HEAD"}>HEAD</option>
+                  <option value="OPTIONS" selected={Map.get(@test, :method) == "OPTIONS"}>
+                    OPTIONS
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="inline-flex items-center">
+                <input
+                  type="checkbox"
+                  name="test[enabled]"
+                  value="true"
+                  checked={Map.get(@test, :enabled, true)}
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                />
+                <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">Enabled</span>
+              </label>
+            </div>
+
+            <%!-- Conditions Section --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
+                <select
+                  phx-change="add_condition"
+                  phx-target={@myself}
+                  name="condition_type"
+                  value={@add_condition_select}
+                  class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="">Add condition...</option>
+                  <option value="url">URL Pattern</option>
+                  <option value="host">Host Pattern</option>
+                  <option value="path">Path Pattern</option>
+                  <option value="method">Method</option>
+                  <option value="protocol">Protocol</option>
+                  <option value="header">Header</option>
+                  <option value="query">Query Parameter</option>
+                  <option value="port">Port</option>
+                </select>
+              </div>
+
+              <div class="space-y-3">
+                <div
+                  :for={
+                    {key, condition} <-
+                      Map.get(@test, :conditions, %{})
+                      |> Enum.sort_by(fn {k, _v} ->
+                        # Sort by extracting number from key: "0" -> 0, "item_2" -> 2, etc.
+                        case k do
+                          "0" -> 0
+                          "item_" <> num -> String.to_integer(num)
+                          num when is_binary(num) -> String.to_integer(num)
+                          _ -> 999
+                        end
+                      end)
+                  }
+                  class={[
+                    "p-3 rounded-lg border-2 transition-all duration-200",
+                    if(Map.get(condition, "enabled", true),
+                      do:
+                        "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 shadow-sm hover:shadow-md",
+                      else:
+                        "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-50 grayscale"
+                    )
+                  ]}
+                >
+                  <div class="flex items-center justify-between mb-2">
+                    <div class="flex items-center gap-2">
+                      <label class="flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Map.get(condition, "enabled", true)}
+                          phx-click="toggle_condition"
+                          phx-value-key={key}
+                          phx-target={@myself}
+                          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                        />
+                      </label>
+                      <span class={[
+                        "text-xs font-medium",
+                        if(Map.get(condition, "enabled", true),
+                          do: "text-gray-700 dark:text-gray-300",
+                          else: "text-gray-400 dark:text-gray-500 line-through"
+                        )
+                      ]}>
+                        <%= case condition["type"] do %>
+                          <% "url" -> %>
+                            URL Pattern
+                          <% "host" -> %>
+                            Host Pattern
+                          <% "path" -> %>
+                            Path Pattern
+                          <% "method" -> %>
+                            Method
+                          <% "protocol" -> %>
+                            Protocol
+                          <% "header" -> %>
+                            Header
+                          <% "query" -> %>
+                            Query Parameter
+                          <% "port" -> %>
+                            Port
+                          <% _ -> %>
+                            {condition["type"] || "Condition"}
+                        <% end %>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="remove_condition"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                    >
+                      <.icon name="hero-trash" class="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  <%= case condition["type"] do %>
+                    <% "method" -> %>
+                      <div class="flex flex-wrap gap-2">
+                        <div
+                          :for={
+                            method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+                          }
+                          class="flex items-center"
+                        >
+                          <label class="flex items-center cursor-pointer">
+                            <input
+                              type="radio"
+                              name={"method_condition_#{key}"}
+                              value={method}
+                              checked={Map.get(condition, "value") == method}
+                              phx-click="update_condition"
+                              phx-value-key={key}
+                              phx-value-field="value"
+                              phx-value-value={method}
+                              phx-target={@myself}
+                              class="mr-1"
+                            />
+                            <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                          </label>
+                        </div>
+                      </div>
+                    <% "protocol" -> %>
+                      <div class="flex items-center space-x-2">
+                        <label class="flex items-center">
+                          <input
+                            type="radio"
+                            name={"protocol_condition_#{key}"}
+                            value="http"
+                            checked={Map.get(condition, "value") == "http"}
+                            phx-click="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="value"
+                            phx-value-value="http"
+                            phx-target={@myself}
+                            class="mr-1"
+                          /> HTTP
+                        </label>
+                        <label class="flex items-center">
+                          <input
+                            type="radio"
+                            name={"protocol_condition_#{key}"}
+                            value="https"
+                            checked={Map.get(condition, "value") == "https"}
+                            phx-click="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="value"
+                            phx-value-value="https"
+                            phx-target={@myself}
+                            class="mr-1"
+                          /> HTTPS
+                        </label>
+                      </div>
+                    <% "url" -> %>
+                      <div class="space-y-2">
+                        <select
+                          id={"condition-#{key}-operator"}
+                          name={"condition-#{key}-operator"}
+                          phx-change="update_url_operator"
+                          phx-value-key={key}
+                          phx-target={@myself}
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        >
+                          <option
+                            value="equals"
+                            selected={Map.get(condition, "operator", "equals") == "equals"}
+                          >
+                            Equals (exact match)
+                          </option>
+                          <option
+                            value="equals_without_query"
+                            selected={Map.get(condition, "operator") == "equals_without_query"}
+                          >
+                            Equals without query params
+                          </option>
+                          <option
+                            value="starts_with"
+                            selected={Map.get(condition, "operator") == "starts_with"}
+                          >
+                            Starts with
+                          </option>
+                          <option
+                            value="contains"
+                            selected={Map.get(condition, "operator") == "contains"}
+                          >
+                            Contains
+                          </option>
+                          <option
+                            value="wildcard"
+                            selected={Map.get(condition, "operator") == "wildcard"}
+                          >
+                            Wildcard (use *)
+                          </option>
+                          <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                            Regex
+                          </option>
+                        </select>
+                        <input
+                          type="text"
+                          value={Map.get(condition, "pattern", "")}
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="pattern"
+                          phx-target={@myself}
+                          placeholder="e.g., https://api.example.com/v1/users"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                      </div>
+                    <% "host" -> %>
+                      <input
+                        type="text"
+                        value={Map.get(condition, "pattern", "")}
+                        phx-blur="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="pattern"
+                        phx-target={@myself}
+                        placeholder="e.g., *.example.com or api.example.com"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    <% "path" -> %>
+                      <input
+                        type="text"
+                        value={Map.get(condition, "pattern", "")}
+                        phx-blur="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="pattern"
+                        phx-target={@myself}
+                        placeholder="e.g., /api/v1/*"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    <% "header" -> %>
+                      <div class="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={Map.get(condition, "field", "")}
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="field"
+                          phx-target={@myself}
+                          placeholder="Header name"
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <select
+                          phx-change="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="operator"
+                          phx-target={@myself}
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        >
+                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                            equals
+                          </option>
+                          <option
+                            value="contains"
+                            selected={Map.get(condition, "operator") == "contains"}
+                          >
+                            contains
+                          </option>
+                          <option
+                            value="matches"
+                            selected={Map.get(condition, "operator") == "matches"}
+                          >
+                            matches regex
+                          </option>
+                        </select>
+                        <input
+                          type="text"
+                          value={Map.get(condition, "value", "")}
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-target={@myself}
+                          placeholder="Value"
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                      </div>
+                    <% "query" -> %>
+                      <div class="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={Map.get(condition, "field", "")}
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="field"
+                          phx-target={@myself}
+                          placeholder="Parameter name"
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <select
+                          phx-change="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="operator"
+                          phx-target={@myself}
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        >
+                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                            equals
+                          </option>
+                          <option
+                            value="contains"
+                            selected={Map.get(condition, "operator") == "contains"}
+                          >
+                            contains
+                          </option>
+                          <option
+                            value="matches"
+                            selected={Map.get(condition, "operator") == "matches"}
+                          >
+                            matches regex
+                          </option>
+                        </select>
+                        <input
+                          type="text"
+                          value={Map.get(condition, "value", "")}
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-target={@myself}
+                          placeholder="Value"
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                      </div>
+                    <% "port" -> %>
+                      <input
+                        type="text"
+                        value={Map.get(condition, "value", "")}
+                        phx-blur="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-target={@myself}
+                        placeholder="e.g., 8080"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    <% _ -> %>
+                      <div class="text-sm text-gray-500">Unknown condition type</div>
+                  <% end %>
+                </div>
+              </div>
+            </div>
+          </div>
+          <%!-- End LEFT COLUMN --%>
+
+          <%!-- RIGHT COLUMN: Mock Response Configuration --%>
+          <div class="flex-1 min-w-[500px] space-y-4 self-start">
+            <%!-- Mock-specific fields --%>
+            <div
+              :if={to_string(Map.get(@test, :type)) != "assert"}
+              class="space-y-4"
+            >
+              <div class="grid grid-cols-2 gap-4">
+                <div>
+                  <label
+                    for="test_status_code"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Status Code
+                  </label>
+                  <input
+                    type="number"
+                    id="test_status_code"
+                    name="test[status_code]"
+                    value={Map.get(@test, :status_code, 200)}
+                    min="100"
+                    max="599"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    for="test_response_delay"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Response Delay (ms)
+                  </label>
+                  <input
+                    type="number"
+                    id="test_response_delay"
+                    name="test[response_delay_ms]"
+                    value={Map.get(@test, :response_delay_ms, 0)}
+                    min="0"
+                    max="60000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Response Headers
+                  </label>
+                  <button
+                    type="button"
+                    phx-click={
+                      JS.push("add_response_header", target: @myself)
+                      |> JS.dispatch("scroll-to-top", to: "#response-headers-list")
+                    }
+                    class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                  >
+                    <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Header
+                  </button>
+                </div>
+
+                <div
+                  id="response-headers-list"
+                  phx-hook="ScrollToTop"
+                  class="space-y-2 max-h-96 overflow-y-auto"
+                >
+                  <div
+                    :for={{key, header} <- Map.get(@test, :response_headers, %{}) |> Enum.sort()}
+                    class={[
+                      "p-2 rounded border transition-all duration-200",
+                      if(Map.get(header, "enabled", true),
+                        do: "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600",
+                        else:
+                          "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-60"
+                      ),
+                      if(Map.get(header, "auto_managed", false),
+                        do: "border-l-4 border-l-yellow-400 dark:border-l-yellow-600"
+                      )
+                    ]}
+                  >
+                    <div class="flex items-center gap-2">
+                      <%= if Map.get(header, "auto_managed", false) do %>
+                        <%!-- Auto-managed headers: show disabled checkbox with lock icon --%>
+                        <div
+                          class="flex items-center gap-1"
+                          title="Auto-managed header - cannot be enabled"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={false}
+                            disabled
+                            class="rounded border-gray-300 text-gray-400 cursor-not-allowed"
+                          />
+                          <.icon
+                            name="hero-lock-closed"
+                            class="w-3 h-3 text-yellow-600 dark:text-yellow-500"
+                          />
+                        </div>
+                      <% else %>
+                        <%!-- Regular headers: clickable checkbox --%>
+                        <input
+                          type="checkbox"
+                          checked={Map.get(header, "enabled", true)}
+                          phx-click="toggle_response_header"
+                          phx-value-key={key}
+                          phx-target={@myself}
+                          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 cursor-pointer"
+                        />
+                      <% end %>
+
+                      <input
+                        type="text"
+                        value={Map.get(header, "name", "")}
+                        phx-blur="update_response_header"
+                        phx-value-key={key}
+                        phx-value-field="name"
+                        phx-target={@myself}
+                        placeholder="Header-Name"
+                        class={[
+                          "flex-1 px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                          if(
+                            Map.get(header, "name", "") != "" &&
+                              !valid_header_name?(Map.get(header, "name", "")),
+                            do: "border-red-500 focus:ring-red-500 focus:border-red-500",
+                            else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                          )
+                        ]}
+                        title={
+                          if Map.get(header, "name", "") != "" &&
+                               !valid_header_name?(Map.get(header, "name", "")),
+                             do: "Invalid or illegal header name",
+                             else: ""
+                        }
+                      />
+
+                      <span class="text-gray-400">:</span>
+
+                      <input
+                        type="text"
+                        value={Map.get(header, "value", "")}
+                        phx-blur="update_response_header"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-target={@myself}
+                        placeholder="header value"
+                        class="flex-[2] px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+
+                      <button
+                        type="button"
+                        phx-click="remove_response_header"
+                        phx-value-key={key}
+                        phx-target={@myself}
+                        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                        title="Remove header"
+                      >
+                        <.icon name="hero-trash" class="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <%= if Map.get(@test, :response_headers, %{}) == %{} do %>
+                    <div class="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
+                      No headers defined. Click "Add Header" to add one.
+                    </div>
+                  <% end %>
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label
+                    for="test_response_body"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    Response Body
+                  </label>
+                  <button
+                    type="button"
+                    phx-click={JS.dispatch("prettify-json", to: "#test_response_body")}
+                    class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                    title="Format JSON"
+                  >
+                    <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
+                  </button>
+                </div>
+                <textarea
+                  id="test_response_body"
+                  name="test[response_text_body]"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
+                  placeholder="Response body content"
+                  phx-hook="PrettifyJson"
+                ><%= Map.get(@test, :response_text_body, "") %></textarea>
+              </div>
+            </div>
+
+            <%!-- Assert-specific fields --%>
+            <div
+              :if={to_string(Map.get(@test, :type)) == "assert"}
+              class="space-y-4"
+            >
+              <div>
+                <label
+                  for="test_assertions"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Assertions (JSON)
+                </label>
+                <textarea
+                  id="test_assertions"
+                  name="test[assertions]"
+                  rows="6"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs"
+                  phx-debounce="500"
+                  placeholder="[]"
+                ><%= Jason.encode!(Map.get(@test, :assertions, []), pretty: true) %></textarea>
+              </div>
+            </div>
+          </div>
+          <%!-- End RIGHT COLUMN --%>
+        </div>
+        <%!-- End two column grid --%>
+
+        <%!-- Form Actions --%>
+        <div class="mt-6 flex items-center justify-end gap-3">
+          <button
+            type="button"
+            phx-click="close_editor"
+            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="submit"
+            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+          >
+            {if Map.get(@test, :id), do: "Update Test", else: "Create Test"}
+          </button>
+        </div>
+      </form>
+    </div>
+    """
+  end
+end

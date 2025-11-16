@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
+  use ReactiveProxyWeb, :verified_routes
 
   require Logger
 
@@ -65,6 +66,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           >
             <.icon name="hero-plus-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Add to Mocks</span>
+          </button>
+
+          <button
+            :if={Map.get(@exchange, :status_code)}
+            type="button"
+            phx-click={
+              JS.push("add_to_tests", value: %{request_id: @exchange.id})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400" />
+            <span>Add to Tests</span>
           </button>
         </div>
 
@@ -199,6 +213,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Rules
               </th>
+              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                Mock
+              </th>
             </tr>
           </thead>
           <tbody
@@ -221,7 +238,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 )
               ]}
             >
-              <td colspan="8" class="p-0">
+              <td colspan="9" class="p-0">
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
                   <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
@@ -287,6 +304,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       rule_mode={Map.get(exchange, :rule_evaluation_mode)}
                       rule_time={Map.get(exchange, :rule_evaluation_time_us)}
                       rule_version={Map.get(exchange, :compiled_rules_version)}
+                    />
+                  </div>
+                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle">
+                    <.test_executed_badge
+                      test_executed={Map.get(exchange, :test_executed, false)}
+                      test_id={Map.get(exchange, :executed_test_id)}
+                      tenant_id={@tenant_id}
                     />
                   </div>
                 </div>
@@ -540,10 +564,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </div>
               </div>
             </div>
+
+            <.test_execution_details
+              test_executed={Map.get(@full_exchange, :test_executed, false)}
+              test_id={Map.get(@full_exchange, :executed_test_id)}
+              tenant_id={@tenant_id}
+            />
             
     <!-- Applied Rules Section with Metrics -->
             <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
-            applied_rules_info = get_applied_rules_info(@full_exchange)
+            applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
 
             # Get rule evaluation metrics
             rule_mode =
@@ -1972,12 +2002,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_transformation_details(details), do: inspect(details)
 
-  defp get_applied_rules_info(exchange) do
+  defp get_applied_rules_info(exchange, tenant_id) do
     rule_ids = get_applied_rule_ids(exchange)
     Logger.debug("get_applied_rules_info: rule_ids = #{inspect(rule_ids)}")
 
-    # Get tenant_id from exchange for multi-tenant rule lookup
-    tenant_id = Map.get(exchange, :tenant_id)
+    # Get tenant_id from exchange if not provided
+    tenant_id = tenant_id || Map.get(exchange, :tenant_id)
 
     result = Enum.map(rule_ids, &fetch_rule_info(&1, tenant_id))
     Logger.debug("get_applied_rules_info: result = #{inspect(result)}")
@@ -1994,7 +2024,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         Logger.debug("fetch_rule_info: Rule #{rule_id} not in cache, fetching from database")
 
         # If not in cache, try to fetch from database
-        # Use authorize?: false to bypass authorization, and pass tenant
+        # Use authorize?: false to bypass authorization and pass tenant
         case ReactiveProxy.RoutingRules.get_rule(rule_id, authorize?: false, tenant: tenant_id) do
           {:ok, rule} ->
             Logger.debug("fetch_rule_info: Found rule #{rule_id} - name: #{rule.name}")
@@ -2009,8 +2039,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             rule_info
 
           {:error, error} ->
-            Logger.warning("fetch_rule_info: Failed to fetch rule #{rule_id}: #{inspect(error)}")
-            # Fallback if rule not found
+            Logger.debug("fetch_rule_info: Failed to fetch rule #{rule_id}: #{inspect(error)}")
+            # Fallback if rule not found - use debug instead of warning since this can be expected
             %{
               id: nil,
               name: "Rule #{String.slice(rule_id, 0, 8)}...",
@@ -2116,6 +2146,112 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <% end %>
           </div>
         <% end %>
+      </div>
+    <% end %>
+    """
+  end
+
+  @doc """
+  Renders a badge indicating if a test/mock was executed for this exchange.
+  """
+  attr :test_executed, :boolean, required: true
+  attr :test_id, :string, default: nil
+  attr :tenant_id, :string, default: nil
+
+  def test_executed_badge(assigns) do
+    ~H"""
+    <%= if @test_executed && @test_id && is_binary(@test_id) do %>
+      <.link
+        navigate={~p"/tests/#{@test_id}/edit"}
+        class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+        title="View mock/test details"
+      >
+        <.icon name="hero-beaker" class="w-3 h-3 mr-1" /> Mock
+      </.link>
+    <% end %>
+    """
+  end
+
+  @doc """
+  Renders detailed information about the executed mock/test in the expanded view.
+  """
+  attr :test_executed, :boolean, required: true
+  attr :test_id, :string, default: nil
+  attr :tenant_id, :string, default: nil
+
+  def test_execution_details(assigns) do
+    # Try to load the test if we have an ID
+    test =
+      if assigns.test_executed && assigns.test_id && assigns.tenant_id do
+        case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
+               actor: :system,
+               authorize?: false,
+               tenant: assigns.tenant_id
+             ) do
+          {:ok, test} -> test
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    assigns = assign(assigns, :test, test)
+
+    ~H"""
+    <%= if @test_executed && @test do %>
+      <div class="border-t border-gray-200 dark:border-gray-700 pt-3 mt-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
+            <.icon name="hero-beaker" class="w-4 h-4 mr-1 text-purple-600 dark:text-purple-400" />
+            Mock/Test Executed
+          </span>
+          <.link
+            navigate={~p"/tests/#{@test.id}/edit"}
+            class="text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+          >
+            Edit →
+          </.link>
+        </div>
+        <div class="bg-purple-50 dark:bg-purple-900/20 rounded-lg p-3 space-y-2">
+          <div>
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Name:</span>
+            <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.name}</p>
+          </div>
+          <%= if @test.description && @test.description != "" do %>
+            <div>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Description:</span>
+              <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.description}</p>
+            </div>
+          <% end %>
+          <div class="flex items-center gap-4">
+            <div>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Type:</span>
+              <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">
+                {String.capitalize(to_string(@test.type))}
+              </span>
+            </div>
+            <div>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Priority:</span>
+              <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">{@test.priority}</span>
+            </div>
+          </div>
+          <div>
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Test ID:</span>
+            <div class="mt-0.5 flex items-center gap-2">
+              <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">{@test.id}</code>
+              <button
+                type="button"
+                phx-hook="CopyContent"
+                id={"copy-test-id-expanded-#{@test.id}"}
+                data-copy-text={@test.id}
+                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-purple-800 rounded transition-colors duration-150"
+                title="Copy test ID to clipboard"
+              >
+                <.icon name="hero-clipboard-document" class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     <% end %>
     """

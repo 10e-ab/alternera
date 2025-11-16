@@ -581,7 +581,7 @@ const RowExpander = {
 const NotificationHook = {
   mounted() {
     this.handleEvent("notification", (payload) => {
-      this.showNotification(payload.type, payload.message);
+      this.showNotification(payload.type, payload.message, false, payload.link, payload.link_text, payload.duration);
     });
     
     // Monitor Phoenix connection status
@@ -656,11 +656,11 @@ const NotificationHook = {
     }
   },
   
-  showNotification(type, message, persist = false) {
+  showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000) {
     // Create notification element
     const notification = document.createElement('div');
     notification.className = `fixed top-4 right-4 p-4 rounded-md shadow-lg z-50 max-w-md transform transition-all duration-300 translate-x-full`;
-    
+
     // Set color based on type
     const colors = {
       success: 'bg-green-500 text-white',
@@ -668,14 +668,27 @@ const NotificationHook = {
       info: 'bg-blue-500 text-white',
       warning: 'bg-yellow-500 text-white'
     };
-    
+
     notification.className += ` ${colors[type] || colors.info}`;
-    
+
+    // Build link HTML if provided
+    const linkHtml = link && linkText ? `
+      <div class="mt-2">
+        <a href="${link}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
+          ${linkText}
+          <svg class="w-3 h-3 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+          </svg>
+        </a>
+      </div>
+    ` : '';
+
     // Add content
     notification.innerHTML = `
       <div class="flex items-start">
         <div class="flex-1">
           <p class="text-sm font-medium">${message}</p>
+          ${linkHtml}
         </div>
         <button class="ml-4 text-white hover:text-gray-200" onclick="this.parentElement.parentElement.remove()">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -684,25 +697,25 @@ const NotificationHook = {
         </button>
       </div>
     `;
-    
+
     // Add to page
     document.body.appendChild(notification);
-    
+
     // Animate in
     setTimeout(() => {
       notification.classList.remove('translate-x-full');
       notification.classList.add('translate-x-0');
     }, 10);
-    
+
     // Only auto-remove if not persistent
     if (!persist) {
       setTimeout(() => {
         notification.classList.remove('translate-x-0');
         notification.classList.add('translate-x-full');
         setTimeout(() => notification.remove(), 300);
-      }, 5000);
+      }, duration);
     }
-    
+
     return notification; // Return the notification element so we can remove it later
   }
 };
@@ -898,6 +911,49 @@ const ModalHook = {
   }
 };
 
+// Hook to prettify JSON in textareas
+const PrettifyJson = {
+  mounted() {
+    // Listen for custom prettify event
+    this.el.addEventListener("prettify-json", () => {
+      try {
+        const content = this.el.value;
+        if (!content.trim()) return;
+
+        // Try to parse and prettify JSON
+        const parsed = JSON.parse(content);
+        const prettified = JSON.stringify(parsed, null, 2);
+        this.el.value = prettified;
+
+        // Trigger change event so LiveView knows the value changed
+        this.el.dispatchEvent(new Event('input', { bubbles: true }));
+      } catch (e) {
+        // If it's not valid JSON, try to fix common issues
+        try {
+          // Remove trailing commas
+          let fixed = content.replace(/,(\s*[}\]])/g, '$1');
+          const parsed = JSON.parse(fixed);
+          const prettified = JSON.stringify(parsed, null, 2);
+          this.el.value = prettified;
+          this.el.dispatchEvent(new Event('input', { bubbles: true }));
+        } catch (e2) {
+          // Still not valid JSON, do nothing
+          console.error('Invalid JSON:', e2.message);
+        }
+      }
+    });
+  }
+};
+
+// Hook to scroll to top when scroll-to-top event is dispatched
+const ScrollToTop = {
+  mounted() {
+    this.el.addEventListener("scroll-to-top", () => {
+      this.el.scrollTop = 0;
+    });
+  }
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -909,6 +965,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {
     ...colocatedHooks,
     ...MishkaComponents,
+    ScrollToTop,
     Download: DownloadHook,
     RowExpander: RowExpander,
     RuleRowExpander: RuleRowExpander,
@@ -917,6 +974,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     CopyContent: CopyContent,
     Modal: ModalHook,
     SortableConditions: SortableConditions,
+    PrettifyJson: PrettifyJson,
   },
 });
 // Show progress bar on live navigation and form submits

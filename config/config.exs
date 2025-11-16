@@ -78,7 +78,8 @@ config :reactive_proxy,
     ReactiveProxy.Mcp,
     ReactiveProxy.SSL,
     ReactiveProxy.RoutingRules,
-    ReactiveProxy.Monitoring
+    ReactiveProxy.Monitoring,
+    ReactiveProxy.Testing
   ],
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
