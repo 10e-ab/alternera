@@ -1059,13 +1059,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       },
       "is_mocked" => %{
         type: :enum,
-        operators: [:eq, :not_eq],
+        operators: [:eq],
         values: ["true", "false"],
         label: "Is Mocked"
       },
       "rules_applied" => %{
         type: :enum,
-        operators: [:eq, :not_eq],
+        operators: [:eq],
         values: ["true", "false"],
         label: "Rules Applied"
       },

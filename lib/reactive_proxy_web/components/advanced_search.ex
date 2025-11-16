@@ -302,25 +302,27 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         </select>
       </form>
 
-      <%!-- Operator selector --%>
-      <form phx-change="update_condition_operator">
-        <input type="hidden" name="path" value={@path} />
-        <input type="hidden" name="index" value={@index} />
-        <select
-          name="operator"
-          size="1"
-          class="w-40 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-          title={"Available operators: #{inspect(@available_operators)}"}
-        >
-          <option
-            :for={op <- @available_operators}
-            value={to_string(op)}
-            selected={to_string(op) == @operator}
+      <%!-- Operator selector (hidden if only one operator) --%>
+      <%= if length(@available_operators) > 1 do %>
+        <form phx-change="update_condition_operator">
+          <input type="hidden" name="path" value={@path} />
+          <input type="hidden" name="index" value={@index} />
+          <select
+            name="operator"
+            size="1"
+            class="w-40 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            title={"Available operators: #{inspect(@available_operators)}"}
           >
-            {QueryBuilder.operator_label(to_string(op))}
-          </option>
-        </select>
-      </form>
+            <option
+              :for={op <- @available_operators}
+              value={to_string(op)}
+              selected={to_string(op) == @operator}
+            >
+              {QueryBuilder.operator_label(to_string(op))}
+            </option>
+          </select>
+        </form>
+      <% end %>
 
       <%!-- Value input --%>
       <%= if @field_type == :json and @operator in ["eq", "not_eq"] do %>
