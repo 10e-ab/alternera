@@ -214,7 +214,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 Rules
               </th>
               <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Mock
+                Test
               </th>
             </tr>
           </thead>
@@ -2159,14 +2159,31 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :tenant_id, :string, default: nil
 
   def test_executed_badge(assigns) do
+    # Load test to get type
+    test =
+      if assigns.test_executed && assigns.test_id && assigns.tenant_id do
+        case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
+               actor: :system,
+               authorize?: false,
+               tenant: assigns.tenant_id
+             ) do
+          {:ok, test} -> test
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    assigns = assign(assigns, :test, test)
+
     ~H"""
-    <%= if @test_executed && @test_id && is_binary(@test_id) do %>
+    <%= if @test_executed && @test_id && is_binary(@test_id) && @test do %>
       <.link
         navigate={~p"/tests/#{@test_id}/edit"}
         class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-        title="View mock/test details"
+        title={"View #{@test.type} test details"}
       >
-        <.icon name="hero-beaker" class="w-3 h-3 mr-1" /> Mock
+        <.icon name="hero-beaker" class="w-3 h-3 mr-1" /> {String.capitalize(to_string(@test.type))}
       </.link>
     <% end %>
     """
@@ -2203,7 +2220,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
             <.icon name="hero-beaker" class="w-4 h-4 mr-1 text-purple-600 dark:text-purple-400" />
-            Mock/Test Executed
+            Test Executed
           </span>
           <.link
             navigate={~p"/tests/#{@test.id}/edit"}
