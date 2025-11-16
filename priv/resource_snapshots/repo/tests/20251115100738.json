@@ -121,30 +121,6 @@
       "type": "text"
     },
     {
-      "allow_nil?": false,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "url",
-      "type": "text"
-    },
-    {
-      "allow_nil?": true,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "host_pattern",
-      "type": "text"
-    },
-    {
       "allow_nil?": true,
       "default": "%{}",
       "generated?": false,
@@ -481,7 +457,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "9017C98FCD949EB898A35AA627B85D14C1F78ED21256CAF0204FD20D34E10D66",
+  "hash": "44901B0A8A2758E8C7DA51665E4F710D67A275960FC3D561C6B66DAA4D07463A",
   "identities": [],
   "multitenancy": {
     "attribute": "tenant_id",

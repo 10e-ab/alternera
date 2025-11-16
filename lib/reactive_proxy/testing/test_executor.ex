@@ -56,21 +56,35 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   Gets a test response by ID (for backward compatibility).
   """
   def get_test_response(test_id, tenant_id) do
+    Logger.debug(
+      "[TestExecutor] get_test_response called with test_id=#{test_id}, tenant_id=#{tenant_id}"
+    )
+
     case Ash.get(Test, test_id, actor: :system, authorize?: false, tenant: tenant_id) do
       {:ok, test} when not is_nil(test) and test.enabled == true and test.type == :mock ->
+        Logger.debug("[TestExecutor] Test found and enabled: #{test.name}")
         execute_mock(test, %{}, tenant_id)
 
       {:ok, test} when not is_nil(test) and test.enabled == false ->
+        Logger.debug("[TestExecutor] Test found but disabled: #{test.name}")
         {:error, :test_disabled}
 
       {:ok, test} when not is_nil(test) and test.type != :mock ->
+        Logger.debug("[TestExecutor] Test found but not a mock: #{test.name}, type=#{test.type}")
         {:error, :not_a_mock}
 
-      _ ->
+      {:error, reason} ->
+        Logger.warning("[TestExecutor] Ash.get returned error: #{inspect(reason)}")
+        {:error, :test_not_found}
+
+      other ->
+        Logger.warning("[TestExecutor] Ash.get returned unexpected result: #{inspect(other)}")
         {:error, :test_not_found}
     end
   rescue
-    _ -> {:error, :test_not_found}
+    e ->
+      Logger.error("[TestExecutor] Exception in get_test_response: #{inspect(e)}")
+      {:error, :test_not_found}
   end
 
   @doc """
@@ -162,6 +176,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp build_mock_response(test, body) do
+    # Extract URL from conditions if available
+    original_url = extract_url_from_conditions(test.conditions)
+
     %{
       status_code: test.status_code || 200,
       headers: test.response_headers || %{},
@@ -172,7 +189,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         test_name: test.name,
         test_type: :mock,
         original_request_id: test.created_from_request_id,
-        original_url: test.url,
+        original_url: original_url,
         original_method: test.method,
         original_timestamp: test.inserted_at,
         mocked_at: DateTime.utc_now(),
@@ -181,6 +198,19 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       }
     }
   end
+
+  defp extract_url_from_conditions(conditions) when is_map(conditions) do
+    # Find URL condition and extract pattern
+    Enum.find_value(conditions, nil, fn {_key, condition} ->
+      if is_map(condition) && condition["type"] == "url" do
+        condition["pattern"]
+      else
+        nil
+      end
+    end)
+  end
+
+  defp extract_url_from_conditions(_), do: nil
 
   defp record_execution(
          test,

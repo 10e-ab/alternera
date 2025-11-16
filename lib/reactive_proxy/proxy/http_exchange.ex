@@ -56,6 +56,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :response_storage_type,
       :request_is_truncated,
       :response_is_truncated,
+      :test_executed,
+      :executed_test_id,
+      :test_execution_id,
       :created_at
     ]
   end
@@ -112,6 +115,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :compiled_rules_version,
         :rule_evaluation_time_us,
         :rule_evaluation_mode,
+        # Mock/Test tracking
+        :test_executed,
+        :executed_test_id,
+        :test_execution_id,
         # Multitenancy fields
         :tenant_id,
         :proxy_user_id,
@@ -685,6 +692,22 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? true
       constraints one_of: [:compiled, :interpreted]
       description "Whether rules were evaluated in compiled or interpreted mode"
+    end
+
+    # Mock/Test tracking
+    attribute :test_executed, :boolean do
+      default false
+      description "Whether this exchange was served by a mock/test"
+    end
+
+    attribute :executed_test_id, :uuid do
+      allow_nil? true
+      description "ID of the test/mock that was executed for this exchange"
+    end
+
+    attribute :test_execution_id, :uuid do
+      allow_nil? true
+      description "ID of the test execution record for this exchange"
     end
 
     create_timestamp :created_at

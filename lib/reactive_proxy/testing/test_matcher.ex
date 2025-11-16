@@ -46,36 +46,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     Logger.debug("[TestMatcher] Finding matching test for request")
     Logger.debug("[TestMatcher] Request details: #{inspect(request, limit: :infinity)}")
 
-    case check_test_header(request[:headers] || %{}) do
-      {:test_id, test_id} ->
-        Logger.debug("[TestMatcher] Found test header with ID: #{test_id}")
-        # Header-based lookup, but still need to validate ALL conditions
-        case find_test_by_id(test_id, tenant_id) do
-          {:ok, test, lookup_info} ->
-            # Even with header match, we must validate ALL conditions
-            case evaluate_test_conditions(test, request) do
-              {:match, matched_conditions} ->
-                # Include the header match in the matched conditions
-                all_conditions = Map.merge(matched_conditions, %{header: test_id})
-                {:ok, test, %{match_type: :header, matched_conditions: all_conditions}}
-
-              :no_match ->
-                Logger.warning(
-                  "[TestMatcher] Test #{test_id} found by header but conditions don't match"
-                )
-
-                {:error, :conditions_not_met}
-            end
-
-          error ->
-            error
-        end
-
-      :no_header ->
-        Logger.debug("[TestMatcher] No test header found, checking conditions")
-        # Condition-based match
-        find_test_by_conditions(request, tenant_id)
-    end
+    # ALWAYS use condition-based matching, ignore Mock-ID headers
+    # This matches the behavior of routing rules
+    Logger.debug("[TestMatcher] Using condition-based matching (Mock-ID headers ignored)")
+    find_test_by_conditions(request, tenant_id)
   end
 
   @doc """
@@ -105,10 +79,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       # No conditions means it doesn't match (unless matched by header)
       false
     else
-      # All conditions must match
-      # Conditions are stored as a map, so we need to get the values
+      # All enabled conditions must match
+      # Filter out disabled conditions before evaluating
       conditions
       |> Map.values()
+      |> Enum.filter(fn condition -> Map.get(condition, "enabled", true) end)
       |> Enum.all?(fn condition ->
         evaluate_condition(condition, request)
       end)
@@ -140,7 +115,12 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp find_test_by_conditions(request, tenant_id) do
     # Get all enabled tests for the tenant, ordered by priority
-    case ReactiveProxy.Testing.Test.list_enabled!(tenant: tenant_id) do
+    tests =
+      ReactiveProxy.Testing.Test
+      |> Ash.Query.for_read(:list_enabled, %{}, actor: :system, authorize?: false)
+      |> Ash.read!(tenant: tenant_id)
+
+    case tests do
       [] ->
         {:error, :no_tests}
 
@@ -182,9 +162,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       :no_match
     else
       # Conditions are stored as a map, so we need to get the values
+      # Filter out disabled conditions before evaluating
       matched =
         conditions
         |> Map.values()
+        |> Enum.filter(fn condition -> Map.get(condition, "enabled", true) end)
         |> Enum.reduce_while(%{}, fn condition, acc ->
           Logger.debug("[TestMatcher] Evaluating condition type: #{condition["type"]}")
 
@@ -214,8 +196,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp evaluate_condition(%{"type" => "url"} = condition, request) do
     operator = Map.get(condition, "operator", "equals")
-    # Trim whitespace from the value to handle any accidental spaces
-    value = String.trim(Map.get(condition, "value", ""))
+    # URL conditions use "pattern", not "value"
+    pattern = String.trim(Map.get(condition, "pattern", ""))
 
     # Build the full URL from request components
     scheme = request[:scheme] || "http"
@@ -224,12 +206,12 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     query_string = request[:query_string] || ""
     port = request[:port]
 
-    Logger.warning("[TestMatcher] URL condition - Building URL from components:")
-    Logger.warning("  scheme: #{inspect(scheme)}")
-    Logger.warning("  host: #{inspect(host)}")
-    Logger.warning("  port: #{inspect(port)}")
-    Logger.warning("  path: #{inspect(path)}")
-    Logger.warning("  query_string: #{inspect(query_string)}")
+    Logger.debug("[TestMatcher] URL condition - Building URL from components:")
+    Logger.debug("  scheme: #{inspect(scheme)}")
+    Logger.debug("  host: #{inspect(host)}")
+    Logger.debug("  port: #{inspect(port)}")
+    Logger.debug("  path: #{inspect(path)}")
+    Logger.debug("  query_string: #{inspect(query_string)}")
 
     # Construct full URL with proper port handling
     # Include port if it's non-standard (not 80 for http or 443 for https)
@@ -253,28 +235,33 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
     request_url = if query_string != "", do: "#{request_url}?#{query_string}", else: request_url
 
-    Logger.warning("[TestMatcher] URL condition evaluation:")
-    Logger.warning("  Expected: '#{value}'")
-    Logger.warning("  Actual: '#{request_url}'")
-    Logger.warning("  Operator: #{operator}")
+    # Normalize both URLs to handle default port differences
+    # This ensures patterns with/without :443/:80 match correctly
+    normalized_request = normalize_url(request_url)
+    normalized_pattern = normalize_url(pattern)
 
-    # For equals operator, also check if URLs are equivalent (e.g., with/without default ports)
-    match_result =
-      if operator == "equals" do
-        # Normalize both URLs for comparison
-        normalized_request = normalize_url(request_url)
-        normalized_value = normalize_url(value)
-        Logger.warning("  Normalized request: '#{normalized_request}'")
-        Logger.warning("  Normalized value: '#{normalized_value}'")
-        normalized_request == normalized_value || request_url == value
+    # For equals_without_query, strip query params from both URLs
+    {final_request, final_pattern} =
+      if operator == "equals_without_query" do
+        {strip_query_params(normalized_request), strip_query_params(normalized_pattern)}
       else
-        match_pattern?(request_url, value, operator)
+        {normalized_request, normalized_pattern}
       end
 
-    Logger.warning("  Match result: #{match_result}")
+    Logger.debug("[TestMatcher] URL condition evaluation:")
+    Logger.debug("  Pattern: '#{pattern}'")
+    Logger.debug("  Normalized pattern: '#{normalized_pattern}'")
+    Logger.debug("  Request URL: '#{request_url}'")
+    Logger.debug("  Normalized request: '#{normalized_request}'")
+    Logger.debug("  Operator: #{operator}")
+
+    # Match using normalized URLs for consistent behavior
+    match_result = match_pattern?(final_request, final_pattern, operator)
+
+    Logger.debug("  Match result: #{match_result}")
 
     if match_result do
-      {:match, %{url: %{pattern: value, actual: request_url, operator: operator}}}
+      {:match, %{url: %{pattern: pattern, actual: request_url, operator: operator}}}
     else
       :no_match
     end
@@ -435,9 +422,23 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp normalize_url(url), do: url
 
+  defp strip_query_params(url) when is_binary(url) do
+    # Remove query string from URL
+    case String.split(url, "?", parts: 2) do
+      [base, _query] -> base
+      [base] -> base
+    end
+  end
+
+  defp strip_query_params(url), do: url
+
   defp match_pattern?(value, pattern, operator) do
     case operator do
       "equals" ->
+        value == pattern
+
+      "equals_without_query" ->
+        # Query params already stripped before calling this function
         value == pattern
 
       "starts_with" ->

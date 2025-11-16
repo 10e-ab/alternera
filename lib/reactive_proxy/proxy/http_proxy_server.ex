@@ -2155,332 +2155,62 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
             Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
 
-            # Check for mock/replay header first
-            case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
-              {:mock, mock_id} ->
-                Logger.info("🎭 MOCK HTTPS request for mock ID: #{mock_id}")
+            # Add URL components for test matching (TestMatcher builds URL from components)
+            path =
+              case request_data.uri do
+                {:abs_path, p} -> p
+                {:absoluteURI, _scheme, _host, _port, p} -> p
+                uri when is_binary(uri) -> uri
+                other -> to_string(other)
+              end
 
-                handle_mocked_ssl_request(
+            request_data =
+              request_data
+              |> Map.put(:scheme, "https")
+              |> Map.put(:host, host)
+              |> Map.put(:port, port)
+              |> Map.put(:path, path)
+
+            # ALWAYS try test/mock matching first (just like routing rules)
+            # This is the primary mechanism for test matching, not the Mock-ID header
+            start_time = System.monotonic_time(:millisecond)
+
+            case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
+              {:ok, mock_response} ->
+                # Found a matching test based on conditions
+                response_time_ms = System.monotonic_time(:millisecond) - start_time
+                response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+                Logger.info(
+                  "✅ Test matched by conditions! Returning mocked HTTPS response: #{response.status}"
+                )
+
+                record_mock_exchange(
+                  request_data,
+                  response,
+                  response_time_ms,
+                  tenant_id,
+                  user_id,
+                  mock_response,
+                  auth_info
+                )
+
+                send_ssl_response_to_client(ssl_socket, response)
+                handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+
+              {:error, reason} ->
+                # No test match, continue with normal SSL request processing
+                Logger.info("❌ No test matched for HTTPS request: #{inspect(reason)}")
+
+                process_normal_ssl_request(
                   ssl_socket,
-                  mock_id,
+                  request_data,
                   host,
                   port,
                   client_ip,
                   user_id,
                   auth_info
                 )
-
-              :no_mock ->
-                # Check if this is a WebSocket upgrade request
-                tenant_id = Map.get(auth_info, :tenant_id)
-
-                if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
-                  # Add auth_info and user_id to request_data for WebSocket handling
-                  request_data_with_auth =
-                    request_data
-                    |> Map.put(:auth_info, auth_info)
-                    |> Map.put(:user_id, user_id)
-
-                  handle_websocket_upgrade(ssl_socket, request_data_with_auth)
-                else
-                  # Continue with HTTPS request processing
-                  Logger.info(
-                    "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
-                  )
-
-                  # Build URL for the request
-                  url = build_url_from_request(request_data, host, port)
-
-                  # IMPORTANT: Apply routing rules FIRST, regardless of recording mode
-                  # This ensures rules work in both "Record All" and "Record Selected" modes
-                  request_data_with_rules =
-                    if tenant_id do
-                      apply_routing_rules(request_data, url, tenant_id)
-                    else
-                      request_data
-                    end
-
-                  # Update host/port if routing rules changed the destination
-                  {final_host, final_port} =
-                    if request_data_with_rules[:transformed_url] do
-                      case URI.parse(request_data_with_rules[:transformed_url]) do
-                        %URI{host: new_host, port: new_port} when is_binary(new_host) ->
-                          {new_host,
-                           new_port ||
-                             if(
-                               String.starts_with?(
-                                 request_data_with_rules[:transformed_url],
-                                 "https://"
-                               ),
-                               do: 443,
-                               else: 80
-                             )}
-
-                        _ ->
-                          {host, port}
-                      end
-                    else
-                      {host, port}
-                    end
-
-                  # Determine if exchange should be recorded based on:
-                  # 1. Recording mode and host ignore/record lists
-                  # 2. Routing rules compiler options (record_exchanges flag)
-                  # 3. Rate limiting settings
-                  is_host_ignored = should_ignore_host?(host, tenant_id)
-
-                  should_record =
-                    not is_host_ignored &&
-                      should_record_exchange(request_data_with_rules, tenant_id) &&
-                      should_record_based_on_rate_limit(tenant_id)
-
-                  # Log passthrough if host is ignored
-                  if is_host_ignored && tenant_id do
-                    Logger.info(
-                      "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
-                    )
-
-                    PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-                      type: :intentional,
-                      host: host,
-                      connection_count: 1
-                    })
-                  end
-
-                  # Only broadcast if recording is enabled
-                  prepared_request =
-                    if should_record do
-                      # For streaming bodies, just pass original size and keep the tuple
-                      # The body will be prepared for recording later, after streaming completes
-                      original_body_size =
-                        case request_data_with_rules.body do
-                          {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
-                            if is_integer(size_or_chunked), do: size_or_chunked, else: nil
-
-                          _ ->
-                            nil
-                        end
-
-                      HttpExchangeRecorder.broadcast_request(
-                        request_data_with_rules,
-                        url,
-                        user_id,
-                        auth_info,
-                        original_body_size
-                      )
-                    else
-                      # Return a minimal structure for non-recorded requests
-                      %{request_data: request_data_with_rules, url: url, user_id: user_id}
-                    end
-
-                  # Start timing the upstream request
-                  request_start_time = System.monotonic_time(:millisecond)
-
-                  # Make upstream HTTPS request with potentially transformed host
-                  Logger.debug("About to make upstream HTTPS request for #{final_host}")
-
-                  upstream_result =
-                    make_upstream_https_request(
-                      request_data_with_rules,
-                      final_host,
-                      final_port,
-                      tenant_id,
-                      client_socket: ssl_socket
-                    )
-
-                  Logger.debug("Upstream request result: #{inspect(upstream_result)}")
-
-                  case upstream_result do
-                    {:ok, {response, retry_count}} ->
-                      response_time = System.monotonic_time(:millisecond) - request_start_time
-
-                      # CRITICAL: Normalize headers format from Mint
-                      # Mint returns headers as list of tuples: [{"key", "value"}, ...]
-                      # But we need map with list values: %{"key" => ["value"]}
-                      response =
-                        if is_list(response.headers) do
-                          headers_map =
-                            response.headers
-                            |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
-
-                          %{response | headers: headers_map}
-                        else
-                          response
-                        end
-
-                      # Enhanced logging for redirects
-                      if response.status in [301, 302, 303, 307, 308] do
-                        location = get_header_value(response.headers, "location")
-
-                        Logger.info(
-                          "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data.uri)} -> #{location}"
-                        )
-
-                        # Check for potential redirect loops
-                        check_redirect_loop(request_data, host, location)
-                      else
-                        Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
-                      end
-
-                      # Add Content-Length to response headers for recording
-                      # (we remove Transfer-Encoding and add Content-Length when forwarding)
-                      # Don't modify headers for streamed responses
-                      # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
-                      response_with_content_length =
-                        if Map.has_key?(response, :body_capture_result_pid) do
-                          response
-                        else
-                          if response.body do
-                            content_length = byte_size(response.body)
-
-                            updated_headers =
-                              response.headers
-                              |> Map.delete("transfer-encoding")
-                              |> Map.put("content-length", [Integer.to_string(content_length)])
-
-                            %{response | headers: updated_headers}
-                          else
-                            response
-                          end
-                        end
-
-                      # Apply response transformations if rules were applied
-                      final_response =
-                        if tenant_id && request_data_with_rules[:routing_rules_applied] do
-                          request_id =
-                            request_data_with_rules[:request_id] || generate_request_id()
-
-                          case RoutingRuleEngine.apply_response_transformations(
-                                 response_with_content_length,
-                                 request_id,
-                                 tenant_id
-                               ) do
-                            {:ok, transformed_response} ->
-                              Logger.debug(
-                                "Applied response transformations for SSL request #{request_id}"
-                              )
-
-                              transformed_response
-
-                            {:error, reason} ->
-                              Logger.error(
-                                "Failed to apply response transformations: #{inspect(reason)}"
-                              )
-
-                              response_with_content_length
-                          end
-                        else
-                          response_with_content_length
-                        end
-
-                      # Only record if recording is enabled
-                      if should_record do
-                        HttpExchangeRecorder.record_exchange_async(
-                          prepared_request,
-                          final_response,
-                          response_time,
-                          retry_count
-                        )
-                      else
-                        # Not recording - log to passthrough stats (e.g., rate limited)
-                        record_passthrough_stats(
-                          tenant_id,
-                          prepared_request,
-                          final_response,
-                          response_time,
-                          "rate_limited_http"
-                        )
-                      end
-
-                      # Send the response back to client through SSL
-                      # Skip ONLY if headers_sent=true (response was actually streamed)
-                      # headers_sent is only true when should_stream_response? returned true
-                      if Map.get(final_response, :headers_sent, false) do
-                        # Response was already streamed to client, nothing to do
-                        :ok
-                      else
-                        # For responses that went through streaming setup but weren't actually streamed,
-                        # we need to retrieve the body from the body_capture_result_pid Agent
-                        response_to_send =
-                          if Map.has_key?(final_response, :body_capture_result_pid) &&
-                               (is_nil(final_response.body) || final_response.body == "") do
-                            # Retrieve the captured body from the Agent
-                            storage_result =
-                              Agent.get(final_response.body_capture_result_pid, & &1)
-
-                            body =
-                              case storage_result do
-                                %{storage_type: :inline_text, content: text_content}
-                                when is_binary(text_content) ->
-                                  text_content
-
-                                %{storage_type: :inline_binary, content: binary_content}
-                                when is_binary(binary_content) ->
-                                  binary_content
-
-                                _ ->
-                                  ""
-                              end
-
-                            %{final_response | body: body}
-                          else
-                            final_response
-                          end
-
-                        send_ssl_response_to_client(ssl_socket, response_to_send)
-                      end
-
-                      # Continue handling more requests on this SSL connection
-                      handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-                    {:error, reason} ->
-                      response_time = System.monotonic_time(:millisecond) - request_start_time
-
-                      Logger.error(
-                        "Upstream HTTPS request failed for #{host}: #{inspect(reason)}"
-                      )
-
-                      # Determine appropriate error code based on the error type
-                      {status_code, status_text} = determine_error_status(reason)
-
-                      # Format error body based on Accept header
-                      {content_type, format} =
-                        determine_error_content_type(request_data.headers)
-
-                      error_body = format_error_body(status_code, status_text, reason, format)
-
-                      # Only record failure if recording is enabled
-                      if should_record do
-                        HttpExchangeRecorder.record_failed_exchange_async(
-                          prepared_request,
-                          reason,
-                          response_time,
-                          status_code,
-                          error_body,
-                          content_type
-                        )
-                      end
-
-                      # Record certificate error if it's an SSL/TLS error
-                      maybe_record_upstream_certificate_error(
-                        reason,
-                        request_data,
-                        prepared_request
-                      )
-
-                      send_ssl_error_response(
-                        ssl_socket,
-                        status_code,
-                        status_text,
-                        request_data.headers,
-                        reason
-                      )
-
-                      :ssl.close(ssl_socket)
-                  end
-                end
-
-                # End of if WebSocketHandler.is_websocket_upgrade?
             end
 
           {:error, :closed} ->
@@ -2637,93 +2367,200 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_http_request(socket, request_data) do
-    # Check for mock/replay header first
-    case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
-      {:mock, mock_id} ->
-        handle_mocked_request(socket, mock_id)
+    # ALWAYS try test/mock matching first (just like routing rules)
+    # This is the primary mechanism for test matching, not the Mock-ID header
+    tenant_id = Process.get(:tenant_id)
+    user_id = Process.get(:user_id)
+    auth_info = Process.get(:auth_info) || %{}
 
-      :no_mock ->
-        # Continue with normal request processing
+    # Try condition-based test matching first
+    start_time = System.monotonic_time(:millisecond)
+
+    case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
+      {:ok, mock_response} ->
+        # Found a matching test based on conditions
+        response_time_ms = System.monotonic_time(:millisecond) - start_time
+        response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+        Logger.info("✅ Test matched by conditions! Returning mocked response: #{response.status}")
+
+        record_mock_exchange(
+          request_data,
+          response,
+          response_time_ms,
+          tenant_id,
+          user_id,
+          mock_response,
+          auth_info
+        )
+
+        send_response_to_client(socket, response)
+        handle_http_connection_loop(socket, %{client_ip: request_data.client_ip})
+
+      {:error, reason} ->
+        # No test match, continue with normal request processing
+        Logger.info("❌ No test matched for HTTP request: #{inspect(reason)}")
         handle_normal_http_request(socket, request_data)
     end
   end
 
-  defp handle_mocked_request(socket, mock_id) do
+  defp handle_mocked_request(socket, request_data, mock_id) do
     Logger.info("🎭 MOCK request for ID: #{mock_id}")
 
-    # We need request_data for the connection loop, but mocked requests don't have full context
-    # Create minimal request_data with just what we need for keep-alive
-    request_data = %{client_ip: get_client_ip(socket)}
+    # Get tenant_id from process dictionary (set during authentication)
+    tenant_id = Process.get(:tenant_id)
+    user_id = Process.get(:user_id)
+    auth_info = Process.get(:auth_info) || %{}
 
-    case ReactiveProxy.Proxy.MockReplay.get_mocked_response(mock_id) do
+    # Use TestExecutor.execute which validates ALL conditions including URL
+    start_time = System.monotonic_time(:millisecond)
+
+    case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
       {:ok, mock_response} ->
-        # Create a Req.Response from the mocked data
-        response = ReactiveProxy.Proxy.MockReplay.create_req_response(mock_response)
+        response_time_ms = System.monotonic_time(:millisecond) - start_time
 
-        Logger.info("✅ Returning mocked response: #{response.status} for request ID: #{mock_id}")
+        # Create a Req.Response from the mocked data
+        response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+        Logger.info("✅ Returning mocked response: #{response.status} for test ID: #{mock_id}")
+
+        # Record the mocked exchange
+        record_mock_exchange(
+          request_data,
+          response,
+          response_time_ms,
+          tenant_id,
+          user_id,
+          mock_response,
+          auth_info
+        )
 
         # Send the mocked response to client
         send_response_to_client(socket, response)
 
         # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
-        handle_http_connection_loop(socket, request_data)
+        # Use minimal request_data for keep-alive
+        handle_http_connection_loop(socket, %{client_ip: request_data.client_ip})
 
-      {:error, :request_not_found, message} ->
-        Logger.warning("❌ Mock failed - request not found: #{mock_id}")
+      {:error, :no_matching_test} ->
+        Logger.info(
+          "⚠️ Mock ID #{mock_id} found but conditions don't match, trying condition-based matching"
+        )
 
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
+        # Try condition-based matching as fallback
+        try_condition_based_matching(socket, request_data, tenant_id, user_id, auth_info)
 
-        send_response_to_client(socket, error_response)
+      {:error, reason} ->
+        Logger.warning(
+          "⚠️ Mock ID #{mock_id} execution failed: #{inspect(reason)}, trying condition-based matching"
+        )
 
-        # Continue handling more HTTP requests even after mock errors
-        handle_http_connection_loop(socket, request_data)
-
-      {:error, :response_not_found, message} ->
-        Logger.warning("❌ Mock failed - response not found: #{mock_id}")
-
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
-
-        send_response_to_client(socket, error_response)
-
-        # Continue handling more HTTP requests even after mock errors
-        handle_http_connection_loop(socket, request_data)
-
-      {:error, :test_disabled, message} ->
-        Logger.warning("❌ Mock failed - test disabled: #{mock_id}")
-
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
-
-        send_response_to_client(socket, error_response)
-
-        # Continue handling more HTTP requests even after mock errors
-        handle_http_connection_loop(socket, request_data)
-
-      {:error, _reason, message} ->
-        Logger.error("❌ Mock failed with error: #{message}")
-
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(500, message, mock_id)
-
-        send_response_to_client(socket, error_response)
-
-        # Continue handling more HTTP requests even after mock errors
-        handle_http_connection_loop(socket, request_data)
+        # Try condition-based matching as fallback
+        try_condition_based_matching(socket, request_data, tenant_id, user_id, auth_info)
     end
   end
 
-  defp handle_mocked_ssl_request(ssl_socket, mock_id, host, port, client_ip, user_id, auth_info) do
-    Logger.info("🎭 MOCK HTTPS request for ID: #{mock_id}")
+  defp fallback_to_normal_request(socket, request_data) do
+    # Process as normal request, keeping all headers (including REACTIVE-PROXY-MOCK-ID for recording)
+    # The mock header will be removed when forwarding to upstream in make_upstream_request
+    handle_normal_http_request(socket, request_data)
+  end
 
-    case ReactiveProxy.Proxy.MockReplay.get_mocked_response(mock_id) do
+  defp try_condition_based_matching(socket, request_data, tenant_id, user_id, auth_info) do
+    Logger.info("🔍 Trying condition-based test matching...")
+
+    start_time = System.monotonic_time(:millisecond)
+
+    case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
       {:ok, mock_response} ->
-        # Create a Req.Response from the mocked data
-        response = ReactiveProxy.Proxy.MockReplay.create_req_response(mock_response)
+        response_time_ms = System.monotonic_time(:millisecond) - start_time
+        response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
 
         Logger.info(
-          "✅ Returning mocked HTTPS response: #{response.status} for request ID: #{mock_id}"
+          "✅ Condition-based match found! Returning mocked response: #{response.status}"
+        )
+
+        record_mock_exchange(
+          request_data,
+          response,
+          response_time_ms,
+          tenant_id,
+          user_id,
+          mock_response,
+          auth_info
+        )
+
+        send_response_to_client(socket, response)
+        handle_http_connection_loop(socket, %{client_ip: request_data.client_ip})
+
+      {:error, _reason} ->
+        Logger.info("❌ No condition-based match, falling back to normal proxy")
+        fallback_to_normal_request(socket, request_data)
+    end
+  end
+
+  defp handle_mocked_ssl_request(
+         ssl_socket,
+         request_data,
+         mock_id,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    Logger.info("🎭 MOCK HTTPS request for ID: #{mock_id}")
+
+    # Get tenant_id from auth_info
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    # Add host, port, and scheme to request_data for URL matching
+    # SSL connections are always https
+    # Also extract path from uri tuple if present
+    {path, query_string} =
+      case request_data[:uri] do
+        {:abs_path, abs_path} ->
+          # Parse path and query string
+          case String.split(abs_path, "?", parts: 2) do
+            [p, q] -> {p, q}
+            [p] -> {p, ""}
+          end
+
+        _ ->
+          {"/", ""}
+      end
+
+    request_data_with_context =
+      request_data
+      |> Map.put(:host, host)
+      |> Map.put(:port, port)
+      |> Map.put(:scheme, "https")
+      |> Map.put(:path, path)
+      |> Map.put(:query_string, query_string)
+
+    # Use TestExecutor.execute which validates ALL conditions including URL
+    start_time = System.monotonic_time(:millisecond)
+
+    case ReactiveProxy.Testing.TestExecutor.execute(request_data_with_context, tenant_id) do
+      {:ok, mock_response} ->
+        response_time_ms = System.monotonic_time(:millisecond) - start_time
+
+        # Create a Req.Response from the mocked data
+        response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+        Logger.info(
+          "✅ Returning mocked HTTPS response: #{response.status} for test ID: #{mock_id}"
+        )
+
+        # Record the mocked exchange
+        record_mock_exchange(
+          request_data_with_context,
+          response,
+          response_time_ms,
+          tenant_id,
+          user_id,
+          mock_response,
+          auth_info
         )
 
         # Send the mocked response through SSL socket
@@ -2732,39 +2569,514 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests on this SSL connection
         handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
 
-      {:error, :not_found, message} ->
-        Logger.warning("❌ Mock failed - request not found: #{mock_id}")
+      {:error, :no_matching_test} ->
+        Logger.info(
+          "⚠️ Mock ID #{mock_id} found but conditions don't match, trying condition-based matching"
+        )
 
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
+        # Try condition-based matching as fallback
+        try_condition_based_ssl_matching(
+          ssl_socket,
+          request_data,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info,
+          tenant_id
+        )
 
-        send_ssl_response_to_client(ssl_socket, error_response)
+      {:error, reason} ->
+        Logger.warning(
+          "⚠️ Mock ID #{mock_id} execution failed: #{inspect(reason)}, trying condition-based matching"
+        )
 
-        # Continue handling more requests on this SSL connection
-        handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-      {:error, :test_disabled, message} ->
-        Logger.warning("❌ Mock failed - response not found: #{mock_id}")
-
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
-
-        send_ssl_response_to_client(ssl_socket, error_response)
-
-        # Continue handling more requests on this SSL connection
-        handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-      {:error, _reason, message} ->
-        Logger.error("❌ Mock failed with error: #{message}")
-
-        error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(500, message, mock_id)
-
-        send_ssl_response_to_client(ssl_socket, error_response)
-
-        # Continue handling more requests on this SSL connection
-        handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+        # Try condition-based matching as fallback
+        try_condition_based_ssl_matching(
+          ssl_socket,
+          request_data,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info,
+          tenant_id
+        )
     end
+  end
+
+  defp fallback_to_normal_ssl_request(
+         ssl_socket,
+         request_data,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    # Process as normal HTTPS request, keeping all headers (including REACTIVE-PROXY-MOCK-ID for recording)
+    # The mock header will be removed when forwarding to upstream in make_upstream_request
+    process_normal_ssl_request(
+      ssl_socket,
+      request_data,
+      host,
+      port,
+      client_ip,
+      user_id,
+      auth_info
+    )
+  end
+
+  defp try_condition_based_ssl_matching(
+         ssl_socket,
+         request_data,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         tenant_id
+       ) do
+    Logger.info("🔍 Trying condition-based test matching (HTTPS)...")
+
+    start_time = System.monotonic_time(:millisecond)
+
+    case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
+      {:ok, mock_response} ->
+        response_time_ms = System.monotonic_time(:millisecond) - start_time
+        response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+        Logger.info(
+          "✅ Condition-based match found! Returning mocked HTTPS response: #{response.status}"
+        )
+
+        record_mock_exchange(
+          request_data,
+          response,
+          response_time_ms,
+          tenant_id,
+          user_id,
+          mock_response,
+          auth_info
+        )
+
+        send_ssl_response_to_client(ssl_socket, response)
+        handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+
+      {:error, _reason} ->
+        Logger.info("❌ No condition-based match, falling back to normal HTTPS proxy")
+
+        fallback_to_normal_ssl_request(
+          ssl_socket,
+          request_data,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info
+        )
+    end
+  end
+
+  defp process_normal_ssl_request(
+         ssl_socket,
+         request_data,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    # Check if this is a WebSocket upgrade request
+    if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+      # Add auth_info and user_id to request_data for WebSocket handling
+      request_data_with_auth =
+        request_data
+        |> Map.put(:auth_info, auth_info)
+        |> Map.put(:user_id, user_id)
+
+      handle_websocket_upgrade(ssl_socket, request_data_with_auth)
+    else
+      # Continue with HTTPS request processing
+      Logger.info(
+        "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
+      )
+
+      # Build URL for the request
+      url = build_url_from_request(request_data, host, port)
+
+      # IMPORTANT: Apply routing rules FIRST, regardless of recording mode
+      # This ensures rules work in both "Record All" and "Record Selected" modes
+      request_data_with_rules =
+        if tenant_id do
+          apply_routing_rules(request_data, url, tenant_id)
+        else
+          request_data
+        end
+
+      # Update host/port if routing rules changed the destination
+      {final_host, final_port} =
+        if request_data_with_rules[:transformed_url] do
+          case URI.parse(request_data_with_rules[:transformed_url]) do
+            %URI{host: new_host, port: new_port} when is_binary(new_host) ->
+              {new_host,
+               new_port ||
+                 if(
+                   String.starts_with?(
+                     request_data_with_rules[:transformed_url],
+                     "https://"
+                   ),
+                   do: 443,
+                   else: 80
+                 )}
+
+            _ ->
+              {host, port}
+          end
+        else
+          {host, port}
+        end
+
+      # Determine if exchange should be recorded based on:
+      # 1. Recording mode and host ignore/record lists
+      # 2. Routing rules compiler options (record_exchanges flag)
+      # 3. Rate limiting settings
+      is_host_ignored = should_ignore_host?(host, tenant_id)
+
+      should_record =
+        not is_host_ignored &&
+          should_record_exchange(request_data_with_rules, tenant_id) &&
+          should_record_based_on_rate_limit(tenant_id)
+
+      # Log passthrough if host is ignored
+      if is_host_ignored && tenant_id do
+        Logger.info(
+          "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
+        )
+
+        PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+          type: :intentional,
+          host: host,
+          connection_count: 1
+        })
+      end
+
+      # Only broadcast if recording is enabled
+      prepared_request =
+        if should_record do
+          # For streaming bodies, just pass original size and keep the tuple
+          # The body will be prepared for recording later, after streaming completes
+          original_body_size =
+            case request_data_with_rules.body do
+              {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
+                if is_integer(size_or_chunked), do: size_or_chunked, else: nil
+
+              _ ->
+                nil
+            end
+
+          HttpExchangeRecorder.broadcast_request(
+            request_data_with_rules,
+            url,
+            user_id,
+            auth_info,
+            original_body_size
+          )
+        else
+          # Return a minimal structure for non-recorded requests
+          %{request_data: request_data_with_rules, url: url, user_id: user_id}
+        end
+
+      # Start timing the upstream request
+      request_start_time = System.monotonic_time(:millisecond)
+
+      # Make upstream HTTPS request with potentially transformed host
+      Logger.debug("About to make upstream HTTPS request for #{final_host}")
+
+      upstream_result =
+        make_upstream_https_request(
+          request_data_with_rules,
+          final_host,
+          final_port,
+          tenant_id,
+          client_socket: ssl_socket
+        )
+
+      Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+
+      case upstream_result do
+        {:ok, {response, retry_count}} ->
+          handle_successful_ssl_response(
+            ssl_socket,
+            response,
+            request_data_with_rules,
+            prepared_request,
+            should_record,
+            tenant_id,
+            request_start_time,
+            retry_count,
+            host,
+            port,
+            client_ip,
+            user_id,
+            auth_info
+          )
+
+        {:error, reason} ->
+          handle_failed_ssl_response(
+            ssl_socket,
+            reason,
+            request_data,
+            prepared_request,
+            should_record,
+            request_start_time,
+            host,
+            port,
+            client_ip,
+            user_id,
+            auth_info
+          )
+      end
+    end
+  end
+
+  defp handle_successful_ssl_response(
+         ssl_socket,
+         response,
+         request_data_with_rules,
+         prepared_request,
+         should_record,
+         tenant_id,
+         request_start_time,
+         retry_count,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    response_time = System.monotonic_time(:millisecond) - request_start_time
+
+    # CRITICAL: Normalize headers format from Mint
+    # Mint returns headers as list of tuples: [{"key", "value"}, ...]
+    # But we need map with list values: %{"key" => ["value"]}
+    response =
+      if is_list(response.headers) do
+        headers_map =
+          response.headers
+          |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
+
+        %{response | headers: headers_map}
+      else
+        response
+      end
+
+    # Enhanced logging for redirects
+    if response.status in [301, 302, 303, 307, 308] do
+      location = get_header_value(response.headers, "location")
+
+      Logger.info(
+        "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data_with_rules.uri)} -> #{location}"
+      )
+
+      # Check for potential redirect loops
+      check_redirect_loop(request_data_with_rules, host, location)
+    else
+      Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+    end
+
+    # Add Content-Length to response headers for recording
+    # (we remove Transfer-Encoding and add Content-Length when forwarding)
+    # Don't modify headers for streamed responses
+    # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
+    response_with_content_length =
+      if Map.has_key?(response, :body_capture_result_pid) do
+        response
+      else
+        if response.body do
+          content_length = byte_size(response.body)
+
+          updated_headers =
+            response.headers
+            |> Map.delete("transfer-encoding")
+            |> Map.put("content-length", [Integer.to_string(content_length)])
+
+          %{response | headers: updated_headers}
+        else
+          response
+        end
+      end
+
+    # Apply response transformations if rules were applied
+    final_response =
+      if tenant_id && request_data_with_rules[:routing_rules_applied] do
+        request_id =
+          request_data_with_rules[:request_id] || generate_request_id()
+
+        case RoutingRuleEngine.apply_response_transformations(
+               response_with_content_length,
+               request_id,
+               tenant_id
+             ) do
+          {:ok, transformed_response} ->
+            Logger.debug("Applied response transformations for SSL request #{request_id}")
+
+            transformed_response
+
+          {:error, reason} ->
+            Logger.error("Failed to apply response transformations: #{inspect(reason)}")
+
+            response_with_content_length
+        end
+      else
+        response_with_content_length
+      end
+
+    # Only record if recording is enabled
+    if should_record do
+      HttpExchangeRecorder.record_exchange_async(
+        prepared_request,
+        final_response,
+        response_time,
+        retry_count
+      )
+    else
+      # Not recording - log to passthrough stats (e.g., rate limited)
+      record_passthrough_stats(
+        tenant_id,
+        prepared_request,
+        final_response,
+        response_time,
+        "rate_limited_http"
+      )
+    end
+
+    # Send the response back to client through SSL
+    # Skip ONLY if headers_sent=true (response was actually streamed)
+    # headers_sent is only true when should_stream_response? returned true
+    if Map.get(final_response, :headers_sent, false) do
+      # Response was already streamed to client, nothing to do
+      :ok
+    else
+      # For responses that went through streaming setup but weren't actually streamed,
+      # we need to retrieve the body from the body_capture_result_pid Agent
+      response_to_send =
+        if Map.has_key?(final_response, :body_capture_result_pid) &&
+             (is_nil(final_response.body) || final_response.body == "") do
+          # Retrieve the captured body from the Agent
+          Logger.debug(
+            "[SSL Response] Retrieving body from capture agent PID: #{inspect(final_response.body_capture_result_pid)}"
+          )
+
+          storage_result =
+            Agent.get(final_response.body_capture_result_pid, & &1)
+
+          Logger.debug("[SSL Response] Storage result: #{inspect(storage_result)}")
+
+          body =
+            case storage_result do
+              %{storage_type: :inline_text, content: text_content}
+              when is_binary(text_content) ->
+                Logger.debug(
+                  "[SSL Response] Retrieved inline_text body: #{byte_size(text_content)} bytes"
+                )
+
+                text_content
+
+              %{storage_type: :inline_binary, content: binary_content}
+              when is_binary(binary_content) ->
+                Logger.debug(
+                  "[SSL Response] Retrieved inline_binary body: #{byte_size(binary_content)} bytes"
+                )
+
+                binary_content
+
+              _ ->
+                Logger.warning(
+                  "[SSL Response] Unknown storage result format: #{inspect(storage_result)}"
+                )
+
+                ""
+            end
+
+          %{final_response | body: body}
+        else
+          Logger.debug(
+            "[SSL Response] Sending response with body directly: #{byte_size(final_response.body || "")} bytes"
+          )
+
+          final_response
+        end
+
+      Logger.debug(
+        "[SSL Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
+      )
+
+      send_ssl_response_to_client(ssl_socket, response_to_send)
+    end
+
+    # Continue handling more requests on this SSL connection
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+  end
+
+  defp handle_failed_ssl_response(
+         ssl_socket,
+         reason,
+         request_data,
+         prepared_request,
+         should_record,
+         request_start_time,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    response_time = System.monotonic_time(:millisecond) - request_start_time
+
+    Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+
+    # Determine appropriate error code based on the error type
+    {status_code, status_text} = determine_error_status(reason)
+
+    # Format error body based on Accept header
+    {content_type, format} =
+      determine_error_content_type(request_data.headers)
+
+    error_body = format_error_body(status_code, status_text, reason, format)
+
+    # Only record failure if recording is enabled
+    if should_record do
+      HttpExchangeRecorder.record_failed_exchange_async(
+        prepared_request,
+        reason,
+        response_time,
+        status_code,
+        error_body,
+        content_type
+      )
+    end
+
+    # Record certificate error if it's an SSL/TLS error
+    maybe_record_upstream_certificate_error(
+      reason,
+      request_data,
+      prepared_request
+    )
+
+    # Create and send error response to client
+    error_response = %Req.Response{
+      status: status_code,
+      headers: %{"content-type" => [content_type]},
+      body: error_body
+    }
+
+    send_ssl_response_to_client(ssl_socket, error_response)
+
+    # Continue handling more requests on this SSL connection
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
   end
 
   defp handle_normal_http_request(socket, request_data) do
@@ -3031,7 +3343,61 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               "Response already streamed to client (#{final_response.streamed_bytes} bytes), skipping send"
             )
           else
-            send_response_to_client(socket, final_response)
+            # For responses that went through streaming setup but weren't actually streamed,
+            # we need to retrieve the body from the body_capture_result_pid Agent
+            response_to_send =
+              if Map.has_key?(final_response, :body_capture_result_pid) &&
+                   (is_nil(final_response.body) || final_response.body == "") do
+                # Retrieve the captured body from the Agent
+                Logger.debug(
+                  "[HTTP Response] Retrieving body from capture agent PID: #{inspect(final_response.body_capture_result_pid)}"
+                )
+
+                storage_result =
+                  Agent.get(final_response.body_capture_result_pid, & &1)
+
+                Logger.debug("[HTTP Response] Storage result: #{inspect(storage_result)}")
+
+                body =
+                  case storage_result do
+                    %{storage_type: :inline_text, content: text_content}
+                    when is_binary(text_content) ->
+                      Logger.debug(
+                        "[HTTP Response] Retrieved inline_text body: #{byte_size(text_content)} bytes"
+                      )
+
+                      text_content
+
+                    %{storage_type: :inline_binary, content: binary_content}
+                    when is_binary(binary_content) ->
+                      Logger.debug(
+                        "[HTTP Response] Retrieved inline_binary body: #{byte_size(binary_content)} bytes"
+                      )
+
+                      binary_content
+
+                    _ ->
+                      Logger.warning(
+                        "[HTTP Response] Unknown storage result format: #{inspect(storage_result)}"
+                      )
+
+                      ""
+                  end
+
+                %{final_response | body: body}
+              else
+                Logger.debug(
+                  "[HTTP Response] Sending response with body directly: #{byte_size(final_response.body || "")} bytes"
+                )
+
+                final_response
+              end
+
+            Logger.debug(
+              "[HTTP Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
+            )
+
+            send_response_to_client(socket, response_to_send)
           end
 
           # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
@@ -3189,7 +3555,35 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             "Passthrough response already streamed to client (#{final_response.streamed_bytes} bytes)"
           )
         else
-          send_response_to_client(socket, final_response)
+          # For responses that went through streaming setup but weren't actually streamed,
+          # we need to retrieve the body from the body_capture_result_pid Agent
+          response_to_send =
+            if Map.has_key?(final_response, :body_capture_result_pid) &&
+                 (is_nil(final_response.body) || final_response.body == "") do
+              # Retrieve the captured body from the Agent
+              storage_result =
+                Agent.get(final_response.body_capture_result_pid, & &1)
+
+              body =
+                case storage_result do
+                  %{storage_type: :inline_text, content: text_content}
+                  when is_binary(text_content) ->
+                    text_content
+
+                  %{storage_type: :inline_binary, content: binary_content}
+                  when is_binary(binary_content) ->
+                    binary_content
+
+                  _ ->
+                    ""
+                end
+
+              %{final_response | body: body}
+            else
+              final_response
+            end
+
+          send_response_to_client(socket, response_to_send)
         end
 
         # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
@@ -6478,4 +6872,189 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :error
     end
   end
+
+  # Record a mocked exchange to the database
+  defp record_mock_exchange(
+         request_data,
+         response,
+         response_time_ms,
+         tenant_id,
+         user_id,
+         mock_response,
+         auth_info
+       ) do
+    Task.start(fn ->
+      try do
+        # Build the URL from request data
+        url = build_url_from_request(request_data)
+
+        # Extract test metadata from mock_response
+        test_id = mock_response.metadata.test_id
+        # TODO: Get this from TestExecution if we track it
+        test_execution_id = nil
+
+        # Prepare exchange data
+        exchange_data = %{
+          # Request data
+          method: request_data[:method] || "GET",
+          url: url,
+          request_headers: request_data[:headers] || %{},
+          query_params: extract_query_params(request_data),
+          request_text_body: request_data[:body],
+          request_content_type: get_header(request_data[:headers], "content-type"),
+          request_body_size: byte_size(request_data[:body] || ""),
+          request_storage_type: :inline_text,
+          request_is_truncated: false,
+          client_ip: request_data[:client_ip],
+          user_agent: get_header(request_data[:headers], "user-agent"),
+          requested_at: DateTime.utc_now(),
+          auth_method: Map.get(auth_info, :auth_method),
+          auth_ip: Map.get(auth_info, :auth_ip),
+
+          # Response data
+          status_code: response.status,
+          response_headers: normalize_headers_for_storage(response.headers),
+          response_text_body: response.body,
+          response_content_type:
+            extract_content_type(get_header(response.headers, "content-type")),
+          response_body_size: byte_size(response.body || ""),
+          response_storage_type: :inline_text,
+          response_is_truncated: false,
+          response_time_ms: response_time_ms,
+          responded_at: DateTime.utc_now(),
+
+          # Mock/Test tracking
+          test_executed: true,
+          executed_test_id: test_id,
+          test_execution_id: test_execution_id,
+
+          # Protocol data
+          client_protocol: request_data[:client_protocol] || "HTTP/1.1",
+          protocol_version: format_http_version(request_data[:version] || {1, 1}),
+          protocol_negotiated: false,
+
+          # Multitenancy
+          tenant_id: tenant_id,
+          proxy_user_id: user_id
+        }
+
+        # Create the exchange record
+        case ReactiveProxy.Proxy.HttpExchange.create(exchange_data,
+               actor: :system,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, exchange} ->
+            Logger.debug("[Mock] Recorded mocked exchange: #{exchange.id}")
+
+            # Broadcast the complete exchange for real-time UI updates
+            # Convert tenant_id to string if it's a binary UUID
+            tenant_id_str =
+              case tenant_id do
+                <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+                str when is_binary(str) -> str
+              end
+
+            stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+
+            Logger.debug("[Mock] Broadcasting to stream: #{stream_type}")
+
+            # Mocked exchanges are created complete, so we only need to send :new_exchange
+            # (not :new_request like normal proxied requests)
+            # Use the exchange ID as the temp_request_id since there's no separate request/response flow
+            ReactiveProxy.StreamBuffer.add_message(
+              stream_type,
+              {:new_exchange, exchange.id, exchange},
+              %{tenant_id: tenant_id_str}
+            )
+
+            Logger.debug("[Mock] Broadcast complete for exchange: #{exchange.id}")
+
+            :ok
+
+          {:error, error} ->
+            Logger.error("[Mock] Failed to record mocked exchange: #{inspect(error)}")
+            :error
+        end
+      rescue
+        error ->
+          Logger.error("[Mock] Exception recording mocked exchange: #{inspect(error)}")
+          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+          :error
+      end
+    end)
+  end
+
+  defp build_url_from_request(request_data) do
+    scheme = request_data[:scheme] || "http"
+    host = request_data[:host] || "unknown"
+    port = request_data[:port]
+    path = request_data[:path] || "/"
+    query_string = request_data[:query_string] || ""
+
+    # Build base URL
+    url =
+      if port && port != 80 && port != 443 do
+        "#{scheme}://#{host}:#{port}#{path}"
+      else
+        "#{scheme}://#{host}#{path}"
+      end
+
+    # Add query string if present
+    if query_string != "" do
+      "#{url}?#{query_string}"
+    else
+      url
+    end
+  end
+
+  defp extract_query_params(request_data) do
+    query_string = request_data[:query_string] || ""
+
+    if query_string == "" do
+      %{}
+    else
+      ReactiveProxy.Proxy.HttpUtils.parse_query_string(query_string)
+    end
+  end
+
+  defp get_header(headers, header_name) when is_map(headers) do
+    # Headers can be in different cases, so normalize
+    normalized_headers =
+      headers
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      |> Map.new()
+
+    Map.get(normalized_headers, String.downcase(header_name))
+  end
+
+  defp get_header(_, _), do: nil
+
+  defp format_http_version({major, minor}), do: "HTTP/#{major}.#{minor}"
+  defp format_http_version(_), do: "HTTP/1.1"
+
+  defp normalize_headers_for_storage(headers) when is_map(headers) do
+    # Ensure all header values are strings, not lists
+    headers
+    |> Enum.map(fn {k, v} ->
+      value =
+        case v do
+          # Take first value if it's a list
+          [first | _] -> first
+          val when is_binary(val) -> val
+          _ -> to_string(v)
+        end
+
+      {k, value}
+    end)
+    |> Map.new()
+  end
+
+  defp normalize_headers_for_storage(headers), do: headers
+
+  defp extract_content_type(nil), do: nil
+  # Take first if list
+  defp extract_content_type([first | _]), do: first
+  defp extract_content_type(value) when is_binary(value), do: value
+  defp extract_content_type(_), do: nil
 end
