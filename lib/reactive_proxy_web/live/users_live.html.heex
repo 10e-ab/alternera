@@ -145,8 +145,8 @@
                             >
                               Tenant Admin
                             </option>
-                            <option value="mock_admin" selected={membership.role == :mock_admin}>
-                              Mock Admin
+                            <option value="test_admin" selected={membership.role == :test_admin}>
+                              Test Admin
                             </option>
                             <option value="log_viewer" selected={membership.role == :log_viewer}>
                               Log Viewer
@@ -266,8 +266,8 @@
             <option value="log_viewer" selected={@add_role == "log_viewer"}>
               Log Viewer
             </option>
-            <option value="mock_admin" selected={@add_role == "mock_admin"}>
-              Mock Admin
+            <option value="test_admin" selected={@add_role == "test_admin"}>
+              Test Admin
             </option>
             <option value="tenant_admin" selected={@add_role == "tenant_admin"}>
               Tenant Admin

@@ -28,7 +28,7 @@ defmodule ReactiveProxyWeb.ReactiveStatusBadge do
 
   attr :role, :atom,
     default: nil,
-    values: [:tenant_admin, :mock_admin, :log_viewer, :proxy_user, nil],
+    values: [:tenant_admin, :test_admin, :log_viewer, :proxy_user, nil],
     doc: "User role (only used with variant='role')"
 
   attr :color, :string, default: nil, doc: "Custom color (overrides variant)"
@@ -72,7 +72,7 @@ defmodule ReactiveProxyWeb.ReactiveStatusBadge do
   defp role_badge_class(:tenant_admin),
     do: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300"
 
-  defp role_badge_class(:mock_admin),
+  defp role_badge_class(:test_admin),
     do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
 
   defp role_badge_class(:log_viewer),

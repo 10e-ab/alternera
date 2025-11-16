@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.MocksLive do
 
     socket =
       socket
-      |> assign(:page_title, "Mock Management")
+      |> assign(:page_title, "Test Management")
       |> assign(:current_scope, socket.assigns[:current_user])
       |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
@@ -175,7 +175,7 @@ defmodule ReactiveProxyWeb.MocksLive do
           {:ok, _updated_mock} ->
             socket =
               socket
-              |> notify_success("Mock #{if(!mock.enabled, do: "enabled", else: "disabled")}")
+              |> notify_success("Test #{if(!mock.enabled, do: "enabled", else: "disabled")}")
               |> load_mocks()
 
             {:noreply, socket}
@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.MocksLive do
         end
 
       {:error, _reason} ->
-        socket = notify_error(socket, "Mock not found")
+        socket = notify_error(socket, "Test not found")
         {:noreply, socket}
     end
   end
@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.MocksLive do
           :ok ->
             socket =
               socket
-              |> notify_success("Mock deleted successfully")
+              |> notify_success("Test deleted successfully")
               |> load_mocks()
 
             {:noreply, socket}
@@ -213,7 +213,7 @@ defmodule ReactiveProxyWeb.MocksLive do
         end
 
       {:error, _reason} ->
-        socket = notify_error(socket, "Mock not found")
+        socket = notify_error(socket, "Test not found")
         {:noreply, socket}
     end
   end

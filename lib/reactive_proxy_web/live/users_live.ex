@@ -397,7 +397,7 @@ defmodule ReactiveProxyWeb.UsersLive do
   defp role_display(role) do
     case role do
       :tenant_admin -> "Tenant Admin"
-      :mock_admin -> "Mock Admin"
+      :test_admin -> "Test Admin"
       :log_viewer -> "Log Viewer"
       :proxy_user -> "Proxy User"
       _ -> to_string(role)
