@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.HotCodeReloadingTest do
       assert transformed1.headers["X-Version"] == "v1"
 
       # Update the rule
-      updated_rule =
+      _updated_rule =
         initial_rule
         |> Ash.Changeset.for_update(
           :update,
@@ -216,7 +216,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.HotCodeReloadingTest do
         path: "/test"
       }
 
-      {:ok, transformed1, applied_rules1} = RoutingRuleEngine.apply_rules(request, tenant_id)
+      {:ok, _transformed1, applied_rules1} = RoutingRuleEngine.apply_rules(request, tenant_id)
       assert applied_rules1 == []
 
       # Add new rule
@@ -387,7 +387,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.HotCodeReloadingTest do
       assert {:ok, _} = Compiler.compile_rules(tenant_id)
 
       # Old request should no longer match
-      {:ok, transformed2, applied_rules2} = RoutingRuleEngine.apply_rules(request, tenant_id)
+      {:ok, _transformed2, applied_rules2} = RoutingRuleEngine.apply_rules(request, tenant_id)
       assert applied_rules2 == []
 
       # New request with updated conditions should match
@@ -497,7 +497,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.HotCodeReloadingTest do
           ]
         })
 
-      rule2 =
+      _rule2 =
         insert_routing_rule(%{
           tenant_id: tenant_id,
           name: "Rule to Keep",

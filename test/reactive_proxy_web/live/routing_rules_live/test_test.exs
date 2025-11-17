@@ -34,7 +34,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
               %{"type" => "protocol", "value" => "https"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
         |> Ash.create!()
 
@@ -147,7 +148,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
             priority: 60,
             conditions: []
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
         |> Ash.create!()
 
@@ -210,7 +212,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
             priority: 1,
             conditions: []
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
         |> Ash.create!()
 
@@ -273,7 +276,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
               %{"type" => "rewrite_path", "pattern" => "/api/(.*)", "replacement" => "/v2/$1"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
         |> Ash.create!()
 
@@ -316,7 +320,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
               %{"type" => "port", "value" => "443"}
             ]
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
         |> Ash.create!()
 
@@ -360,7 +365,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
             priority: 100,
             conditions: []
           },
-          authorize?: false
+          authorize?: false,
+          tenant: tenant.id
         )
         |> Ash.create!()
 

@@ -7,7 +7,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   @test_ca_dir "test/tmp/ssl_bundle_test"
   @test_ca_cert Path.join(@test_ca_dir, "ca-cert.pem")
-  @test_ca_key Path.join(@test_ca_dir, "ca-key.pem")
+  # @test_ca_key Path.join(@test_ca_dir, "ca-key.pem")
   @test_certs_dir Path.join(@test_ca_dir, "certs")
 
   setup do

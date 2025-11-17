@@ -5,8 +5,8 @@ defmodule ReactiveProxy.Integration.Http2ConnectionReuseTest do
   """
   use ExUnit.Case, async: false
 
-  @proxy_port 8889
-  @test_tenant_id "test-tenant-001"
+  # @proxy_port 8889
+  # @test_tenant_id "test-tenant-001"
 
   setup_all do
     # Http2ConnectionManager has been removed - skip setup

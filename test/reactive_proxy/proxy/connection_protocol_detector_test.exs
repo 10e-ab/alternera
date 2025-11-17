@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetectorTest do
 
       # Start a client that sends the preface
       spawn(fn ->
-        {:ok, client} = :gen_tcp.connect('localhost', port, [:binary, active: false])
+        {:ok, client} = :gen_tcp.connect(~c"localhost", port, [:binary, active: false])
         http2_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
         :gen_tcp.send(client, http2_preface <> "extra data")
         :timer.sleep(100)
@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetectorTest do
 
       # Start a client that sends invalid preface
       spawn(fn ->
-        {:ok, client} = :gen_tcp.connect('localhost', port, [:binary, active: false])
+        {:ok, client} = :gen_tcp.connect(~c"localhost", port, [:binary, active: false])
         :gen_tcp.send(client, "GET / HTTP/1.1\r\n\r\n")
         :timer.sleep(100)
         :gen_tcp.close(client)

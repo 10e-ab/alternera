@@ -4,8 +4,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.RoutingRuleFactory
 
-  alias ReactiveProxy.RoutingRules.RoutingRule
-
   describe "routing rules compile button functionality" do
     setup %{conn: conn} do
       # Create test tenant and admin user
@@ -85,7 +83,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
       {:ok, view, _html} = live(conn, "/routing-rules")
 
       # Button should be enabled when rules exist
-      compile_button = element(view, "#compile-rules-button")
+      _compile_button = element(view, "#compile-rules-button")
       refute has_element?(view, "#compile-rules-button[disabled]")
       assert has_element?(view, "#compile-rules-button:not([disabled])")
     end
@@ -171,7 +169,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
       # For now, test that the view handles success states appropriately
 
       # Check for success indicators (these will fail until implementation exists)
-      html = render(view)
+      _html = render(view)
 
       # The view should eventually show success state
       # This might require waiting for the async operation to complete
@@ -208,7 +206,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
       |> render_click()
 
       # Should handle compilation errors gracefully
-      html = render(view)
+      _html = render(view)
 
       # Look for error handling (implementation dependent)
       # In a real implementation, this might show:

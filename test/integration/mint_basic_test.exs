@@ -4,7 +4,6 @@ defmodule ReactiveProxy.Integration.MintBasicTest do
   # These tests don't require the proxy server but test the Mint HTTP client directly
   @moduletag :integration
 
-  alias ReactiveProxy.Proxy.HttpClientV2
   alias ReactiveProxy.Proxy.HttpClientAdapter
 
   setup_all do

@@ -360,7 +360,7 @@ defmodule ReactiveProxy.Integration.WebSocketProxyTest do
 
   defp check_echo_server_available do
     # Try to connect directly to echo server to check if it's available
-    case :gen_tcp.connect('echo.websocket.org', 80, [:binary, active: false], 1000) do
+    case :gen_tcp.connect(~c"echo.websocket.org", 80, [:binary, active: false], 1000) do
       {:ok, socket} ->
         :gen_tcp.close(socket)
         true

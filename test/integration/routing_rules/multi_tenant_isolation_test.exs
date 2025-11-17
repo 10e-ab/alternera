@@ -306,7 +306,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.MultiTenantIsolationTest do
           ]
         })
 
-      rule_b =
+      _rule_b =
         insert_routing_rule(%{
           tenant_id: tenant_b,
           name: "Tenant B Rule",

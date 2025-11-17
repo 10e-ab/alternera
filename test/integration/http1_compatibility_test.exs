@@ -457,7 +457,7 @@ defmodule ReactiveProxy.Integration.Http1CompatibilityTest do
       {:ok, response} ->
         response
 
-      {:error, reason} = error ->
+      {:error, _reason} = error ->
         # Log the actual error for debugging
         IO.puts("Proxy request error: #{inspect(error)}")
         # Convert error to a response-like structure for testing

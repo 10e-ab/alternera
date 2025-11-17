@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.CompilationSuccessTest do
           ]
         })
 
-      rule2 =
+      _rule2 =
         insert_routing_rule(%{
           tenant_id: tenant_id,
           name: "Admin Rule",
@@ -271,7 +271,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.CompilationSuccessTest do
 
     test "handles rule priority ordering correctly", %{tenant_id: tenant_id} do
       # Create rules with different priorities
-      rule_low =
+      _rule_low =
         insert_routing_rule(%{
           tenant_id: tenant_id,
           name: "Low Priority Rule",

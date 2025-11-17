@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
   use ReactiveProxy.DataCase, async: false
   require Logger
 
-  alias ReactiveProxy.Accounts.{Tenant, CaCertificate}
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.{CertificateError, HttpClientAdapter}
   alias ReactiveProxy.SSL.CertificateVerifier
 

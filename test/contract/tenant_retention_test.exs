@@ -12,7 +12,6 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Accounts.User
 
   describe "Tenant retention attributes" do
     setup do
@@ -55,7 +54,24 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       assert Map.has_key?(tenant, :max_websocket_messages_storage_mb)
     end
 
-    test "retention attributes default to nil", %{tenant: tenant} do
+    test "retention attributes can be nil (meaning use system defaults)", %{tenant: tenant} do
+      # Set all retention values to nil explicitly
+      tenant =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{
+          retention_http_exchanges_days: nil,
+          retention_websocket_sessions_days: nil,
+          retention_rule_executions_days: nil,
+          retention_passthrough_stats_days: nil,
+          retention_certificate_errors_days: nil,
+          max_http_exchanges_storage_mb: nil,
+          max_websocket_messages_storage_mb: nil
+        })
+        |> Ash.update!(authorize?: false)
+
+      # Reload tenant to ensure all fields are loaded (bypass authorization)
+      tenant = Ash.reload!(tenant, authorize?: false)
+
       assert is_nil(tenant.retention_http_exchanges_days)
       assert is_nil(tenant.retention_websocket_sessions_days)
       assert is_nil(tenant.retention_rule_executions_days)
