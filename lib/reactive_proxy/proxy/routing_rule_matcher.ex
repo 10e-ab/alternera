@@ -338,7 +338,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     _ -> false
   end
 
-  defp evaluate_condition_object(%{"type" => "boolean", "field" => field, "value" => expected_value}, request) do
+  defp evaluate_condition_object(
+         %{"type" => "boolean", "field" => field, "value" => expected_value},
+         request
+       ) do
     actual_value = get_boolean_field(field, request)
     expected_bool = parse_boolean(expected_value)
     actual_value == expected_bool

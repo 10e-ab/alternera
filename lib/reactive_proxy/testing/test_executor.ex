@@ -98,11 +98,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       Process.sleep(test.response_delay_ms)
     end
 
-    # Increment match count asynchronously
-    Task.start(fn ->
-      increment_match_count(test)
-    end)
-
     # Build response
     with {:ok, response_body} <- retrieve_response_body(test) do
       {:ok, build_mock_response(test, response_body)}
@@ -129,11 +124,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   """
   def execute_assert(test, request, tenant_id) do
     Logger.info("[TestExecutor] Marking request for assertion test: #{test.name || test.id}")
-
-    # Increment match count asynchronously
-    Task.start(fn ->
-      increment_match_count(test)
-    end)
 
     # Create a preliminary test execution record synchronously so we can link it to the exchange
     # Note: We set execution_result to :error initially, it will be updated after evaluation
@@ -198,7 +188,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   ## Returns
 
-  `:ok` - Assertions are evaluated asynchronously and don't affect the response
+  `{status, assertion_results, evaluation_duration}` tuple where:
+  - status is :success or :failure
+  - assertion_results is a map of assertion results
+  - evaluation_duration is the time in milliseconds
+
+  The caller should handle recording the execution asynchronously to avoid blocking the response.
   """
   def evaluate_assertions_post_response(test, request, response, response_time_ms, tenant_id) do
     start_time = System.monotonic_time(:millisecond)
@@ -208,12 +203,35 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Add response time to response data for ResponseTimeAssertion
     response_with_time = Map.put(response, :response_time_ms, response_time_ms)
 
+    # Add body fields for ResponseBodyAssertion
+    # The response from the proxy has a :body field, but ResponseBodyAssertion
+    # expects :response_text_body or :response_binary_body fields
+    response_with_body =
+      if body = Map.get(response_with_time, :body) do
+        # Try to convert to text if it's valid UTF-8, otherwise treat as binary
+        case String.valid?(body) do
+          true ->
+            response_with_time
+            |> Map.put(:response_text_body, body)
+            |> Map.put(:response_binary_body, nil)
+
+          false ->
+            response_with_time
+            |> Map.put(:response_text_body, nil)
+            |> Map.put(:response_binary_body, body)
+        end
+      else
+        response_with_time
+        |> Map.put(:response_text_body, nil)
+        |> Map.put(:response_binary_body, nil)
+      end
+
     # Evaluate all assertions using the Evaluator
     {status, assertion_results} =
       ReactiveProxy.Testing.Assertions.Evaluator.evaluate(
         test.assertions,
         request,
-        response_with_time
+        response_with_body
       )
 
     evaluation_duration = System.monotonic_time(:millisecond) - start_time
@@ -235,32 +253,23 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         )
     end
 
-    # Record execution asynchronously (don't block the response)
-    Task.start(fn ->
-      record_assertion_execution(
-        test,
+    # Return the results - caller should record asynchronously
+    {status, assertion_results, evaluation_duration, test, request, response, tenant_id}
+  end
+
+  @doc """
+  Updates assertion test execution in the database with evaluation results.
+  Can be called after evaluate_assertions_post_response to record results asynchronously.
+  """
+  def record_assertion_execution(
+        _test,
         request,
-        response,
+        _response,
         status,
         assertion_results,
         evaluation_duration,
         tenant_id
-      )
-    end)
-
-    :ok
-  end
-
-  # Updates assertion test execution in the database with evaluation results
-  defp record_assertion_execution(
-         test,
-         request,
-         _response,
-         status,
-         assertion_results,
-         evaluation_duration,
-         tenant_id
-       ) do
+      ) do
     # Get the test_execution_id from the request's assert_test_info
     test_execution_id = get_in(request, [:assert_test_info, :test_execution_id])
 
@@ -312,20 +321,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # Private functions
 
-  defp increment_match_count(test) do
-    case Ash.update(test, %{},
-           action: :increment_match_count,
-           actor: :system,
-           authorize?: false
-         ) do
-      {:ok, updated_test} ->
-        Logger.debug("[TestExecutor] Updated test match count to #{updated_test.match_count}")
-
-      {:error, error} ->
-        Logger.error("[TestExecutor] Failed to update match count: #{inspect(error)}")
-    end
-  end
-
   defp retrieve_response_body(test) do
     case test.response_storage_type do
       :inline_text ->
@@ -372,7 +367,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         original_method: test.method,
         original_timestamp: test.inserted_at,
         mocked_at: DateTime.utc_now(),
-        match_count: (test.match_count || 0) + 1,
         response_delay_ms: test.response_delay_ms
       }
     }
@@ -510,7 +504,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       "Reactive-Proxy-Test-Executed" => "true",
       "Reactive-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
       "Reactive-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
-      "Reactive-Proxy-Test-Match-Count" => to_string(test_response.metadata.match_count),
       "Reactive-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
     }
 

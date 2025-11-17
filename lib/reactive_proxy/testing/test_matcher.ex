@@ -360,7 +360,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     _ -> :no_match
   end
 
-  defp evaluate_condition(%{"type" => "boolean", "field" => field, "value" => expected_value}, request) do
+  defp evaluate_condition(
+         %{"type" => "boolean", "field" => field, "value" => expected_value},
+         request
+       ) do
     actual_value = get_boolean_field(field, request)
     expected_bool = parse_boolean(expected_value)
 

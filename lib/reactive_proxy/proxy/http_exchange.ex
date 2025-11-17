@@ -724,5 +724,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? true
       description "The proxy user who made the request"
     end
+
+    belongs_to :test_execution, ReactiveProxy.Testing.TestExecution do
+      allow_nil? true
+      description "The test execution record for this exchange"
+      define_attribute? false
+      attribute_type :uuid
+    end
   end
 end

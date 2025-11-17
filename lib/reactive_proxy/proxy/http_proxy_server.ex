@@ -2692,18 +2692,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response_with_content_length
       end
 
-    # Only record if recording is enabled
-    if should_record do
-      HttpExchangeRecorder.record_exchange_async(
-        prepared_request,
-        final_response,
-        response_time,
-        retry_count
-      )
-
-      # If this was an assertion test, evaluate the assertions now that we have the response
-      if assert_test_info = Map.get(request_data_with_rules, :assert_test_info) do
-        Task.start(fn ->
+    # Evaluate assertions first (if this was an assertion test) to get result for headers
+    assertion_result =
+      if should_record do
+        if assert_test_info = Map.get(request_data_with_rules, :assert_test_info) do
           case Ash.get(
                  ReactiveProxy.Testing.Test,
                  assert_test_info.test_id,
@@ -2712,23 +2704,72 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                  tenant: tenant_id
                ) do
             {:ok, test} ->
-              ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
-                test,
-                prepared_request,
-                final_response,
-                response_time,
-                tenant_id
-              )
+              # Evaluate assertions synchronously to get result for headers
+              {status, assertion_results, evaluation_duration, test, request, response, tenant_id} =
+                ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+                  test,
+                  prepared_request,
+                  final_response,
+                  response_time,
+                  tenant_id
+                )
+
+              # Record execution asynchronously
+              Task.start(fn ->
+                ReactiveProxy.Testing.TestExecutor.record_assertion_execution(
+                  test,
+                  request,
+                  response,
+                  status,
+                  assertion_results,
+                  evaluation_duration,
+                  tenant_id
+                )
+              end)
+
+              # Return result info for adding headers
+              %{
+                status: status,
+                test_id: assert_test_info.test_id,
+                test_execution_id: assert_test_info.test_execution_id,
+                assertion_results: assertion_results
+              }
 
             {:error, error} ->
               Logger.error(
                 "[HTTPS] Failed to load test for assertion evaluation: #{inspect(error)}"
               )
+
+              nil
           end
-        end)
+        else
+          nil
+        end
+      else
+        # Not recording - no assertion evaluation
+        nil
       end
-    else
-      # Not recording - log to passthrough stats (e.g., rate limited)
+
+    # Add assertion result headers to the response BEFORE recording
+    response_to_record =
+      if assertion_result do
+        add_assertion_result_headers(final_response, assertion_result)
+      else
+        final_response
+      end
+
+    # Record the exchange with headers included
+    if should_record do
+      HttpExchangeRecorder.record_exchange_async(
+        prepared_request,
+        response_to_record,
+        response_time,
+        retry_count
+      )
+    end
+
+    # Log passthrough stats if not recording
+    if not should_record do
       record_passthrough_stats(
         tenant_id,
         prepared_request,
@@ -2799,7 +2840,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         "[SSL Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
       )
 
-      send_ssl_response_to_client(ssl_socket, response_to_send)
+      # Use response_to_record which already has assertion headers (if applicable)
+      # Need to update it with the captured body if we retrieved it from the agent
+      final_response_to_send =
+        if response_to_send != final_response do
+          # Body was retrieved from capture agent, update response_to_record with it
+          if assertion_result do
+            add_assertion_result_headers(response_to_send, assertion_result)
+          else
+            response_to_send
+          end
+        else
+          # Body is same as final_response, use response_to_record directly
+          response_to_record
+        end
+
+      send_ssl_response_to_client(ssl_socket, final_response_to_send)
     end
 
     # Continue handling more requests on this SSL connection
@@ -3103,18 +3159,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # (small responses use buffering even with response_callback enabled)
           was_streamed = Map.get(final_response, :headers_sent, false)
 
-          # Only record if recording is enabled
-          if should_record do
-            HttpExchangeRecorder.record_exchange_async(
-              prepared_request,
-              final_response,
-              response_time,
-              retry_count
-            )
-
-            # If this was an assertion test, evaluate the assertions now that we have the response
-            if assert_test_info = Map.get(request_data, :assert_test_info) do
-              Task.start(fn ->
+          # Evaluate assertions first (if this was an assertion test) to get result for headers
+          assertion_result =
+            if should_record do
+              if assert_test_info = Map.get(request_data, :assert_test_info) do
                 case Ash.get(
                        ReactiveProxy.Testing.Test,
                        assert_test_info.test_id,
@@ -3123,22 +3171,71 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                        tenant: tenant_id
                      ) do
                   {:ok, test} ->
-                    ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
-                      test,
-                      prepared_request,
-                      final_response,
-                      response_time,
-                      tenant_id
-                    )
+                    # Evaluate assertions synchronously to get result for headers
+                    {status, assertion_results, evaluation_duration, test, request, response,
+                     tenant_id} =
+                      ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+                        test,
+                        prepared_request,
+                        final_response,
+                        response_time,
+                        tenant_id
+                      )
+
+                    # Record execution asynchronously
+                    Task.start(fn ->
+                      ReactiveProxy.Testing.TestExecutor.record_assertion_execution(
+                        test,
+                        request,
+                        response,
+                        status,
+                        assertion_results,
+                        evaluation_duration,
+                        tenant_id
+                      )
+                    end)
+
+                    # Return result info for adding headers
+                    %{
+                      status: status,
+                      test_id: assert_test_info.test_id,
+                      test_execution_id: assert_test_info.test_execution_id,
+                      assertion_results: assertion_results
+                    }
 
                   {:error, error} ->
                     Logger.error(
                       "[HTTP] Failed to load test for assertion evaluation: #{inspect(error)}"
                     )
+
+                    nil
                 end
-              end)
+              else
+                nil
+              end
+            else
+              nil
             end
-          else
+
+          # Add assertion result headers to the response BEFORE recording
+          response_to_record =
+            if assertion_result do
+              add_assertion_result_headers(final_response, assertion_result)
+            else
+              final_response
+            end
+
+          # Record the exchange with headers included
+          if should_record do
+            HttpExchangeRecorder.record_exchange_async(
+              prepared_request,
+              response_to_record,
+              response_time,
+              retry_count
+            )
+          end
+
+          if not should_record do
             # Not recording - log to passthrough stats (e.g., rate limited)
             record_passthrough_stats(
               tenant_id,
@@ -3209,7 +3306,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               "[HTTP Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
             )
 
-            send_response_to_client(socket, response_to_send)
+            # Use response_to_record which already has assertion headers (if applicable)
+            # Need to update it with the captured body if we retrieved it from the agent
+            final_response_to_send =
+              if response_to_send != final_response do
+                # Body was retrieved from capture agent, update response_to_record with it
+                if assertion_result do
+                  add_assertion_result_headers(response_to_send, assertion_result)
+                else
+                  response_to_send
+                end
+              else
+                # Body is same as final_response, use response_to_record directly
+                response_to_record
+              end
+
+            send_response_to_client(socket, final_response_to_send)
           end
 
           # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
@@ -5257,6 +5369,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
     "https://#{host}:#{port}#{path}"
+  end
+
+  # Adds assertion test result headers to the response
+  defp add_assertion_result_headers(%Req.Response{} = response, assertion_result) do
+    base_headers = %{
+      "reactive-proxy-test-executed" => ["true"],
+      "reactive-proxy-test-type" => ["assert"],
+      "reactive-proxy-test-id" => [to_string(assertion_result.test_id)],
+      "reactive-proxy-test-execution-id" => [to_string(assertion_result.test_execution_id)],
+      "reactive-proxy-test-result" => [to_string(assertion_result.status)]
+    }
+
+    # Add failure reasons if there are any
+    headers_with_failures =
+      if assertion_result.status == :failure && assertion_result.assertion_results do
+        # Extract failure reasons from all failed assertions
+        # NOTE: assertion_results uses ATOM keys, not string keys
+        failure_reasons =
+          assertion_result.assertion_results
+          |> Map.get(:assertions, [])
+          |> Enum.filter(fn assertion -> !Map.get(assertion, :passed) end)
+          |> Enum.map(fn assertion -> Map.get(assertion, :reason) end)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.join("; ")
+
+        if failure_reasons != "" do
+          Map.put(base_headers, "reactive-proxy-test-failure-reason", [failure_reasons])
+        else
+          base_headers
+        end
+      else
+        base_headers
+      end
+
+    new_headers = Map.merge(response.headers, headers_with_failures)
+    %{response | headers: new_headers}
   end
 
   defp send_ssl_response_to_client(ssl_socket, %Req.Response{} = response) do

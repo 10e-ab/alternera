@@ -24,7 +24,6 @@ defmodule ReactiveProxy.Testing.Test do
     define :read
     define :update
     define :destroy
-    define :increment_match_count
     define :list_by_priority
     define :list_enabled
   end
@@ -104,13 +103,8 @@ defmodule ReactiveProxy.Testing.Test do
         :response_is_truncated,
         :response_time_ms,
         :client_ip,
-        :user_agent,
-        :match_count
+        :user_agent
       ]
-    end
-
-    update :increment_match_count do
-      change atomic_update(:match_count, expr(match_count + 1))
     end
 
     read :list_by_priority do
@@ -341,12 +335,6 @@ defmodule ReactiveProxy.Testing.Test do
       description "User-Agent header value"
     end
 
-    attribute :match_count, :integer do
-      public? true
-      default 0
-      description "Number of times this test has been matched/used"
-    end
-
     attribute :created_from_request_id, :uuid do
       public? true
       description "ID of the original request this test was created from"
@@ -359,6 +347,18 @@ defmodule ReactiveProxy.Testing.Test do
     belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
       allow_nil? false
       public? true
+    end
+
+    has_many :executions, ReactiveProxy.Testing.TestExecution do
+      public? true
+      description "All executions of this test"
+    end
+  end
+
+  aggregates do
+    count :match_count, :executions do
+      public? true
+      description "Number of times this test has been executed (calculated on-demand)"
     end
   end
 end
