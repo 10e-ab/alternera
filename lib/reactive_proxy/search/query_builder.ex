@@ -546,7 +546,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
       {"headers", "eq"} ->
         case value do
-          %{"key" => key, "value" => val} when is_binary(key) and key != "" and is_binary(val) and val != "" ->
+          %{"key" => key, "value" => val}
+          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
             # Both key and value provided - exact match
             # Note: Header keys are stored lowercase in HTTP
             key_lower = String.downcase(key)
@@ -554,14 +555,34 @@ defmodule ReactiveProxy.Search.QueryBuilder do
             if negate do
               filter(
                 query,
-                not (fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", request_headers, ^key_lower, ^val) or
-                       fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", response_headers, ^key_lower, ^val))
+                not (fragment(
+                       "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                       request_headers,
+                       ^key_lower,
+                       ^val
+                     ) or
+                       fragment(
+                         "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                         response_headers,
+                         ^key_lower,
+                         ^val
+                       ))
               )
             else
               filter(
                 query,
-                fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", request_headers, ^key_lower, ^val) or
-                  fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", response_headers, ^key_lower, ^val)
+                fragment(
+                  "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                  request_headers,
+                  ^key_lower,
+                  ^val
+                ) or
+                  fragment(
+                    "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                    response_headers,
+                    ^key_lower,
+                    ^val
+                  )
               )
             end
 
@@ -647,13 +668,24 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       {"headers", "not_eq"} ->
         # Reuse eq logic with negation
         case value do
-          %{"key" => key, "value" => val} when is_binary(key) and key != "" and is_binary(val) and val != "" ->
+          %{"key" => key, "value" => val}
+          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
             key_lower = String.downcase(key)
 
             filter(
               query,
-              not (fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", request_headers, ^key_lower, ^val) or
-                     fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", response_headers, ^key_lower, ^val))
+              not (fragment(
+                     "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                     request_headers,
+                     ^key_lower,
+                     ^val
+                   ) or
+                     fragment(
+                       "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                       response_headers,
+                       ^key_lower,
+                       ^val
+                     ))
             )
 
           %{"key" => key, "value" => _} when is_binary(key) and key != "" ->
@@ -716,17 +748,28 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
       {"query_params", "eq"} ->
         case value do
-          %{"key" => key, "value" => val} when is_binary(key) and key != "" and is_binary(val) and val != "" ->
+          %{"key" => key, "value" => val}
+          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
             # Both key and value - exact match using JSONB contains operator
             if negate do
               filter(
                 query,
-                not fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", query_params, ^key, ^val)
+                not fragment(
+                  "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                  query_params,
+                  ^key,
+                  ^val
+                )
               )
             else
               filter(
                 query,
-                fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", query_params, ^key, ^val)
+                fragment(
+                  "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                  query_params,
+                  ^key,
+                  ^val
+                )
               )
             end
 
@@ -764,10 +807,16 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
       {"query_params", "not_eq"} ->
         case value do
-          %{"key" => key, "value" => val} when is_binary(key) and key != "" and is_binary(val) and val != "" ->
+          %{"key" => key, "value" => val}
+          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
             filter(
               query,
-              not fragment("(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))", query_params, ^key, ^val)
+              not fragment(
+                "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+                query_params,
+                ^key,
+                ^val
+              )
             )
 
           %{"key" => key, "value" => _} when is_binary(key) and key != "" ->
@@ -905,6 +954,54 @@ defmodule ReactiveProxy.Search.QueryBuilder do
           filter(query, test_executed == true)
         end
 
+      {"test_result", "eq"} ->
+        # Convert value to atom (execution_result is stored as atom in DB)
+        result_atom = String.to_existing_atom(value)
+
+        if negate do
+          # Load test_execution relationship and filter where execution_result != value
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result != ^result_atom)
+        else
+          # Load test_execution relationship and filter where execution_result == value
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result == ^result_atom)
+        end
+
+      {"test_result", "not_eq"} ->
+        # Convert value to atom
+        result_atom = String.to_existing_atom(value)
+
+        query
+        |> Ash.Query.load(:test_execution)
+        |> filter(test_execution.execution_result != ^result_atom)
+
+      {"test_result", "in"} ->
+        # Parse list and convert to atoms
+        results = parse_list_value(value)
+        result_atoms = Enum.map(results, &String.to_existing_atom/1)
+
+        if negate do
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result not in ^result_atoms)
+        else
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result in ^result_atoms)
+        end
+
+      {"test_result", "not_in"} ->
+        # Parse list and convert to atoms
+        results = parse_list_value(value)
+        result_atoms = Enum.map(results, &String.to_existing_atom/1)
+
+        query
+        |> Ash.Query.load(:test_execution)
+        |> filter(test_execution.execution_result not in ^result_atoms)
+
       {"rules_applied", "eq"} ->
         bool_value = parse_boolean(value)
 
@@ -1014,6 +1111,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "client_protocol",
       "protocol_version",
       "test_executed",
+      "test_result",
       "rules_applied"
     ]
   end
@@ -1100,6 +1198,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq],
         values: ["true", "false"],
         label: "Test Executed"
+      },
+      "test_result" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ["success", "failure", "error"],
+        label: "Test Result"
       },
       "rules_applied" => %{
         type: :enum,

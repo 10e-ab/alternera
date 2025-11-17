@@ -76,7 +76,8 @@ defmodule ReactiveProxy.Search.QueryEncoder do
   defp short_key("field"), do: "f"
   defp short_key("operator"), do: "o"
   defp short_key("value"), do: "v"
-  defp short_key(key), do: key  # Pass through unknown keys
+  # Pass through unknown keys
+  defp short_key(key), do: key
 
   # Key expansion mappings
   defp long_key("comb"), do: "combinator"
@@ -86,5 +87,6 @@ defmodule ReactiveProxy.Search.QueryEncoder do
   defp long_key("f"), do: "field"
   defp long_key("o"), do: "operator"
   defp long_key("v"), do: "value"
-  defp long_key(key), do: key  # Pass through unknown keys
+  # Pass through unknown keys
+  defp long_key(key), do: key
 end

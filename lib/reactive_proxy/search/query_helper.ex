@@ -95,11 +95,12 @@ defmodule ReactiveProxy.Search.QueryHelper do
     condition = get_condition_at(query, from_path, from_index)
 
     # Remove it from the source group
-    query = update_at_path(query, from_path, fn group ->
-      conditions = Map.get(group, "conditions", [])
-      updated_conditions = List.delete_at(conditions, from_index)
-      Map.put(group, "conditions", updated_conditions)
-    end)
+    query =
+      update_at_path(query, from_path, fn group ->
+        conditions = Map.get(group, "conditions", [])
+        updated_conditions = List.delete_at(conditions, from_index)
+        Map.put(group, "conditions", updated_conditions)
+      end)
 
     # Add it to the destination group
     update_at_path(query, to_path, fn group ->
@@ -118,12 +119,14 @@ defmodule ReactiveProxy.Search.QueryHelper do
 
   # Helper to get a group at a specific path
   defp get_group_at_path(query, ""), do: query
+
   defp get_group_at_path(query, path) do
     parts = String.split(path, ".")
     do_get_at_path(query, parts)
   end
 
   defp do_get_at_path(data, []), do: data
+
   defp do_get_at_path(data, ["groups", idx_str | rest]) do
     idx = String.to_integer(idx_str)
     groups = Map.get(data, "groups", [])
