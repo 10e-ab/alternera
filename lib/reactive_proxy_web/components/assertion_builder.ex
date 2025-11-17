@@ -263,7 +263,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
 
         <%!-- Assertion type selector --%>
         <select
-          name="type"
+          id={"assertion-type-#{@path}-#{@index}"}
+          name={"assertion_type_#{@path}_#{@index}"}
           phx-change="update_assertion_type"
           phx-value-path={@path}
           phx-value-index={@index}
@@ -279,14 +280,16 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           <option value="response_header" selected={@assertion_type == "response_header"}>
             Response Header
           </option>
+          <option value="response_body" selected={@assertion_type == "response_body"}>
+            Response Body
+          </option>
         </select>
 
         <%!-- Operator selector --%>
         <select
-          name="operator"
+          id={"assertion-operator-#{@path}-#{@index}"}
+          name={"assertion_operator_#{@path}_#{@index}"}
           phx-change="update_assertion_operator"
-          phx-value-path={@path}
-          phx-value-index={@index}
           phx-target={@target}
           class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
@@ -342,6 +345,17 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               value={@value}
               target={@target}
             />
+          <% "response_body" -> %>
+            <.response_body_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              value={@value}
+              normalize_json={Map.get(@assertion, "normalize_json", false)}
+              json_path={Map.get(@assertion, "path", "")}
+              schema={Map.get(@assertion, "schema", nil)}
+              target={@target}
+            />
           <% _ -> %>
             <span class="text-sm text-gray-500">Unknown assertion type</span>
         <% end %>
@@ -354,7 +368,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           name="description"
           value={@description}
           placeholder="Description (optional)"
-          phx-change="update_assertion_description"
+          phx-blur="update_assertion_description"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
@@ -381,7 +395,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         value={@value}
         placeholder="500"
         min="1"
-        phx-change="update_assertion_value"
+        phx-blur="update_assertion_value"
         phx-value-path={@path}
         phx-value-index={@index}
         phx-target={@target}
@@ -409,7 +423,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           placeholder="200"
           min="100"
           max="599"
-          phx-change="update_assertion_value"
+          phx-blur="update_assertion_value"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
@@ -424,7 +438,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             placeholder="200"
             min="100"
             max="599"
-            phx-change="update_assertion_value"
+            phx-blur="update_assertion_value"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
@@ -438,7 +452,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             placeholder="299"
             min="100"
             max="599"
-            phx-change="update_assertion_value"
+            phx-blur="update_assertion_value"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
@@ -452,7 +466,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             name="value"
             value={if is_list(@value), do: Enum.join(@value, ","), else: @value}
             placeholder="200,201,204"
-            phx-change="update_assertion_value"
+            phx-blur="update_assertion_value"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
@@ -466,7 +480,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           name="value"
           value={@value}
           placeholder="200"
-          phx-change="update_assertion_value"
+          phx-blur="update_assertion_value"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
@@ -485,35 +499,151 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
 
   defp response_header_inputs(assigns) do
     ~H"""
-    <div class="flex items-center gap-2">
-      <%!-- Header name input --%>
+    <%= if @operator in ["exists", "not_exists"] do %>
+      <%!-- Just header name for exists/not_exists --%>
       <input
         type="text"
         name="header_name"
         value={@header_name}
-        placeholder="content-type"
-        phx-change="update_assertion_header_name"
+        placeholder="Header name"
+        phx-blur="update_assertion_header_name"
         phx-value-path={@path}
         phx-value-index={@index}
         phx-target={@target}
-        class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
       />
-
-      <%!-- Value input (only for operators that need it) --%>
-      <%= if @operator not in ["exists", "not_exists"] do %>
+    <% else %>
+      <%!-- Key = Value pattern for other operators --%>
+      <div class="flex items-center gap-2">
+        <input
+          type="text"
+          name="header_name"
+          value={@header_name}
+          placeholder="Header name"
+          phx-blur="update_assertion_header_name"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+        <span class="text-gray-500 dark:text-gray-400">=</span>
         <input
           type="text"
           name="value"
           value={@value}
           placeholder={get_header_value_placeholder(@operator)}
-          phx-change="update_assertion_value"
+          phx-blur="update_assertion_value"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
-      <% end %>
-    </div>
+      </div>
+    <% end %>
+    """
+  end
+
+  # Response Body assertion inputs
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :operator, :string, required: true
+  attr :value, :any, required: true
+  attr :normalize_json, :boolean, default: false
+  attr :json_path, :string, default: ""
+  attr :schema, :any, default: nil
+  attr :target, :any, required: true
+
+  defp response_body_inputs(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% @operator == "equals" -> %>
+        <div class="flex flex-col gap-2 w-full">
+          <textarea
+            name="value"
+            phx-blur="update_assertion_value"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            placeholder='{"user": "john", "id": 123}'
+            rows="4"
+            class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          >{@value}</textarea>
+          <label class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              name="normalize_json"
+              checked={@normalize_json}
+              phx-click="toggle_normalize_json"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="rounded border-gray-300 dark:border-gray-600"
+            />
+            <span class="text-sm text-gray-600 dark:text-gray-400">
+              Normalize JSON before comparison
+            </span>
+          </label>
+        </div>
+      <% @operator == "contains" -> %>
+        <input
+          type="text"
+          name="value"
+          value={@value}
+          placeholder="success"
+          phx-blur="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-96 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+      <% @operator == "json_path_equals" -> %>
+        <div class="flex items-center gap-2">
+          <input
+            type="text"
+            name="path"
+            value={@json_path}
+            placeholder="$.user.email"
+            phx-blur="update_assertion_json_path"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          />
+          <span class="text-gray-500 dark:text-gray-400">=</span>
+          <input
+            type="text"
+            name="value"
+            value={@value}
+            placeholder="john@example.com"
+            phx-blur="update_assertion_value"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+        </div>
+      <% @operator == "json_schema" -> %>
+        <div class="flex flex-col gap-2 w-full">
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            JSON Schema Definition
+          </label>
+          <textarea
+            name="schema"
+            phx-blur="update_assertion_schema"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            placeholder='{"type": "object", "properties": {"user": {"type": "string"}, "id": {"type": "integer"}}, "required": ["user", "id"]}'
+            rows="6"
+            class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          >{if is_map(@schema), do: Jason.encode!(@schema, pretty: true), else: @schema || ""}</textarea>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            Enter a JSON Schema definition (draft-04, draft-06, or draft-07). The $schema field is optional and will be ignored if unsupported.
+          </p>
+        </div>
+      <% true -> %>
+        <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
+    <% end %>
     """
   end
 
@@ -530,6 +660,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp get_operators_for_type("response_header"),
     do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
 
+  defp get_operators_for_type("response_body"),
+    do: ["equals", "contains", "json_path_equals", "json_schema"]
+
   defp get_operators_for_type(_), do: []
 
   defp format_operator_label("less_than"), do: "Less Than (<)"
@@ -542,6 +675,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp format_operator_label("not_exists"), do: "Does Not Exist"
   defp format_operator_label("contains"), do: "Contains"
   defp format_operator_label("matches_regex"), do: "Matches Regex"
+  defp format_operator_label("json_path_equals"), do: "JSONPath Equals"
+  defp format_operator_label("json_schema"), do: "JSON Schema"
   defp format_operator_label(op), do: op
 
   defp get_header_value_placeholder("equals"), do: "application/json"

@@ -165,9 +165,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   @impl true
   def update(%{test: test} = assigns, socket) do
+    Logger.debug("[TestEditor.update] ===== UPDATE CALLED =====")
+
+    Logger.debug(
+      "[TestEditor.update] Incoming test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
+    )
+
     # Check if we have a locally modified test in the process dictionary
     # This persists across update/2 calls even when assigns are reset
     local_test = Process.get({__MODULE__, :local_test})
+
+    Logger.debug(
+      "[TestEditor.update] local_test from Process dict: #{if local_test, do: "EXISTS", else: "nil"}"
+    )
+
+    if local_test do
+      Logger.debug(
+        "[TestEditor.update] local_test.assertions: #{inspect(Map.get(local_test, :assertions), pretty: true)}"
+      )
+    end
 
     # Only update the test data if we're switching to a different test
     # This prevents parent re-renders from overwriting local edits
@@ -182,15 +198,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     should_update_test =
       cond do
         is_nil(current_test) ->
+          Logger.debug("[TestEditor.update] No current test - will use parent test")
           true
 
         current_test_id != new_test_id ->
           # Switching to a different test - clear local edits
+          Logger.debug(
+            "[TestEditor.update] Test ID changed - will use parent test and clear local"
+          )
+
           Process.delete({__MODULE__, :local_test})
           true
 
         # If IDs match, don't reload - keep local edits
         true ->
+          Logger.debug("[TestEditor.update] Test ID matches - will keep local edits")
           false
       end
 
@@ -231,6 +253,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     socket =
       if should_update_test do
+        Logger.debug("[TestEditor.update] Assigning test from parent to socket")
         # Full update - use new test from parent
         socket
         |> assign(Map.delete(assigns, :test))
@@ -245,17 +268,24 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           Logger.debug("[TestEditor.update] Using local_test to force re-render")
           assign(socket, :test, local_test)
         else
+          Logger.debug("[TestEditor.update] No local_test, keeping existing socket")
           socket
         end
       end
+
+    Logger.debug(
+      "[TestEditor.update] Final socket.assigns.test.assertions: #{inspect(Map.get(socket.assigns.test, :assertions), pretty: true)}"
+    )
+
+    Logger.debug("[TestEditor.update] ===== UPDATE END =====")
 
     {:ok, socket}
   end
 
   @impl true
   def handle_event("validate", %{"test" => _test_params}, socket) do
-    # Don't update the test during validation to avoid JSON re-encoding issues
-    # The form values are already preserved through the form inputs
+    # Regular form validation - don't update the test to avoid JSON re-encoding issues
+    # Assertion updates now go directly to their own event handlers via nested forms
     {:noreply, socket}
   end
 
@@ -335,6 +365,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.info("[TestEditor.save] test_params: #{inspect(test_params)}")
 
     test = socket.assigns.test
+    Logger.info("[TestEditor.save] socket.assigns.test.assertions: #{inspect(test.assertions)}")
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
@@ -354,6 +385,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         conditions = test.conditions || %{}
         assertions = test.assertions || %{}
 
+        Logger.info(
+          "[TestEditor.save] assertions from socket.assigns.test: #{inspect(assertions, pretty: true)}"
+        )
+
         # Convert structured response_headers back to flat map (only enabled headers)
         response_headers = convert_headers_to_flat_map(test.response_headers)
 
@@ -364,6 +399,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           |> Map.put("assertions", assertions)
           |> Map.put("response_headers", response_headers)
           |> prepare_test_params()
+
+        Logger.info(
+          "[TestEditor.save] final_params.assertions: #{inspect(final_params["assertions"], pretty: true)}"
+        )
 
         perform_save(test, final_params, test_params, tenant_id, current_user, socket)
     end
@@ -562,9 +601,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("add_assertion", %{"path" => path}, socket) do
     try do
+      Logger.debug("[TestEditor] ===== ADD ASSERTION START =====")
       Logger.debug("[TestEditor] Adding assertion at path: #{path}")
 
       test = socket.assigns.test
+
+      Logger.debug(
+        "[TestEditor] Current test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
+      )
+
       # Ensure assertions have proper structure before modifying
       assertions = ensure_assertions_structure(test)
 
@@ -588,17 +633,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       updated_assertions = put_in_path(assertions, path, updated_group)
       updated_test = Map.put(test, :assertions, updated_assertions)
 
-      # Store in process dictionary to persist across updates
-      Process.put({__MODULE__, :local_test}, updated_test)
-
-      # Notify parent to update its selected_test
-      send(self(), {:update_editor_test, updated_test})
-
-      Logger.debug("[TestEditor] Successfully added assertion")
-
       Logger.debug(
         "[TestEditor] Updated assertions structure: #{inspect(updated_assertions, pretty: true)}"
       )
+
+      # Store in process dictionary to persist across updates
+      Process.put({__MODULE__, :local_test}, updated_test)
+      Logger.debug("[TestEditor] Stored in Process dict")
+
+      # Notify parent to update its selected_test
+      send(self(), {:update_editor_test, updated_test})
+      Logger.debug("[TestEditor] Sent message to parent")
+
+      Logger.debug("[TestEditor] Successfully added assertion")
+      Logger.debug("[TestEditor] ===== ADD ASSERTION END (returning with updated test) =====")
 
       {:noreply, assign(socket, :test, updated_test)}
     rescue
@@ -750,94 +798,175 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   def handle_event("update_assertion_type", params, socket) do
-    # Handle both old form-based params and new phx-value params
-    {path, index_str, type} =
-      case params do
-        %{"path" => p, "index" => i, "type" => t} -> {p, i, t}
-        %{"value" => t} -> {params["path"], params["index"], t}
-        _ -> {nil, nil, nil}
-      end
+    Logger.debug("[TestEditor] update_assertion_type params: #{inspect(params)}")
 
-    index = String.to_integer(index_str)
-    test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
+    # Find the field name that matches "assertion_type_*"
+    field_name =
+      Enum.find(Map.keys(params), fn key -> String.starts_with?(key, "assertion_type_") end)
 
-    group = get_in_path(assertions, path)
-    current_assertions = Map.get(group, "assertions", [])
-    assertion = Enum.at(current_assertions, index)
+    if field_name do
+      # Extract path and index from field name: "assertion_type_{path}_{index}"
+      # Example: "assertion_type__0" or "assertion_type_groups.0_1"
+      parts = String.split(field_name, "_")
+      # Remove "assertion" and "type" prefix
+      [_assertion, _type | rest] = parts
+      # Last part is index, everything else is path
+      {index_str, path_parts} = List.pop_at(rest, -1)
+      path = Enum.join(path_parts, "_")
 
-    # Update type and reset operator/value to defaults for the new type
-    {default_operator, default_value} = get_defaults_for_type(type)
+      # The selected value
+      type = params[field_name]
 
-    updated_assertion =
-      assertion
-      |> Map.put("type", type)
-      |> Map.put("operator", default_operator)
-      |> Map.put("value", default_value)
-      # Remove header_name if switching away from header type
-      |> Map.delete("header_name")
+      Logger.debug(
+        "[TestEditor] Extracted: path=#{inspect(path)}, index=#{inspect(index_str)}, type=#{inspect(type)}"
+      )
 
-    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
-    updated_group = Map.put(group, "assertions", updated_assertions_list)
+      index = String.to_integer(index_str)
+      test = socket.assigns.test
+      assertions = Map.get(test, :assertions, %{})
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+      group = get_in_path(assertions, path)
+      current_assertions = Map.get(group, "assertions", [])
+      assertion = Enum.at(current_assertions, index)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+      # Update type and reset operator/value to defaults for the new type
+      {default_operator, default_value} = get_defaults_for_type(type)
 
-    {:noreply, assign(socket, :test, updated_test)}
+      updated_assertion =
+        assertion
+        |> Map.put("type", type)
+        |> Map.put("operator", default_operator)
+        |> Map.put("value", default_value)
+        |> Map.delete("header_name")
+
+      updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+      updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+      updated_assertions = put_in_path(assertions, path, updated_group)
+      updated_test = Map.put(test, :assertions, updated_assertions)
+
+      Process.put({__MODULE__, :local_test}, updated_test)
+
+      {:noreply, assign(socket, :test, updated_test)}
+    else
+      Logger.error("[TestEditor] No assertion_type field found in params")
+      {:noreply, socket}
+    end
   end
 
   def handle_event("update_assertion_operator", params, socket) do
-    # Handle both old form-based params and new phx-value params
-    {path, index_str, operator} =
-      case params do
-        %{"path" => p, "index" => i, "operator" => o} -> {p, i, o}
-        %{"value" => o} -> {params["path"], params["index"], o}
-        _ -> {nil, nil, nil}
-      end
+    Logger.debug("[TestEditor] update_assertion_operator params: #{inspect(params)}")
 
-    index = String.to_integer(index_str)
-    test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
+    # Find the field name that matches "assertion_operator_*"
+    field_name =
+      Enum.find(Map.keys(params), fn key -> String.starts_with?(key, "assertion_operator_") end)
 
-    group = get_in_path(assertions, path)
-    current_assertions = Map.get(group, "assertions", [])
-    assertion = Enum.at(current_assertions, index)
-    updated_assertion = Map.put(assertion, "operator", operator)
-    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
-    updated_group = Map.put(group, "assertions", updated_assertions_list)
+    if field_name do
+      # Extract path and index from field name: "assertion_operator_{path}_{index}"
+      # Example: "assertion_operator__0" or "assertion_operator_groups.0_1"
+      parts = String.split(field_name, "_")
+      # Remove "assertion" and "operator" prefix
+      [_assertion, _operator | rest] = parts
+      # Last part is index, everything else is path
+      {index_str, path_parts} = List.pop_at(rest, -1)
+      path = Enum.join(path_parts, "_")
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+      # The selected value
+      operator = params[field_name]
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+      Logger.debug(
+        "[TestEditor] Extracted: path=#{inspect(path)}, index=#{inspect(index_str)}, operator=#{inspect(operator)}"
+      )
 
-    {:noreply, assign(socket, :test, updated_test)}
+      index = String.to_integer(index_str)
+      test = socket.assigns.test
+      assertions = Map.get(test, :assertions, %{})
+
+      group = get_in_path(assertions, path)
+      current_assertions = Map.get(group, "assertions", [])
+      assertion = Enum.at(current_assertions, index)
+      updated_assertion = Map.put(assertion, "operator", operator)
+      updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+      updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+      updated_assertions = put_in_path(assertions, path, updated_group)
+      updated_test = Map.put(test, :assertions, updated_assertions)
+
+      Process.put({__MODULE__, :local_test}, updated_test)
+
+      {:noreply, assign(socket, :test, updated_test)}
+    else
+      Logger.error("[TestEditor] No assertion_operator field found in params")
+      {:noreply, socket}
+    end
   end
 
   def handle_event("update_assertion_value", params, socket) do
-    %{"path" => path, "index" => index_str} = params
-    index = String.to_integer(index_str)
-    test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
+    Logger.debug("[TestEditor.update_assertion_value] params: #{inspect(params)}")
 
-    group = get_in_path(assertions, path)
-    current_assertions = Map.get(group, "assertions", [])
-    assertion = Enum.at(current_assertions, index)
+    # Extract path and index from form params
+    path = params["path"] || ""
+    index_str = params["index"]
 
-    # Handle different value formats based on assertion type and operator
-    value = parse_assertion_value(assertion, params)
-    updated_assertion = Map.put(assertion, "value", value)
-    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
-    updated_group = Map.put(group, "assertions", updated_assertions_list)
+    if index_str do
+      index = String.to_integer(index_str)
+      test = socket.assigns.test
+      assertions = Map.get(test, :assertions, %{})
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+      group = get_in_path(assertions, path)
+      current_assertions = Map.get(group, "assertions", [])
+      assertion = Enum.at(current_assertions, index)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+      Logger.debug("[TestEditor.update_assertion_value] current assertion: #{inspect(assertion)}")
 
-    {:noreply, assign(socket, :test, updated_test)}
+      # Parse the value based on assertion type and operator
+      value =
+        cond do
+          # Status code with in_range operator - expects min and max fields
+          assertion["type"] == "status_code" && assertion["operator"] == "in_range" ->
+            min = String.to_integer(params["min"] || "200")
+            max = String.to_integer(params["max"] || "299")
+            [min, max]
+
+          # Status code with one_of operator - expects comma-separated values
+          assertion["type"] == "status_code" && assertion["operator"] == "one_of" ->
+            value_str = params["value"] || ""
+
+            value_str
+            |> String.split(",")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+            |> Enum.map(&String.to_integer/1)
+
+          # Response time or status code with numeric operators
+          assertion["type"] in ["response_time", "status_code"] ->
+            String.to_integer(params["value"] || "0")
+
+          # Everything else (headers, etc.)
+          true ->
+            params["value"] || ""
+        end
+
+      Logger.debug("[TestEditor.update_assertion_value] parsed value: #{inspect(value)}")
+
+      updated_assertion = Map.put(assertion, "value", value)
+      updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+      updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+      updated_assertions = put_in_path(assertions, path, updated_group)
+      updated_test = Map.put(test, :assertions, updated_assertions)
+
+      Logger.debug(
+        "[TestEditor.update_assertion_value] updated_test.assertions: #{inspect(updated_assertions, pretty: true)}"
+      )
+
+      Process.put({__MODULE__, :local_test}, updated_test)
+
+      {:noreply, assign(socket, :test, updated_test)}
+    else
+      # If path/index not available, just return socket unchanged
+      {:noreply, socket}
+    end
   end
 
   def handle_event("update_assertion_header_name", params, socket) do
@@ -896,6 +1025,92 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
+  def handle_event("update_assertion_json_path", params, socket) do
+    # Handle JSONPath field updates for json_path_equals operator
+    {path, index_str, json_path} =
+      case params do
+        %{"path" => p, "index" => i, "json_path" => jp} -> {p, i, jp}
+        %{"value" => jp} -> {params["path"], params["index"], jp}
+        _ -> {nil, nil, nil}
+      end
+
+    index = String.to_integer(index_str)
+    test = socket.assigns.test
+    assertions = Map.get(test, :assertions, %{})
+
+    group = get_in_path(assertions, path)
+    current_assertions = Map.get(group, "assertions", [])
+    assertion = Enum.at(current_assertions, index)
+    updated_assertion = Map.put(assertion, "path", json_path)
+    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+    updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+    updated_assertions = put_in_path(assertions, path, updated_group)
+    updated_test = Map.put(test, :assertions, updated_assertions)
+
+    Process.put({__MODULE__, :local_test}, updated_test)
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("update_assertion_schema", params, socket) do
+    # Handle JSON Schema field updates for json_schema operator
+    {path, index_str, schema_str} =
+      case params do
+        %{"path" => p, "index" => i, "schema" => s} -> {p, i, s}
+        %{"value" => s} -> {params["path"], params["index"], s}
+        _ -> {nil, nil, nil}
+      end
+
+    index = String.to_integer(index_str)
+    test = socket.assigns.test
+    assertions = Map.get(test, :assertions, %{})
+
+    group = get_in_path(assertions, path)
+    current_assertions = Map.get(group, "assertions", [])
+    assertion = Enum.at(current_assertions, index)
+
+    # Parse JSON schema string to map
+    schema =
+      case Jason.decode(schema_str) do
+        {:ok, parsed} -> parsed
+        {:error, _} -> schema_str
+      end
+
+    updated_assertion = Map.put(assertion, "schema", schema)
+    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+    updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+    updated_assertions = put_in_path(assertions, path, updated_group)
+    updated_test = Map.put(test, :assertions, updated_assertions)
+
+    Process.put({__MODULE__, :local_test}, updated_test)
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("toggle_normalize_json", %{"path" => path, "index" => index_str}, socket) do
+    # Toggle normalize_json flag for response_body equals operator
+    index = String.to_integer(index_str)
+    test = socket.assigns.test
+    assertions = Map.get(test, :assertions, %{})
+
+    group = get_in_path(assertions, path)
+    current_assertions = Map.get(group, "assertions", [])
+    assertion = Enum.at(current_assertions, index)
+    current_normalize = Map.get(assertion, "normalize_json", false)
+    updated_assertion = Map.put(assertion, "normalize_json", !current_normalize)
+    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+    updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+    updated_assertions = put_in_path(assertions, path, updated_group)
+    updated_test = Map.put(test, :assertions, updated_assertions)
+
+    Process.put({__MODULE__, :local_test}, updated_test)
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
   # Helper functions for assertion path navigation
 
   defp get_in_path(assertions, ""), do: assertions
@@ -916,14 +1131,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end)
   end
 
-  defp put_in_path(assertions, "", updated_group), do: updated_group
+  defp put_in_path(_assertions, "", updated_group), do: updated_group
 
   defp put_in_path(assertions, path, updated_group) do
     segments = String.split(path, ".")
     do_put_in_path(assertions, segments, updated_group)
   end
 
-  defp do_put_in_path(current, [], updated_group), do: updated_group
+  defp do_put_in_path(_current, [], updated_group), do: updated_group
 
   defp do_put_in_path(current, ["groups", index_str | rest], updated_group) do
     index = String.to_integer(index_str)
@@ -951,36 +1166,37 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp get_defaults_for_type("response_header"), do: {"exists", ""}
   defp get_defaults_for_type(_), do: {"equals", ""}
 
-  defp parse_assertion_value(assertion, params) do
-    type = Map.get(assertion, "type")
-    operator = Map.get(assertion, "operator")
-
-    cond do
-      # Status code with range operator
-      type == "status_code" && operator == "in_range" ->
-        min = params["min"] || "200"
-        max = params["max"] || "299"
-        [String.to_integer(min), String.to_integer(max)]
-
-      # Status code with one_of operator (comma-separated list)
-      type == "status_code" && operator == "one_of" ->
-        value_str = params["value"] || ""
-
-        value_str
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
-        |> Enum.reject(&(&1 == ""))
-        |> Enum.map(&String.to_integer/1)
-
-      # Numeric types
-      type in ["response_time", "status_code"] ->
-        String.to_integer(params["value"] || "0")
-
-      # String types
-      true ->
-        params["value"] || ""
-    end
-  end
+  # Future use: parse assertion value from params
+  # defp parse_assertion_value(assertion, params) do
+  #   type = Map.get(assertion, "type")
+  #   operator = Map.get(assertion, "operator")
+  #
+  #   cond do
+  #     # Status code with range operator
+  #     type == "status_code" && operator == "in_range" ->
+  #       min = params["min"] || "200"
+  #       max = params["max"] || "299"
+  #       [String.to_integer(min), String.to_integer(max)]
+  #
+  #     # Status code with one_of operator (comma-separated list)
+  #     type == "status_code" && operator == "one_of" ->
+  #       value_str = params["value"] || ""
+  #
+  #       value_str
+  #       |> String.split(",")
+  #       |> Enum.map(&String.trim/1)
+  #       |> Enum.reject(&(&1 == ""))
+  #       |> Enum.map(&String.to_integer/1)
+  #
+  #     # Numeric types
+  #     type in ["response_time", "status_code"] ->
+  #       String.to_integer(params["value"] || "0")
+  #
+  #     # String types
+  #     true ->
+  #       params["value"] || ""
+  #   end
+  # end
 
   defp perform_save(test, final_params, _test_params, tenant_id, current_user, socket) do
     # Add tenant_id only for create, not for update

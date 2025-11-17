@@ -322,6 +322,18 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  @impl true
+  def handle_info({:update_editor_test, updated_test}, socket) do
+    Logger.debug("[TestsLive] ===== RECEIVED UPDATED TEST FROM EDITOR =====")
+
+    Logger.debug(
+      "[TestsLive] updated_test.assertions: #{inspect(Map.get(updated_test, :assertions), pretty: true)}"
+    )
+
+    Logger.debug("[TestsLive] Assigning to :selected_test")
+    {:noreply, assign(socket, :selected_test, updated_test)}
+  end
+
   def handle_info({:test_canceled}, socket) do
     socket =
       socket
@@ -356,6 +368,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       try do
         Test
         |> Ash.Query.sort([:priority, :inserted_at])
+        |> Ash.Query.load(:match_count)
         |> Ash.read!(actor: current_user, tenant: tenant_id)
         |> apply_filters(filters)
         |> Enum.slice(offset, per_page)

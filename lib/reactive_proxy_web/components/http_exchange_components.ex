@@ -313,6 +313,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     <.test_executed_badge
                       test_executed={Map.get(exchange, :test_executed, false)}
                       test_id={Map.get(exchange, :executed_test_id)}
+                      test_execution_id={Map.get(exchange, :test_execution_id)}
                       tenant_id={@tenant_id}
                     />
                   </div>
@@ -571,6 +572,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.test_execution_details
               test_executed={Map.get(@full_exchange, :test_executed, false)}
               test_id={Map.get(@full_exchange, :executed_test_id)}
+              test_execution_id={Map.get(@full_exchange, :test_execution_id)}
               tenant_id={@tenant_id}
             />
             
@@ -2156,9 +2158,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   Renders a badge indicating if a test/mock was executed for this exchange.
+  For assertion tests, shows color-coded result (green=success, red=failure, yellow=error).
+  For mock tests, shows purple badge.
   """
   attr :test_executed, :boolean, required: true
   attr :test_id, :string, default: nil
+  attr :test_execution_id, :string, default: nil
   attr :tenant_id, :string, default: nil
 
   def test_executed_badge(assigns) do
@@ -2178,26 +2183,79 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         nil
       end
 
-    assigns = assign(assigns, :test, test)
+    # Load test execution for assertion tests to get result
+    test_execution =
+      if test && test.type == :assert && assigns.test_execution_id && assigns.tenant_id do
+        case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
+               actor: :system,
+               authorize?: false,
+               tenant: assigns.tenant_id,
+               domain: ReactiveProxy.Testing
+             ) do
+          {:ok, execution} -> execution
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
 
     ~H"""
     <%= if @test_executed && @test_id && is_binary(@test_id) && @test do %>
-      <.link
-        navigate={~p"/tests/#{@test_id}/edit"}
-        class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-        title={"View #{@test.type} test details"}
-      >
-        <.icon name="hero-beaker" class="w-3 h-3 mr-1" /> {String.capitalize(to_string(@test.type))}
-      </.link>
+      <%= if @test.type == :assert && @test_execution do %>
+        <%!-- Assertion test with result --%>
+        <.link
+          navigate={~p"/tests/#{@test_id}/edit"}
+          class={[
+            "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium transition-colors",
+            case @test_execution.execution_result do
+              :success ->
+                "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800"
+
+              :failure ->
+                "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800"
+
+              :error ->
+                "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
+            end
+          ]}
+          title={"Assert #{@test_execution.execution_result} - View details"}
+        >
+          <.icon
+            name={
+              case @test_execution.execution_result do
+                :success -> "hero-check-circle"
+                :failure -> "hero-x-circle"
+                :error -> "hero-exclamation-circle"
+              end
+            }
+            class="w-3 h-3 mr-1"
+          />
+          {String.capitalize(to_string(@test_execution.execution_result))}
+        </.link>
+      <% else %>
+        <%!-- Mock test or assertion without execution --%>
+        <.link
+          navigate={~p"/tests/#{@test_id}/edit"}
+          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+          title={"View #{@test.type} test details"}
+        >
+          <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
+          {String.capitalize(to_string(@test.type))}
+        </.link>
+      <% end %>
     <% end %>
     """
   end
 
   @doc """
   Renders detailed information about the executed mock/test in the expanded view.
+  For assertion tests, shows the assertion results and individual assertion details.
   """
   attr :test_executed, :boolean, required: true
   attr :test_id, :string, default: nil
+  attr :test_execution_id, :string, default: nil
   attr :tenant_id, :string, default: nil
 
   def test_execution_details(assigns) do
@@ -2207,7 +2265,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
                actor: :system,
                authorize?: false,
-               tenant: assigns.tenant_id
+               tenant: assigns.tenant_id,
+               domain: ReactiveProxy.Testing
              ) do
           {:ok, test} -> test
           _ -> nil
@@ -2216,7 +2275,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         nil
       end
 
-    assigns = assign(assigns, :test, test)
+    # Load test execution for assertion tests to get results
+    test_execution =
+      if test && test.type == :assert && assigns.test_execution_id && assigns.tenant_id do
+        case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
+               actor: :system,
+               authorize?: false,
+               tenant: assigns.tenant_id,
+               domain: ReactiveProxy.Testing
+             ) do
+          {:ok, execution} -> execution
+          _ -> nil
+        end
+      else
+        nil
+      end
+
+    assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
 
     ~H"""
     <%= if @test_executed && @test do %>
@@ -2256,6 +2331,121 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">{@test.priority}</span>
             </div>
           </div>
+
+          <%!-- Assertion Results Section --%>
+          <%= if @test.type == :assert && @test_execution do %>
+            <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Test Result:</span>
+                <span class={[
+                  "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+                  case @test_execution.execution_result do
+                    :success -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                    :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                    :error -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                    _ -> "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+                  end
+                ]}>
+                  <.icon
+                    name={
+                      case @test_execution.execution_result do
+                        :success -> "hero-check-circle"
+                        :failure -> "hero-x-circle"
+                        :error -> "hero-exclamation-circle"
+                        _ -> "hero-question-mark-circle"
+                      end
+                    }
+                    class="w-3 h-3 mr-1"
+                  />
+                  {String.capitalize(to_string(@test_execution.execution_result))}
+                </span>
+              </div>
+
+              <%!-- Individual Assertion Results --%>
+              <%= if @test_execution.assertion_results && @test_execution.assertion_results["assertions"] do %>
+                <div class="mt-2 space-y-2">
+                  <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                    Assertions ({length(@test_execution.assertion_results["assertions"])}):
+                  </span>
+                  <%= for result <- @test_execution.assertion_results["assertions"] do %>
+                    <div class={[
+                      "p-2 rounded border text-xs",
+                      if(result["passed"],
+                        do: "bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800",
+                        else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
+                      )
+                    ]}>
+                      <div class="flex items-start justify-between">
+                        <div class="flex-1">
+                          <div class="flex items-center gap-1 mb-1">
+                            <.icon
+                              name={
+                                if result["passed"], do: "hero-check-circle", else: "hero-x-circle"
+                              }
+                              class={[
+                                "w-3 h-3",
+                                if(result["passed"],
+                                  do: "text-green-600 dark:text-green-400",
+                                  else: "text-red-600 dark:text-red-400"
+                                )
+                              ]}
+                            />
+                            <span class="font-medium text-gray-700 dark:text-gray-300">
+                              {result["assertion_type"] || "Assertion"}
+                            </span>
+                          </div>
+                          <%= if result["description"] do %>
+                            <p class="text-gray-600 dark:text-gray-400 ml-4 mb-1">
+                              {result["description"]}
+                            </p>
+                          <% end %>
+                          <%= if not result["passed"] && result["reason"] do %>
+                            <div class="ml-4 mt-1 p-1.5 bg-red-100 dark:bg-red-900/40 rounded">
+                              <span class="text-red-800 dark:text-red-200 font-mono text-xs">
+                                {result["reason"]}
+                              </span>
+                            </div>
+                          <% end %>
+                          <%= if result["expected"] || result["actual"] do %>
+                            <div class="ml-4 mt-1 grid grid-cols-2 gap-2">
+                              <%= if result["expected"] do %>
+                                <div>
+                                  <span class="text-gray-500 dark:text-gray-500 font-medium">
+                                    Expected:
+                                  </span>
+                                  <code class="block mt-0.5 text-gray-700 dark:text-gray-300 font-mono bg-white dark:bg-gray-800 p-1 rounded">
+                                    {inspect(result["expected"])}
+                                  </code>
+                                </div>
+                              <% end %>
+                              <%= if result["actual"] do %>
+                                <div>
+                                  <span class="text-gray-500 dark:text-gray-500 font-medium">
+                                    Actual:
+                                  </span>
+                                  <code class="block mt-0.5 text-gray-700 dark:text-gray-300 font-mono bg-white dark:bg-gray-800 p-1 rounded">
+                                    {inspect(result["actual"])}
+                                  </code>
+                                </div>
+                              <% end %>
+                            </div>
+                          <% end %>
+                        </div>
+                      </div>
+                    </div>
+                  <% end %>
+                </div>
+              <% end %>
+
+              <%!-- Execution Timing --%>
+              <%= if @test_execution.execution_duration_ms do %>
+                <div class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  Evaluation time: {@test_execution.execution_duration_ms}ms
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+
           <div>
             <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Test ID:</span>
             <div class="mt-0.5 flex items-center gap-2">

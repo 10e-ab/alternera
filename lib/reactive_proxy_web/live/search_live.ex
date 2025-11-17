@@ -152,12 +152,16 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     query_structure_changed = new_query_structure != socket.assigns.query_structure
     filters_changed = filters != socket.assigns.filters
-    timestamp_changed = Map.get(socket.assigns, :search_timestamp) != Map.get(socket.assigns, :last_search_timestamp)
+
+    timestamp_changed =
+      Map.get(socket.assigns, :search_timestamp) !=
+        Map.get(socket.assigns, :last_search_timestamp)
 
     # In advanced mode, always reload if timestamp changed (Search button clicked)
     # This ensures errors show up even if query hasn't changed
-    should_reload = filters_changed || search_mode_changed || query_structure_changed ||
-                    (new_search_mode == "advanced" && timestamp_changed)
+    should_reload =
+      filters_changed || search_mode_changed || query_structure_changed ||
+        (new_search_mode == "advanced" && timestamp_changed)
 
     if should_reload do
       active_count = count_active_filters(filters)
@@ -187,11 +191,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     else
       {:noreply, socket}
     end
-  end
-
-  @impl true
-  def handle_info(:load_data, socket) do
-    {:noreply, load_and_filter_data(socket)}
   end
 
   @impl true
@@ -524,109 +523,14 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
-  def handle_event("add_to_tests", %{"request-id" => request_id}, socket) do
-    current_user = socket.assigns.current_user
-    current_tenant = socket.assigns.current_tenant
-    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+  # Handle create_mock - creates a test with type :mock
+  def handle_event("create_mock", %{"request_id" => request_id}, socket) do
+    handle_create_test_from_exchange(request_id, :mock, socket)
+  end
 
-    # Load the exchange with all its data
-    case ReactiveProxy.Proxy.HttpExchange
-         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        # Check if the exchange has a response (status_code present)
-        if exchange.status_code do
-          # Create test (defaulting to mock type) from exchange data
-          test_params = %{
-            tenant_id: tenant_id,
-            name: "Test from #{exchange.method} #{exchange.url}",
-            description: "Created from request #{exchange.id}",
-            enabled: true,
-            # Default to mock type
-            type: :mock,
-            priority: 100,
-            method: exchange.method || "GET",
-            url: exchange.url || "/",
-            # Start with no conditions, user can add them later
-            conditions: %{},
-            request_headers: exchange.request_headers,
-            query_params: exchange.query_params,
-            request_text_body: exchange.request_text_body,
-            request_binary_body: exchange.request_binary_body,
-            request_body_file_path: exchange.request_body_file_path,
-            request_content_type: exchange.request_content_type,
-            request_body_size: exchange.request_body_size,
-            request_storage_type: exchange.request_storage_type,
-            request_is_truncated: exchange.request_is_truncated,
-            status_code: exchange.status_code,
-            response_headers: exchange.response_headers,
-            response_text_body: exchange.response_text_body,
-            response_binary_body: exchange.response_binary_body,
-            response_body_file_path: exchange.response_body_file_path,
-            response_content_type: exchange.response_content_type,
-            response_body_size: exchange.response_body_size,
-            response_storage_type: exchange.response_storage_type,
-            response_is_truncated: exchange.response_is_truncated,
-            response_time_ms: exchange.response_time_ms,
-            # No delay by default
-            response_delay_ms: 0,
-            # Empty for mock type
-            assertions: %{},
-            client_ip: exchange.client_ip,
-            user_agent: exchange.user_agent,
-            created_from_request_id: exchange.id
-          }
-
-          case Ash.create(ReactiveProxy.Testing.Test, test_params,
-                 actor: current_user,
-                 tenant: tenant_id,
-                 authorize?: true
-               ) do
-            {:ok, created_test} ->
-              # Update the test to add a REACTIVE-PROXY-MOCK-ID header condition with the test's ID
-              updated_conditions = %{
-                "0" => %{
-                  "type" => "header",
-                  "field" => "REACTIVE-PROXY-MOCK-ID",
-                  "operator" => "equals",
-                  "value" => created_test.id
-                }
-              }
-
-              case Ash.update(created_test, %{"conditions" => updated_conditions},
-                     actor: current_user,
-                     tenant: tenant_id,
-                     authorize?: true
-                   ) do
-                {:ok, _updated_test} ->
-                  socket = notify_success(socket, "Test created successfully (as mock)")
-                  {:noreply, socket}
-
-                {:error, update_error} ->
-                  Logger.error(
-                    "[SearchLive] Failed to update test conditions: #{inspect(update_error)}"
-                  )
-
-                  # Still created successfully, just without the condition
-                  socket =
-                    notify_success(socket, "Test created (without REACTIVE_MOCK_ID condition)")
-
-                  {:noreply, socket}
-              end
-
-            {:error, error} ->
-              Logger.error("[SearchLive] Failed to create test: #{inspect(error)}")
-              socket = notify_error(socket, "Failed to create test")
-              {:noreply, socket}
-          end
-        else
-          socket = notify_error(socket, "No response available for this request")
-          {:noreply, socket}
-        end
-
-      {:error, _} ->
-        socket = notify_error(socket, "Request not found")
-        {:noreply, socket}
-    end
+  # Handle create_assertion - creates a test with type :assert
+  def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
+    handle_create_test_from_exchange(request_id, :assert, socket)
   end
 
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
@@ -1033,10 +937,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Just navigate - let handle_params load the data
     # This ensures flash messages from load_and_filter_data persist
     {:noreply,
-      socket
-      |> assign(:expanded_rows, MapSet.new())
-      |> assign(:current_page, 1)
-      |> push_patch(to: path)}
+     socket
+     |> assign(:expanded_rows, MapSet.new())
+     |> assign(:current_page, 1)
+     |> push_patch(to: path)}
   end
 
   # Saved Searches Event Handlers
@@ -1240,6 +1144,144 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  @impl true
+  def handle_info(:load_data, socket) do
+    {:noreply, load_and_filter_data(socket)}
+  end
+
+  # Private helper to create test from exchange
+  defp handle_create_test_from_exchange(request_id, test_type, socket)
+       when test_type in [:mock, :assert] do
+    current_user = socket.assigns.current_user
+    current_tenant = socket.assigns.current_tenant
+    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    # Load the exchange with all its data
+    case ReactiveProxy.Proxy.HttpExchange
+         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        # Check if the exchange has a response (status_code present)
+        if exchange.status_code do
+          # Parse the URL to get full details
+          url_string = exchange.url || "/"
+          uri = URI.parse(url_string)
+
+          # Strip query parameters for cleaner test name
+          url_without_query =
+            if uri.query do
+              String.replace(url_string, "?#{uri.query}", "")
+            else
+              url_string
+            end
+
+          # Set name based on test type
+          test_name =
+            case test_type do
+              :mock -> "Mock #{exchange.method} #{url_without_query}"
+              :assert -> "Assertion #{exchange.method} #{url_without_query}"
+            end
+
+          # Create test from exchange data
+          test_params = %{
+            tenant_id: tenant_id,
+            name: test_name,
+            description: "Created from request #{exchange.id}",
+            enabled: true,
+            type: test_type,
+            priority: 100,
+            method: exchange.method || "GET",
+            url: exchange.url || "/",
+            # Start with no conditions, user can add them later
+            conditions: %{},
+            request_headers: exchange.request_headers,
+            query_params: exchange.query_params,
+            request_text_body: exchange.request_text_body,
+            request_binary_body: exchange.request_binary_body,
+            request_body_file_path: exchange.request_body_file_path,
+            request_content_type: exchange.request_content_type,
+            request_body_size: exchange.request_body_size,
+            request_storage_type: exchange.request_storage_type,
+            request_is_truncated: exchange.request_is_truncated,
+            status_code: exchange.status_code,
+            response_headers: exchange.response_headers,
+            response_text_body: exchange.response_text_body,
+            response_binary_body: exchange.response_binary_body,
+            response_body_file_path: exchange.response_body_file_path,
+            response_content_type: exchange.response_content_type,
+            response_body_size: exchange.response_body_size,
+            response_storage_type: exchange.response_storage_type,
+            response_is_truncated: exchange.response_is_truncated,
+            response_time_ms: exchange.response_time_ms,
+            # No delay by default
+            response_delay_ms: 0,
+            # Empty for mock type
+            assertions: %{},
+            client_ip: exchange.client_ip,
+            user_agent: exchange.user_agent,
+            created_from_request_id: exchange.id
+          }
+
+          case Ash.create(ReactiveProxy.Testing.Test, test_params,
+                 actor: current_user,
+                 tenant: tenant_id,
+                 authorize?: true
+               ) do
+            {:ok, created_test} ->
+              # Update the test to add a REACTIVE-PROXY-MOCK-ID header condition with the test's ID
+              updated_conditions = %{
+                "0" => %{
+                  "type" => "header",
+                  "field" => "REACTIVE-PROXY-MOCK-ID",
+                  "operator" => "equals",
+                  "value" => created_test.id
+                }
+              }
+
+              case Ash.update(created_test, %{"conditions" => updated_conditions},
+                     actor: current_user,
+                     tenant: tenant_id,
+                     authorize?: true
+                   ) do
+                {:ok, _updated_test} ->
+                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+                  socket = notify_success(socket, "#{test_type_name} created successfully")
+                  {:noreply, socket}
+
+                {:error, update_error} ->
+                  Logger.error(
+                    "[SearchLive] Failed to update test conditions: #{inspect(update_error)}"
+                  )
+
+                  # Still created successfully, just without the condition
+                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+
+                  socket =
+                    notify_success(
+                      socket,
+                      "#{test_type_name} created (without REACTIVE_MOCK_ID condition)"
+                    )
+
+                  {:noreply, socket}
+              end
+
+            {:error, error} ->
+              test_type_name = if test_type == :mock, do: "mock", else: "assertion"
+              Logger.error("[SearchLive] Failed to create #{test_type_name}: #{inspect(error)}")
+              socket = notify_error(socket, "Failed to create #{test_type_name}")
+              {:noreply, socket}
+          end
+        else
+          test_type_name = if test_type == :mock, do: "mock", else: "assertion"
+          socket = notify_error(socket, "No response available for this #{test_type_name}")
+          {:noreply, socket}
+        end
+
+      {:error, _} ->
+        socket = notify_error(socket, "Request not found")
+        {:noreply, socket}
+    end
+  end
+
   defp load_and_filter_data(socket) do
     # Get page size from row_limit filter
     per_page = @page_size
@@ -1279,7 +1321,10 @@ defmodule ReactiveProxyWeb.SearchLive do
               advanced_query_with_date =
                 case date_range do
                   {from, to} when from != nil and to != nil ->
-                    Logger.debug("[Search] Applying date range to advanced query: #{from} to #{to}")
+                    Logger.debug(
+                      "[Search] Applying date range to advanced query: #{from} to #{to}"
+                    )
+
                     import Ash.Query
                     filter(advanced_query, requested_at >= ^from and requested_at <= ^to)
 

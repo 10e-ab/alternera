@@ -51,7 +51,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
       <%= if @time_range_filter != [] do %>
         <div class="mt-3">
-          <%= render_slot(@time_range_filter) %>
+          {render_slot(@time_range_filter)}
         </div>
       <% end %>
     </div>
@@ -350,57 +350,64 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         </form>
       <% else %>
         <%= if @field_type == :enum do %>
-        <%= if @operator in ["in", "not_in"] do %>
-          <%!-- Multi-select for 'in' and 'not_in' operators --%>
-          <form phx-change="update_condition_value">
-            <input type="hidden" name="path" value={@path} />
-            <input type="hidden" name="index" value={@index} />
-            <select
-              name="value[]"
-              multiple
-              class="w-48 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-              size="3"
-            >
-              <option
-                :for={val <- @enum_values}
-                value={val}
-                selected={val in parse_multi_value(@value)}
+          <%= if @operator in ["in", "not_in"] do %>
+            <%!-- Multi-select for 'in' and 'not_in' operators --%>
+            <form phx-change="update_condition_value">
+              <input type="hidden" name="path" value={@path} />
+              <input type="hidden" name="index" value={@index} />
+              <select
+                name="value[]"
+                multiple
+                class="w-48 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                size="3"
               >
-                {val}
-              </option>
-            </select>
-          </form>
+                <option
+                  :for={val <- @enum_values}
+                  value={val}
+                  selected={val in parse_multi_value(@value)}
+                >
+                  {val}
+                </option>
+              </select>
+            </form>
+          <% else %>
+            <%!-- Single-select for 'eq' and 'not_eq' operators --%>
+            <form phx-change="update_condition_value">
+              <input type="hidden" name="path" value={@path} />
+              <input type="hidden" name="index" value={@index} />
+              <select
+                name="value"
+                size="1"
+                class="w-48 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              >
+                <option value="">Select...</option>
+                <option :for={val <- @enum_values} value={val} selected={val == @value}>
+                  {val}
+                </option>
+              </select>
+            </form>
+          <% end %>
         <% else %>
-          <%!-- Single-select for 'eq' and 'not_eq' operators --%>
+          <%!-- Text/Number input --%>
           <form phx-change="update_condition_value">
             <input type="hidden" name="path" value={@path} />
             <input type="hidden" name="index" value={@index} />
-            <select
+            <input
+              type={if @field_type == :integer, do: "number", else: "text"}
               name="value"
-              size="1"
-              class="w-48 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-            >
-              <option value="">Select...</option>
-              <option :for={val <- @enum_values} value={val} selected={val == @value}>
-                {val}
-              </option>
-            </select>
+              value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
+              placeholder={get_placeholder(@field_type, @operator)}
+              size={
+                max(
+                  20,
+                  String.length(
+                    if(is_map(@value), do: Map.get(@value, "value", ""), else: @value) || ""
+                  )
+                )
+              }
+              class="min-w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            />
           </form>
-        <% end %>
-      <% else %>
-        <%!-- Text/Number input --%>
-        <form phx-change="update_condition_value">
-          <input type="hidden" name="path" value={@path} />
-          <input type="hidden" name="index" value={@index} />
-          <input
-            type={if @field_type == :integer, do: "number", else: "text"}
-            name="value"
-            value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
-            placeholder={get_placeholder(@field_type, @operator)}
-            size={max(20, String.length((if is_map(@value), do: Map.get(@value, "value", ""), else: @value) || ""))}
-            class="min-w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-          />
-        </form>
         <% end %>
       <% end %>
 

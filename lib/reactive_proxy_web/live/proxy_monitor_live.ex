@@ -3493,14 +3493,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # Handle add_to_tests from Actions dropdown (sends request_id with underscore)
-  def handle_event("add_to_tests", %{"request_id" => request_id}, socket) do
-    handle_add_to_tests(request_id, socket)
+  # Handle create_mock - creates a test with type :mock
+  def handle_event("create_mock", %{"request_id" => request_id}, socket) do
+    handle_create_test(request_id, :mock, socket)
   end
 
-  # Handle add_to_tests from old format (sends request-id with hyphen)
-  def handle_event("add_to_tests", %{"request-id" => request_id}, socket) do
-    handle_add_to_tests(request_id, socket)
+  # Handle create_assertion - creates a test with type :assert
+  def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
+    handle_create_test(request_id, :assert, socket)
   end
 
   def handle_event("show_raw_body", params, socket) do
@@ -3787,7 +3787,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp convert_headers_to_structured_list(_headers), do: %{}
 
-  defp handle_add_to_tests(request_id, socket) do
+  defp handle_create_test(request_id, test_type, socket) when test_type in [:mock, :assert] do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -3798,17 +3798,32 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       {:ok, exchange} ->
         # Check if the exchange has a response (status_code present)
         if exchange.status_code do
-          # Create test (defaulting to mock type) from exchange data
-          # Strip query parameters from URL for cleaner test name
-          url_without_query = exchange.url |> String.split("?") |> List.first()
+          # Create test from exchange data
+          # Parse the URL to get full details
+          url_string = exchange.url || "/"
+          uri = URI.parse(url_string)
+
+          # Strip query parameters for cleaner test name
+          url_without_query =
+            if uri.query do
+              String.replace(url_string, "?#{uri.query}", "")
+            else
+              url_string
+            end
+
+          # Set name based on test type
+          test_name =
+            case test_type do
+              :mock -> "Mock #{exchange.method} #{url_without_query}"
+              :assert -> "Assertion #{exchange.method} #{url_without_query}"
+            end
 
           test_params = %{
             tenant_id: tenant_id,
-            name: "Test from #{exchange.method} #{url_without_query}",
+            name: test_name,
             description: "Created from request #{exchange.id}",
             enabled: true,
-            # Default to mock type
-            type: :mock,
+            type: test_type,
             priority: 100,
             method: exchange.method || "GET",
             # Start with no conditions, we'll add them after creation
@@ -3895,7 +3910,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                     end
 
                   # Create a notification with a link to edit the test
-                  message = "Test created with #{condition_desc}"
+                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+                  message = "#{test_type_name} created with #{condition_desc}"
 
                   socket =
                     socket
@@ -3904,7 +3920,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                       type: "success",
                       message: message,
                       link: "/tests/#{updated_test.id}/edit",
-                      link_text: "Edit test",
+                      link_text: "Edit #{String.downcase(test_type_name)}",
                       duration: 10000
                     })
 
@@ -3916,19 +3932,30 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                   )
 
                   # Still created successfully, just without the condition
+                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+
                   socket =
-                    notify_success(socket, "Test created (without conditions)")
+                    notify_success(socket, "#{test_type_name} created (without conditions)")
 
                   {:noreply, socket}
               end
 
             {:error, error} ->
-              Logger.error("[ProxyMonitorLive] Failed to create test: #{inspect(error)}")
-              socket = notify_error(socket, "Failed to create test")
+              test_type_name = if test_type == :mock, do: "mock", else: "assertion"
+
+              Logger.error(
+                "[ProxyMonitorLive] Failed to create #{test_type_name}: #{inspect(error)}"
+              )
+
+              socket = notify_error(socket, "Failed to create #{test_type_name}")
               {:noreply, socket}
           end
         else
-          socket = notify_error(socket, "Request must have a response to create a test")
+          test_type_name = if test_type == :mock, do: "mock", else: "assertion"
+
+          socket =
+            notify_error(socket, "Request must have a response to create a #{test_type_name}")
+
           {:noreply, socket}
         end
 
