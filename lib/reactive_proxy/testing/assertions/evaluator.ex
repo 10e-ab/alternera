@@ -43,7 +43,8 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   @evaluators %{
     "response_time" => Assertions.ResponseTimeAssertion,
     "status_code" => Assertions.StatusCodeAssertion,
-    "response_header" => Assertions.ResponseHeaderAssertion
+    "response_header" => Assertions.ResponseHeaderAssertion,
+    "response_body" => Assertions.ResponseBodyAssertion
     # More assertion types will be added here
   }
 

@@ -80,11 +80,11 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseHeaderAssertion do
     expected_value = Map.get(config, "value")
 
     cond do
-      headers == %{} or headers == nil ->
-        {:error, "Response headers not available"}
-
       header_name == nil or header_name == "" ->
         {:error, "Configuration error: header_name is required"}
+
+      headers == %{} or headers == nil ->
+        {:error, "Response headers not available"}
 
       operator == "exists" ->
         evaluate_exists(headers, header_name)

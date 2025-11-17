@@ -1,0 +1,584 @@
+defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
+  @moduledoc """
+  Asserts that HTTP response body meets specified criteria.
+
+  This assertion validates the content of the HTTP response body.
+  Useful for:
+
+  - Verifying exact body content matches (with JSON normalization)
+  - Checking if response contains specific text/substring
+  - Validating specific JSON fields via JSONPath expressions
+
+  ## Supported Operators
+
+  - `equals`: Body must exactly match the expected value (supports JSON normalization)
+  - `contains`: Body must contain the substring
+  - `json_path_equals`: Extract value via JSONPath and compare to expected value
+  - `json_schema`: Validate response body against a JSON Schema
+
+  ## Configuration Examples
+
+      # Exact match with JSON normalization
+      %{
+        "type" => "response_body",
+        "operator" => "equals",
+        "value" => "{\"user\": \"john\", \"id\": 123}",
+        "normalize_json" => true,
+        "description" => "Should return exact user JSON"
+      }
+
+      # Contains substring
+      %{
+        "type" => "response_body",
+        "operator" => "contains",
+        "value" => "success",
+        "description" => "Response should contain 'success'"
+      }
+
+      # JSONPath extraction and comparison
+      %{
+        "type" => "response_body",
+        "operator" => "json_path_equals",
+        "path" => "$.user.email",
+        "value" => "john@example.com",
+        "description" => "User email should match"
+      }
+
+      # JSON Schema validation (supports draft-04, draft-06, draft-07)
+      %{
+        "type" => "response_body",
+        "operator" => "json_schema",
+        "schema" => %{
+          "type" => "object",
+          "properties" => %{
+            "user" => %{"type" => "string"},
+            "id" => %{"type" => "integer"}
+          },
+          "required" => ["user", "id"]
+        },
+        "description" => "Response should match user schema"
+      }
+
+  ## Value Format
+
+  - For `equals`: string (full body content)
+  - For `contains`: string (substring to find)
+  - For `json_path_equals`: map with "path" and "value" keys
+  - For `json_schema`: map containing the JSON Schema definition
+
+  ## JSON Normalization
+
+  When `normalize_json` is true for the `equals` operator, both the actual
+  response body and expected value are parsed as JSON and re-encoded with
+  consistent formatting (sorted keys, no extra whitespace). This prevents
+  false negatives due to formatting differences.
+  """
+
+  require Logger
+  @behaviour ReactiveProxy.Testing.Assertions.Assertion
+
+  @impl true
+  def evaluate(config, _request, response) do
+    actual_body = get_response_body(response)
+    operator = Map.get(config, "operator", "equals")
+
+    cond do
+      actual_body == nil ->
+        {:error, "Response body not available"}
+
+      operator == "equals" ->
+        evaluate_equals(actual_body, config)
+
+      operator == "contains" ->
+        evaluate_contains(actual_body, config)
+
+      operator == "json_path_equals" ->
+        evaluate_json_path_equals(actual_body, config)
+
+      operator == "json_schema" ->
+        evaluate_json_schema(actual_body, config)
+
+      true ->
+        {:error, "Unknown operator: #{operator}"}
+    end
+  end
+
+  @impl true
+  def validate_config(config) do
+    with {:ok, _} <- validate_operator(config),
+         {:ok, _} <- validate_value(config) do
+      :ok
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @impl true
+  def supported_operators do
+    ["equals", "contains", "json_path_equals", "json_schema"]
+  end
+
+  @impl true
+  def type_label do
+    "Response Body"
+  end
+
+  @impl true
+  def type_description do
+    "Validates the HTTP response body content"
+  end
+
+  # Private evaluation functions
+
+  defp evaluate_equals(actual_body, config) do
+    expected = Map.get(config, "value")
+    normalize_json = Map.get(config, "normalize_json", false)
+
+    cond do
+      normalize_json ->
+        evaluate_equals_with_json_normalization(actual_body, expected)
+
+      actual_body == expected ->
+        {:ok, %{actual: actual_body, expected: expected, passed: true}}
+
+      true ->
+        {:error, "Response body does not match expected value"}
+    end
+  end
+
+  defp evaluate_equals_with_json_normalization(actual_body, expected) do
+    with {:ok, normalized_actual} <- normalize_json(actual_body),
+         {:ok, normalized_expected} <- normalize_json(expected) do
+      if normalized_actual == normalized_expected do
+        {:ok,
+         %{
+           actual: actual_body,
+           expected: expected,
+           passed: true,
+           normalized: true
+         }}
+      else
+        {:error, "Response body JSON does not match expected JSON (after normalization)"}
+      end
+    else
+      {:error, :invalid_json} ->
+        {:error, "Failed to parse JSON for normalization (actual or expected is not valid JSON)"}
+    end
+  end
+
+  defp evaluate_contains(actual_body, config) do
+    substring = Map.get(config, "value")
+
+    if String.contains?(actual_body, substring) do
+      {:ok, %{actual: actual_body, expected: "contains '#{substring}'", passed: true}}
+    else
+      {:error, "Response body does not contain '#{substring}'"}
+    end
+  end
+
+  defp evaluate_json_path_equals(actual_body, config) do
+    json_path = Map.get(config, "path")
+    expected_value = Map.get(config, "value")
+
+    with {:ok, parsed_json} <- parse_json(actual_body),
+         {:ok, extracted_value} <- extract_json_path(parsed_json, json_path) do
+      # Compare extracted value with expected value
+      # Convert expected_value to match extracted type if possible
+      normalized_expected = normalize_expected_value(extracted_value, expected_value)
+
+      if extracted_value == normalized_expected do
+        {:ok,
+         %{
+           actual: extracted_value,
+           expected: expected_value,
+           path: json_path,
+           passed: true
+         }}
+      else
+        {:error,
+         "JSONPath value mismatch at '#{json_path}': expected #{inspect(expected_value)}, got #{inspect(extracted_value)}"}
+      end
+    else
+      {:error, :invalid_json} ->
+        {:error, "Response body is not valid JSON"}
+
+      {:error, :path_not_found} ->
+        {:error, "JSONPath '#{json_path}' not found in response body"}
+
+      {:error, reason} ->
+        {:error, "JSONPath evaluation failed: #{inspect(reason)}"}
+    end
+  end
+
+  defp evaluate_json_schema(actual_body, config) do
+    schema = Map.get(config, "schema")
+
+    with {:ok, parsed_json} <- parse_json(actual_body),
+         {:ok, _} <- validate_against_schema(parsed_json, schema) do
+      {:ok,
+       %{
+         passed: true,
+         validated: true,
+         schema_type: Map.get(schema, "type", "object")
+       }}
+    else
+      {:error, :invalid_json} ->
+        {:error, "Response body is not valid JSON"}
+
+      {:error, :schema_validation_failed, errors} ->
+        error_messages = format_schema_errors(errors)
+        {:error, "Validation failed: #{error_messages}"}
+
+      {:error, reason} ->
+        {:error, "Schema validation error: #{inspect(reason)}"}
+    end
+  end
+
+  # Private validation helpers
+
+  defp validate_operator(config) do
+    operator = Map.get(config, "operator")
+
+    cond do
+      operator == nil ->
+        {:error, "operator is required"}
+
+      operator not in supported_operators() ->
+        {:error,
+         "operator must be one of: #{Enum.join(supported_operators(), ", ")}. Got: #{operator}"}
+
+      true ->
+        {:ok, operator}
+    end
+  end
+
+  defp validate_value(config) do
+    operator = Map.get(config, "operator")
+    value = Map.get(config, "value")
+
+    cond do
+      operator == "json_path_equals" ->
+        validate_json_path_value(config)
+
+      operator == "json_schema" ->
+        validate_json_schema_value(config)
+
+      value == nil ->
+        {:error, "value is required"}
+
+      not is_binary(value) ->
+        {:error, "value must be a string"}
+
+      true ->
+        {:ok, value}
+    end
+  end
+
+  defp validate_json_path_value(config) do
+    path = Map.get(config, "path")
+    value = Map.get(config, "value")
+
+    cond do
+      path == nil or path == "" ->
+        {:error, "path is required for json_path_equals operator"}
+
+      not is_binary(path) ->
+        {:error, "path must be a string"}
+
+      not String.starts_with?(path, "$") ->
+        {:error, "JSONPath must start with '$' (e.g., '$.user.email')"}
+
+      value == nil ->
+        {:error, "value is required"}
+
+      true ->
+        {:ok, %{path: path, value: value}}
+    end
+  end
+
+  defp validate_json_schema_value(config) do
+    schema = Map.get(config, "schema")
+
+    cond do
+      schema == nil ->
+        {:error, "schema is required for json_schema operator"}
+
+      not is_map(schema) ->
+        {:error, "schema must be a map/object"}
+
+      not Map.has_key?(schema, "type") ->
+        {:error, "schema must have a 'type' property"}
+
+      true ->
+        {:ok, schema}
+    end
+  end
+
+  # Helper functions
+
+  defp get_response_body(response) do
+    # Try to get text body first, then binary body
+    Map.get(response, :response_text_body) || Map.get(response, :response_binary_body)
+  end
+
+  defp normalize_json(json_string) when is_binary(json_string) do
+    case Jason.decode(json_string) do
+      {:ok, decoded} ->
+        # Re-encode with consistent formatting (sorted keys)
+        case Jason.encode(decoded, pretty: false) do
+          {:ok, normalized} -> {:ok, normalized}
+          {:error, _} -> {:error, :invalid_json}
+        end
+
+      {:error, _} ->
+        {:error, :invalid_json}
+    end
+  end
+
+  defp normalize_json(_), do: {:error, :invalid_json}
+
+  defp parse_json(json_string) when is_binary(json_string) do
+    case Jason.decode(json_string) do
+      {:ok, decoded} -> {:ok, decoded}
+      {:error, _} -> {:error, :invalid_json}
+    end
+  end
+
+  defp parse_json(_), do: {:error, :invalid_json}
+
+  defp extract_json_path(json_data, path) do
+    # Use Warpath to extract value from JSON using JSONPath
+    # Warpath returns {:ok, value} for single values, {:ok, [values]} for arrays
+    # and {:ok, nil} when the path is not found
+    case Warpath.query(json_data, path) do
+      {:ok, nil} ->
+        {:error, :path_not_found}
+
+      {:ok, value} ->
+        {:ok, value}
+
+      {:error, reason} ->
+        Logger.error("JSONPath extraction failed: #{inspect(reason)}")
+        {:error, reason}
+    end
+  rescue
+    e ->
+      Logger.error("JSONPath extraction exception: #{inspect(e)}")
+      {:error, :path_not_found}
+  end
+
+  defp normalize_expected_value(extracted_value, expected_value)
+       when is_integer(extracted_value) do
+    case expected_value do
+      val when is_integer(val) ->
+        val
+
+      val when is_binary(val) ->
+        case Integer.parse(val) do
+          {int, ""} -> int
+          _ -> expected_value
+        end
+
+      _ ->
+        expected_value
+    end
+  end
+
+  defp normalize_expected_value(extracted_value, expected_value)
+       when is_float(extracted_value) do
+    case expected_value do
+      val when is_float(val) ->
+        val
+
+      val when is_binary(val) ->
+        case Float.parse(val) do
+          {float, ""} -> float
+          _ -> expected_value
+        end
+
+      _ ->
+        expected_value
+    end
+  end
+
+  defp normalize_expected_value(extracted_value, expected_value)
+       when is_boolean(extracted_value) do
+    case expected_value do
+      val when is_boolean(val) ->
+        val
+
+      "true" ->
+        true
+
+      "false" ->
+        false
+
+      _ ->
+        expected_value
+    end
+  end
+
+  defp normalize_expected_value(_extracted_value, expected_value) do
+    # For strings, lists, maps, and other types, use as-is
+    expected_value
+  end
+
+  # JSON Schema validation helpers
+
+  defp validate_against_schema(json_data, schema) do
+    try do
+      Logger.debug("Validating JSON data against schema. Schema type: #{inspect(schema)}")
+
+      # Remove unsupported $schema field if present
+      # JsonXema supports draft-04, draft-06, and draft-07
+      # If $schema is present and is draft 2019-09 or 2020-12, remove it
+      cleaned_schema =
+        case Map.get(schema, "$schema") do
+          nil ->
+            schema
+
+          schema_uri when is_binary(schema_uri) ->
+            if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
+              Logger.debug(
+                "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
+              )
+
+              Map.delete(schema, "$schema")
+            else
+              schema
+            end
+
+          _ ->
+            schema
+        end
+
+      # Convert schema map to JSON Schema using JsonXema
+      # JsonXema.new returns a JsonXema struct, not a tuple
+      xema_schema = JsonXema.new(cleaned_schema)
+
+      # Validate the data against the schema
+      case JsonXema.validate(xema_schema, json_data) do
+        :ok ->
+          {:ok, :valid}
+
+        {:error, errors} ->
+          {:error, :schema_validation_failed, errors}
+      end
+    rescue
+      e ->
+        Logger.error("JSON Schema validation exception: #{inspect(e)}")
+        Logger.error("Schema was: #{inspect(schema)}")
+        Logger.error("JSON data was: #{inspect(json_data)}")
+        Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+
+        # Provide a more helpful error message for common issues
+        error_msg =
+          case e do
+            %JsonXema.SchemaError{message: msg} ->
+              msg_str = if is_binary(msg), do: msg, else: inspect(msg)
+
+              if String.contains?(msg_str, "$schema") do
+                "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07. Please remove the $schema field or use a supported draft version."
+              else
+                "Schema error: #{msg_str}"
+              end
+
+            _ ->
+              "Schema validation error: #{inspect(e)}"
+          end
+
+        {:error, error_msg}
+    end
+  end
+
+  defp format_schema_errors(errors) when is_list(errors) do
+    errors
+    |> Enum.map(&format_single_error/1)
+    |> Enum.reject(&(&1 == "" || is_nil(&1)))
+    |> Enum.join("; ")
+  end
+
+  defp format_schema_errors(%JsonXema.ValidationError{} = error) do
+    # Handle JsonXema.ValidationError struct
+    format_validation_error(error)
+  end
+
+  defp format_schema_errors(%{} = error) do
+    format_single_error(error)
+  end
+
+  defp format_schema_errors(error) do
+    inspect(error)
+  end
+
+  # Format JsonXema.ValidationError struct
+  defp format_validation_error(%JsonXema.ValidationError{reason: reason}) when is_map(reason) do
+    format_single_error(reason)
+  end
+
+  defp format_validation_error(%JsonXema.ValidationError{message: message})
+       when is_binary(message) do
+    message
+  end
+
+  defp format_validation_error(error) do
+    inspect(error)
+  end
+
+  defp format_single_error(%{} = error) do
+    # JsonXema returns errors in format like:
+    # %{required: ["field"]} or %{properties: %{"field" => %{type: "...", value: "..."}}}
+    cond do
+      # Handle required field errors
+      Map.has_key?(error, :required) ->
+        fields = Map.get(error, :required) |> Enum.join(", ")
+        "Required field(s) missing: #{fields}"
+
+      # Handle properties errors (type mismatch, additional properties, etc.)
+      Map.has_key?(error, :properties) ->
+        properties = Map.get(error, :properties)
+
+        property_errors =
+          Enum.map(properties, fn {field, field_error} ->
+            cond do
+              # Type mismatch
+              Map.has_key?(field_error, :type) && Map.has_key?(field_error, :value) ->
+                expected_type = Map.get(field_error, :type)
+                actual_value = Map.get(field_error, :value)
+
+                "Field '#{field}' has wrong type (expected #{expected_type}, got #{inspect(actual_value)})"
+
+              # Additional properties not allowed
+              Map.has_key?(field_error, :additionalProperties) ->
+                "Field '#{field}' is not allowed (additional properties disabled)"
+
+              # Other property errors
+              true ->
+                "Field '#{field}': #{inspect(field_error)}"
+            end
+          end)
+
+        Enum.join(property_errors, "; ")
+
+      # Handle standard path/message format (if present)
+      Map.has_key?(error, :path) || Map.has_key?(error, :message) ->
+        path = Map.get(error, :path, [])
+        message = Map.get(error, :message, "validation error")
+
+        if path == [] do
+          message
+        else
+          path_str = Enum.join(path, ".")
+          "Property '#{path_str}': #{message}"
+        end
+
+      # Fallback for unknown error formats
+      true ->
+        inspect(error)
+    end
+  end
+
+  defp format_single_error(error) do
+    inspect(error)
+  end
+end
