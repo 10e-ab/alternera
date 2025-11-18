@@ -44,7 +44,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     rescue
       e ->
         Logger.error("[TestEditor] Error fetching exchange data: #{inspect(e)}")
-        %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}}
+        %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}, request_header_names: [], response_header_names: [], query_param_names: []}
     end
   end
 
@@ -880,10 +880,39 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       test = socket.assigns.test
       conditions = test.conditions || %{}
 
+      current_condition = Map.get(conditions, key, %{})
+      updated_condition = Map.put(current_condition, field, value)
+
+      # Auto-populate value from exchange data when field name changes
       updated_condition =
-        conditions
-        |> Map.get(key, %{})
-        |> Map.put(field, value)
+        if field == "field" do
+          condition_type = Map.get(updated_condition, "type")
+          exchange_data = socket.assigns.exchange_data
+
+          auto_value =
+            case condition_type do
+              "header" ->
+                # Look up request header (case-insensitive)
+                Enum.find_value(Map.get(exchange_data, :request_headers, %{}), "", fn {key, val} ->
+                  if String.downcase(key) == String.downcase(value), do: val
+                end)
+
+              "query" ->
+                # Look up query parameter (case-sensitive)
+                Map.get(Map.get(exchange_data, :query_params, %{}), value, "")
+
+              _ ->
+                nil
+            end
+
+          if auto_value do
+            Map.put(updated_condition, "value", auto_value)
+          else
+            updated_condition
+          end
+        else
+          updated_condition
+        end
 
       updated_conditions = Map.put(conditions, key, updated_condition)
       updated_test = Map.put(test, :conditions, updated_conditions)
@@ -896,6 +925,59 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
       )
 
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_condition_field_name", params, socket) do
+    # Extract field name from the input value
+    key = params["key"]
+    field_name = params["value"]
+
+    if key && field_name do
+      test = socket.assigns.test
+      conditions = test.conditions || %{}
+      condition = Map.get(conditions, key, %{})
+      condition_type = Map.get(condition, "type")
+
+      # Update the field name
+      updated_condition = Map.put(condition, "field", field_name)
+
+      # Auto-populate value from exchange data
+      exchange_data = socket.assigns.exchange_data
+
+      auto_value =
+        case condition_type do
+          "header" ->
+            # Look up request header (case-insensitive)
+            Enum.find_value(Map.get(exchange_data, :request_headers, %{}), "", fn {k, v} ->
+              if String.downcase(k) == String.downcase(field_name), do: v
+            end)
+
+          "query" ->
+            # Look up query parameter (case-sensitive)
+            Map.get(Map.get(exchange_data, :query_params, %{}), field_name, "")
+
+          _ ->
+            nil
+        end
+
+      updated_condition =
+        if auto_value && auto_value != "" do
+          Map.put(updated_condition, "value", auto_value)
+        else
+          updated_condition
+        end
+
+      updated_conditions = Map.put(conditions, key, updated_condition)
+      updated_test = Map.put(test, :conditions, updated_conditions)
+
+      Logger.debug(
+        "[TestEditor] Auto-populated condition value for #{condition_type}: #{inspect(auto_value)}"
+      )
+
+      {:noreply, assign(socket, :test, updated_test)}
+    else
       {:noreply, socket}
     end
   end
@@ -2272,13 +2354,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         <input
                           type="text"
                           value={Map.get(condition, "field", "")}
-                          phx-blur="update_condition"
+                          phx-keyup="update_condition_field_name"
+                          phx-debounce="500"
                           phx-value-key={key}
-                          phx-value-field="field"
                           phx-target={@myself}
                           placeholder="Header name"
+                          list={"condition-header-list-#{key}"}
                           class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
+                        <datalist id={"condition-header-list-#{key}"}>
+                          <option
+                            :for={
+                              header_name <- Map.get(@exchange_data, :request_header_names, [])
+                            }
+                            value={header_name}
+                          >
+                          </option>
+                        </datalist>
                         <select
                           phx-change="update_condition"
                           phx-value-key={key}
@@ -2318,13 +2410,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         <input
                           type="text"
                           value={Map.get(condition, "field", "")}
-                          phx-blur="update_condition"
+                          phx-keyup="update_condition_field_name"
+                          phx-debounce="500"
                           phx-value-key={key}
-                          phx-value-field="field"
                           phx-target={@myself}
                           placeholder="Parameter name"
+                          list={"condition-query-list-#{key}"}
                           class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
+                        <datalist id={"condition-query-list-#{key}"}>
+                          <option
+                            :for={param_name <- Map.get(@exchange_data, :query_param_names, [])}
+                            value={param_name}
+                          >
+                          </option>
+                        </datalist>
                         <select
                           phx-change="update_condition"
                           phx-value-key={key}
