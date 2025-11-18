@@ -56,7 +56,6 @@ defmodule ReactiveProxyWeb.Layouts do
         assigns
         |> assign(:monitor_query, query_string)
         |> assign(:search_query, query_string)
-        |> assign(:mocks_query, query_string)
         |> assign(:rules_query, query_string)
         |> assign(:settings_query, query_string)
         |> assign(:admin_query, query_string)
@@ -66,7 +65,6 @@ defmodule ReactiveProxyWeb.Layouts do
         assigns
         |> assign_new(:monitor_query, fn -> "" end)
         |> assign_new(:search_query, fn -> "" end)
-        |> assign_new(:mocks_query, fn -> "" end)
         |> assign_new(:rules_query, fn -> "" end)
         |> assign_new(:settings_query, fn -> "" end)
         |> assign_new(:admin_query, fn -> "" end)
@@ -127,23 +125,6 @@ defmodule ReactiveProxyWeb.Layouts do
           </li>
           <li>
             <.link
-              navigate={"/mocks" <> @mocks_query}
-              class={[
-                "px-3 py-2 rounded-md text-sm font-medium",
-                String.starts_with?(@current_path, "/mocks") &&
-                  "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                !String.starts_with?(@current_path, "/mocks") &&
-                  "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              ]}
-            >
-              <.icon name="hero-beaker" class="w-4 h-4 inline-block mr-1" /> Mocks
-              <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                m
-              </kbd>
-            </.link>
-          </li>
-          <li>
-            <.link
               navigate="/tests"
               class={[
                 "px-3 py-2 rounded-md text-sm font-medium",
@@ -155,7 +136,7 @@ defmodule ReactiveProxyWeb.Layouts do
             >
               <.icon name="hero-clipboard-document-check" class="w-4 h-4 inline-block mr-1" /> Tests
               <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                t
+                m
               </kbd>
             </.link>
           </li>

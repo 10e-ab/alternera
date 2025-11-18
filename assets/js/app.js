@@ -1145,10 +1145,10 @@ window.liveSocket = liveSocket;
         if (searchLink) {
           searchLink.click();
         }
-      } else if (key === 'm' && !window.location.pathname.includes('/mocks')) {
-        const mocksLink = document.querySelector('a[href^="/mocks"]');
-        if (mocksLink) {
-          mocksLink.click();
+      } else if (key === 'm' && !window.location.pathname.includes('/tests')) {
+        const testsLink = document.querySelector('a[href^="/tests"]');
+        if (testsLink) {
+          testsLink.click();
         }
       } else if (key === 'r' && !window.location.pathname.includes('/routing-rules')) {
         const rulesLink = document.querySelector('a[href^="/routing-rules"]');
