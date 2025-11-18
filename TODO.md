@@ -22,7 +22,8 @@
 
 
 ## Proxy/Backend
-- [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
+- [ ] Drop deprecated mocks table from database (replaced by tests table)
+- [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
 
 ### Performance & Scalability
