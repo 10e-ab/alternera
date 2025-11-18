@@ -59,6 +59,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :test_executed,
       :executed_test_id,
       :test_execution_id,
+      :test_assertion_failed,
       :created_at
     ]
   end
@@ -119,6 +120,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :test_executed,
         :executed_test_id,
         :test_execution_id,
+        :test_assertion_failed,
         # Multitenancy fields
         :tenant_id,
         :proxy_user_id,
@@ -708,6 +710,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :test_execution_id, :uuid do
       allow_nil? true
       description "ID of the test execution record for this exchange"
+    end
+
+    attribute :test_assertion_failed, :boolean do
+      default false
+      description "Whether mock request assertions failed for this exchange"
     end
 
     create_timestamp :created_at
