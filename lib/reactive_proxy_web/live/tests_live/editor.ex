@@ -4,6 +4,49 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Testing
+  alias ReactiveProxy.Proxy.HttpExchange
+
+  # Get request and response data from the linked exchange
+  defp get_exchange_data(test, tenant_id, current_user) do
+    try do
+      exchange_id = Map.get(test, :created_from_request_id)
+
+      if exchange_id do
+        case Ash.get(HttpExchange, exchange_id, actor: current_user, authorize?: false, tenant: tenant_id) do
+          {:ok, exchange} ->
+            request_headers = Map.get(exchange, :request_headers) || %{}
+            response_headers = Map.get(exchange, :response_headers) || %{}
+            query_params = Map.get(exchange, :query_params) || %{}
+
+            %{
+              request_body: Map.get(exchange, :request_text_body) || "",
+              response_body: Map.get(exchange, :response_text_body) || "",
+              status_code: Map.get(exchange, :status_code),
+              method: Map.get(exchange, :method),
+              response_time_ms: Map.get(exchange, :response_time_ms),
+              request_headers: request_headers,
+              response_headers: response_headers,
+              query_params: query_params,
+              # Autocomplete options
+              request_header_names: Map.keys(request_headers),
+              response_header_names: Map.keys(response_headers),
+              query_param_names: Map.keys(query_params)
+            }
+
+          error ->
+            Logger.warning("[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}")
+            %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}, request_header_names: [], response_header_names: [], query_param_names: []}
+        end
+      else
+        Logger.debug("[TestEditor] No created_from_request_id on test")
+        %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}, request_header_names: [], response_header_names: [], query_param_names: []}
+      end
+    rescue
+      e ->
+        Logger.error("[TestEditor] Error fetching exchange data: #{inspect(e)}")
+        %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}}
+    end
+  end
 
   # Convert list to map for UI editing
   defp list_to_map_for_ui(nil), do: %{}
@@ -53,6 +96,60 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "not" => false,
           "enabled" => true,
           "assertions" => assertions,
+          "groups" => []
+        }
+
+      true ->
+        %{
+          "combinator" => "and",
+          "not" => false,
+          "enabled" => true,
+          "assertions" => [],
+          "groups" => []
+        }
+    end
+  end
+
+  # Ensure request assertions have the proper group structure for AssertionBuilder
+  defp ensure_request_assertions_structure(test) do
+    assertions_map = Map.get(test, :assertions, %{})
+    request_assertions = Map.get(assertions_map, "request", [])
+
+    # Convert list to AssertionBuilder structure
+    cond do
+      # If request assertions is empty or nil, create default structure
+      request_assertions == [] or request_assertions == nil ->
+        %{
+          "combinator" => "and",
+          "not" => false,
+          "enabled" => true,
+          "assertions" => [],
+          "groups" => []
+        }
+
+      # If already has the proper structure (has combinator key)
+      is_map(request_assertions) and Map.has_key?(request_assertions, "combinator") ->
+        request_assertions
+
+      # If it's a map with "assertions" key but missing structure keys
+      is_map(request_assertions) and Map.has_key?(request_assertions, "assertions") ->
+        Map.merge(
+          %{
+            "combinator" => "and",
+            "not" => false,
+            "enabled" => true,
+            "groups" => []
+          },
+          request_assertions
+        )
+
+      # If it's a list, convert to new structure
+      is_list(request_assertions) ->
+        %{
+          "combinator" => "and",
+          "not" => false,
+          "enabled" => true,
+          "assertions" => request_assertions,
           "groups" => []
         }
 
@@ -138,6 +235,45 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp convert_headers_to_flat_map(_), do: %{}
+
+  # Get request assertions from test
+  defp get_request_assertions(test) do
+    assertions = Map.get(test, :assertions, %{})
+    request_assertions = Map.get(assertions, "request", [])
+
+    cond do
+      is_list(request_assertions) ->
+        request_assertions
+
+      is_map(request_assertions) ->
+        # Convert map to list, sorting by keys to maintain order
+        request_assertions
+        |> Enum.sort_by(fn {k, _v} -> k end)
+        |> Enum.map(fn {_k, v} -> v end)
+        |> Enum.filter(&is_map/1)
+
+      true ->
+        []
+    end
+  end
+
+  # Get operators for assertion type
+  defp get_operators_for_type("request_header"),
+    do: ["exists", "absent", "equals", "contains", "matches"]
+
+  defp get_operators_for_type("request_body"),
+    do: ["equals", "contains", "matches", "json_path_equals", "json_schema"]
+
+  defp get_operators_for_type("request_method"), do: ["equals", "one_of"]
+  defp get_operators_for_type("request_query"), do: ["exists", "absent", "equals", "contains"]
+  defp get_operators_for_type(_), do: ["equals"]
+
+  # Human-readable labels for assertion types
+  defp assertion_type_label("request_header"), do: "Request Header"
+  defp assertion_type_label("request_body"), do: "Request Body"
+  defp assertion_type_label("request_method"), do: "Request Method"
+  defp assertion_type_label("request_query"), do: "Request Query Parameter"
+  defp assertion_type_label(_), do: "Unknown"
 
   # Validate all response headers
   # Returns :ok if all headers are valid, or {:error, [invalid_header_names]} if any are invalid
@@ -261,21 +397,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         |> assign(:form_error, nil)
         |> assign(:condition_types, condition_types())
         |> assign(:add_condition_select, "")
+        |> assign(:add_request_assertion_select, "")
       else
         # Keep existing test - don't overwrite socket.assigns
         # If we have local changes, always update to force re-render
-        if local_test do
-          Logger.debug("[TestEditor.update] Using local_test to force re-render")
-          assign(socket, :test, local_test)
-        else
-          Logger.debug("[TestEditor.update] No local_test, keeping existing socket")
-          socket
-        end
+        socket =
+          if local_test do
+            Logger.debug("[TestEditor.update] Using local_test to force re-render")
+            assign(socket, :test, local_test)
+          else
+            Logger.debug("[TestEditor.update] No local_test, keeping existing socket")
+            socket
+          end
+
+        # Make sure assigns are initialized even when not updating
+        socket
+        |> assign_new(:add_condition_select, fn -> "" end)
+        |> assign_new(:add_request_assertion_select, fn -> "" end)
       end
 
     Logger.debug(
       "[TestEditor.update] Final socket.assigns.test.assertions: #{inspect(Map.get(socket.assigns.test, :assertions), pretty: true)}"
     )
+
+    # Get exchange data for autocomplete
+    exchange_data = get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
+
+    socket = assign(socket, :exchange_data, exchange_data)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
 
@@ -283,10 +431,88 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   @impl true
-  def handle_event("validate", %{"test" => _test_params}, socket) do
-    # Regular form validation - don't update the test to avoid JSON re-encoding issues
-    # Assertion updates now go directly to their own event handlers via nested forms
+  def handle_event("validate", %{"test" => test_params}, socket) do
+    # Update request assertions from form if present
+    socket =
+      case get_in(test_params, ["assertions", "request"]) do
+        nil ->
+          socket
+
+        request_assertions_map when is_map(request_assertions_map) ->
+          # Convert map to list, filtering out empty entries
+          request_assertions =
+            request_assertions_map
+            |> Map.values()
+            |> Enum.filter(fn assertion ->
+              # Keep assertions that have a type
+              Map.get(assertion, "type") != nil && Map.get(assertion, "type") != ""
+            end)
+            |> Enum.map(fn assertion ->
+              # Handle special fields based on type
+              assertion
+              |> normalize_request_assertion()
+            end)
+
+          # Update test with new request assertions
+          test = socket.assigns.test
+          assertions = Map.get(test, :assertions, %{})
+          updated_assertions = Map.put(assertions, "request", request_assertions)
+          updated_test = Map.put(test, :assertions, updated_assertions)
+
+          assign(socket, :test, updated_test)
+
+        _ ->
+          socket
+      end
+
     {:noreply, socket}
+  end
+
+  # Normalize request assertion from form data
+  defp normalize_request_assertion(assertion) do
+    assertion_type = Map.get(assertion, "type")
+
+    # Handle one_of operator value (comma-separated string to list)
+    assertion =
+      if Map.get(assertion, "operator") == "one_of" do
+        value = Map.get(assertion, "value", "")
+
+        list_value =
+          if is_binary(value) do
+            value
+            |> String.split(",")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+          else
+            value
+          end
+
+        Map.put(assertion, "value", list_value)
+      else
+        assertion
+      end
+
+    # Handle json_schema operator (parse JSON string to map)
+    assertion =
+      if Map.get(assertion, "operator") == "json_schema" do
+        schema = Map.get(assertion, "schema", "{}")
+
+        parsed_schema =
+          if is_binary(schema) do
+            case Jason.decode(schema) do
+              {:ok, decoded} -> decoded
+              _ -> %{}
+            end
+          else
+            schema
+          end
+
+        Map.put(assertion, "schema", parsed_schema)
+      else
+        assertion
+      end
+
+    assertion
   end
 
   # Response header event handlers
@@ -494,6 +720,83 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
+  def handle_event("add_request_assertion", %{"request_assertion_type" => type}, socket)
+      when type != "" do
+    Logger.info("[TestEditor] Adding request assertion of type: #{type}")
+
+    test = socket.assigns.test
+    assertions = Map.get(test, :assertions, %{})
+    request_assertions = Map.get(assertions, "request", [])
+
+    Logger.info("[TestEditor] Current request_assertions: #{inspect(request_assertions)}")
+
+    # Create new assertion based on type with default operator
+    new_assertion =
+      case type do
+        "request_header" ->
+          %{
+            "type" => "request_header",
+            "operator" => "exists",
+            "header_name" => ""
+          }
+
+        "request_body" ->
+          %{
+            "type" => "request_body",
+            "operator" => "equals",
+            "value" => ""
+          }
+
+        "request_method" ->
+          %{
+            "type" => "request_method",
+            "operator" => "equals",
+            "value" => "GET"
+          }
+
+        "request_query" ->
+          %{
+            "type" => "request_query",
+            "operator" => "exists",
+            "param_name" => ""
+          }
+
+        _ ->
+          %{}
+      end
+
+    updated_request_assertions = request_assertions ++ [new_assertion]
+    updated_assertions = Map.put(assertions, "request", updated_request_assertions)
+    updated_test = Map.put(test, :assertions, updated_assertions)
+
+    Logger.info("[TestEditor] Updated request_assertions: #{inspect(updated_request_assertions)}")
+    Logger.info("[TestEditor] Updated test assertions: #{inspect(updated_test.assertions)}")
+
+    # Store in process dictionary for persistence across updates
+    Process.put({__MODULE__, :local_test}, updated_test)
+
+    # Reset the select value
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> assign(:add_request_assertion_select, "")}
+  end
+
+  def handle_event("add_request_assertion", _params, socket), do: {:noreply, socket}
+
+  def handle_event("remove_request_assertion", %{"index" => index_str}, socket) do
+    index = String.to_integer(index_str)
+    test = socket.assigns.test
+    assertions = Map.get(test, :assertions, %{})
+    request_assertions = Map.get(assertions, "request", [])
+
+    updated_request_assertions = List.delete_at(request_assertions, index)
+    updated_assertions = Map.put(assertions, "request", updated_request_assertions)
+    updated_test = Map.put(test, :assertions, updated_assertions)
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
   def handle_event("update_url_operator", params, socket) do
     Logger.info("[TestEditor] update_url_operator params: #{inspect(params)}")
 
@@ -610,28 +913,77 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         "[TestEditor] Current test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
       )
 
-      # Ensure assertions have proper structure before modifying
-      assertions = ensure_assertions_structure(test)
+      # Get assertions for this path (request or response)
+      assertions = get_assertions_for_path(test, path)
+
+      # Strip "request" prefix if this is a request assertion
+      local_path = strip_request_prefix(path)
 
       # Navigate to the group at the given path
-      group = get_in_path(assertions, path)
+      group = get_in_path(assertions, local_path)
 
-      # Add new assertion with default values
-      new_assertion = %{
-        "id" => Ecto.UUID.generate(),
-        "type" => "response_time",
-        "operator" => "less_than",
-        "value" => 500,
-        "enabled" => true,
-        "description" => ""
-      }
+      # Add new assertion with default values based on request vs response
+      # Populate with actual data from the linked request/exchange
+      exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+
+      Logger.debug("[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body || "")} bytes, response_body: #{String.length(exchange_data.response_body || "")} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}")
+
+      new_assertion =
+        if is_request_assertion_path?(path) do
+          # For request assertions, prefer: body > method > header
+          cond do
+            exchange_data.request_body != "" ->
+              %{
+                "id" => Ecto.UUID.generate(),
+                "type" => "request_body",
+                "operator" => "equals",
+                "value" => exchange_data.request_body,
+                "enabled" => true,
+                "description" => ""
+              }
+
+            exchange_data.method ->
+              %{
+                "id" => Ecto.UUID.generate(),
+                "type" => "request_method",
+                "operator" => "equals",
+                "value" => exchange_data.method,
+                "enabled" => true,
+                "description" => ""
+              }
+
+            true ->
+              %{
+                "id" => Ecto.UUID.generate(),
+                "type" => "request_header",
+                "operator" => "equals",
+                "value" => "",
+                "header_name" => "",
+                "enabled" => true,
+                "description" => ""
+              }
+          end
+        else
+          # For response assertions, prefer response body first
+          %{
+            "id" => Ecto.UUID.generate(),
+            "type" => "response_body",
+            "operator" => "equals",
+            "value" => exchange_data.response_body || "",
+            "enabled" => true,
+            "description" => ""
+          }
+        end
+
+      # Store exchange data in socket for later use (e.g., when user changes header name)
+      socket = assign(socket, :exchange_data, exchange_data)
 
       current_assertions = Map.get(group, "assertions", [])
       updated_group = Map.put(group, "assertions", current_assertions ++ [new_assertion])
 
       # Update the assertions structure
-      updated_assertions = put_in_path(assertions, path, updated_group)
-      updated_test = Map.put(test, :assertions, updated_assertions)
+      updated_assertions = put_in_path(assertions, local_path, updated_group)
+      updated_test = put_assertions_for_path(test, path, updated_assertions)
 
       Logger.debug(
         "[TestEditor] Updated assertions structure: #{inspect(updated_assertions, pretty: true)}"
@@ -662,15 +1014,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def handle_event("remove_assertion", %{"path" => path, "index" => index_str}, socket) do
     index = String.to_integer(index_str)
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_assertions = Map.get(group, "assertions", [])
     updated_assertions_list = List.delete_at(current_assertions, index)
     updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -679,9 +1034,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("add_assertion_group", %{"path" => path}, socket) do
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
 
     # Add new group with default structure
     new_group = %{
@@ -695,8 +1053,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     current_groups = Map.get(group, "groups", [])
     updated_group = Map.put(group, "groups", current_groups ++ [new_group])
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -705,10 +1063,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("remove_assertion_group", %{"path" => path}, socket) do
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
+
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
 
     # Parse path to get parent path and index
-    case parse_group_path(path) do
+    case parse_group_path(local_path) do
       {parent_path, index} ->
         parent_group = get_in_path(assertions, parent_path)
         current_groups = Map.get(parent_group, "groups", [])
@@ -716,7 +1077,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         updated_parent = Map.put(parent_group, "groups", updated_groups)
 
         updated_assertions = put_in_path(assertions, parent_path, updated_parent)
-        updated_test = Map.put(test, :assertions, updated_assertions)
+        updated_test = put_assertions_for_path(test, path, updated_assertions)
 
         Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -729,15 +1090,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("toggle_assertion_combinator", %{"path" => path}, socket) do
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_combinator = Map.get(group, "combinator", "and")
     new_combinator = if current_combinator == "and", do: "or", else: "and"
     updated_group = Map.put(group, "combinator", new_combinator)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -746,14 +1110,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("toggle_assertion_group_not", %{"path" => path}, socket) do
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_not = Map.get(group, "not", false)
     updated_group = Map.put(group, "not", !current_not)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -763,9 +1130,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def handle_event("toggle_assertion_enabled", %{"path" => path, "index" => index_str}, socket) do
     index = String.to_integer(index_str)
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_assertions = Map.get(group, "assertions", [])
     assertion = Enum.at(current_assertions, index)
     current_enabled = Map.get(assertion, "enabled", true)
@@ -773,8 +1143,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
     updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -783,14 +1153,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("toggle_assertion_group_enabled", %{"path" => path}, socket) do
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_enabled = Map.get(group, "enabled", true)
     updated_group = Map.put(group, "enabled", !current_enabled)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -806,7 +1179,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     if field_name do
       # Extract path and index from field name: "assertion_type_{path}_{index}"
-      # Example: "assertion_type__0" or "assertion_type_groups.0_1"
+      # Example: "assertion_type__0" or "assertion_type_groups.0_1" or "assertion_type_request_0"
       parts = String.split(field_name, "_")
       # Remove "assertion" and "type" prefix
       [_assertion, _type | rest] = parts
@@ -823,14 +1196,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       index = String.to_integer(index_str)
       test = socket.assigns.test
-      assertions = Map.get(test, :assertions, %{})
 
-      group = get_in_path(assertions, path)
+      # Get assertions for this path (request or response)
+      assertions = get_assertions_for_path(test, path)
+      local_path = strip_request_prefix(path)
+
+      group = get_in_path(assertions, local_path)
       current_assertions = Map.get(group, "assertions", [])
       assertion = Enum.at(current_assertions, index)
 
-      # Update type and reset operator/value to defaults for the new type
-      {default_operator, default_value} = get_defaults_for_type(type)
+      # Get exchange data to populate defaults with actual values
+      exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+
+      # Update type and reset operator/value to defaults for the new type (using exchange data)
+      {default_operator, default_value} = get_defaults_for_type(type, exchange_data)
 
       updated_assertion =
         assertion
@@ -842,8 +1221,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
       updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-      updated_assertions = put_in_path(assertions, path, updated_group)
-      updated_test = Map.put(test, :assertions, updated_assertions)
+      updated_assertions = put_in_path(assertions, local_path, updated_group)
+      updated_test = put_assertions_for_path(test, path, updated_assertions)
 
       Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -863,7 +1242,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     if field_name do
       # Extract path and index from field name: "assertion_operator_{path}_{index}"
-      # Example: "assertion_operator__0" or "assertion_operator_groups.0_1"
+      # Example: "assertion_operator__0" or "assertion_operator_groups.0_1" or "assertion_operator_request_0"
       parts = String.split(field_name, "_")
       # Remove "assertion" and "operator" prefix
       [_assertion, _operator | rest] = parts
@@ -880,17 +1259,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       index = String.to_integer(index_str)
       test = socket.assigns.test
-      assertions = Map.get(test, :assertions, %{})
 
-      group = get_in_path(assertions, path)
+      # Get assertions for this path (request or response)
+      assertions = get_assertions_for_path(test, path)
+      local_path = strip_request_prefix(path)
+
+      group = get_in_path(assertions, local_path)
       current_assertions = Map.get(group, "assertions", [])
       assertion = Enum.at(current_assertions, index)
       updated_assertion = Map.put(assertion, "operator", operator)
       updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
       updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-      updated_assertions = put_in_path(assertions, path, updated_group)
-      updated_test = Map.put(test, :assertions, updated_assertions)
+      updated_assertions = put_in_path(assertions, local_path, updated_group)
+      updated_test = put_assertions_for_path(test, path, updated_assertions)
 
       Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -911,9 +1293,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if index_str do
       index = String.to_integer(index_str)
       test = socket.assigns.test
-      assertions = Map.get(test, :assertions, %{})
 
-      group = get_in_path(assertions, path)
+      # Get assertions for this path (request or response)
+      assertions = get_assertions_for_path(test, path)
+      local_path = strip_request_prefix(path)
+
+      group = get_in_path(assertions, local_path)
       current_assertions = Map.get(group, "assertions", [])
       assertion = Enum.at(current_assertions, index)
 
@@ -953,11 +1338,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
       updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-      updated_assertions = put_in_path(assertions, path, updated_group)
-      updated_test = Map.put(test, :assertions, updated_assertions)
+      updated_assertions = put_in_path(assertions, local_path, updated_group)
+      updated_test = put_assertions_for_path(test, path, updated_assertions)
 
       Logger.debug(
-        "[TestEditor.update_assertion_value] updated_test.assertions: #{inspect(updated_assertions, pretty: true)}"
+        "[TestEditor.update_assertion_value] updated_test.assertions: #{inspect(Map.get(updated_test, :assertions), pretty: true)}"
       )
 
       Process.put({__MODULE__, :local_test}, updated_test)
@@ -978,23 +1363,63 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         _ -> {nil, nil, nil}
       end
 
-    index = String.to_integer(index_str)
-    test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
+    # If we don't have the required params, return unchanged
+    if is_nil(path) or is_nil(index_str) or is_nil(header_name) do
+      {:noreply, socket}
+    else
+      index = String.to_integer(index_str)
+      test = socket.assigns.test
 
-    group = get_in_path(assertions, path)
-    current_assertions = Map.get(group, "assertions", [])
-    assertion = Enum.at(current_assertions, index)
-    updated_assertion = Map.put(assertion, "header_name", header_name)
-    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
-    updated_group = Map.put(group, "assertions", updated_assertions_list)
+      # Get assertions for this path (request or response)
+      assertions = get_assertions_for_path(test, path)
+      local_path = strip_request_prefix(path)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+      group = get_in_path(assertions, local_path)
+      current_assertions = Map.get(group, "assertions", [])
+      assertion = Enum.at(current_assertions, index)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+      # Get exchange data to lookup header/query param value
+      exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
 
-    {:noreply, assign(socket, :test, updated_test)}
+      # Determine the type of assertion and lookup the value
+      assertion_type = Map.get(assertion, "type")
+
+      lookup_value = case assertion_type do
+        "request_header" ->
+          # Look up request header (case-insensitive)
+          Enum.find_value(exchange_data.request_headers, "", fn {key, value} ->
+            if String.downcase(key) == String.downcase(header_name), do: value
+          end)
+
+        "response_header" ->
+          # Look up response header (case-insensitive)
+          Enum.find_value(exchange_data.response_headers, "", fn {key, value} ->
+            if String.downcase(key) == String.downcase(header_name), do: value
+          end)
+
+        "request_query" ->
+          # Look up query parameter (case-sensitive for query params)
+          Map.get(exchange_data.query_params, header_name, "")
+
+        _ ->
+          ""
+      end
+
+      updated_assertion =
+        assertion
+        |> Map.put("header_name", header_name)
+        |> Map.put("value", lookup_value)
+
+      updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+      updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+      updated_assertions = put_in_path(assertions, local_path, updated_group)
+      updated_test = put_assertions_for_path(test, path, updated_assertions)
+
+      Process.put({__MODULE__, :local_test}, updated_test)
+
+      {:noreply, assign(socket, :test, updated_test)}
+    end
   end
 
   def handle_event("update_assertion_description", params, socket) do
@@ -1008,17 +1433,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     index = String.to_integer(index_str)
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_assertions = Map.get(group, "assertions", [])
     assertion = Enum.at(current_assertions, index)
     updated_assertion = Map.put(assertion, "description", description)
     updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
     updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -1036,17 +1464,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     index = String.to_integer(index_str)
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_assertions = Map.get(group, "assertions", [])
     assertion = Enum.at(current_assertions, index)
     updated_assertion = Map.put(assertion, "path", json_path)
     updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
     updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -1064,9 +1495,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     index = String.to_integer(index_str)
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_assertions = Map.get(group, "assertions", [])
     assertion = Enum.at(current_assertions, index)
 
@@ -1081,8 +1515,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
     updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -1093,9 +1527,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # Toggle normalize_json flag for response_body equals operator
     index = String.to_integer(index_str)
     test = socket.assigns.test
-    assertions = Map.get(test, :assertions, %{})
 
-    group = get_in_path(assertions, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
     current_assertions = Map.get(group, "assertions", [])
     assertion = Enum.at(current_assertions, index)
     current_normalize = Map.get(assertion, "normalize_json", false)
@@ -1103,8 +1540,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
     updated_group = Map.put(group, "assertions", updated_assertions_list)
 
-    updated_assertions = put_in_path(assertions, path, updated_group)
-    updated_test = Map.put(test, :assertions, updated_assertions)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
     Process.put({__MODULE__, :local_test}, updated_test)
 
@@ -1161,10 +1598,56 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  defp get_defaults_for_type("response_time"), do: {"less_than", 500}
-  defp get_defaults_for_type("status_code"), do: {"equals", 200}
-  defp get_defaults_for_type("response_header"), do: {"exists", ""}
-  defp get_defaults_for_type(_), do: {"equals", ""}
+  # Get defaults for assertion type with exchange data
+  defp get_defaults_for_type("response_time", exchange_data) do
+    # Use actual response time from exchange, or default to 500ms
+    default_value = exchange_data.response_time_ms || 500
+    {"less_than", default_value}
+  end
+  defp get_defaults_for_type("response_status", exchange_data), do: {"equals", to_string(exchange_data.status_code || 200)}
+  defp get_defaults_for_type("status_code", exchange_data), do: {"equals", to_string(exchange_data.status_code || 200)}
+  defp get_defaults_for_type("response_header", _exchange_data), do: {"equals", ""}
+  defp get_defaults_for_type("response_body", exchange_data), do: {"equals", exchange_data.response_body || ""}
+  defp get_defaults_for_type("request_header", _exchange_data), do: {"equals", ""}
+  defp get_defaults_for_type("request_body", exchange_data), do: {"equals", exchange_data.request_body || ""}
+  defp get_defaults_for_type("request_method", exchange_data), do: {"equals", exchange_data.method || "GET"}
+  defp get_defaults_for_type("request_query", _exchange_data), do: {"equals", ""}
+  defp get_defaults_for_type(_, _exchange_data), do: {"equals", ""}
+
+  # Helper functions for request assertion paths
+  # Request assertions are stored at test.assertions.request
+  # Paths from AssertionBuilder will be "request" or "request.groups.0" etc.
+
+  defp is_request_assertion_path?(path) do
+    path == "request" || String.starts_with?(path, "request.")
+  end
+
+  defp strip_request_prefix("request"), do: ""
+  defp strip_request_prefix("request." <> rest), do: rest
+  defp strip_request_prefix(path), do: path
+
+  defp get_assertions_for_path(test, path) do
+    if is_request_assertion_path?(path) do
+      # Request assertions - get from test.assertions.request
+      assertions_map = Map.get(test, :assertions, %{})
+      Map.get(assertions_map, "request", %{})
+    else
+      # Response assertions - get from test.assertions
+      Map.get(test, :assertions, %{})
+    end
+  end
+
+  defp put_assertions_for_path(test, path, updated_assertions) do
+    if is_request_assertion_path?(path) do
+      # Request assertions - save to test.assertions.request
+      assertions_map = Map.get(test, :assertions, %{})
+      updated_assertions_map = Map.put(assertions_map, "request", updated_assertions)
+      Map.put(test, :assertions, updated_assertions_map)
+    else
+      # Response assertions - save to test.assertions
+      Map.put(test, :assertions, updated_assertions)
+    end
+  end
 
   # Future use: parse assertion value from params
   # defp parse_assertion_value(assertion, params) do
@@ -1387,33 +1870,40 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <% end %>
 
       <form phx-target={@myself} phx-change="validate" phx-submit="save">
-        <%!-- Column headers --%>
-        <div class="flex flex-wrap gap-6 mb-4">
-          <div class="flex-1 min-w-[500px]">
+        <%!-- Page title with column headers on same line --%>
+        <div class="flex flex-wrap xl:flex-nowrap gap-6 mb-4">
+          <div class="flex-1 min-w-[300px]">
+            <h2 class="text-lg font-bold text-gray-900 dark:text-white">
+              <%= if Map.get(@test, :id) do %>
+                {if to_string(Map.get(@test, :type)) == "assert", do: "Edit Assert", else: "Edit Mock"}
+              <% else %>
+                {if to_string(Map.get(@test, :type)) == "assert",
+                  do: "Create New Assert",
+                  else: "Create New Mock"}
+              <% end %>
+            </h2>
+          </div>
+          <div class="flex-1 min-w-[300px]">
             <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-              {if Map.get(@test, :id), do: "Edit Test", else: "Create New Test"}
+              {if to_string(Map.get(@test, :type)) == "assert",
+                do: "Response Assertions",
+                else: "Mock Response"}
             </h3>
           </div>
-          <div class="flex-1 min-w-[500px]">
-            <h3
-              :if={to_string(Map.get(@test, :type)) != "assert"}
-              class="text-lg font-bold text-gray-900 dark:text-white"
-            >
-              Mock Response Configuration
-            </h3>
-            <h3
-              :if={to_string(Map.get(@test, :type)) == "assert"}
-              class="text-lg font-bold text-gray-900 dark:text-white"
-            >
-              Assertion Configuration
+          <div
+            :if={to_string(Map.get(@test, :type)) != "assert"}
+            class="flex-1 min-w-[300px]"
+          >
+            <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+              Request Assertions
             </h3>
           </div>
         </div>
 
-        <%!-- Two column layout with flex - automatically wraps to single column when screen is too small --%>
-        <div class="flex flex-wrap gap-6">
+        <%!-- Three column flex layout --%>
+        <div class="flex flex-wrap xl:flex-nowrap gap-6">
           <%!-- LEFT COLUMN: Basic fields and conditions --%>
-          <div class="flex-1 min-w-[500px] space-y-4 self-start">
+          <div class="flex-1 min-w-[300px] space-y-4 self-start">
             <%!-- Test ID (non-editable, only shown for existing tests) --%>
             <%= if Map.get(@test, :id) do %>
               <div>
@@ -1457,26 +1947,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               />
             </div>
 
-            <div>
-              <label
-                for="test_type"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Type
-              </label>
-              <select
-                id="test_type"
-                name="test[type]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="mock" selected={to_string(Map.get(@test, :type)) == "mock"}>
-                  Mock - Return predefined response
-                </option>
-                <option value="assert" selected={to_string(Map.get(@test, :type)) == "assert"}>
-                  Assert - Validate exchange
-                </option>
-              </select>
-            </div>
+            <%!-- Hidden type field - type is set when creating test --%>
+            <input type="hidden" name="test[type]" value={to_string(Map.get(@test, :type, "mock"))} />
 
             <div>
               <label
@@ -1907,8 +2379,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
           <%!-- End LEFT COLUMN --%>
 
-          <%!-- RIGHT COLUMN: Mock Response Configuration --%>
-          <div class="flex-1 min-w-[500px] space-y-4 self-start">
+          <%!-- MIDDLE COLUMN: Mock Response or Response Assertions --%>
+          <div class="flex-1 min-w-[300px] space-y-4 self-start">
             <%!-- Mock-specific fields --%>
             <div
               :if={to_string(Map.get(@test, :type)) != "assert"}
@@ -2113,12 +2585,47 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
                 assertions={ensure_assertions_structure(@test)}
                 target={@myself}
+                exchange_data={@exchange_data}
               />
             </div>
           </div>
-          <%!-- End RIGHT COLUMN --%>
+          <%!-- End MIDDLE COLUMN --%>
+
+          <%!-- THIRD COLUMN: Request Assertions (Mocks only) --%>
+          <div
+            :if={to_string(Map.get(@test, :type)) != "assert"}
+            class="flex-1 min-w-[300px] space-y-4 self-start"
+          >
+            <%!-- Description text aligned with Status Code / Response Delay grid --%>
+            <div>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                Define validation criteria for this test with AND/OR logic and nested groups
+              </p>
+            </div>
+
+            <%!-- Request Assertion Builder Component --%>
+            <div>
+              <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
+                assertions={ensure_request_assertions_structure(@test)}
+                target={@myself}
+                path="request"
+                exchange_data={@exchange_data}
+                assertion_types={[
+                  {"Request Header", "request_header"},
+                  {"Request Body", "request_body"},
+                  {"Request Method", "request_method"},
+                  {"Request Query Param", "request_query"}
+                ]}
+              />
+            </div>
+
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              Validate incoming requests and record failures. Mock response is always returned.
+            </p>
+          </div>
+          <%!-- End THIRD COLUMN --%>
         </div>
-        <%!-- End two column grid --%>
+        <%!-- End three column grid --%>
 
         <%!-- Form Actions --%>
         <div class="mt-6 flex items-center justify-end gap-3">

@@ -4205,6 +4205,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :compiled_rules_version,
       :test_executed,
       :executed_test_id,
+      :test_execution_id,
+      :test_assertion_failed,
       :protocol_version,
       :client_protocol,
       :protocol_negotiated,
@@ -6379,7 +6381,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  :request_body_decompressed,
                  :response_body_decompressed,
                  :test_executed,
-                 :executed_test_id
+                 :executed_test_id,
+                 :test_execution_id,
+                 :test_assertion_failed
                ],
                load_opts
              ) do

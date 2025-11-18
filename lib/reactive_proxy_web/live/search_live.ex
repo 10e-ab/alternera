@@ -118,6 +118,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:show_load_dialog, false)
       |> assign(:save_form, to_form(%{"name" => "", "description" => "", "shared" => "false"}))
       |> assign(:search_shared, false)
+      |> assign(:show_test_details, false)
       |> stream(:http_exchanges, [], reset: true)
 
     # Defer data loading to after mount completes
@@ -1362,13 +1363,19 @@ defmodule ReactiveProxyWeb.SearchLive do
           {0, error}
       end
 
-    # Get paginated results - need to load proxy_user relationship
+    # Get paginated results - need to load proxy_user relationship and test fields
     paginated_query =
       query
       |> Ash.Query.sort(requested_at: :desc)
       |> Ash.Query.limit(per_page)
       |> Ash.Query.offset(offset)
-      |> Ash.Query.load(:proxy_user)
+      |> Ash.Query.load([
+        :proxy_user,
+        :test_executed,
+        :executed_test_id,
+        :test_execution_id,
+        :test_assertion_failed
+      ])
 
     {exchanges, read_error} =
       case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
