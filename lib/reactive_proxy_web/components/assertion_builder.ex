@@ -34,6 +34,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :target, :any, required: true
   attr :path, :string, default: ""
   attr :depth, :integer, default: 0
+  attr :assertion_types, :list, default: nil
+  attr :exchange_data, :map, default: %{}
 
   def assertion_builder(assigns) do
     # Ensure all attributes are properly set with defaults
@@ -42,19 +44,19 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       |> assign_new(:path, fn -> "" end)
       |> assign_new(:depth, fn -> 0 end)
       |> assign_new(:target, fn -> nil end)
+      |> assign_new(:assertion_types, fn -> nil end)
+      |> assign_new(:exchange_data, fn -> %{} end)
 
     ~H"""
     <div class="assertion-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
-      <div class="mb-4">
-        <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
-          Assertions
-        </h3>
-        <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
-          Define validation criteria for this test with AND/OR logic and nested groups
-        </p>
-      </div>
-
-      <.assertion_group assertions={@assertions} target={@target} path={@path} depth={@depth} />
+      <.assertion_group
+        assertions={@assertions}
+        target={@target}
+        path={@path}
+        depth={@depth}
+        assertion_types={@assertion_types}
+        exchange_data={@exchange_data}
+      />
     </div>
     """
   end
@@ -66,6 +68,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :target, :any, required: true
   attr :path, :string, required: true
   attr :depth, :integer, default: 0
+  attr :assertion_types, :list, default: nil
+  attr :exchange_data, :map, default: %{}
 
   def assertion_group(assigns) do
     assertions = Map.get(assigns.assertions, "assertions", [])
@@ -171,6 +175,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           path={@path}
           index={idx}
           target={@target}
+          assertion_types={@assertion_types}
+          exchange_data={@exchange_data}
         />
       </div>
 
@@ -182,6 +188,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           target={@target}
           path={build_group_path(@path, idx)}
           depth={@depth + 1}
+          assertion_types={@assertion_types}
+          exchange_data={@exchange_data}
         />
       </div>
 
@@ -217,6 +225,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :path, :string, required: true
   attr :index, :integer, required: true
   attr :target, :any, required: true
+  attr :assertion_types, :list, default: nil
+  attr :exchange_data, :map, default: %{}
 
   def assertion_row(assigns) do
     assigns =
@@ -231,7 +241,20 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     # Get available operators for this assertion type
     operators = get_operators_for_type(assigns.assertion_type)
 
-    assigns = assign(assigns, :available_operators, operators)
+    # Use custom assertion types if provided, otherwise use defaults
+    types =
+      assigns.assertion_types ||
+        [
+          {"Response Time", "response_time"},
+          {"Status Code", "status_code"},
+          {"Response Header", "response_header"},
+          {"Response Body", "response_body"}
+        ]
+
+    assigns =
+      assigns
+      |> assign(:available_operators, operators)
+      |> assign(:types, types)
 
     ~H"""
     <div
@@ -271,17 +294,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-target={@target}
           class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
-          <option value="response_time" selected={@assertion_type == "response_time"}>
-            Response Time
-          </option>
-          <option value="status_code" selected={@assertion_type == "status_code"}>
-            Status Code
-          </option>
-          <option value="response_header" selected={@assertion_type == "response_header"}>
-            Response Header
-          </option>
-          <option value="response_body" selected={@assertion_type == "response_body"}>
-            Response Body
+          <option
+            :for={{label, value} <- @types}
+            value={value}
+            selected={@assertion_type == value}
+          >
+            {label}
           </option>
         </select>
 
@@ -344,6 +362,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               header_name={@header_name}
               value={@value}
               target={@target}
+              autocomplete_options={Map.get(@exchange_data, :response_header_names, [])}
             />
           <% "response_body" -> %>
             <.response_body_inputs
@@ -355,6 +374,46 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               json_path={Map.get(@assertion, "path", "")}
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
+            />
+          <%!-- Request assertion types (reuse response components) --%>
+          <% "request_header" -> %>
+            <.response_header_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              header_name={@header_name}
+              value={@value}
+              target={@target}
+              autocomplete_options={Map.get(@exchange_data, :request_header_names, [])}
+            />
+          <% "request_body" -> %>
+            <.response_body_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              value={@value}
+              normalize_json={Map.get(@assertion, "normalize_json", false)}
+              json_path={Map.get(@assertion, "path", "")}
+              schema={Map.get(@assertion, "schema", nil)}
+              target={@target}
+            />
+          <% "request_method" -> %>
+            <.request_method_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              value={@value}
+              target={@target}
+            />
+          <% "request_query" -> %>
+            <.request_query_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              header_name={@header_name}
+              value={@value}
+              target={@target}
+              autocomplete_options={Map.get(@exchange_data, :query_param_names, [])}
             />
           <% _ -> %>
             <span class="text-sm text-gray-500">Unknown assertion type</span>
@@ -496,50 +555,63 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :header_name, :string, required: true
   attr :value, :any, required: true
   attr :target, :any, required: true
+  attr :autocomplete_options, :list, default: []
 
   defp response_header_inputs(assigns) do
+    # Generate unique ID for datalist
+    assigns = assign(assigns, :datalist_id, "header-list-#{assigns.path}-#{assigns.index}")
     ~H"""
-    <%= if @operator in ["exists", "not_exists"] do %>
-      <%!-- Just header name for exists/not_exists --%>
-      <input
-        type="text"
-        name="header_name"
-        value={@header_name}
-        placeholder="Header name"
-        phx-blur="update_assertion_header_name"
-        phx-value-path={@path}
-        phx-value-index={@index}
-        phx-target={@target}
-        class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-      />
-    <% else %>
-      <%!-- Key = Value pattern for other operators --%>
-      <div class="flex items-center gap-2">
+    <div>
+      <%= if @operator in ["exists", "not_exists"] do %>
+        <%!-- Just header name for exists/not_exists --%>
         <input
           type="text"
           name="header_name"
           value={@header_name}
           placeholder="Header name"
-          phx-blur="update_assertion_header_name"
+          list={@datalist_id}
+          phx-keyup="update_assertion_header_name"
+          phx-debounce="500"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
-        <span class="text-gray-500 dark:text-gray-400">=</span>
-        <input
-          type="text"
-          name="value"
-          value={@value}
-          placeholder={get_header_value_placeholder(@operator)}
-          phx-blur="update_assertion_value"
-          phx-value-path={@path}
-          phx-value-index={@index}
-          phx-target={@target}
-          class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-        />
-      </div>
-    <% end %>
+      <% else %>
+        <%!-- Key = Value pattern for other operators --%>
+        <div class="flex items-center gap-2">
+          <input
+            type="text"
+            name="header_name"
+            value={@header_name}
+            placeholder="Header name"
+            list={@datalist_id}
+            phx-keyup="update_assertion_header_name"
+            phx-debounce="500"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+          <span class="text-gray-500 dark:text-gray-400">=</span>
+          <input
+            type="text"
+            name="value"
+            value={@value}
+            placeholder={get_header_value_placeholder(@operator)}
+            phx-blur="update_assertion_value"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          />
+        </div>
+      <% end %>
+      <%!-- Datalist with autocomplete options --%>
+      <datalist id={@datalist_id}>
+        <option :for={header_name <- @autocomplete_options} value={header_name}></option>
+      </datalist>
+    </div>
     """
   end
 
@@ -647,6 +719,107 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     """
   end
 
+  # Request-specific input components
+
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :operator, :string, required: true
+  attr :value, :any, required: true
+  attr :target, :any, required: true
+
+  defp request_method_inputs(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% @operator == "equals" -> %>
+        <select
+          name="value"
+          phx-change="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        >
+          <option value="" selected={@value == ""}>Select method...</option>
+          <option value="GET" selected={@value == "GET"}>GET</option>
+          <option value="POST" selected={@value == "POST"}>POST</option>
+          <option value="PUT" selected={@value == "PUT"}>PUT</option>
+          <option value="PATCH" selected={@value == "PATCH"}>PATCH</option>
+          <option value="DELETE" selected={@value == "DELETE"}>DELETE</option>
+          <option value="HEAD" selected={@value == "HEAD"}>HEAD</option>
+          <option value="OPTIONS" selected={@value == "OPTIONS"}>OPTIONS</option>
+        </select>
+      <% @operator == "one_of" -> %>
+        <input
+          type="text"
+          name="value"
+          value={if is_list(@value), do: Enum.join(@value, ", "), else: @value}
+          placeholder="GET, POST, PUT"
+          phx-blur="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        />
+      <% true -> %>
+        <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
+    <% end %>
+    """
+  end
+
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :operator, :string, required: true
+  attr :header_name, :string, required: true
+  attr :value, :any, required: true
+  attr :target, :any, required: true
+  attr :autocomplete_options, :list, default: []
+
+  defp request_query_inputs(assigns) do
+    # Generate unique ID for datalist
+    assigns = assign(assigns, :datalist_id, "query-list-#{assigns.path}-#{assigns.index}")
+    ~H"""
+    <div>
+      <div class="flex items-center gap-2">
+        <input
+          type="text"
+          name="header_name"
+          value={@header_name}
+          placeholder="param_name"
+          list={@datalist_id}
+          phx-keyup="update_assertion_header_name"
+          phx-debounce="500"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+        />
+        <%= cond do %>
+          <% @operator in ["exists", "not_exists"] -> %>
+            <span class="text-sm text-gray-500 dark:text-gray-400">(no value needed)</span>
+          <% @operator in ["equals", "contains"] -> %>
+            <input
+              type="text"
+              name="value"
+              value={@value}
+              placeholder="value"
+              phx-blur="update_assertion_value"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            />
+          <% true -> %>
+            <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
+        <% end %>
+      </div>
+      <%!-- Datalist with autocomplete options --%>
+      <datalist id={@datalist_id}>
+        <option :for={param_name <- @autocomplete_options} value={param_name}></option>
+      </datalist>
+    </div>
+    """
+  end
+
   # Helper functions
 
   defp build_group_path("", idx), do: "groups.#{idx}"
@@ -662,6 +835,19 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
 
   defp get_operators_for_type("response_body"),
     do: ["equals", "contains", "json_path_equals", "json_schema"]
+
+  # Request assertion types
+  defp get_operators_for_type("request_header"),
+    do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
+
+  defp get_operators_for_type("request_body"),
+    do: ["equals", "contains", "json_path_equals", "json_schema"]
+
+  defp get_operators_for_type("request_method"),
+    do: ["equals", "one_of"]
+
+  defp get_operators_for_type("request_query"),
+    do: ["exists", "not_exists", "equals", "contains"]
 
   defp get_operators_for_type(_), do: []
 

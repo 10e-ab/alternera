@@ -181,6 +181,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
+  attr :show_test_details, :boolean, default: true
 
   def http_exchange_table(assigns) do
     ~H"""
@@ -315,6 +316,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       test_id={Map.get(exchange, :executed_test_id)}
                       test_execution_id={Map.get(exchange, :test_execution_id)}
                       tenant_id={@tenant_id}
+                      test_assertion_failed={Map.get(exchange, :test_assertion_failed, false)}
+                      show_details={Map.get(assigns, :show_test_details, true)}
                     />
                   </div>
                 </div>
@@ -1007,6 +1010,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
         </div>
       </div>
+
     <% end %>
     """
   end
@@ -2159,91 +2163,160 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   @doc """
   Renders a badge indicating if a test/mock was executed for this exchange.
   For assertion tests, shows color-coded result (green=success, red=failure, yellow=error).
-  For mock tests, shows purple badge.
+  For mock tests, shows purple badge (or red if request assertions failed).
   """
   attr :test_executed, :boolean, required: true
   attr :test_id, :string, default: nil
   attr :test_execution_id, :string, default: nil
   attr :tenant_id, :string, default: nil
+  attr :test_assertion_failed, :boolean, default: false
+  attr :show_details, :boolean, default: true
 
   def test_executed_badge(assigns) do
-    # Load test to get type
-    test =
-      if assigns.test_executed && assigns.test_id && assigns.tenant_id do
-        case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
-               actor: :system,
-               authorize?: false,
-               tenant: assigns.tenant_id,
-               domain: ReactiveProxy.Testing
-             ) do
-          {:ok, test} -> test
-          _ -> nil
-        end
-      else
-        nil
-      end
+    # If show_details is false, show simple indicator only
+    # If show_details is true, load full details
 
-    # Load test execution for assertion tests to get result
-    test_execution =
-      if test && test.type == :assert && assigns.test_execution_id && assigns.tenant_id do
-        case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
-               actor: :system,
-               authorize?: false,
-               tenant: assigns.tenant_id,
-               domain: ReactiveProxy.Testing
-             ) do
-          {:ok, execution} -> execution
-          _ -> nil
-        end
+    {test, test_execution} =
+      if assigns.show_details && assigns.tenant_id do
+        # Live view - load full details
+        test =
+          if assigns.test_executed && assigns.test_id do
+            case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
+                   actor: :system,
+                   authorize?: false,
+                   tenant: assigns.tenant_id,
+                   domain: ReactiveProxy.Testing
+                 ) do
+              {:ok, test} -> test
+              _ -> nil
+            end
+          else
+            nil
+          end
+
+        test_execution =
+          if assigns.test_execution_id do
+            case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
+                   actor: :system,
+                   authorize?: false,
+                   tenant: assigns.tenant_id,
+                   domain: ReactiveProxy.Testing
+                 ) do
+              {:ok, execution} -> execution
+              _ -> nil
+            end
+          else
+            nil
+          end
+
+        {test, test_execution}
       else
-        nil
+        # Search view - no loading
+        {nil, nil}
       end
 
     assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
 
     ~H"""
-    <%= if @test_executed && @test_id && is_binary(@test_id) && @test do %>
+    <%= if @test_executed && @test_id && is_binary(@test_id) do %>
+      <%= if @test do %>
+        <%!-- Live view with full details --%>
       <%= if @test.type == :assert && @test_execution do %>
         <%!-- Assertion test with result --%>
-        <.link
-          navigate={~p"/tests/#{@test_id}/edit"}
-          class={[
-            "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium transition-colors",
-            case @test_execution.execution_result do
-              :success ->
-                "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800"
-
-              :failure ->
-                "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800"
-
-              :error ->
-                "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
-            end
-          ]}
-          title={"Assert #{@test_execution.execution_result} - View details"}
-        >
-          <.icon
-            name={
+        <div class="flex flex-col gap-0.5 text-xs">
+          <.link
+            navigate={~p"/tests/#{@test_id}/edit"}
+            class={[
+              "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
               case @test_execution.execution_result do
-                :success -> "hero-check-circle"
-                :failure -> "hero-x-circle"
-                :error -> "hero-exclamation-circle"
+                :success ->
+                  "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800"
+
+                :failure ->
+                  "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800"
+
+                :error ->
+                  "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
               end
-            }
-            class="w-3 h-3 mr-1"
-          />
-          {String.capitalize(to_string(@test_execution.execution_result))}
-        </.link>
+            ]}
+            title={"Assert #{@test_execution.execution_result} - View details"}
+          >
+            <.icon
+              name={
+                case @test_execution.execution_result do
+                  :success -> "hero-check-circle"
+                  :failure -> "hero-x-circle"
+                  :error -> "hero-exclamation-circle"
+                end
+              }
+              class="w-3 h-3 mr-1"
+            />
+            Assert
+          </.link>
+          <%= if @test_execution.execution_result == :failure do %>
+            <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
+              Asserts Failed
+            </div>
+          <% else %>
+            <%= if @test_execution.execution_duration_ms do %>
+              <div class="text-gray-500 dark:text-gray-400 pl-1">
+                {@test_execution.execution_duration_ms}ms
+              </div>
+            <% end %>
+          <% end %>
+        </div>
       <% else %>
-        <%!-- Mock test or assertion without execution --%>
-        <.link
-          navigate={~p"/tests/#{@test_id}/edit"}
-          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-          title={"View #{@test.type} test details"}
-        >
-          <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
-          {String.capitalize(to_string(@test.type))}
-        </.link>
+        <%!-- Mock test (check if request assertions failed) --%>
+        <%= if @test.type == :mock && @test_assertion_failed do %>
+          <div class="flex flex-col gap-0.5 text-xs">
+            <.link
+              navigate={~p"/tests/#{@test_id}/edit"}
+              class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800 transition-colors"
+              title="Mock request assertions failed - View details"
+            >
+              <.icon name="hero-x-circle" class="w-3 h-3 mr-1" />
+              Mocked
+            </.link>
+            <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
+              Asserts Failed
+            </div>
+          </div>
+        <% else %>
+          <%!-- Mock test normal or assertion without execution --%>
+          <div class="flex flex-col gap-0.5 text-xs">
+            <.link
+              navigate={~p"/tests/#{@test_id}/edit"}
+              class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+              title={"View #{@test.type} test details"}
+            >
+              <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
+              {String.capitalize(to_string(@test.type))}
+            </.link>
+            <%= if @test_execution && @test_execution.execution_duration_ms do %>
+              <div class="text-gray-500 dark:text-gray-400 pl-1">
+                {@test_execution.execution_duration_ms}ms
+              </div>
+            <% end %>
+          </div>
+        <% end %>
+      <% end %>
+      <% else %>
+        <%!-- Search view - simple indicator without loading details --%>
+        <div class="flex flex-col gap-0.5 text-xs">
+          <span class={[
+            "inline-flex items-center px-2 py-0.5 rounded-full font-medium",
+            if(@test_assertion_failed,
+              do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+              else: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+            )
+          ]}>
+            <.icon
+              name={if @test_assertion_failed, do: "hero-x-circle", else: "hero-beaker"}
+              class="w-3 h-3 mr-1"
+            />
+            Test
+          </span>
+        </div>
       <% end %>
     <% end %>
     """
@@ -2275,9 +2348,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         nil
       end
 
-    # Load test execution for assertion tests to get results
+    # Load test execution to get assertion results (for both mock and assert types)
     test_execution =
-      if test && test.type == :assert && assigns.test_execution_id && assigns.tenant_id do
+      if assigns.test_execution_id && assigns.tenant_id do
         case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
                actor: :system,
                authorize?: false,
@@ -2333,7 +2406,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
 
           <%!-- Assertion Results Section --%>
-          <%= if @test.type == :assert && @test_execution do %>
+          <%= if @test_execution && @test_execution.assertion_results do %>
             <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Test Result:</span>
@@ -2364,9 +2437,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <%!-- Individual Assertion Results --%>
               <%= if @test_execution.assertion_results && @test_execution.assertion_results["assertions"] do %>
                 <div class="mt-2 space-y-2">
-                  <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
-                    Assertions ({length(@test_execution.assertion_results["assertions"])}):
-                  </span>
+                  <div class="flex items-center justify-between mb-1">
+                    <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                      Request Assertions:
+                    </span>
+                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                      {Map.get(@test_execution.assertion_results, "passed_count", 0)} passed, {Map.get(@test_execution.assertion_results, "failed_count", 0)} failed
+                    </span>
+                  </div>
                   <%= for result <- @test_execution.assertion_results["assertions"] do %>
                     <div class={[
                       "p-2 rounded border text-xs",
@@ -3044,4 +3122,5 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </div>
     """
   end
+
 end
