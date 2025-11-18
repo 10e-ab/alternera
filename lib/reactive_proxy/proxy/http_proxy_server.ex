@@ -6848,10 +6848,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Build the URL from request data
         url = build_url_from_request(request_data)
 
-        # Extract test metadata from mock_response
-        test_id = mock_response.metadata.test_id
-        # TODO: Get this from TestExecution if we track it
-        test_execution_id = nil
+        # Extract test metadata from mock_response (mock_response is a map, not a struct)
+        metadata = Map.get(mock_response, :metadata, %{})
+        test_id = Map.get(metadata, :test_id)
+        test_execution_id = Map.get(metadata, :test_execution_id)
 
         # Prepare exchange data
         exchange_data = %{
@@ -6887,6 +6887,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           test_executed: true,
           executed_test_id: test_id,
           test_execution_id: test_execution_id,
+          test_assertion_failed: Map.get(metadata, :assertion_failed, false),
 
           # Protocol data
           client_protocol: request_data[:client_protocol] || "HTTP/1.1",

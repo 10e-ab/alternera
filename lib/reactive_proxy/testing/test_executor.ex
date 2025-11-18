@@ -89,10 +89,77 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   @doc """
   Executes a mock test - returns a predefined response.
+
+  If the test has request assertions configured, they are evaluated for validation/logging.
+  Failed assertions are logged but do NOT prevent the mock response from being returned.
+  The mock response is always returned when conditions match.
   """
-  def execute_mock(test, _request, _tenant_id) do
+  def execute_mock(test, request, tenant_id) do
     Logger.info("[TestExecutor] Executing mock test: #{test.name || test.id}")
 
+    # Check for request assertions (for validation/logging only)
+    # Request assertions are stored at test.assertions["request"]
+    assertions_map = Map.get(test, :assertions, %{})
+    request_assertions_structure = Map.get(assertions_map, "request", %{})
+
+    {assertion_failed, assertion_results, test_execution_id} =
+      case evaluate_request_assertions(test, request, request_assertions_structure) do
+        {:ok, results} ->
+          # All request assertions passed
+          Logger.info(
+            "[TestExecutor] Mock request assertions passed for test: #{test.name || test.id} (#{length(results)} assertions)"
+          )
+
+          # Create TestExecution record if we have assertions
+          test_execution_id =
+            if length(results) > 0 do
+              create_mock_test_execution(test, request, tenant_id, results, :success)
+            else
+              nil
+            end
+
+          {false, format_assertion_results(results), test_execution_id}
+
+        {:error, failed_assertions} ->
+          # Request assertions failed - log but continue
+          Logger.warning(
+            "[TestExecutor] Mock request assertions failed for test: #{test.name || test.id}"
+          )
+
+          Enum.each(failed_assertions, fn {:failed, details} ->
+            Logger.warning(
+              "[TestExecutor] Failed assertion - type: #{details.type}, operator: #{details.operator}, reason: #{details.reason}"
+            )
+          end)
+
+          # Create TestExecution record for failed assertions
+          test_execution_id =
+            create_mock_test_execution(test, request, tenant_id, failed_assertions, :failed)
+
+          {true, format_assertion_results(failed_assertions), test_execution_id}
+      end
+
+    # Always return mock response, but include assertion failure metadata
+    case execute_mock_response(test) do
+      {:ok, response} ->
+        # Add metadata about assertion results and execution
+        updated_metadata =
+          response.metadata
+          |> Map.put(:assertion_failed, assertion_failed)
+          |> Map.put(:assertion_results, assertion_results)
+          |> Map.put(:test_execution_id, test_execution_id)
+
+        updated_response = Map.put(response, :metadata, updated_metadata)
+
+        {:ok, updated_response}
+
+      error ->
+        error
+    end
+  end
+
+  # Execute the actual mock response (after assertions pass)
+  defp execute_mock_response(test) do
     # Apply response delay if configured
     if test.response_delay_ms && test.response_delay_ms > 0 do
       Process.sleep(test.response_delay_ms)
@@ -385,6 +452,109 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   defp extract_url_from_conditions(_), do: nil
 
+  # Evaluate request assertions for mock tests
+  defp evaluate_request_assertions(_test, _request, assertions)
+       when assertions == %{} or assertions == nil or assertions == [] do
+    # No assertions configured, pass automatically
+    {:ok, []}
+  end
+
+  defp evaluate_request_assertions(test, request, assertions) when is_list(assertions) do
+    # Flat list of assertions
+    results =
+      Enum.map(assertions, fn assertion ->
+        evaluate_single_request_assertion(test, request, assertion)
+      end)
+
+    failed = Enum.filter(results, fn {status, _} -> status == :failed end)
+
+    if Enum.empty?(failed) do
+      {:ok, results}
+    else
+      {:error, failed}
+    end
+  end
+
+  defp evaluate_request_assertions(test, request, assertion_structure) when is_map(assertion_structure) do
+    # This is an AssertionBuilder structure with combinator, assertions, groups
+    # Flatten it to a simple list of assertions
+    flat_assertions = flatten_assertion_structure(assertion_structure)
+    evaluate_request_assertions(test, request, flat_assertions)
+  end
+
+  # Flatten AssertionBuilder structure to a simple list of assertions
+  defp flatten_assertion_structure(structure) when is_map(structure) do
+    # Get assertions at this level
+    assertions = Map.get(structure, "assertions", [])
+
+    # Get groups if they exist (for full AssertionBuilder structure)
+    groups = Map.get(structure, "groups", [])
+
+    # Recursively flatten all groups
+    group_assertions =
+      Enum.flat_map(groups, fn group ->
+        flatten_assertion_structure(group)
+      end)
+
+    assertions ++ group_assertions
+  end
+
+  defp flatten_assertion_structure(_), do: []
+
+  # Evaluate a single request assertion
+  defp evaluate_single_request_assertion(_test, request, assertion) do
+    assertion_type = Map.get(assertion, "type")
+
+    evaluator_module =
+      case assertion_type do
+        "request_header" ->
+          ReactiveProxy.Testing.Assertions.RequestHeaderAssertion
+
+        "request_body" ->
+          ReactiveProxy.Testing.Assertions.RequestBodyAssertion
+
+        "request_method" ->
+          ReactiveProxy.Testing.Assertions.RequestMethodAssertion
+
+        "request_query" ->
+          ReactiveProxy.Testing.Assertions.RequestQueryAssertion
+
+        _ ->
+          nil
+      end
+
+    if is_nil(evaluator_module) do
+      {:failed,
+       %{
+         type: assertion_type,
+         operator: Map.get(assertion, "operator"),
+         reason: "Unknown assertion type: #{assertion_type}"
+       }}
+    else
+      case evaluator_module.evaluate(assertion, request, %{}) do
+        {:ok, message} ->
+          {:passed,
+           %{
+             type: assertion_type,
+             operator: Map.get(assertion, "operator"),
+             message: message
+           }}
+
+        {:error, reason} ->
+          {:failed,
+           %{
+             type: assertion_type,
+             operator: Map.get(assertion, "operator"),
+             reason: reason,
+             config: assertion
+           }}
+      end
+    end
+  end
+
+  # Build 400 Bad Request response for failed assertions
+  # Removed: build_assertion_failure_response - no longer needed since we always return mock response
+
   defp record_execution(
          test,
          request,
@@ -444,6 +614,115 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       _ -> :error
     end
   end
+
+  # Create a TestExecution record for mock tests with request assertions
+  defp create_mock_test_execution(test, request, tenant_id, assertion_results, status) do
+    try do
+      # Convert status atom to string
+      execution_result =
+        case status do
+          :success -> "success"
+          :failed -> "failure"
+          :failure -> "failure"
+          :error -> "error"
+          _ -> "error"
+        end
+
+      execution_data = %{
+        tenant_id: tenant_id,
+        test_id: test.id,
+        http_exchange_id: request[:id],
+        match_type: :conditions,
+        matched_conditions: %{},
+        execution_type: :mock,
+        execution_result: execution_result,
+        assertion_results: format_assertion_results(assertion_results),
+        matching_duration_ms: 0,
+        execution_duration_ms: 0,
+        request_snapshot: build_request_snapshot(request)
+      }
+
+      execution =
+        TestExecution.create!(execution_data,
+          actor: :system,
+          authorize?: false,
+          tenant: tenant_id
+        )
+
+      Logger.debug(
+        "[TestExecutor] Created mock test execution: #{execution.id} with #{length(assertion_results)} assertion results"
+      )
+
+      execution.id
+    rescue
+      error ->
+        Logger.error("[TestExecutor] Failed to create mock test execution: #{inspect(error)}")
+        nil
+    end
+  end
+
+  # Format assertion results for storage
+  # Convert list of assertion tuples to the same structure as Evaluator returns
+  defp format_assertion_results(results) when is_list(results) do
+    formatted_assertions = Enum.map(results, fn
+      {:passed, details} when is_map(details) ->
+        {:ok, %{
+          "type" => "assertion",
+          "assertion_type" => Map.get(details, :type),
+          "operator" => Map.get(details, :operator),
+          "passed" => true,
+          "enabled" => true,
+          "description" => "",
+          "assertion_id" => Ecto.UUID.generate(),
+          "message" => Map.get(details, :message)
+        }}
+
+      {:failed, details} when is_map(details) ->
+        {:error, %{
+          "type" => "assertion",
+          "assertion_type" => Map.get(details, :type),
+          "operator" => Map.get(details, :operator),
+          "passed" => false,
+          "enabled" => true,
+          "description" => "",
+          "assertion_id" => Ecto.UUID.generate(),
+          "expected" => Map.get(details, :expected),
+          "actual" => Map.get(details, :actual),
+          "reason" => Map.get(details, :reason)
+        }}
+
+      other ->
+        {:error, %{
+          "type" => "assertion",
+          "passed" => false,
+          "enabled" => true,
+          "description" => "",
+          "assertion_id" => Ecto.UUID.generate(),
+          "error" => inspect(other)
+        }}
+    end)
+
+    passed_count = Enum.count(formatted_assertions, fn {status, _} -> status == :ok end)
+    failed_count = Enum.count(formatted_assertions, fn {status, _} -> status == :error end)
+
+    assertion_list = Enum.map(formatted_assertions, fn {_, details} -> details end)
+
+    # Return in the same format as Evaluator.evaluate (with string keys for JSON)
+    %{
+      "type" => "group",
+      "combinator" => "and",
+      "not" => false,
+      "enabled" => true,
+      "total" => length(results),
+      "passed" => passed_count > 0,
+      "failed_count" => failed_count,
+      "passed_count" => passed_count,
+      "assertions" => assertion_list,
+      "groups" => []
+    }
+  end
+
+  defp format_assertion_results(_), do: %{}
 
   defp build_request_snapshot(request) do
     %{

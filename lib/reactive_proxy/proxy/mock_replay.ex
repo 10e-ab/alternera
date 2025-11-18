@@ -118,7 +118,39 @@ defmodule ReactiveProxy.Proxy.MockReplay do
 
   defp prepare_response_headers(mock_response) do
     # Start with original headers as a map
-    original_headers = mock_response.headers || %{}
+    # Convert from UI structured format to flat format if needed
+    original_headers =
+      case mock_response.headers do
+        nil ->
+          %{}
+        headers when is_map(headers) ->
+          # Check if headers are in UI structured format (map values are maps with "name", "value", etc.)
+          # or flat format (map values are strings or lists)
+          headers
+          |> Enum.reduce(%{}, fn {key, value}, acc ->
+            case value do
+              # UI structured format with numbered keys: "item_0" => %{"name" => "header", "value" => "val", ...}
+              # or direct format: "header-name" => %{"name" => "header", "value" => "val", ...}
+              %{"name" => name, "value" => val, "enabled" => enabled} when enabled == true ->
+                Map.put(acc, name, val)
+
+              # Also handle when enabled is a string "true" instead of boolean
+              %{"name" => name, "value" => val, "enabled" => "true"} ->
+                Map.put(acc, name, val)
+
+              # Already flat format
+              val when is_binary(val) or is_list(val) ->
+                Map.put(acc, key, val)
+
+              # Disabled header or other format - skip
+              _ ->
+                acc
+            end
+          end)
+
+        _ ->
+          %{}
+      end
 
     # Add mock metadata headers
     # Handle both test_id (new system) and mock_id (old system)
