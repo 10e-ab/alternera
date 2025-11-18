@@ -1010,7 +1010,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
         </div>
       </div>
-
     <% end %>
     """
   end
@@ -2221,85 +2220,83 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <%= if @test_executed && @test_id && is_binary(@test_id) do %>
       <%= if @test do %>
         <%!-- Live view with full details --%>
-      <%= if @test.type == :assert && @test_execution do %>
-        <%!-- Assertion test with result --%>
-        <div class="flex flex-col gap-0.5 text-xs">
-          <.link
-            navigate={~p"/tests/#{@test_id}/edit"}
-            class={[
-              "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
-              case @test_execution.execution_result do
-                :success ->
-                  "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800"
-
-                :failure ->
-                  "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800"
-
-                :error ->
-                  "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
-              end
-            ]}
-            title={"Assert #{@test_execution.execution_result} - View details"}
-          >
-            <.icon
-              name={
-                case @test_execution.execution_result do
-                  :success -> "hero-check-circle"
-                  :failure -> "hero-x-circle"
-                  :error -> "hero-exclamation-circle"
-                end
-              }
-              class="w-3 h-3 mr-1"
-            />
-            Assert
-          </.link>
-          <%= if @test_execution.execution_result == :failure do %>
-            <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
-              Asserts Failed
-            </div>
-          <% else %>
-            <%= if @test_execution.execution_duration_ms do %>
-              <div class="text-gray-500 dark:text-gray-400 pl-1">
-                {@test_execution.execution_duration_ms}ms
-              </div>
-            <% end %>
-          <% end %>
-        </div>
-      <% else %>
-        <%!-- Mock test (check if request assertions failed) --%>
-        <%= if @test.type == :mock && @test_assertion_failed do %>
+        <%= if @test.type == :assert && @test_execution do %>
+          <%!-- Assertion test with result --%>
           <div class="flex flex-col gap-0.5 text-xs">
             <.link
               navigate={~p"/tests/#{@test_id}/edit"}
-              class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800 transition-colors"
-              title="Mock request assertions failed - View details"
+              class={[
+                "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
+                case @test_execution.execution_result do
+                  :success ->
+                    "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800"
+
+                  :failure ->
+                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800"
+
+                  :error ->
+                    "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
+                end
+              ]}
+              title={"Assert #{@test_execution.execution_result} - View details"}
             >
-              <.icon name="hero-x-circle" class="w-3 h-3 mr-1" />
-              Mocked
+              <.icon
+                name={
+                  case @test_execution.execution_result do
+                    :success -> "hero-check-circle"
+                    :failure -> "hero-x-circle"
+                    :error -> "hero-exclamation-circle"
+                  end
+                }
+                class="w-3 h-3 mr-1"
+              /> Assert
             </.link>
-            <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
-              Asserts Failed
-            </div>
+            <%= if @test_execution.execution_result == :failure do %>
+              <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
+                Asserts Failed
+              </div>
+            <% else %>
+              <%= if @test_execution.execution_duration_ms do %>
+                <div class="text-gray-500 dark:text-gray-400 pl-1">
+                  {@test_execution.execution_duration_ms}ms
+                </div>
+              <% end %>
+            <% end %>
           </div>
         <% else %>
-          <%!-- Mock test normal or assertion without execution --%>
-          <div class="flex flex-col gap-0.5 text-xs">
-            <.link
-              navigate={~p"/tests/#{@test_id}/edit"}
-              class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-              title={"View #{@test.type} test details"}
-            >
-              <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
-              {String.capitalize(to_string(@test.type))}
-            </.link>
-            <%= if @test_execution && @test_execution.execution_duration_ms do %>
-              <div class="text-gray-500 dark:text-gray-400 pl-1">
-                {@test_execution.execution_duration_ms}ms
+          <%!-- Mock test (check if request assertions failed) --%>
+          <%= if @test.type == :mock && @test_assertion_failed do %>
+            <div class="flex flex-col gap-0.5 text-xs">
+              <.link
+                navigate={~p"/tests/#{@test_id}/edit"}
+                class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800 transition-colors"
+                title="Mock request assertions failed - View details"
+              >
+                <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Mocked
+              </.link>
+              <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
+                Asserts Failed
               </div>
-            <% end %>
-          </div>
+            </div>
+          <% else %>
+            <%!-- Mock test normal or assertion without execution --%>
+            <div class="flex flex-col gap-0.5 text-xs">
+              <.link
+                navigate={~p"/tests/#{@test_id}/edit"}
+                class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+                title={"View #{@test.type} test details"}
+              >
+                <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
+                {String.capitalize(to_string(@test.type))}
+              </.link>
+              <%= if @test_execution && @test_execution.execution_duration_ms do %>
+                <div class="text-gray-500 dark:text-gray-400 pl-1">
+                  {@test_execution.execution_duration_ms}ms
+                </div>
+              <% end %>
+            </div>
+          <% end %>
         <% end %>
-      <% end %>
       <% else %>
         <%!-- Search view - simple indicator without loading details --%>
         <div class="flex flex-col gap-0.5 text-xs">
@@ -2313,8 +2310,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.icon
               name={if @test_assertion_failed, do: "hero-x-circle", else: "hero-beaker"}
               class="w-3 h-3 mr-1"
-            />
-            Test
+            /> Test
           </span>
         </div>
       <% end %>
@@ -2442,7 +2438,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       Request Assertions:
                     </span>
                     <span class="text-xs text-gray-500 dark:text-gray-400">
-                      {Map.get(@test_execution.assertion_results, "passed_count", 0)} passed, {Map.get(@test_execution.assertion_results, "failed_count", 0)} failed
+                      {Map.get(@test_execution.assertion_results, "passed_count", 0)} passed, {Map.get(
+                        @test_execution.assertion_results,
+                        "failed_count",
+                        0
+                      )} failed
                     </span>
                   </div>
                   <%= for result <- @test_execution.assertion_results["assertions"] do %>
@@ -3122,5 +3122,4 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </div>
     """
   end
-
 end

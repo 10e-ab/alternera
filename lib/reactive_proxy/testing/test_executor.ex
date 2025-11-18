@@ -475,7 +475,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     end
   end
 
-  defp evaluate_request_assertions(test, request, assertion_structure) when is_map(assertion_structure) do
+  defp evaluate_request_assertions(test, request, assertion_structure)
+       when is_map(assertion_structure) do
     # This is an AssertionBuilder structure with combinator, assertions, groups
     # Flatten it to a simple list of assertions
     flat_assertions = flatten_assertion_structure(assertion_structure)
@@ -523,32 +524,34 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           nil
       end
 
-    if is_nil(evaluator_module) do
-      {:failed,
-       %{
-         type: assertion_type,
-         operator: Map.get(assertion, "operator"),
-         reason: "Unknown assertion type: #{assertion_type}"
-       }}
-    else
-      case evaluator_module.evaluate(assertion, request, %{}) do
-        {:ok, message} ->
-          {:passed,
-           %{
-             type: assertion_type,
-             operator: Map.get(assertion, "operator"),
-             message: message
-           }}
+    case evaluator_module do
+      nil ->
+        {:failed,
+         %{
+           type: assertion_type,
+           operator: Map.get(assertion, "operator"),
+           reason: "Unknown assertion type: #{assertion_type}"
+         }}
 
-        {:error, reason} ->
-          {:failed,
-           %{
-             type: assertion_type,
-             operator: Map.get(assertion, "operator"),
-             reason: reason,
-             config: assertion
-           }}
-      end
+      module ->
+        case apply(module, :evaluate, [assertion, request, %{}]) do
+          {:ok, message} ->
+            {:passed,
+             %{
+               type: assertion_type,
+               operator: Map.get(assertion, "operator"),
+               message: message
+             }}
+
+          {:error, reason} ->
+            {:failed,
+             %{
+               type: assertion_type,
+               operator: Map.get(assertion, "operator"),
+               reason: reason,
+               config: assertion
+             }}
+        end
     end
   end
 
@@ -664,43 +667,47 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Format assertion results for storage
   # Convert list of assertion tuples to the same structure as Evaluator returns
   defp format_assertion_results(results) when is_list(results) do
-    formatted_assertions = Enum.map(results, fn
-      {:passed, details} when is_map(details) ->
-        {:ok, %{
-          "type" => "assertion",
-          "assertion_type" => Map.get(details, :type),
-          "operator" => Map.get(details, :operator),
-          "passed" => true,
-          "enabled" => true,
-          "description" => "",
-          "assertion_id" => Ecto.UUID.generate(),
-          "message" => Map.get(details, :message)
-        }}
+    formatted_assertions =
+      Enum.map(results, fn
+        {:passed, details} when is_map(details) ->
+          {:ok,
+           %{
+             "type" => "assertion",
+             "assertion_type" => Map.get(details, :type),
+             "operator" => Map.get(details, :operator),
+             "passed" => true,
+             "enabled" => true,
+             "description" => "",
+             "assertion_id" => Ecto.UUID.generate(),
+             "message" => Map.get(details, :message)
+           }}
 
-      {:failed, details} when is_map(details) ->
-        {:error, %{
-          "type" => "assertion",
-          "assertion_type" => Map.get(details, :type),
-          "operator" => Map.get(details, :operator),
-          "passed" => false,
-          "enabled" => true,
-          "description" => "",
-          "assertion_id" => Ecto.UUID.generate(),
-          "expected" => Map.get(details, :expected),
-          "actual" => Map.get(details, :actual),
-          "reason" => Map.get(details, :reason)
-        }}
+        {:failed, details} when is_map(details) ->
+          {:error,
+           %{
+             "type" => "assertion",
+             "assertion_type" => Map.get(details, :type),
+             "operator" => Map.get(details, :operator),
+             "passed" => false,
+             "enabled" => true,
+             "description" => "",
+             "assertion_id" => Ecto.UUID.generate(),
+             "expected" => Map.get(details, :expected),
+             "actual" => Map.get(details, :actual),
+             "reason" => Map.get(details, :reason)
+           }}
 
-      other ->
-        {:error, %{
-          "type" => "assertion",
-          "passed" => false,
-          "enabled" => true,
-          "description" => "",
-          "assertion_id" => Ecto.UUID.generate(),
-          "error" => inspect(other)
-        }}
-    end)
+        other ->
+          {:error,
+           %{
+             "type" => "assertion",
+             "passed" => false,
+             "enabled" => true,
+             "description" => "",
+             "assertion_id" => Ecto.UUID.generate(),
+             "error" => inspect(other)
+           }}
+      end)
 
     passed_count = Enum.count(formatted_assertions, fn {status, _} -> status == :ok end)
     failed_count = Enum.count(formatted_assertions, fn {status, _} -> status == :error end)

@@ -123,6 +123,7 @@ defmodule ReactiveProxy.Proxy.MockReplay do
       case mock_response.headers do
         nil ->
           %{}
+
         headers when is_map(headers) ->
           # Check if headers are in UI structured format (map values are maps with "name", "value", etc.)
           # or flat format (map values are strings or lists)

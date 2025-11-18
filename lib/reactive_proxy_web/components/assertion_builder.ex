@@ -375,7 +375,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
             />
-          <%!-- Request assertion types (reuse response components) --%>
+            <%!-- Request assertion types (reuse response components) --%>
           <% "request_header" -> %>
             <.response_header_inputs
               path={@path}
@@ -560,6 +560,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp response_header_inputs(assigns) do
     # Generate unique ID for datalist
     assigns = assign(assigns, :datalist_id, "header-list-#{assigns.path}-#{assigns.index}")
+
     ~H"""
     <div>
       <%= if @operator in ["exists", "not_exists"] do %>
@@ -777,6 +778,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp request_query_inputs(assigns) do
     # Generate unique ID for datalist
     assigns = assign(assigns, :datalist_id, "query-list-#{assigns.path}-#{assigns.index}")
+
     ~H"""
     <div>
       <div class="flex items-center gap-2">

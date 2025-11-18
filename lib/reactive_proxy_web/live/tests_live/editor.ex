@@ -12,7 +12,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       exchange_id = Map.get(test, :created_from_request_id)
 
       if exchange_id do
-        case Ash.get(HttpExchange, exchange_id, actor: current_user, authorize?: false, tenant: tenant_id) do
+        case Ash.get(HttpExchange, exchange_id,
+               actor: current_user,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
           {:ok, exchange} ->
             request_headers = Map.get(exchange, :request_headers) || %{}
             response_headers = Map.get(exchange, :response_headers) || %{}
@@ -34,17 +38,58 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             }
 
           error ->
-            Logger.warning("[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}")
-            %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}, request_header_names: [], response_header_names: [], query_param_names: []}
+            Logger.warning(
+              "[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}"
+            )
+
+            %{
+              request_body: "",
+              response_body: "",
+              status_code: nil,
+              method: nil,
+              response_time_ms: nil,
+              request_headers: %{},
+              response_headers: %{},
+              query_params: %{},
+              request_header_names: [],
+              response_header_names: [],
+              query_param_names: []
+            }
         end
       else
         Logger.debug("[TestEditor] No created_from_request_id on test")
-        %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}, request_header_names: [], response_header_names: [], query_param_names: []}
+
+        %{
+          request_body: "",
+          response_body: "",
+          status_code: nil,
+          method: nil,
+          response_time_ms: nil,
+          request_headers: %{},
+          response_headers: %{},
+          query_params: %{},
+          request_header_names: [],
+          response_header_names: [],
+          query_param_names: []
+        }
       end
     rescue
       e ->
         Logger.error("[TestEditor] Error fetching exchange data: #{inspect(e)}")
-        %{request_body: "", response_body: "", status_code: nil, method: nil, response_time_ms: nil, request_headers: %{}, response_headers: %{}, query_params: %{}, request_header_names: [], response_header_names: [], query_param_names: []}
+
+        %{
+          request_body: "",
+          response_body: "",
+          status_code: nil,
+          method: nil,
+          response_time_ms: nil,
+          request_headers: %{},
+          response_headers: %{},
+          query_params: %{},
+          request_header_names: [],
+          response_header_names: [],
+          query_param_names: []
+        }
     end
   end
 
@@ -253,45 +298,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp convert_headers_to_flat_map(_), do: %{}
 
-  # Get request assertions from test
-  defp get_request_assertions(test) do
-    assertions = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions, "request", [])
-
-    cond do
-      is_list(request_assertions) ->
-        request_assertions
-
-      is_map(request_assertions) ->
-        # Convert map to list, sorting by keys to maintain order
-        request_assertions
-        |> Enum.sort_by(fn {k, _v} -> k end)
-        |> Enum.map(fn {_k, v} -> v end)
-        |> Enum.filter(&is_map/1)
-
-      true ->
-        []
-    end
-  end
-
-  # Get operators for assertion type
-  defp get_operators_for_type("request_header"),
-    do: ["exists", "absent", "equals", "contains", "matches"]
-
-  defp get_operators_for_type("request_body"),
-    do: ["equals", "contains", "matches", "json_path_equals", "json_schema"]
-
-  defp get_operators_for_type("request_method"), do: ["equals", "one_of"]
-  defp get_operators_for_type("request_query"), do: ["exists", "absent", "equals", "contains"]
-  defp get_operators_for_type(_), do: ["equals"]
-
-  # Human-readable labels for assertion types
-  defp assertion_type_label("request_header"), do: "Request Header"
-  defp assertion_type_label("request_body"), do: "Request Body"
-  defp assertion_type_label("request_method"), do: "Request Method"
-  defp assertion_type_label("request_query"), do: "Request Query Parameter"
-  defp assertion_type_label(_), do: "Unknown"
-
   # Validate all response headers
   # Returns :ok if all headers are valid, or {:error, [invalid_header_names]} if any are invalid
   defp validate_response_headers(headers) when is_map(headers) do
@@ -438,7 +444,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     )
 
     # Get exchange data for autocomplete
-    exchange_data = get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
+    exchange_data =
+      get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
 
     socket = assign(socket, :exchange_data, exchange_data)
 
@@ -483,53 +490,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end
 
     {:noreply, socket}
-  end
-
-  # Normalize request assertion from form data
-  defp normalize_request_assertion(assertion) do
-    assertion_type = Map.get(assertion, "type")
-
-    # Handle one_of operator value (comma-separated string to list)
-    assertion =
-      if Map.get(assertion, "operator") == "one_of" do
-        value = Map.get(assertion, "value", "")
-
-        list_value =
-          if is_binary(value) do
-            value
-            |> String.split(",")
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-          else
-            value
-          end
-
-        Map.put(assertion, "value", list_value)
-      else
-        assertion
-      end
-
-    # Handle json_schema operator (parse JSON string to map)
-    assertion =
-      if Map.get(assertion, "operator") == "json_schema" do
-        schema = Map.get(assertion, "schema", "{}")
-
-        parsed_schema =
-          if is_binary(schema) do
-            case Jason.decode(schema) do
-              {:ok, decoded} -> decoded
-              _ -> %{}
-            end
-          else
-            schema
-          end
-
-        Map.put(assertion, "schema", parsed_schema)
-      else
-        assertion
-      end
-
-    assertion
   end
 
   # Response header event handlers
@@ -1028,7 +988,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
               # Refresh exchange data for autocomplete
               exchange_data =
-                get_exchange_data(updated_test, socket.assigns.tenant_id, socket.assigns.current_user)
+                get_exchange_data(
+                  updated_test,
+                  socket.assigns.tenant_id,
+                  socket.assigns.current_user
+                )
 
               Logger.info("[TestEditor] Updated exchange link to #{valid_uuid}")
 
@@ -1118,7 +1082,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           {:noreply, assign(socket, :test, updated_test)}
 
         {:error, error} ->
-          Logger.error("[TestEditor] Failed to fetch exchange for repopulation: #{inspect(error)}")
+          Logger.error(
+            "[TestEditor] Failed to fetch exchange for repopulation: #{inspect(error)}"
+          )
+
           {:noreply, socket}
       end
     else
@@ -1150,9 +1117,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       # Add new assertion with default values based on request vs response
       # Populate with actual data from the linked request/exchange
-      exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+      exchange_data =
+        get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
 
-      Logger.debug("[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body || "")} bytes, response_body: #{String.length(exchange_data.response_body || "")} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}")
+      Logger.debug(
+        "[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body || "")} bytes, response_body: #{String.length(exchange_data.response_body || "")} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}"
+      )
 
       new_assertion =
         if is_request_assertion_path?(path) do
@@ -1432,7 +1402,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       assertion = Enum.at(current_assertions, index)
 
       # Get exchange data to populate defaults with actual values
-      exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+      exchange_data =
+        get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
 
       # Update type and reset operator/value to defaults for the new type (using exchange data)
       {default_operator, default_value} = get_defaults_for_type(type, exchange_data)
@@ -1605,31 +1576,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       assertion = Enum.at(current_assertions, index)
 
       # Get exchange data to lookup header/query param value
-      exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+      exchange_data =
+        get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
 
       # Determine the type of assertion and lookup the value
       assertion_type = Map.get(assertion, "type")
 
-      lookup_value = case assertion_type do
-        "request_header" ->
-          # Look up request header (case-insensitive)
-          Enum.find_value(exchange_data.request_headers, "", fn {key, value} ->
-            if String.downcase(key) == String.downcase(header_name), do: value
-          end)
+      lookup_value =
+        case assertion_type do
+          "request_header" ->
+            # Look up request header (case-insensitive)
+            Enum.find_value(exchange_data.request_headers, "", fn {key, value} ->
+              if String.downcase(key) == String.downcase(header_name), do: value
+            end)
 
-        "response_header" ->
-          # Look up response header (case-insensitive)
-          Enum.find_value(exchange_data.response_headers, "", fn {key, value} ->
-            if String.downcase(key) == String.downcase(header_name), do: value
-          end)
+          "response_header" ->
+            # Look up response header (case-insensitive)
+            Enum.find_value(exchange_data.response_headers, "", fn {key, value} ->
+              if String.downcase(key) == String.downcase(header_name), do: value
+            end)
 
-        "request_query" ->
-          # Look up query parameter (case-sensitive for query params)
-          Map.get(exchange_data.query_params, header_name, "")
+          "request_query" ->
+            # Look up query parameter (case-sensitive for query params)
+            Map.get(exchange_data.query_params, header_name, "")
 
-        _ ->
-          ""
-      end
+          _ ->
+            ""
+        end
 
       updated_assertion =
         assertion
@@ -1776,6 +1749,51 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Helper functions for assertion path navigation
 
+  # Normalize request assertion from form data
+  defp normalize_request_assertion(assertion) do
+    # Handle one_of operator value (comma-separated string to list)
+    assertion =
+      if Map.get(assertion, "operator") == "one_of" do
+        value = Map.get(assertion, "value", "")
+
+        list_value =
+          if is_binary(value) do
+            value
+            |> String.split(",")
+            |> Enum.map(&String.trim/1)
+            |> Enum.reject(&(&1 == ""))
+          else
+            value
+          end
+
+        Map.put(assertion, "value", list_value)
+      else
+        assertion
+      end
+
+    # Handle json_schema operator (parse JSON string to map)
+    assertion =
+      if Map.get(assertion, "operator") == "json_schema" do
+        schema = Map.get(assertion, "schema", "{}")
+
+        parsed_schema =
+          if is_binary(schema) do
+            case Jason.decode(schema) do
+              {:ok, decoded} -> decoded
+              _ -> %{}
+            end
+          else
+            schema
+          end
+
+        Map.put(assertion, "schema", parsed_schema)
+      else
+        assertion
+      end
+
+    assertion
+  end
+
   defp get_in_path(assertions, ""), do: assertions
 
   defp get_in_path(assertions, path) do
@@ -1830,13 +1848,26 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     default_value = exchange_data.response_time_ms || 500
     {"less_than", default_value}
   end
-  defp get_defaults_for_type("response_status", exchange_data), do: {"equals", to_string(exchange_data.status_code || 200)}
-  defp get_defaults_for_type("status_code", exchange_data), do: {"equals", to_string(exchange_data.status_code || 200)}
+
+  defp get_defaults_for_type("response_status", exchange_data),
+    do: {"equals", to_string(exchange_data.status_code || 200)}
+
+  defp get_defaults_for_type("status_code", exchange_data),
+    do: {"equals", to_string(exchange_data.status_code || 200)}
+
   defp get_defaults_for_type("response_header", _exchange_data), do: {"equals", ""}
-  defp get_defaults_for_type("response_body", exchange_data), do: {"equals", exchange_data.response_body || ""}
+
+  defp get_defaults_for_type("response_body", exchange_data),
+    do: {"equals", exchange_data.response_body || ""}
+
   defp get_defaults_for_type("request_header", _exchange_data), do: {"equals", ""}
-  defp get_defaults_for_type("request_body", exchange_data), do: {"equals", exchange_data.request_body || ""}
-  defp get_defaults_for_type("request_method", exchange_data), do: {"equals", exchange_data.method || "GET"}
+
+  defp get_defaults_for_type("request_body", exchange_data),
+    do: {"equals", exchange_data.request_body || ""}
+
+  defp get_defaults_for_type("request_method", exchange_data),
+    do: {"equals", exchange_data.method || "GET"}
+
   defp get_defaults_for_type("request_query", _exchange_data), do: {"equals", ""}
   defp get_defaults_for_type(_, _exchange_data), do: {"equals", ""}
 
@@ -2582,9 +2613,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         />
                         <datalist id={"condition-header-list-#{key}"}>
                           <option
-                            :for={
-                              header_name <- Map.get(@exchange_data, :request_header_names, [])
-                            }
+                            :for={header_name <- Map.get(@exchange_data, :request_header_names, [])}
                             value={header_name}
                           >
                           </option>
