@@ -1,0 +1,559 @@
+defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Testing.Assertions.RequestBodyAssertion
+
+  describe "evaluate/3 with equals operator" do
+    test "passes when body matches exactly" do
+      config = %{"operator" => "equals", "value" => "test body"}
+      request = %{body: "test body"}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert message =~ "matches expected value"
+    end
+
+    test "is case-sensitive for exact matching" do
+      config = %{"operator" => "equals", "value" => "Test Body"}
+      request = %{body: "test body"}
+
+      assert {:error, _reason} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with whitespace in body" do
+      config = %{"operator" => "equals", "value" => "test\n  body"}
+      request = %{body: "test\n  body"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with JSON when normalize_json is false" do
+      json_body = ~s({"name":"John","age":30})
+      config = %{"operator" => "equals", "value" => json_body, "normalize_json" => false}
+      request = %{body: json_body}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with JSON normalization for equivalent JSON" do
+      config = %{
+        "operator" => "equals",
+        "value" => ~s({"name": "John", "age": 30}),
+        "normalize_json" => true
+      }
+
+      request = %{body: ~s({"age":30,"name":"John"})}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert message =~ "normalized"
+    end
+
+    test "passes with JSON normalization ignoring whitespace" do
+      config = %{
+        "operator" => "equals",
+        "value" => ~s({"name":"John","age":30}),
+        "normalize_json" => true
+      }
+
+      request = %{body: "{\n  \"name\": \"John\",\n  \"age\": 30\n}"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "fails when body does not match" do
+      config = %{"operator" => "equals", "value" => "expected body"}
+      request = %{body: "actual body"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "does not match"
+    end
+
+    test "fails when body is empty" do
+      config = %{"operator" => "equals", "value" => "expected"}
+      request = %{body: ""}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "not available or empty"
+    end
+
+    test "fails when body is nil" do
+      config = %{"operator" => "equals", "value" => "expected"}
+      request = %{body: nil}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "not available or empty"
+    end
+
+    test "fails when value is not provided" do
+      config = %{"operator" => "equals"}
+      request = %{body: "test"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "value is required"
+    end
+
+    test "fails with invalid JSON when normalize_json is true" do
+      config = %{
+        "operator" => "equals",
+        "value" => "not valid json",
+        "normalize_json" => true
+      }
+
+      request = %{body: "also not json"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "Invalid JSON"
+    end
+  end
+
+  describe "evaluate/3 with contains operator" do
+    test "passes when body contains substring" do
+      config = %{"operator" => "contains", "value" => "test"}
+      request = %{body: "this is a test body"}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert message =~ "contains"
+      assert message =~ "test"
+    end
+
+    test "is case-sensitive for substring matching" do
+      config = %{"operator" => "contains", "value" => "Test"}
+      request = %{body: "this is a test body"}
+
+      assert {:error, _reason} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with substring at start" do
+      config = %{"operator" => "contains", "value" => "start"}
+      request = %{body: "start of the body"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with substring at end" do
+      config = %{"operator" => "contains", "value" => "end"}
+      request = %{body: "body at the end"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes when checking for JSON field" do
+      config = %{"operator" => "contains", "value" => ~s("email")}
+      request = %{body: ~s({"name":"John","email":"john@example.com"})}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "fails when body does not contain substring" do
+      config = %{"operator" => "contains", "value" => "missing"}
+      request = %{body: "this is a test body"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "does not contain"
+      assert reason =~ "missing"
+    end
+
+    test "fails when value is not provided" do
+      config = %{"operator" => "contains"}
+      request = %{body: "test"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "value is required"
+    end
+
+    test "fails when value is not a string" do
+      config = %{"operator" => "contains", "value" => 123}
+      request = %{body: "test"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "must be a string"
+    end
+  end
+
+  describe "evaluate/3 with matches operator" do
+    test "passes when body matches regex pattern" do
+      config = %{"operator" => "matches", "value" => "test.*body"}
+      request = %{body: "this is a test body"}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert message =~ "matches pattern"
+    end
+
+    test "passes with complex regex pattern" do
+      config = %{"operator" => "matches", "value" => ~s("id":\\s*\\d+)}
+      request = %{body: ~s({"id": 123, "name": "John"})}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with email validation pattern" do
+      config = %{
+        "operator" => "matches",
+        "value" => "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
+      }
+
+      request = %{body: "Contact: user@example.com"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "fails when body does not match pattern" do
+      config = %{"operator" => "matches", "value" => "^exact$"}
+      request = %{body: "not exact at all"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "does not match"
+    end
+
+    test "fails with invalid regex pattern" do
+      config = %{"operator" => "matches", "value" => "[invalid(regex"}
+      request = %{body: "test"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "Invalid regex"
+    end
+
+    test "fails when value is not provided" do
+      config = %{"operator" => "matches"}
+      request = %{body: "test"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "value is required"
+    end
+  end
+
+  describe "evaluate/3 with json_path_equals operator" do
+    test "passes when JSONPath value matches expected" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.name",
+        "value" => "John"
+      }
+
+      request = %{body: ~s({"name":"John","age":30})}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert message =~ "JSONPath"
+      assert message =~ "matches"
+    end
+
+    test "passes with nested JSONPath" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.user.role",
+        "value" => "admin"
+      }
+
+      request = %{body: ~s({"user":{"name":"John","role":"admin"}})}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with array access" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.users[0].name",
+        "value" => "John"
+      }
+
+      request = %{body: ~s({"users":[{"name":"John"},{"name":"Jane"}]})}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with numeric value" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.age",
+        "value" => "30"
+      }
+
+      request = %{body: ~s({"name":"John","age":30})}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "fails when JSONPath value does not match" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.name",
+        "value" => "Jane"
+      }
+
+      request = %{body: ~s({"name":"John","age":30})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "John"
+      assert reason =~ "Jane"
+    end
+
+    test "fails when JSONPath does not match any values" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.missing",
+        "value" => "value"
+      }
+
+      request = %{body: ~s({"name":"John"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "did not match any values"
+    end
+
+    test "fails when body is not valid JSON" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.name",
+        "value" => "John"
+      }
+
+      request = %{body: "not json"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "not valid JSON"
+    end
+
+    test "fails when path is not provided" do
+      config = %{
+        "operator" => "json_path_equals",
+        "value" => "John"
+      }
+
+      request = %{body: ~s({"name":"John"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "path is required"
+    end
+
+    test "fails when value is not provided" do
+      config = %{
+        "operator" => "json_path_equals",
+        "path" => "$.name"
+      }
+
+      request = %{body: ~s({"name":"John"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "value is required"
+    end
+  end
+
+  describe "evaluate/3 with json_schema operator" do
+    test "passes when body matches schema" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{
+          "type" => "object",
+          "properties" => %{
+            "name" => %{"type" => "string"},
+            "age" => %{"type" => "number"}
+          },
+          "required" => ["name"]
+        }
+      }
+
+      request = %{body: ~s({"name":"John","age":30})}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert message =~ "validates against JSON Schema"
+    end
+
+    test "passes with complex nested schema" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{
+          "type" => "object",
+          "properties" => %{
+            "user" => %{
+              "type" => "object",
+              "properties" => %{
+                "name" => %{"type" => "string"},
+                "email" => %{"type" => "string", "format" => "email"}
+              },
+              "required" => ["name", "email"]
+            }
+          }
+        }
+      }
+
+      request = %{body: ~s({"user":{"name":"John","email":"john@example.com"}})}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "passes with array schema" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "properties" => %{
+              "id" => %{"type" => "number"}
+            }
+          }
+        }
+      }
+
+      request = %{body: ~s([{"id":1},{"id":2}])}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "fails when body does not match schema" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{
+          "type" => "object",
+          "properties" => %{
+            "age" => %{"type" => "number"}
+          },
+          "required" => ["age"]
+        }
+      }
+
+      request = %{body: ~s({"name":"John"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "Schema validation failed"
+    end
+
+    test "fails when body type does not match schema" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{
+          "type" => "object",
+          "properties" => %{
+            "age" => %{"type" => "number"}
+          }
+        }
+      }
+
+      request = %{body: ~s({"age":"not a number"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "Schema validation failed"
+    end
+
+    test "fails when body is not valid JSON" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{"type" => "object"}
+      }
+
+      request = %{body: "not json"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "not valid JSON"
+    end
+
+    test "fails when schema is not provided" do
+      config = %{"operator" => "json_schema"}
+      request = %{body: ~s({"name":"John"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "schema is required"
+    end
+
+    test "fails when schema is not a map" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => "not a schema"
+      }
+
+      request = %{body: ~s({"name":"John"})}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "schema must be a map"
+    end
+  end
+
+  describe "evaluate/3 with invalid configuration" do
+    test "defaults to equals operator when not specified" do
+      config = %{"value" => "test"}
+      request = %{body: "test"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "fails with unknown operator" do
+      config = %{"operator" => "unknown", "value" => "test"}
+      request = %{body: "test"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "Unknown operator"
+    end
+  end
+
+  describe "supported_operators/0" do
+    test "returns list of supported operators" do
+      operators = RequestBodyAssertion.supported_operators()
+      assert "equals" in operators
+      assert "contains" in operators
+      assert "matches" in operators
+      assert "json_path_equals" in operators
+      assert "json_schema" in operators
+      assert length(operators) == 5
+    end
+  end
+
+  describe "body field detection" do
+    test "reads from :body field" do
+      config = %{"operator" => "equals", "value" => "test"}
+      request = %{body: "test"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "reads from :text_body field" do
+      config = %{"operator" => "equals", "value" => "test"}
+      request = %{text_body: "test"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "reads from :request_text_body field" do
+      config = %{"operator" => "equals", "value" => "test"}
+      request = %{request_text_body: "test"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "prioritizes :request_text_body over :text_body" do
+      config = %{"operator" => "equals", "value" => "priority"}
+      request = %{request_text_body: "priority", text_body: "other"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+  end
+
+  describe "edge cases" do
+    test "handles empty JSON object" do
+      config = %{"operator" => "equals", "value" => "{}", "normalize_json" => true}
+      request = %{body: "{}"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "handles empty JSON array" do
+      config = %{"operator" => "equals", "value" => "[]", "normalize_json" => true}
+      request = %{body: "[]"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "handles multiline string body" do
+      body = "line1\nline2\nline3"
+      config = %{"operator" => "contains", "value" => "line2"}
+      request = %{body: body}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+
+    test "handles special characters in body" do
+      config = %{"operator" => "contains", "value" => "$special.chars"}
+      request = %{body: "body with $special.chars included"}
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
+    end
+  end
+end
