@@ -150,6 +150,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:rate_limit_stats, rate_limit_stats)
       |> assign(:current_uri, current_uri)
       |> assign(:url_params, url_params)
+      |> assign(:return_to, current_uri)
       |> assign(:last_request_id, get_last_request_id(exchanges))
       |> assign(:expanded_rows, MapSet.new())
       |> stream_configure(:http_exchanges,
@@ -495,6 +496,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:filter_form, to_form(filters))
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
+        |> assign(:return_to, current_uri)
         |> assign(:expanded_rows, MapSet.new())
         |> assign(:recorded_page, 1)
         |> assign(:recorded_total_count, total_count)
@@ -520,6 +522,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:active_tab, new_tab)
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
+        |> assign(:return_to, current_uri)
         |> load_tab_data(new_tab)
       else
         socket
@@ -560,6 +563,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
+        |> assign(:return_to, current_uri)
         |> assign(:errors_page, 1)
         |> assign(:errors_total_count, error_total_count)
         |> stream(:error_exchanges, errors, reset: true)
@@ -3825,7 +3829,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             enabled: true,
             type: test_type,
             priority: 100,
-            method: exchange.method || "GET",
             # Start with no conditions, we'll add them after creation
             conditions: %{},
             request_headers: exchange.request_headers,
@@ -3862,10 +3865,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  authorize?: true
                ) do
             {:ok, created_test} ->
-              # Build conditions: URL + any reactive-proxy-* headers
-              # Start with URL condition
+              # Build conditions: method + URL + any reactive-proxy-* headers
               base_conditions = %{
                 "0" => %{
+                  "type" => "method",
+                  "operator" => "equals",
+                  "value" => exchange.method || "GET"
+                },
+                "1" => %{
                   "type" => "url",
                   "operator" => "equals_without_query",
                   "pattern" => exchange.url || "/"
@@ -3880,7 +3887,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 |> Enum.filter(fn {key, _value} ->
                   String.downcase(key) |> String.starts_with?("reactive-proxy-")
                 end)
-                |> Enum.with_index(1)
+                |> Enum.with_index(2)
                 |> Enum.map(fn {{key, value}, index} ->
                   {Integer.to_string(index),
                    %{
@@ -3913,13 +3920,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                   test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
                   message = "#{test_type_name} created with #{condition_desc}"
 
+                  # Build return URL to come back to current monitor view
+                  return_to = build_current_uri(socket.assigns.url_params)
+
+                  edit_url =
+                    "/tests/#{updated_test.id}/edit?return_to=#{URI.encode_www_form(return_to)}"
+
                   socket =
                     socket
                     |> put_flash(:info, message)
                     |> push_event("notification", %{
                       type: "success",
                       message: message,
-                      link: "/tests/#{updated_test.id}/edit",
+                      link: edit_url,
                       link_text: "Edit #{String.downcase(test_type_name)}",
                       duration: 10000
                     })

@@ -714,723 +714,739 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       <% end %>
 
       <form phx-target={@myself} phx-change="validate" phx-submit="save" class="space-y-4">
-        <div>
-          <label
-            for="rule_name"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Name
-          </label>
-          <input
-            type="text"
-            id="rule_name"
-            name="routing_rule[name]"
-            value={@form[:name].value}
-            required
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            placeholder="Enter rule name"
-          />
-        </div>
-
-        <div>
-          <label
-            for="rule_description"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Description (Optional)
-          </label>
-          <textarea
-            id="rule_description"
-            name="routing_rule[description]"
-            rows="2"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            placeholder="Enter rule description"
-          >{@form[:description].value}</textarea>
-        </div>
-
-        <div>
-          <label
-            for="rule_host_pattern"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Host Pattern
-          </label>
-          <input
-            type="text"
-            id="rule_host_pattern"
-            name="routing_rule[host_pattern]"
-            value={@form[:host_pattern].value}
-            required
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            placeholder="*.example.com or localhost:8082"
-          />
-        </div>
-
-        <div>
-          <label
-            for="rule_priority"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Priority (lower = higher priority)
-          </label>
-          <input
-            type="number"
-            id="rule_priority"
-            name="routing_rule[priority]"
-            value={@form[:priority].value}
-            min="1"
-            max="1000"
-            required
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            placeholder="100"
-          />
-        </div>
-
-        <.input
-          field={@form[:enabled]}
-          type="checkbox"
-          label="Enabled"
-        />
-
-        <div>
-          <.input
-            field={@form[:continue]}
-            type="checkbox"
-            label="Continue Processing"
-          />
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            When enabled, matching rules with lower priority will also be evaluated and applied
-          </p>
-        </div>
-
-        <%!-- Configuration Overrides Section --%>
-        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-            Configuration Overrides (Optional)
-          </h4>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
-            Override tenant-level settings for requests matching this rule
-          </p>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <%!-- Two-column layout --%>
+        <div class="grid grid-cols-2 gap-6">
+          <%!-- Left Column: Basic Fields + Conditions --%>
+          <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Retry Policy
-              </label>
-              <select
-                name="routing_rule[metadata][retry_policy]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              <label
+                for="rule_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
               >
-                <option value="">Use Tenant Default</option>
-                <option
-                  value="disabled"
-                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "disabled"}
-                >
-                  Disabled - No retry
-                </option>
-                <option
-                  value="safe"
-                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "safe"}
-                >
-                  Safe - GET/HEAD only
-                </option>
-                <option
-                  value="idempotent"
-                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "idempotent"}
-                >
-                  Idempotent - Standard methods
-                </option>
-                <option
-                  value="all_methods"
-                  selected={Map.get(@rule.metadata || %{}, "retry_policy") == "all_methods"}
-                >
-                  All Methods - Including POST/PATCH
-                </option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Timeout (milliseconds)
+                Name
               </label>
               <input
-                type="number"
-                name="routing_rule[metadata][timeout_ms]"
-                value={Map.get(@rule.metadata || %{}, "timeout_ms") || ""}
-                min="1000"
-                max="600000"
-                placeholder="Leave empty for tenant default"
+                type="text"
+                id="rule_name"
+                name="routing_rule[name]"
+                value={@form[:name].value}
+                required
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="Enter rule name"
               />
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Protocol Preference
-              </label>
-              <select
-                name="routing_rule[metadata][protocol_preference]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              <label
+                for="rule_description"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
               >
-                <option value="">Use Tenant Default</option>
-                <option
-                  value="http1_only"
-                  selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "http1_only"}
-                >
-                  HTTP/1.1 Only
-                </option>
-                <option
-                  value="prefer_http2"
-                  selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "prefer_http2"}
-                >
-                  Prefer HTTP/2
-                </option>
-                <option
-                  value="auto"
-                  selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "auto"}
-                >
-                  Auto
-                </option>
-              </select>
+                Description (Optional)
+              </label>
+              <textarea
+                id="rule_description"
+                name="routing_rule[description]"
+                rows="2"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="Enter rule description"
+              >{@form[:description].value}</textarea>
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                WebSocket Support
-              </label>
-              <select
-                name="routing_rule[metadata][websocket_enabled]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              <label
+                for="rule_host_pattern"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
               >
-                <option value="">Use Tenant Default</option>
-                <option
-                  value="true"
-                  selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "true"}
-                >
-                  Enabled
-                </option>
-                <option
-                  value="false"
-                  selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "false"}
-                >
-                  Disabled
-                </option>
-              </select>
+                Host Pattern
+              </label>
+              <input
+                type="text"
+                id="rule_host_pattern"
+                name="routing_rule[host_pattern]"
+                value={@form[:host_pattern].value}
+                required
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="*.example.com or localhost:8082"
+              />
             </div>
-          </div>
-        </div>
 
-        <%!-- Conditions Section --%>
-        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-          <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
-            <select
-              phx-change="add_condition"
-              phx-target={@myself}
-              name="condition_type"
-              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="">Add condition...</option>
-              <option value="path">Path Pattern</option>
-              <option value="method">Method</option>
-              <option value="protocol">Protocol</option>
-              <option value="headers">Headers</option>
-              <option value="query">Query Parameters</option>
-              <option value="port">Port</option>
-            </select>
-          </div>
+            <div>
+              <label
+                for="rule_priority"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Priority (lower = higher priority)
+              </label>
+              <input
+                type="number"
+                id="rule_priority"
+                name="routing_rule[priority]"
+                value={@form[:priority].value}
+                min="1"
+                max="1000"
+                required
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="100"
+              />
+            </div>
 
-          <div class="space-y-2">
-            <div
-              :for={{key, condition} <- Map.get(@rule, :conditions, %{})}
-              class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
-            >
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                  <%= case condition["type"] do %>
-                    <% "path" -> %>
-                      Path Pattern
-                    <% "method" -> %>
-                      Method
-                    <% "protocol" -> %>
-                      Protocol
-                    <% "headers" -> %>
-                      Headers
-                    <% "query" -> %>
-                      Query Parameters
-                    <% "port" -> %>
-                      Port
-                    <% _ -> %>
-                      {condition["type"] || "Condition"}
-                  <% end %>
-                </span>
-                <button
-                  type="button"
-                  phx-click="remove_condition"
-                  phx-value-key={key}
+            <.input
+              field={@form[:enabled]}
+              type="checkbox"
+              label="Enabled"
+            />
+
+            <div>
+              <.input
+                field={@form[:continue]}
+                type="checkbox"
+                label="Continue Processing"
+              />
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                When enabled, matching rules with lower priority will also be evaluated and applied
+              </p>
+            </div>
+
+            <%!-- Conditions Section --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
+                <select
+                  phx-change="add_condition"
                   phx-target={@myself}
-                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                  name="condition_type"
+                  class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
-                  <.icon name="hero-trash" class="h-3 w-3" />
-                </button>
+                  <option value="">Add condition...</option>
+                  <option value="path">Path Pattern</option>
+                  <option value="method">Method</option>
+                  <option value="protocol">Protocol</option>
+                  <option value="headers">Headers</option>
+                  <option value="query">Query Parameters</option>
+                  <option value="port">Port</option>
+                </select>
               </div>
 
-              <%= case condition["type"] do %>
-                <% "method" -> %>
-                  <div class="flex flex-wrap gap-2">
-                    <div
-                      :for={method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]}
-                      class="flex items-center"
+              <div class="space-y-2">
+                <div
+                  :for={{key, condition} <- Map.get(@rule, :conditions, %{})}
+                  class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                >
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                      <%= case condition["type"] do %>
+                        <% "path" -> %>
+                          Path Pattern
+                        <% "method" -> %>
+                          Method
+                        <% "protocol" -> %>
+                          Protocol
+                        <% "headers" -> %>
+                          Headers
+                        <% "query" -> %>
+                          Query Parameters
+                        <% "port" -> %>
+                          Port
+                        <% _ -> %>
+                          {condition["type"] || "Condition"}
+                      <% end %>
+                    </span>
+                    <button
+                      type="button"
+                      phx-click="remove_condition"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                     >
-                      <label class="flex items-center cursor-pointer">
-                        <input
-                          type="radio"
-                          name={"method_condition_#{key}"}
-                          value={method}
-                          checked={Map.get(condition, "value") == method}
-                          phx-click="update_condition"
-                          phx-value-key={key}
-                          phx-value-field="value"
-                          phx-value-value={method}
-                          phx-target={@myself}
-                          class="mr-1"
-                        />
-                        <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
-                      </label>
-                    </div>
+                      <.icon name="hero-trash" class="h-3 w-3" />
+                    </button>
                   </div>
-                <% "protocol" -> %>
-                  <div class="flex items-center space-x-2">
-                    <label class="flex items-center">
+
+                  <%= case condition["type"] do %>
+                    <% "method" -> %>
+                      <div class="flex flex-wrap gap-2">
+                        <div
+                          :for={
+                            method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+                          }
+                          class="flex items-center"
+                        >
+                          <label class="flex items-center cursor-pointer">
+                            <input
+                              type="radio"
+                              name={"method_condition_#{key}"}
+                              value={method}
+                              checked={Map.get(condition, "value") == method}
+                              phx-click="update_condition"
+                              phx-value-key={key}
+                              phx-value-field="value"
+                              phx-value-value={method}
+                              phx-target={@myself}
+                              class="mr-1"
+                            />
+                            <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                          </label>
+                        </div>
+                      </div>
+                    <% "protocol" -> %>
+                      <div class="flex items-center space-x-2">
+                        <label class="flex items-center">
+                          <input
+                            type="radio"
+                            name={"protocol_condition_#{key}"}
+                            value="http"
+                            checked={Map.get(condition, "value") == "http"}
+                            phx-click="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="value"
+                            phx-value-value="http"
+                            phx-target={@myself}
+                            class="mr-1"
+                          /> HTTP
+                        </label>
+                        <label class="flex items-center">
+                          <input
+                            type="radio"
+                            name={"protocol_condition_#{key}"}
+                            value="https"
+                            checked={Map.get(condition, "value") == "https"}
+                            phx-click="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="value"
+                            phx-value-value="https"
+                            phx-target={@myself}
+                            class="mr-1"
+                          /> HTTPS
+                        </label>
+                      </div>
+                    <% "path" -> %>
+                      <div>
+                        <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                          Pattern & Operator
+                        </div>
+                        <div class="flex space-x-2">
+                          <input
+                            type="text"
+                            phx-blur="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="pattern"
+                            phx-target={@myself}
+                            value={Map.get(condition, "pattern", "")}
+                            placeholder="e.g., /api/* or /erp-sapi/v1/ping"
+                            class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                          <select
+                            name={"operator_#{key}"}
+                            phx-change="update_condition_operator"
+                            phx-target={@myself}
+                            value={Map.get(condition, "operator", "equals")}
+                            class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >
+                            <option
+                              value="equals"
+                              selected={Map.get(condition, "operator") == "equals"}
+                            >
+                              Equals
+                            </option>
+                            <option
+                              value="starts_with"
+                              selected={Map.get(condition, "operator") == "starts_with"}
+                            >
+                              Starts with
+                            </option>
+                            <option
+                              value="contains"
+                              selected={Map.get(condition, "operator") == "contains"}
+                            >
+                              Contains
+                            </option>
+                            <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                              Regex
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                    <% "port" -> %>
                       <input
-                        type="radio"
-                        name={"protocol_condition_#{key}"}
-                        value="http"
-                        checked={Map.get(condition, "value") == "http"}
-                        phx-click="update_condition"
+                        type="number"
+                        phx-blur="update_condition"
                         phx-value-key={key}
                         phx-value-field="value"
-                        phx-value-value="http"
                         phx-target={@myself}
-                        class="mr-1"
-                      /> HTTP
-                    </label>
-                    <label class="flex items-center">
-                      <input
-                        type="radio"
-                        name={"protocol_condition_#{key}"}
-                        value="https"
-                        checked={Map.get(condition, "value") == "https"}
-                        phx-click="update_condition"
-                        phx-value-key={key}
-                        phx-value-field="value"
-                        phx-value-value="https"
-                        phx-target={@myself}
-                        class="mr-1"
-                      /> HTTPS
-                    </label>
-                  </div>
-                <% "path" -> %>
-                  <div>
-                    <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
-                      Pattern & Operator
-                    </div>
-                    <div class="flex space-x-2">
+                        value={Map.get(condition, "value", "")}
+                        placeholder="e.g., 8080, 443"
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    <% _ -> %>
                       <input
                         type="text"
                         phx-blur="update_condition"
                         phx-value-key={key}
-                        phx-value-field="pattern"
+                        phx-value-field={
+                          if Map.get(condition, "type") == "port", do: "value", else: "pattern"
+                        }
                         phx-target={@myself}
-                        value={Map.get(condition, "pattern", "")}
-                        placeholder="e.g., /api/* or /erp-sapi/v1/ping"
-                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        value={
+                          Map.get(
+                            condition,
+                            if(Map.get(condition, "type") == "port", do: "value", else: "pattern"),
+                            ""
+                          )
+                        }
+                        placeholder={
+                          case Map.get(condition, "type") do
+                            "headers" -> "e.g., Authorization"
+                            "query" -> "e.g., api_key=*"
+                            _ -> "Pattern"
+                          end
+                        }
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />
-                      <select
-                        name={"operator_#{key}"}
-                        phx-change="update_condition_operator"
-                        phx-target={@myself}
-                        value={Map.get(condition, "operator", "equals")}
-                        class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      >
-                        <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
-                          Equals
-                        </option>
-                        <option
-                          value="starts_with"
-                          selected={Map.get(condition, "operator") == "starts_with"}
-                        >
-                          Starts with
-                        </option>
-                        <option
-                          value="contains"
-                          selected={Map.get(condition, "operator") == "contains"}
-                        >
-                          Contains
-                        </option>
-                        <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
-                          Regex
-                        </option>
-                      </select>
-                    </div>
-                  </div>
-                <% "port" -> %>
+                  <% end %>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <%!-- Right Column: Configuration Overrides + Transformations --%>
+          <div class="space-y-4">
+            <%!-- Configuration Overrides Section --%>
+            <div>
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                Configuration Overrides (Optional)
+              </h4>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
+                Override tenant-level settings for requests matching this rule
+              </p>
+
+              <div class="grid grid-cols-1 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Retry Policy
+                  </label>
+                  <select
+                    name="routing_rule[metadata][retry_policy]"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="">Use Tenant Default</option>
+                    <option
+                      value="disabled"
+                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "disabled"}
+                    >
+                      Disabled - No retry
+                    </option>
+                    <option
+                      value="safe"
+                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "safe"}
+                    >
+                      Safe - GET/HEAD only
+                    </option>
+                    <option
+                      value="idempotent"
+                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "idempotent"}
+                    >
+                      Idempotent - Standard methods
+                    </option>
+                    <option
+                      value="all_methods"
+                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "all_methods"}
+                    >
+                      All Methods - Including POST/PATCH
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Timeout (milliseconds)
+                  </label>
                   <input
                     type="number"
-                    phx-blur="update_condition"
-                    phx-value-key={key}
-                    phx-value-field="value"
-                    phx-target={@myself}
-                    value={Map.get(condition, "value", "")}
-                    placeholder="e.g., 8080, 443"
-                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    name="routing_rule[metadata][timeout_ms]"
+                    value={Map.get(@rule.metadata || %{}, "timeout_ms") || ""}
+                    min="1000"
+                    max="600000"
+                    placeholder="Leave empty for tenant default"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
-                <% _ -> %>
-                  <input
-                    type="text"
-                    phx-blur="update_condition"
-                    phx-value-key={key}
-                    phx-value-field={
-                      if Map.get(condition, "type") == "port", do: "value", else: "pattern"
-                    }
-                    phx-target={@myself}
-                    value={
-                      Map.get(
-                        condition,
-                        if(Map.get(condition, "type") == "port", do: "value", else: "pattern"),
-                        ""
-                      )
-                    }
-                    placeholder={
-                      case Map.get(condition, "type") do
-                        "headers" -> "e.g., Authorization"
-                        "query" -> "e.g., api_key=*"
-                        _ -> "Pattern"
-                      end
-                    }
-                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-              <% end %>
+                </div>
+
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Protocol Preference
+                  </label>
+                  <select
+                    name="routing_rule[metadata][protocol_preference]"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="">Use Tenant Default</option>
+                    <option
+                      value="http1_only"
+                      selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "http1_only"}
+                    >
+                      HTTP/1.1 Only
+                    </option>
+                    <option
+                      value="prefer_http2"
+                      selected={
+                        Map.get(@rule.metadata || %{}, "protocol_preference") == "prefer_http2"
+                      }
+                    >
+                      Prefer HTTP/2
+                    </option>
+                    <option
+                      value="auto"
+                      selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "auto"}
+                    >
+                      Auto
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    WebSocket Support
+                  </label>
+                  <select
+                    name="routing_rule[metadata][websocket_enabled]"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="">Use Tenant Default</option>
+                    <option
+                      value="true"
+                      selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "true"}
+                    >
+                      Enabled
+                    </option>
+                    <option
+                      value="false"
+                      selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "false"}
+                    >
+                      Disabled
+                    </option>
+                  </select>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
 
-        <%!-- Request Transformations --%>
-        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-          <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Request Transformations
-            </h4>
-            <select
-              phx-change="add_transformation"
-              phx-target={@myself}
-              name="transformation_type"
-              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="">Add transformation...</option>
-              <option value="protocol">Protocol Rewrite</option>
-              <option value="host">Host Rewrite</option>
-              <option value="headers">Header Manipulation</option>
-              <option value="path">Path Transformation</option>
-              <option value="query">Query Parameters</option>
-            </select>
-          </div>
+            <%!-- Request Transformations --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Request Transformations
+                </h4>
+                <select
+                  phx-change="add_transformation"
+                  phx-target={@myself}
+                  name="transformation_type"
+                  class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="">Add transformation...</option>
+                  <option value="protocol">Protocol Rewrite</option>
+                  <option value="host">Host Rewrite</option>
+                  <option value="headers">Header Manipulation</option>
+                  <option value="path">Path Transformation</option>
+                  <option value="query">Query Parameters</option>
+                </select>
+              </div>
 
-          <div class="space-y-2">
-            <div
-              :for={{key, transformation} <- Map.get(@rule, :request_transformations, %{})}
-              class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
-            >
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+              <div class="space-y-2">
+                <div
+                  :for={{key, transformation} <- Map.get(@rule, :request_transformations, %{})}
+                  class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                >
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                      <%= case transformation["type"] do %>
+                        <% "protocol" -> %>
+                          Protocol Rewrite
+                        <% "rewrite_host" -> %>
+                          Host Rewrite
+                        <% "headers" -> %>
+                          Headers
+                        <% "rewrite" -> %>
+                          Path Rewrite
+                        <% "query" -> %>
+                          Query Parameters
+                        <% _ -> %>
+                          {transformation["type"] || "Transformation"}
+                      <% end %>
+                    </span>
+                    <button
+                      type="button"
+                      phx-click="remove_transformation"
+                      phx-value-type="request"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                    >
+                      <.icon name="hero-trash" class="h-3 w-3" />
+                    </button>
+                  </div>
+
                   <%= case transformation["type"] do %>
                     <% "protocol" -> %>
-                      Protocol Rewrite
+                      <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                        Target Protocol
+                      </div>
+                      <div class="flex items-center space-x-2">
+                        <label class="flex items-center">
+                          <input
+                            type="radio"
+                            name={"protocol_#{key}"}
+                            value="http"
+                            checked={transformation["target_protocol"] == "http"}
+                            phx-click="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="target_protocol"
+                            phx-value-value="http"
+                            phx-target={@myself}
+                            class="mr-1"
+                          /> HTTP
+                        </label>
+                        <label class="flex items-center">
+                          <input
+                            type="radio"
+                            name={"protocol_#{key}"}
+                            value="https"
+                            checked={transformation["target_protocol"] != "http"}
+                            phx-click="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="target_protocol"
+                            phx-value-value="https"
+                            phx-target={@myself}
+                            class="mr-1"
+                          /> HTTPS
+                        </label>
+                      </div>
                     <% "rewrite_host" -> %>
-                      Host Rewrite
-                    <% "headers" -> %>
-                      Headers
+                      <input
+                        type="text"
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="target_host"
+                        phx-target={@myself}
+                        placeholder="Target host (e.g., localhost:8089)"
+                        value={transformation["target_host"] || ""}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
                     <% "rewrite" -> %>
-                      Path Rewrite
+                      <input
+                        type="text"
+                        phx-blur="update_transformation"
+                        phx-value-type="request"
+                        phx-value-key={key}
+                        phx-value-field="new_path"
+                        phx-target={@myself}
+                        placeholder="New path (e.g., /api/v2$1)"
+                        value={transformation["new_path"] || ""}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                    <% "headers" -> %>
+                      <div class="space-y-2">
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Add Headers (JSON format)
+                          </label>
+                          <textarea
+                            phx-blur="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="add"
+                            phx-target={@myself}
+                            placeholder='{"X-Custom": "value", "X-Another": "value2"}'
+                            rows="2"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                          ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                        </div>
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Modify Headers (JSON format - replaces existing values)
+                          </label>
+                          <textarea
+                            phx-blur="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="modify"
+                            phx-target={@myself}
+                            placeholder='{"User-Agent": "MyCustomAgent/1.0", "Accept": "application/json"}'
+                            rows="2"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                          ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
+                        </div>
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Remove Headers (comma-separated)
+                          </label>
+                          <input
+                            type="text"
+                            phx-blur="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="remove"
+                            phx-target={@myself}
+                            placeholder="Authorization, Cookie"
+                            value={Enum.join(transformation["remove"] || [], ", ")}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
                     <% "query" -> %>
-                      Query Parameters
+                      <div class="space-y-2">
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Add Query Parameters (JSON format)
+                          </label>
+                          <textarea
+                            phx-blur="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="add"
+                            phx-target={@myself}
+                            placeholder='{"api_key": "secret123", "format": "json"}'
+                            rows="2"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                          ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                        </div>
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Modify Query Parameters (JSON format - replaces existing values)
+                          </label>
+                          <textarea
+                            phx-blur="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="modify"
+                            phx-target={@myself}
+                            placeholder='{"page": "1", "limit": "100"}'
+                            rows="2"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                          ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
+                        </div>
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Remove Query Parameters (comma-separated)
+                          </label>
+                          <input
+                            type="text"
+                            phx-blur="update_transformation"
+                            phx-value-type="request"
+                            phx-value-key={key}
+                            phx-value-field="remove"
+                            phx-target={@myself}
+                            placeholder="secret, debug"
+                            value={Enum.join(transformation["remove"] || [], ", ")}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
                     <% _ -> %>
-                      {transformation["type"] || "Transformation"}
+                      <div class="text-xs text-gray-500">Configuration needed</div>
                   <% end %>
-                </span>
+                </div>
+              </div>
+            </div>
+
+            <%!-- Response Transformations --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Response Transformations
+                </h4>
                 <button
                   type="button"
-                  phx-click="remove_transformation"
-                  phx-value-type="request"
-                  phx-value-key={key}
+                  phx-click="add_response_transformation"
                   phx-target={@myself}
-                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                  class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-md"
                 >
-                  <.icon name="hero-trash" class="h-3 w-3" />
+                  <.icon name="hero-plus" class="h-3 w-3 inline mr-1" /> Add Transformation
                 </button>
               </div>
 
-              <%= case transformation["type"] do %>
-                <% "protocol" -> %>
-                  <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
-                    Target Protocol
+              <div class="space-y-2">
+                <div
+                  :for={{key, transformation} <- Map.get(@rule, :response_transformations, %{})}
+                  class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                >
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                      <%= case transformation["type"] do %>
+                        <% "headers" -> %>
+                          Headers
+                        <% _ -> %>
+                          {transformation["type"] || "Transformation"}
+                      <% end %>
+                    </span>
+                    <button
+                      type="button"
+                      phx-click="remove_transformation"
+                      phx-value-type="response"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                    >
+                      <.icon name="hero-trash" class="h-3 w-3" />
+                    </button>
                   </div>
-                  <div class="flex items-center space-x-2">
-                    <label class="flex items-center">
-                      <input
-                        type="radio"
-                        name={"protocol_#{key}"}
-                        value="http"
-                        checked={transformation["target_protocol"] == "http"}
-                        phx-click="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="target_protocol"
-                        phx-value-value="http"
-                        phx-target={@myself}
-                        class="mr-1"
-                      /> HTTP
-                    </label>
-                    <label class="flex items-center">
-                      <input
-                        type="radio"
-                        name={"protocol_#{key}"}
-                        value="https"
-                        checked={transformation["target_protocol"] != "http"}
-                        phx-click="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="target_protocol"
-                        phx-value-value="https"
-                        phx-target={@myself}
-                        class="mr-1"
-                      /> HTTPS
-                    </label>
-                  </div>
-                <% "rewrite_host" -> %>
-                  <input
-                    type="text"
-                    phx-blur="update_transformation"
-                    phx-value-type="request"
-                    phx-value-key={key}
-                    phx-value-field="target_host"
-                    phx-target={@myself}
-                    placeholder="Target host (e.g., localhost:8089)"
-                    value={transformation["target_host"] || ""}
-                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                <% "rewrite" -> %>
-                  <input
-                    type="text"
-                    phx-blur="update_transformation"
-                    phx-value-type="request"
-                    phx-value-key={key}
-                    phx-value-field="new_path"
-                    phx-target={@myself}
-                    placeholder="New path (e.g., /api/v2$1)"
-                    value={transformation["new_path"] || ""}
-                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                <% "headers" -> %>
-                  <div class="space-y-2">
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Add Headers (JSON format)
-                      </label>
-                      <textarea
-                        phx-blur="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="add"
-                        phx-target={@myself}
-                        placeholder='{"X-Custom": "value", "X-Another": "value2"}'
-                        rows="2"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
-                    </div>
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Modify Headers (JSON format - replaces existing values)
-                      </label>
-                      <textarea
-                        phx-blur="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="modify"
-                        phx-target={@myself}
-                        placeholder='{"User-Agent": "MyCustomAgent/1.0", "Accept": "application/json"}'
-                        rows="2"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
-                    </div>
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Remove Headers (comma-separated)
-                      </label>
-                      <input
-                        type="text"
-                        phx-blur="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="remove"
-                        phx-target={@myself}
-                        placeholder="Authorization, Cookie"
-                        value={Enum.join(transformation["remove"] || [], ", ")}
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                    </div>
-                  </div>
-                <% "query" -> %>
-                  <div class="space-y-2">
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Add Query Parameters (JSON format)
-                      </label>
-                      <textarea
-                        phx-blur="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="add"
-                        phx-target={@myself}
-                        placeholder='{"api_key": "secret123", "format": "json"}'
-                        rows="2"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
-                    </div>
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Modify Query Parameters (JSON format - replaces existing values)
-                      </label>
-                      <textarea
-                        phx-blur="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="modify"
-                        phx-target={@myself}
-                        placeholder='{"page": "1", "limit": "100"}'
-                        rows="2"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
-                    </div>
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Remove Query Parameters (comma-separated)
-                      </label>
-                      <input
-                        type="text"
-                        phx-blur="update_transformation"
-                        phx-value-type="request"
-                        phx-value-key={key}
-                        phx-value-field="remove"
-                        phx-target={@myself}
-                        placeholder="secret, debug"
-                        value={Enum.join(transformation["remove"] || [], ", ")}
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                    </div>
-                  </div>
-                <% _ -> %>
-                  <div class="text-xs text-gray-500">Configuration needed</div>
-              <% end %>
-            </div>
-          </div>
-        </div>
 
-        <%!-- Response Transformations --%>
-        <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-          <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Response Transformations
-            </h4>
-            <button
-              type="button"
-              phx-click="add_response_transformation"
-              phx-target={@myself}
-              class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-md"
-            >
-              <.icon name="hero-plus" class="h-3 w-3 inline mr-1" /> Add Transformation
-            </button>
-          </div>
-
-          <div class="space-y-2">
-            <div
-              :for={{key, transformation} <- Map.get(@rule, :response_transformations, %{})}
-              class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
-            >
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
                   <%= case transformation["type"] do %>
                     <% "headers" -> %>
-                      Headers
+                      <div class="space-y-2">
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Add Headers (JSON format)
+                          </label>
+                          <textarea
+                            phx-blur="update_transformation"
+                            phx-value-type="response"
+                            phx-value-key={key}
+                            phx-value-field="add"
+                            phx-target={@myself}
+                            placeholder='{"X-Response": "value", "Cache-Control": "no-cache"}'
+                            rows="2"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                          ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
+                        </div>
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Modify Headers (JSON format - replaces existing values)
+                          </label>
+                          <textarea
+                            phx-blur="update_transformation"
+                            phx-value-type="response"
+                            phx-value-key={key}
+                            phx-value-field="modify"
+                            phx-target={@myself}
+                            placeholder='{"Cache-Control": "max-age=3600", "X-Frame-Options": "SAMEORIGIN"}'
+                            rows="2"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                          ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
+                        </div>
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                            Remove Headers (comma-separated)
+                          </label>
+                          <input
+                            type="text"
+                            phx-blur="update_transformation"
+                            phx-value-type="response"
+                            phx-value-key={key}
+                            phx-value-field="remove"
+                            phx-target={@myself}
+                            placeholder="Server, X-Powered-By"
+                            value={Enum.join(transformation["remove"] || [], ", ")}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
                     <% _ -> %>
-                      {transformation["type"] || "Transformation"}
+                      <div class="text-xs text-gray-500">Configuration needed</div>
                   <% end %>
-                </span>
-                <button
-                  type="button"
-                  phx-click="remove_transformation"
-                  phx-value-type="response"
-                  phx-value-key={key}
-                  phx-target={@myself}
-                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                >
-                  <.icon name="hero-trash" class="h-3 w-3" />
-                </button>
+                </div>
               </div>
-
-              <%= case transformation["type"] do %>
-                <% "headers" -> %>
-                  <div class="space-y-2">
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Add Headers (JSON format)
-                      </label>
-                      <textarea
-                        phx-blur="update_transformation"
-                        phx-value-type="response"
-                        phx-value-key={key}
-                        phx-value-field="add"
-                        phx-target={@myself}
-                        placeholder='{"X-Response": "value", "Cache-Control": "no-cache"}'
-                        rows="2"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                      ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
-                    </div>
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Modify Headers (JSON format - replaces existing values)
-                      </label>
-                      <textarea
-                        phx-blur="update_transformation"
-                        phx-value-type="response"
-                        phx-value-key={key}
-                        phx-value-field="modify"
-                        phx-target={@myself}
-                        placeholder='{"Cache-Control": "max-age=3600", "X-Frame-Options": "SAMEORIGIN"}'
-                        rows="2"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                      ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
-                    </div>
-                    <div>
-                      <label class="text-xs text-gray-600 dark:text-gray-400">
-                        Remove Headers (comma-separated)
-                      </label>
-                      <input
-                        type="text"
-                        phx-blur="update_transformation"
-                        phx-value-type="response"
-                        phx-value-key={key}
-                        phx-value-field="remove"
-                        phx-target={@myself}
-                        placeholder="Server, X-Powered-By"
-                        value={Enum.join(transformation["remove"] || [], ", ")}
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                    </div>
-                  </div>
-                <% _ -> %>
-                  <div class="text-xs text-gray-500">Configuration needed</div>
-              <% end %>
             </div>
           </div>
         </div>

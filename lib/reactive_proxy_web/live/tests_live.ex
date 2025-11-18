@@ -55,13 +55,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
-  defp apply_action(socket, :edit, %{"id" => id}) do
+  defp apply_action(socket, :edit, %{"id" => id} = params) do
     case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
       {:ok, test} ->
         socket
         |> assign(:page_title, "Edit Test")
         |> assign(:selected_test, test)
         |> assign(:show_editor, true)
+        |> assign(:return_to, Map.get(params, "return_to"))
 
       {:error, _} ->
         socket
@@ -85,6 +86,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       response_delay_ms: 0
     })
     |> assign(:show_editor, true)
+    |> assign(:return_to, nil)
   end
 
   defp apply_action(socket, :index, _params) do
@@ -92,6 +94,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:page_title, "Tests")
     |> assign(:selected_test, nil)
     |> assign(:show_editor, false)
+    |> assign(:return_to, nil)
   end
 
   @impl true
@@ -249,11 +252,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_event("close_editor", _, socket) do
+    return_path = get_return_path(socket)
+
     socket =
       socket
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
-      |> push_patch(to: ~p"/tests")
+      |> push_navigate(to: return_path)
 
     {:noreply, socket}
   end
@@ -280,6 +285,8 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     case result do
       test when not is_nil(test) ->
+        return_path = get_return_path(socket)
+
         socket =
           socket
           |> notify_success(
@@ -291,7 +298,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           |> assign(:show_editor, false)
           |> assign(:selected_test, nil)
           |> load_tests()
-          |> push_patch(to: ~p"/tests")
+          |> push_navigate(to: return_path)
 
         {:noreply, socket}
     end
@@ -522,4 +529,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def format_condition(_), do: "Invalid condition"
+
+  # Get the return path from socket assigns, defaulting to /tests
+  defp get_return_path(socket) do
+    case Map.get(socket.assigns, :return_to) do
+      nil -> ~p"/tests"
+      return_to when is_binary(return_to) -> return_to
+      _ -> ~p"/tests"
+    end
+  end
 end

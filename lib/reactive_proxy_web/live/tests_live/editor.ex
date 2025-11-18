@@ -403,7 +403,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           test
           | conditions: conditions,
             assertions: list_to_map_for_ui(test.assertions),
-            response_headers: normalize_headers_for_ui(test.response_headers)
+            response_headers:
+              test.response_headers
+              |> normalize_headers_for_ui()
+              |> filter_illegal_headers()
         }
       else
         # Keep the current test to preserve local edits

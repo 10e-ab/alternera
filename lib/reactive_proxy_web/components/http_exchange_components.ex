@@ -182,6 +182,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
   attr :show_test_details, :boolean, default: true
+  attr :return_to, :string, default: nil
 
   def http_exchange_table(assigns) do
     ~H"""
@@ -318,6 +319,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       tenant_id={@tenant_id}
                       test_assertion_failed={Map.get(exchange, :test_assertion_failed, false)}
                       show_details={Map.get(assigns, :show_test_details, true)}
+                      return_to={@return_to}
                     />
                   </div>
                 </div>
@@ -352,6 +354,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     mask_headers={@mask_headers}
                     mask_query_params={@mask_query_params}
                     tenant_id={@tenant_id}
+                    return_to={@return_to}
                   />
                 </div>
               </td>
@@ -379,6 +382,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
+  attr :return_to, :string, default: nil
 
   def http_exchange_details(assigns) do
     # Normalize the exchange data structure
@@ -577,6 +581,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               test_id={Map.get(@full_exchange, :executed_test_id)}
               test_execution_id={Map.get(@full_exchange, :test_execution_id)}
               tenant_id={@tenant_id}
+              return_to={@return_to}
             />
             
     <!-- Applied Rules Section with Metrics -->
@@ -650,13 +655,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           name="hero-cog-8-tooth"
                           class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
                         />
-                        <a
+                        <.link
                           :if={rule_info.id}
-                          href={"/routing-rules/#{rule_info.id}/edit"}
+                          navigate={
+                            build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)
+                          }
                           class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
                         >
                           {rule_info.name}
-                        </a>
+                        </.link>
                         <span :if={!rule_info.id} class="text-sm text-gray-600 dark:text-gray-400">
                           {rule_info.name}
                         </span>
@@ -2170,6 +2177,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :tenant_id, :string, default: nil
   attr :test_assertion_failed, :boolean, default: false
   attr :show_details, :boolean, default: true
+  attr :return_to, :string, default: nil
 
   def test_executed_badge(assigns) do
     # If show_details is false, show simple indicator only
@@ -2224,7 +2232,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <%!-- Assertion test with result --%>
           <div class="flex flex-col gap-0.5 text-xs">
             <.link
-              navigate={~p"/tests/#{@test_id}/edit"}
+              navigate={build_edit_link("/tests/#{@test_id}/edit", @return_to)}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
                 case @test_execution.execution_result do
@@ -2268,7 +2276,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <%= if @test.type == :mock && @test_assertion_failed do %>
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
-                navigate={~p"/tests/#{@test_id}/edit"}
+                navigate={build_edit_link("/tests/#{@test_id}/edit", @return_to)}
                 class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800 transition-colors"
                 title="Mock request assertions failed - View details"
               >
@@ -2282,7 +2290,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <%!-- Mock test normal or assertion without execution --%>
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
-                navigate={~p"/tests/#{@test_id}/edit"}
+                navigate={build_edit_link("/tests/#{@test_id}/edit", @return_to)}
                 class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
                 title={"View #{@test.type} test details"}
               >
@@ -2326,6 +2334,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :test_id, :string, default: nil
   attr :test_execution_id, :string, default: nil
   attr :tenant_id, :string, default: nil
+  attr :return_to, :string, default: nil
 
   def test_execution_details(assigns) do
     # Try to load the test if we have an ID
@@ -2371,7 +2380,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             Test Executed
           </span>
           <.link
-            navigate={~p"/tests/#{@test.id}/edit"}
+            navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
             class="text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
           >
             Edit →
@@ -3027,12 +3036,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                             Rule Name
                           </span>
                           <div class="mt-1">
-                            <a
-                              href={"/routing-rules/#{execution.routing_rule.id}/edit"}
+                            <.link
+                              navigate={
+                                build_edit_link(
+                                  "/routing-rules/#{execution.routing_rule.id}/edit",
+                                  @return_to
+                                )
+                              }
                               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
                             >
                               {execution.routing_rule.name}
-                            </a>
+                            </.link>
                           </div>
                         </div>
 
@@ -3122,4 +3136,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </div>
     """
   end
+
+  # Helper function to build edit links with return_to parameter
+  defp build_edit_link(base_path, nil), do: base_path
+
+  defp build_edit_link(base_path, return_to) when is_binary(return_to) do
+    "#{base_path}?return_to=#{URI.encode_www_form(return_to)}"
+  end
+
+  defp build_edit_link(base_path, _), do: base_path
 end

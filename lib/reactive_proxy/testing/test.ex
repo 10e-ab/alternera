@@ -44,7 +44,6 @@ defmodule ReactiveProxy.Testing.Test do
         :conditions,
         :assertions,
         :response_delay_ms,
-        :method,
         :request_headers,
         :query_params,
         :request_text_body,
@@ -82,7 +81,6 @@ defmodule ReactiveProxy.Testing.Test do
         :conditions,
         :assertions,
         :response_delay_ms,
-        :method,
         :request_headers,
         :query_params,
         :request_text_body,
@@ -211,12 +209,6 @@ defmodule ReactiveProxy.Testing.Test do
     end
 
     # Request fields (inherited from Mock)
-    attribute :method, :string do
-      allow_nil? false
-      public? true
-      description "HTTP method (GET, POST, etc.)"
-    end
-
     attribute :request_headers, :map do
       public? true
       default %{}

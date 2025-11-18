@@ -1219,9 +1219,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             enabled: true,
             type: test_type,
             priority: 100,
-            method: exchange.method || "GET",
-            url: exchange.url || "/",
-            # Start with no conditions, user can add them later
+            # Start with no conditions, will be added after creation
             conditions: %{},
             request_headers: exchange.request_headers,
             query_params: exchange.query_params,
@@ -1257,9 +1255,16 @@ defmodule ReactiveProxyWeb.SearchLive do
                  authorize?: true
                ) do
             {:ok, created_test} ->
-              # Update the test to add a REACTIVE-PROXY-MOCK-ID header condition with the test's ID
+              # Update the test to add conditions:
+              # 1. HTTP method condition from the exchange
+              # 2. REACTIVE-PROXY-MOCK-ID header condition with the test's ID
               updated_conditions = %{
                 "0" => %{
+                  "type" => "method",
+                  "operator" => "equals",
+                  "value" => exchange.method || "GET"
+                },
+                "1" => %{
                   "type" => "header",
                   "field" => "REACTIVE-PROXY-MOCK-ID",
                   "operator" => "equals",

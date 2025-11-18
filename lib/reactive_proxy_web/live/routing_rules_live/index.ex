@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
-  defp apply_action(socket, :edit, %{"id" => id}) do
+  defp apply_action(socket, :edit, %{"id" => id} = params) do
     try do
       rule = RoutingRules.get_rule!(id, actor: socket.assigns.current_user)
 
@@ -73,6 +73,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:page_title, "Edit Rule")
       |> assign(:selected_rule, rule)
       |> assign(:show_editor, true)
+      |> assign(:return_to, Map.get(params, "return_to"))
     rescue
       Ash.Error.Query.NotFound ->
         socket
@@ -98,6 +99,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       response_transformations: %{}
     })
     |> assign(:show_editor, true)
+    |> assign(:return_to, nil)
   end
 
   defp apply_action(socket, :index, _params) do
@@ -105,6 +107,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:page_title, "Routing Rules")
     |> assign(:selected_rule, nil)
     |> assign(:show_editor, false)
+    |> assign(:return_to, nil)
   end
 
   @impl true
@@ -224,11 +227,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @impl true
   def handle_event("close_editor", _params, socket) do
+    return_path = get_return_path(socket)
+
     socket =
       socket
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
-      |> push_patch(to: ~p"/routing-rules")
+      |> push_navigate(to: return_path)
 
     {:noreply, socket}
   end
@@ -555,13 +560,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         _ -> "Rule saved successfully"
       end
 
+    return_path = get_return_path(socket)
+
     socket =
       socket
       |> notify_success(message)
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
       |> load_rules()
-      |> push_patch(to: ~p"/routing-rules")
+      |> push_navigate(to: return_path)
 
     {:noreply, socket}
   end
@@ -1217,7 +1224,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           <%= if @show_editor do %>
             <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
               <div
-                class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white dark:bg-gray-800"
+                class="relative top-20 mx-auto p-5 border max-w-7xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
                 phx-click-away="close_editor"
               >
                 <.live_component
@@ -1425,6 +1432,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       "/routing-rules?" <> URI.encode_query(query_params)
     else
       "/routing-rules"
+    end
+  end
+
+  # Get the return path from socket assigns, defaulting to /routing-rules
+  defp get_return_path(socket) do
+    case Map.get(socket.assigns, :return_to) do
+      nil -> ~p"/routing-rules"
+      return_to when is_binary(return_to) -> return_to
+      _ -> ~p"/routing-rules"
     end
   end
 end

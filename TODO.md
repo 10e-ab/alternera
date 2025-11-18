@@ -22,7 +22,8 @@
 
 
 ## Proxy/Backend
--  [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
+- [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2" 
+- [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
 
 ### Performance & Scalability
 - [ ] Investigate live view memory usage, it seems too high

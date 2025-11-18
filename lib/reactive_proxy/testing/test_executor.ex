@@ -417,8 +417,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp build_mock_response(test, body) do
-    # Extract URL from conditions if available
+    # Extract URL and method from conditions if available
     original_url = extract_url_from_conditions(test.conditions)
+    original_method = extract_method_from_conditions(test.conditions)
 
     %{
       status_code: test.status_code || 200,
@@ -431,7 +432,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         test_type: :mock,
         original_request_id: test.created_from_request_id,
         original_url: original_url,
-        original_method: test.method,
+        original_method: original_method,
         original_timestamp: test.inserted_at,
         mocked_at: DateTime.utc_now(),
         response_delay_ms: test.response_delay_ms
@@ -451,6 +452,19 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp extract_url_from_conditions(_), do: nil
+
+  defp extract_method_from_conditions(conditions) when is_map(conditions) do
+    # Find method condition and extract value
+    Enum.find_value(conditions, nil, fn {_key, condition} ->
+      if is_map(condition) && condition["type"] == "method" do
+        condition["value"]
+      else
+        nil
+      end
+    end)
+  end
+
+  defp extract_method_from_conditions(_), do: nil
 
   # Evaluate request assertions for mock tests
   defp evaluate_request_assertions(_test, _request, assertions)
