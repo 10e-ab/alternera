@@ -204,14 +204,31 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     "proxy-authorization"
   ]
 
+  # Filter out illegal headers from normalized header map
+  defp filter_illegal_headers(headers) when is_map(headers) do
+    headers
+    |> Enum.reject(fn {_key, header} ->
+      header_name = Map.get(header, "name", "")
+      downcased = String.downcase(header_name)
+      # Filter out illegal headers and any reactive-proxy-* headers
+      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
+    end)
+    |> Map.new()
+  end
+
+  defp filter_illegal_headers(_), do: %{}
+
   # Check if a header name is valid
   defp valid_header_name?(name) when is_binary(name) do
     trimmed = String.trim(name)
+    downcased = String.downcase(trimmed)
     # Must not be empty
     # Must not be in illegal headers list (case-insensitive)
+    # Must not start with reactive-proxy- (case-insensitive)
     # Must contain only valid characters (RFC 7230)
     trimmed != "" &&
-      String.downcase(trimmed) not in @illegal_headers &&
+      downcased not in @illegal_headers &&
+      !String.starts_with?(downcased, "reactive-proxy-") &&
       Regex.match?(~r/^[a-zA-Z0-9!#$%&'*+\-.^_`|~]+$/, trimmed)
   end
 
@@ -977,6 +994,133 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       )
 
       {:noreply, assign(socket, :test, updated_test)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
+    {:noreply, assign(socket, :exchange_id_input, exchange_id)}
+  end
+
+  def handle_event("update_exchange_link", _params, socket) do
+    exchange_id = Map.get(socket.assigns, :exchange_id_input, "") |> String.trim()
+
+    if exchange_id == "" do
+      {:noreply, socket}
+    else
+      # Validate UUID format
+      case Ecto.UUID.cast(exchange_id) do
+        {:ok, valid_uuid} ->
+          test = socket.assigns.test
+
+          # Fetch the exchange to validate it exists and user has access
+          case Ash.get(
+                 ReactiveProxy.Proxy.HttpExchange,
+                 valid_uuid,
+                 actor: socket.assigns.current_user,
+                 authorize?: false,
+                 tenant: socket.assigns.tenant_id
+               ) do
+            {:ok, _exchange} ->
+              # Update test with new exchange link
+              updated_test = Map.put(test, :created_from_request_id, valid_uuid)
+
+              # Refresh exchange data for autocomplete
+              exchange_data =
+                get_exchange_data(updated_test, socket.assigns.tenant_id, socket.assigns.current_user)
+
+              Logger.info("[TestEditor] Updated exchange link to #{valid_uuid}")
+
+              socket =
+                socket
+                |> assign(:test, updated_test)
+                |> assign(:exchange_data, exchange_data)
+                |> assign(:exchange_id_input, "")
+
+              {:noreply, socket}
+
+            {:error, _} ->
+              Logger.warning("[TestEditor] Exchange not found or access denied: #{valid_uuid}")
+              {:noreply, socket}
+          end
+
+        :error ->
+          Logger.warning("[TestEditor] Invalid UUID format: #{exchange_id}")
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event("clear_exchange_link", _params, socket) do
+    test = socket.assigns.test
+    updated_test = Map.put(test, :created_from_request_id, nil)
+
+    # Clear exchange data
+    exchange_data = %{
+      request_body: "",
+      response_body: "",
+      status_code: nil,
+      method: nil,
+      response_time_ms: nil,
+      request_headers: %{},
+      response_headers: %{},
+      query_params: %{},
+      request_header_names: [],
+      response_header_names: [],
+      query_param_names: []
+    }
+
+    Logger.info("[TestEditor] Cleared exchange link")
+
+    socket =
+      socket
+      |> assign(:test, updated_test)
+      |> assign(:exchange_data, exchange_data)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("repopulate_response", _params, socket) do
+    test = socket.assigns.test
+    exchange_id = Map.get(test, :created_from_request_id)
+
+    if exchange_id do
+      case Ash.get(
+             ReactiveProxy.Proxy.HttpExchange,
+             exchange_id,
+             actor: socket.assigns.current_user,
+             authorize?: false,
+             tenant: socket.assigns.tenant_id
+           ) do
+        {:ok, exchange} ->
+          # Update only response fields, keeping conditions and assertions unchanged
+          # Filter out illegal headers like content-length and date
+          normalized_headers =
+            exchange.response_headers
+            |> normalize_headers_for_ui()
+            |> filter_illegal_headers()
+
+          updated_test =
+            test
+            |> Map.put(:status_code, exchange.status_code)
+            |> Map.put(:response_headers, normalized_headers)
+            |> Map.put(:response_text_body, exchange.response_text_body)
+            |> Map.put(:response_binary_body, exchange.response_binary_body)
+            |> Map.put(:response_body_file_path, exchange.response_body_file_path)
+            |> Map.put(:response_content_type, exchange.response_content_type)
+            |> Map.put(:response_body_size, exchange.response_body_size)
+            |> Map.put(:response_storage_type, exchange.response_storage_type)
+            |> Map.put(:response_is_truncated, exchange.response_is_truncated)
+
+          Logger.info("[TestEditor] Repopulated response data from exchange #{exchange_id}")
+
+          {:noreply, assign(socket, :test, updated_test)}
+
+        {:error, error} ->
+          Logger.error("[TestEditor] Failed to fetch exchange for repopulation: #{inspect(error)}")
+          {:noreply, socket}
+      end
     else
       {:noreply, socket}
     end
@@ -1966,11 +2110,26 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             </h2>
           </div>
           <div class="flex-1 min-w-[300px]">
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-              {if to_string(Map.get(@test, :type)) == "assert",
-                do: "Response Assertions",
-                else: "Mock Response"}
-            </h3>
+            <div class="flex items-center justify-between">
+              <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+                {if to_string(Map.get(@test, :type)) == "assert",
+                  do: "Response Assertions",
+                  else: "Mock Response"}
+              </h3>
+              <%= if to_string(Map.get(@test, :type)) != "assert" && Map.get(@test, :created_from_request_id) do %>
+                <button
+                  type="button"
+                  phx-click="repopulate_response"
+                  phx-target={@myself}
+                  data-confirm="This will replace all current mock response data with data from the linked exchange. Continue?"
+                  class="inline-flex items-center gap-1 px-2 py-1 text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                  title="Repopulate from linked exchange"
+                >
+                  <.icon name="hero-arrow-path" class="w-4 h-4" />
+                  <span>Repopulate</span>
+                </button>
+              <% end %>
+            </div>
           </div>
           <div
             :if={to_string(Map.get(@test, :type)) != "assert"}
@@ -2009,6 +2168,65 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 </div>
               </div>
             <% end %>
+
+            <%!-- Linked Exchange --%>
+            <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Linked Exchange
+              </label>
+              <%= if Map.get(@test, :created_from_request_id) do %>
+                <div class="flex items-center gap-2 mb-2">
+                  <span class="text-sm text-gray-600 dark:text-gray-400 font-mono flex-1 truncate">
+                    {Map.get(@test, :created_from_request_id)}
+                  </span>
+                  <button
+                    type="button"
+                    phx-hook="CopyContent"
+                    id={"copy-exchange-id-#{@test.id}"}
+                    data-copy-text={Map.get(@test, :created_from_request_id)}
+                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                    title="Copy exchange ID"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+              <% else %>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
+                  No exchange linked
+                </p>
+              <% end %>
+              <div class="flex gap-2">
+                <input
+                  type="text"
+                  id="exchange_id_input"
+                  placeholder="Paste Exchange ID"
+                  value={Map.get(assigns, :exchange_id_input, "")}
+                  phx-change="set_exchange_id_input"
+                  phx-target={@myself}
+                  name="exchange_id"
+                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+                <button
+                  type="button"
+                  phx-click="update_exchange_link"
+                  phx-target={@myself}
+                  class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+                >
+                  Update
+                </button>
+                <%= if Map.get(@test, :created_from_request_id) do %>
+                  <button
+                    type="button"
+                    phx-click="clear_exchange_link"
+                    phx-target={@myself}
+                    data-confirm="Clear the link to this exchange? Autocomplete suggestions will no longer be available."
+                    class="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+                  >
+                    Clear
+                  </button>
+                <% end %>
+              </div>
+            </div>
 
             <%!-- Basic Fields --%>
             <div>

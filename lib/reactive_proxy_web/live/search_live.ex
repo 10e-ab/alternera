@@ -1150,6 +1150,35 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, load_and_filter_data(socket)}
   end
 
+  # List of illegal/reserved headers that should never be set in tests
+  @illegal_headers [
+    "content-length",
+    "transfer-encoding",
+    "date",
+    "connection",
+    "keep-alive",
+    "host",
+    "upgrade",
+    "te",
+    "trailer",
+    "proxy-connection",
+    "proxy-authenticate",
+    "proxy-authorization"
+  ]
+
+  # Filter out illegal headers from flat header map
+  defp filter_illegal_headers(headers) when is_map(headers) do
+    headers
+    |> Enum.reject(fn {name, _value} ->
+      downcased = String.downcase(name)
+      # Filter out illegal headers and any reactive-proxy-* headers
+      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
+    end)
+    |> Map.new()
+  end
+
+  defp filter_illegal_headers(_), do: %{}
+
   # Private helper to create test from exchange
   defp handle_create_test_from_exchange(request_id, test_type, socket)
        when test_type in [:mock, :assert] do
@@ -1204,7 +1233,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             request_storage_type: exchange.request_storage_type,
             request_is_truncated: exchange.request_is_truncated,
             status_code: exchange.status_code,
-            response_headers: exchange.response_headers,
+            response_headers: filter_illegal_headers(exchange.response_headers),
             response_text_body: exchange.response_text_body,
             response_binary_body: exchange.response_binary_body,
             response_body_file_path: exchange.response_body_file_path,
