@@ -103,7 +103,8 @@ defmodule ReactiveProxy.Testing.Test do
         :response_is_truncated,
         :response_time_ms,
         :client_ip,
-        :user_agent
+        :user_agent,
+        :created_from_request_id
       ]
     end
 
