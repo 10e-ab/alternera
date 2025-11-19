@@ -65,7 +65,12 @@ defmodule ReactiveProxy.Testing.Test do
         :response_time_ms,
         :client_ip,
         :user_agent,
-        :created_from_request_id
+        :created_from_request_id,
+        :last_staleness_check_at,
+        :update_available,
+        :last_updated_from_exchange_id,
+        :similarity_config,
+        :url_pattern_config
       ]
     end
 
@@ -102,7 +107,12 @@ defmodule ReactiveProxy.Testing.Test do
         :response_time_ms,
         :client_ip,
         :user_agent,
-        :created_from_request_id
+        :created_from_request_id,
+        :last_staleness_check_at,
+        :update_available,
+        :last_updated_from_exchange_id,
+        :similarity_config,
+        :url_pattern_config
       ]
     end
 
@@ -333,6 +343,35 @@ defmodule ReactiveProxy.Testing.Test do
       description "ID of the original request this test was created from"
     end
 
+    # Staleness tracking fields
+    attribute :last_staleness_check_at, :utc_datetime_usec do
+      public? true
+      description "Last time this test was checked for staleness/updates"
+    end
+
+    attribute :update_available, :boolean do
+      public? true
+      default false
+      description "Whether update candidates are available for this test"
+    end
+
+    attribute :last_updated_from_exchange_id, :uuid do
+      public? true
+      description "ID of the exchange that was used for the last update"
+    end
+
+    attribute :similarity_config, :map do
+      public? true
+      default %{}
+      description "Custom similarity matching configuration for this test"
+    end
+
+    attribute :url_pattern_config, :map do
+      public? true
+      default %{}
+      description "URL pattern configuration for finding similar exchanges"
+    end
+
     timestamps()
   end
 
@@ -345,6 +384,11 @@ defmodule ReactiveProxy.Testing.Test do
     has_many :executions, ReactiveProxy.Testing.TestExecution do
       public? true
       description "All executions of this test"
+    end
+
+    has_many :update_candidates, ReactiveProxy.Testing.TestUpdateCandidate do
+      public? true
+      description "Available update candidates for this test"
     end
   end
 

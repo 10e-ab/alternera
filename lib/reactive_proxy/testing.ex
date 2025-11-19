@@ -8,5 +8,6 @@ defmodule ReactiveProxy.Testing do
   resources do
     resource ReactiveProxy.Testing.Test
     resource ReactiveProxy.Testing.TestExecution
+    resource ReactiveProxy.Testing.TestUpdateCandidate
   end
 end

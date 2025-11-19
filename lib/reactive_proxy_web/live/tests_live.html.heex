@@ -141,28 +141,25 @@
 
       <%!-- Tests Table --%>
       <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 table-fixed">
           <thead class="bg-gray-50 dark:bg-gray-900">
             <tr>
-              <th class="w-8 px-4 py-3 text-left">
-                <%!-- Expand icon column --%>
-              </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+              <th class="min-w-0 px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
                 Name / Description
               </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+              <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
                 Type
               </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+              <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
                 Priority
               </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+              <th class="w-24 px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
                 Matches
               </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+              <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
                 Status
               </th>
-              <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
+              <th class="w-40 px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider dark:text-gray-400">
                 Actions
               </th>
             </tr>
@@ -187,19 +184,9 @@
                 )
               ]}
             >
-              <td colspan="7" class="p-0">
+              <td colspan="6" class="p-0">
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
-                  <div class="table-cell w-12 px-4 py-4 whitespace-nowrap align-middle">
-                    <.icon
-                      name={
-                        if MapSet.member?(@expanded_rows, test.id),
-                          do: "hero-chevron-down",
-                          else: "hero-chevron-right"
-                      }
-                      class="w-4 h-4 text-gray-400"
-                    />
-                  </div>
                   <div class="table-cell px-6 py-4 align-middle">
                     <div class="text-sm font-medium text-gray-900 dark:text-white">
                       {test.name || "Unnamed Test"}
@@ -208,25 +195,43 @@
                       {test.description || ""}
                     </div>
                   </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
-                    <span class={[
-                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
-                      test.type == :mock &&
-                        "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-                      test.type == :assert &&
-                        "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-                    ]}>
-                      {String.capitalize(to_string(test.type))}
-                    </span>
+                  <div class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle">
+                    <div class="flex flex-col gap-1">
+                      <span class={[
+                        "inline-flex justify-center px-2 py-1 text-xs font-semibold rounded-full w-16",
+                        test.type == :mock &&
+                          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+                        test.type == :assert &&
+                          "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                      ]}>
+                        {String.capitalize(to_string(test.type))}
+                      </span>
+                      <% # Check if there are pending update candidates
+                      has_pending_updates =
+                        test.update_available &&
+                          Ash.Resource.loaded?(test, :update_candidates) &&
+                          is_list(test.update_candidates) &&
+                          Enum.any?(test.update_candidates, fn c ->
+                            is_nil(c.applied_at) && is_nil(c.dismissed_at)
+                          end) %>
+                      <%= if has_pending_updates do %>
+                        <span
+                          class="inline-flex items-center justify-center px-4 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                          title="Update available - newer exchange found"
+                        >
+                          <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
+                        </span>
+                      <% end %>
+                    </div>
                   </div>
-                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                     {test.priority}
                   </div>
-                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                     {test.match_count || 0}
                   </div>
                   <div
-                    class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle"
+                    class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle"
                     data-no-expand
                   >
                     <button
@@ -244,7 +249,7 @@
                     </button>
                   </div>
                   <div
-                    class="table-cell w-32 px-6 py-4 whitespace-nowrap text-center text-sm font-medium align-middle"
+                    class="table-cell w-40 px-6 py-4 whitespace-nowrap text-center text-sm font-medium align-middle"
                     data-no-expand
                   >
                     <.link
@@ -354,6 +359,139 @@
                     <% end %>
                   </div>
 
+                  <%!-- Update Candidates Section --%>
+                  <% # Calculate pending candidates first
+                  pending_candidates =
+                    if test.update_available && Ash.Resource.loaded?(test, :update_candidates) &&
+                         is_list(test.update_candidates) do
+                      test.update_candidates
+                      |> Enum.filter(fn c -> is_nil(c.applied_at) && is_nil(c.dismissed_at) end)
+                      |> Enum.sort_by(& &1.similarity_score, :desc)
+                    else
+                      []
+                    end %>
+                  <%= if pending_candidates != [] do %>
+                    <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                      <div class="flex items-center justify-between mb-3">
+                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 flex items-center">
+                          <.icon
+                            name="hero-exclamation-triangle"
+                            class="w-4 h-4 text-yellow-600 dark:text-yellow-400 mr-2"
+                          /> Available Updates ({length(pending_candidates)})
+                        </h4>
+                        <button
+                          type="button"
+                          phx-click="check_for_updates"
+                          phx-value-test-id={test.id}
+                          class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
+                        >
+                          🔄 Check Again
+                        </button>
+                      </div>
+                      <%= for candidate <- Enum.take(pending_candidates, 3) do %>
+                        <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-3">
+                          <div class="flex justify-between items-start mb-2">
+                            <div class="flex-1">
+                              <div class="flex items-center gap-2 mb-1">
+                                <span class="text-sm font-medium text-gray-900 dark:text-white">
+                                  Similar exchange found
+                                </span>
+                                <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                                  {Float.round(candidate.similarity_score * 100, 1)}% match
+                                </span>
+                              </div>
+                              <div class="text-xs text-gray-600 dark:text-gray-400 space-y-0.5">
+                                <p>
+                                  Detected: {Calendar.strftime(
+                                    candidate.detected_at,
+                                    "%Y-%m-%d %H:%M:%S"
+                                  )}
+                                </p>
+                                <div class="flex items-center gap-1">
+                                  <span class="font-mono text-xs text-gray-600 dark:text-gray-400">
+                                    Exchange:
+                                  </span>
+                                  <span class="font-mono text-xs text-gray-900 dark:text-white">
+                                    {candidate.exchange_id}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    phx-hook="CopyContent"
+                                    id={"copy-exchange-id-#{candidate.id}"}
+                                    data-copy-text={candidate.exchange_id}
+                                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                                    title="Copy exchange ID to clipboard"
+                                  >
+                                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <%= if candidate.diff_summary && is_map(candidate.diff_summary) do %>
+                            <div class="text-xs text-gray-700 dark:text-gray-300 mb-3">
+                              <p class="font-medium mb-1">Changes detected:</p>
+                              <ul class="space-y-0.5 ml-4">
+                                <%= if Map.get(candidate.diff_summary, "fields_added", 0) > 0 do %>
+                                  <li class="text-green-700 dark:text-green-400">
+                                    + {candidate.diff_summary["fields_added"]} fields added
+                                  </li>
+                                <% end %>
+                                <%= if Map.get(candidate.diff_summary, "fields_changed", 0) > 0 do %>
+                                  <li class="text-yellow-700 dark:text-yellow-400">
+                                    ~ {candidate.diff_summary["fields_changed"]} fields changed
+                                  </li>
+                                <% end %>
+                                <%= if Map.get(candidate.diff_summary, "fields_removed", 0) > 0 do %>
+                                  <li class="text-red-700 dark:text-red-400">
+                                    - {candidate.diff_summary["fields_removed"]} fields removed
+                                  </li>
+                                <% end %>
+                                <%= if candidate.status_code_changed do %>
+                                  <li class="text-orange-700 dark:text-orange-400">
+                                    ! Status code changed
+                                  </li>
+                                <% end %>
+                              </ul>
+                            </div>
+                          <% end %>
+
+                          <div class="flex gap-2 mt-3">
+                            <button
+                              type="button"
+                              phx-click="view_diff"
+                              phx-value-candidate-id={candidate.id}
+                              phx-value-test-id={test.id}
+                              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-100 hover:bg-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:hover:bg-blue-800 rounded-md transition-colors"
+                            >
+                              <.icon name="hero-eye" class="w-3.5 h-3.5 mr-1" /> View Diff
+                            </button>
+                            <button
+                              type="button"
+                              phx-click="apply_update"
+                              phx-value-candidate-id={candidate.id}
+                              phx-value-test-id={test.id}
+                              data-confirm="Are you sure you want to apply this update? This will replace the current test response."
+                              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-600 rounded-md transition-colors"
+                            >
+                              <.icon name="hero-check" class="w-3.5 h-3.5 mr-1" /> Apply Update
+                            </button>
+                            <button
+                              type="button"
+                              phx-click="dismiss_update"
+                              phx-value-candidate-id={candidate.id}
+                              phx-value-test-id={test.id}
+                              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 rounded-md transition-colors"
+                            >
+                              <.icon name="hero-x-mark" class="w-3.5 h-3.5 mr-1" /> Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      <% end %>
+                    </div>
+                  <% end %>
+
                   <%!-- Execution History Section --%>
                   <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
                     <div class="flex items-center justify-between mb-3">
@@ -394,6 +532,12 @@
                   <%!-- Timestamps --%>
                   <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-500">
                     Created: {test.inserted_at} | Updated: {test.updated_at}
+                    <%= if test.last_staleness_check_at do %>
+                      | Last checked for updates: {Calendar.strftime(
+                        test.last_staleness_check_at,
+                        "%Y-%m-%d %H:%M:%S"
+                      )}
+                    <% end %>
                   </div>
                 </div>
               </td>

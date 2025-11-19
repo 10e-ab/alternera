@@ -1,0 +1,226 @@
+defmodule ReactiveProxy.Testing.TestUpdateCandidate do
+  @moduledoc """
+  Represents a potential update to a test based on a newer, similar HTTP exchange.
+
+  When the staleness checker detects that a test's response may be outdated
+  (by finding newer exchanges with similar request patterns but different responses),
+  it creates update candidates that show the differences and allow users to
+  review and apply updates.
+  """
+
+  use Ash.Resource,
+    otp_app: :reactive_proxy,
+    domain: ReactiveProxy.Testing,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "test_update_candidates"
+    repo ReactiveProxy.Repo
+  end
+
+  code_interface do
+    domain ReactiveProxy.Testing
+    define :create
+    define :read
+    define :update
+    define :destroy
+    define :list_for_test
+    define :list_pending
+    define :apply_update
+    define :dismiss_update
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :test_id,
+        :exchange_id,
+        :similarity_score,
+        :diff_summary,
+        :response_diff,
+        :headers_diff,
+        :status_code_changed,
+        :detected_at
+      ]
+    end
+
+    update :update do
+      primary? true
+
+      accept [
+        :similarity_score,
+        :diff_summary,
+        :response_diff,
+        :headers_diff,
+        :status_code_changed,
+        :dismissed_at,
+        :applied_at,
+        :dismissed_reason
+      ]
+    end
+
+    update :apply_update do
+      accept []
+      require_atomic? false
+
+      change fn changeset, _context ->
+        Ash.Changeset.force_change_attribute(
+          changeset,
+          :applied_at,
+          DateTime.utc_now()
+        )
+      end
+    end
+
+    update :dismiss_update do
+      accept [:dismissed_reason]
+      require_atomic? false
+
+      change fn changeset, _context ->
+        Ash.Changeset.force_change_attribute(
+          changeset,
+          :dismissed_at,
+          DateTime.utc_now()
+        )
+      end
+    end
+
+    read :list_for_test do
+      argument :test_id, :uuid do
+        allow_nil? false
+      end
+
+      filter expr(test_id == ^arg(:test_id))
+      prepare build(sort: [similarity_score: :desc, detected_at: :desc])
+    end
+
+    read :list_pending do
+      filter expr(is_nil(applied_at) and is_nil(dismissed_at))
+      prepare build(sort: [similarity_score: :desc, detected_at: :desc])
+    end
+  end
+
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can manage all update candidates
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # For create actions, check actor's membership directly
+    policy action_type(:create) do
+      authorize_if always()
+    end
+
+    # Tenant admins and test admins can update/destroy candidates in their tenant
+    policy action_type([:update, :destroy]) do
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                     )
+                   )
+    end
+
+    # Log viewers can read candidates in their tenant
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :similarity_score, :float do
+      allow_nil? false
+      public? true
+      description "Similarity score between test and exchange (0.0-1.0, threshold usually 0.7)"
+    end
+
+    attribute :diff_summary, :map do
+      public? true
+      default %{}
+      description "High-level summary of differences (fields added/changed/removed)"
+    end
+
+    attribute :response_diff, :string do
+      public? true
+      description "Detailed diff of response bodies"
+    end
+
+    attribute :headers_diff, :map do
+      public? true
+      default %{}
+      description "Diff of response headers (stable headers only)"
+    end
+
+    attribute :status_code_changed, :boolean do
+      public? true
+      default false
+      description "Whether the status code changed between test and exchange"
+    end
+
+    attribute :detected_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      description "When this update candidate was detected"
+    end
+
+    attribute :dismissed_at, :utc_datetime_usec do
+      public? true
+      description "When this candidate was dismissed (user chose not to apply)"
+    end
+
+    attribute :applied_at, :utc_datetime_usec do
+      public? true
+      description "When this candidate was applied to update the test"
+    end
+
+    attribute :dismissed_reason, :string do
+      public? true
+      description "Reason for dismissing this update candidate"
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+
+    belongs_to :test, ReactiveProxy.Testing.Test do
+      allow_nil? false
+      public? true
+      description "The test that may need updating"
+    end
+
+    belongs_to :exchange, ReactiveProxy.Proxy.HttpExchange do
+      allow_nil? false
+      public? true
+      description "The newer exchange that shows potential changes"
+    end
+  end
+
+  calculations do
+    calculate :is_pending, :boolean, expr(is_nil(applied_at) and is_nil(dismissed_at)) do
+      public? true
+      description "Whether this update is still pending review"
+    end
+  end
+end

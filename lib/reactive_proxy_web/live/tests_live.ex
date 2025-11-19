@@ -280,6 +280,126 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  def handle_event("check_for_updates", %{"test-id" => _test_id}, socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    # Queue an Oban job to check this specific test for staleness
+    %{tenant_id: tenant_id}
+    |> ReactiveProxy.Workers.MockStalenessChecker.new()
+    |> Oban.insert()
+
+    socket = notify_success(socket, "Staleness check queued - results will appear shortly")
+    {:noreply, socket}
+  end
+
+  def handle_event("view_diff", %{"candidate-id" => _candidate_id, "test-id" => _test_id}, socket) do
+    # For now, just show a notification that the diff viewer is coming soon
+    # In a future iteration, this would open a modal with side-by-side diff
+    socket = notify_info(socket, "Diff viewer coming soon - use apply/dismiss for now")
+    {:noreply, socket}
+  end
+
+  def handle_event(
+        "apply_update",
+        %{"candidate-id" => candidate_id, "test-id" => test_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.TestUpdateCandidate
+
+      # Get the candidate and exchange
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+
+      exchange =
+        Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+          actor: current_user,
+          tenant: tenant_id
+        )
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Update the test with the exchange's response
+      update_params = %{
+        status_code: exchange.status_code,
+        response_headers: exchange.response_headers,
+        response_text_body: exchange.response_text_body,
+        response_binary_body: exchange.response_binary_body,
+        response_content_type: exchange.response_content_type,
+        response_body_size: exchange.response_body_size,
+        last_updated_from_exchange_id: exchange.id,
+        update_available: false
+      }
+
+      case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
+        {:ok, _updated_test} ->
+          # Mark candidate as applied
+          TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+
+          socket =
+            socket
+            |> notify_success("Test updated successfully from exchange")
+            |> load_tests()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to apply update: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to apply update")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in apply_update: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while applying the update")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "dismiss_update",
+        %{"candidate-id" => candidate_id, "test-id" => _test_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.TestUpdateCandidate
+
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+
+      case TestUpdateCandidate.dismiss_update(
+             candidate,
+             %{dismissed_reason: "User dismissed"},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, _dismissed_candidate} ->
+          socket =
+            socket
+            |> notify_success("Update dismissed")
+            |> load_tests()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to dismiss update: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to dismiss update")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in dismiss_update: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while dismissing the update")
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("save_test", %{"test" => test_params}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
@@ -358,11 +478,31 @@ defmodule ReactiveProxyWeb.TestsLive do
         tenant_id = socket.assigns.tenant_id
         current_user = socket.assigns.current_user
 
-        case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
-          {:ok, test} ->
+        case Test
+             |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
+             |> Ash.Query.filter(id == ^test_id)
+             |> Ash.Query.load([:match_count, :update_candidates])
+             |> Ash.Query.select([
+               :id,
+               :name,
+               :description,
+               :type,
+               :enabled,
+               :priority,
+               :update_available,
+               :last_staleness_check_at,
+               :inserted_at,
+               :updated_at,
+               :conditions,
+               :assertions,
+               :status_code,
+               :response_delay_ms
+             ])
+             |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+          {:ok, test} when not is_nil(test) ->
             stream_insert(socket, :tests, test)
 
-          {:error, _} ->
+          _ ->
             socket
         end
       else
@@ -383,11 +523,31 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns.current_user
 
     socket =
-      case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
-        {:ok, test} ->
+      case Test
+           |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
+           |> Ash.Query.filter(id == ^test_id)
+           |> Ash.Query.load([:match_count, :update_candidates])
+           |> Ash.Query.select([
+             :id,
+             :name,
+             :description,
+             :type,
+             :enabled,
+             :priority,
+             :update_available,
+             :last_staleness_check_at,
+             :inserted_at,
+             :updated_at,
+             :conditions,
+             :assertions,
+             :status_code,
+             :response_delay_ms
+           ])
+           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+        {:ok, test} when not is_nil(test) ->
           stream_insert(socket, :tests, test)
 
-        {:error, _} ->
+        _ ->
           socket
       end
 
@@ -481,12 +641,31 @@ defmodule ReactiveProxyWeb.TestsLive do
       try do
         Test
         |> Ash.Query.sort([:priority, :inserted_at])
-        |> Ash.Query.load(:match_count)
+        |> Ash.Query.load([:match_count, :update_candidates])
+        |> Ash.Query.select([
+          :id,
+          :name,
+          :description,
+          :type,
+          :enabled,
+          :priority,
+          :update_available,
+          :last_staleness_check_at,
+          :inserted_at,
+          :updated_at,
+          :conditions,
+          :assertions,
+          :status_code,
+          :response_delay_ms
+        ])
         |> Ash.read!(actor: current_user, tenant: tenant_id)
         |> apply_filters(filters)
         |> Enum.slice(offset, per_page)
       rescue
-        _ -> []
+        error ->
+          require Logger
+          Logger.error("Failed to load tests: #{inspect(error)}")
+          []
       end
 
     # Get total count

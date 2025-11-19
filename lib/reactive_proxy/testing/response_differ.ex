@@ -1,0 +1,365 @@
+defmodule ReactiveProxy.Testing.ResponseDiffer do
+  @moduledoc """
+  Generates diffs between test responses and newer HTTP exchange responses.
+
+  This module compares the response from a test (mock) with a newer exchange
+  response to identify what has changed. It supports:
+
+  - JSON structural diffs (fields added/removed/changed)
+  - Text line-by-line diffs
+  - Binary hash comparison
+  - Header diffs (stable headers only)
+  - Status code change detection
+
+  The diff output is designed to be both machine-readable (for storage/analysis)
+  and human-friendly (for UI display).
+  """
+
+  require Logger
+
+  # Headers to exclude from diff (volatile/unstable values)
+  @volatile_headers [
+    "date",
+    "set-cookie",
+    "etag",
+    "age",
+    "expires",
+    "last-modified",
+    "x-request-id",
+    "x-response-id",
+    "x-runtime",
+    "x-powered-by",
+    "server",
+    "via",
+    "reactive-proxy-"
+  ]
+
+  @doc """
+  Generates a complete diff between a test and an exchange.
+
+  Returns a map containing:
+  - `status_code_changed`: boolean
+  - `status_code_old`: integer
+  - `status_code_new`: integer
+  - `response_diff`: text diff of response bodies
+  - `headers_diff`: map of header changes
+  - `diff_summary`: high-level summary of changes
+
+  ## Example
+
+      iex> test = %Test{status_code: 200, response_text_body: "{...}"}
+      iex> exchange = %HttpExchange{status_code: 201, response_text_body: "{...}"}
+      iex> ResponseDiffer.generate_diff(test, exchange)
+      %{
+        status_code_changed: true,
+        status_code_old: 200,
+        status_code_new: 201,
+        response_diff: "...",
+        headers_diff: %{...},
+        diff_summary: %{fields_added: 1, fields_changed: 2, fields_removed: 0}
+      }
+  """
+  def generate_diff(test, exchange) do
+    %{
+      status_code_changed: test.status_code != exchange.status_code,
+      status_code_old: test.status_code,
+      status_code_new: exchange.status_code,
+      response_diff: diff_responses(test, exchange),
+      headers_diff: diff_headers(test.response_headers, exchange.response_headers),
+      diff_summary: generate_summary(test, exchange)
+    }
+  end
+
+  @doc """
+  Diffs two response bodies, automatically detecting the content type.
+
+  Supports:
+  - JSON: structural diff showing added/removed/changed fields
+  - Text: line-by-line diff
+  - Binary: hash comparison with size change
+  """
+  def diff_responses(test, exchange) do
+    test_body = get_response_body(test)
+    exchange_body = get_response_body(exchange)
+    test_content_type = test.response_content_type || ""
+    exchange_content_type = exchange.response_content_type || ""
+
+    cond do
+      # Both are JSON
+      is_json?(test_content_type) and is_json?(exchange_content_type) ->
+        diff_json(test_body, exchange_body)
+
+      # Both are text
+      is_text?(test_content_type) and is_text?(exchange_content_type) ->
+        diff_text(test_body, exchange_body)
+
+      # Binary or mixed types
+      true ->
+        diff_binary(test_body, exchange_body)
+    end
+  end
+
+  @doc """
+  Generates a diff summary with counts of changes.
+
+  Returns a map with:
+  - `fields_added`: number of new fields (JSON) or new lines (text)
+  - `fields_changed`: number of modified fields/lines
+  - `fields_removed`: number of deleted fields/lines
+  - `total_changes`: sum of all changes
+  - `size_change_bytes`: change in response body size
+  """
+  def generate_summary(test, exchange) do
+    test_body = get_response_body(test)
+    exchange_body = get_response_body(exchange)
+
+    test_size = byte_size(test_body || "")
+    exchange_size = byte_size(exchange_body || "")
+
+    # Parse JSON if applicable
+    {added, changed, removed} =
+      if is_json?(test.response_content_type) and is_json?(exchange.response_content_type) do
+        count_json_changes(test_body, exchange_body)
+      else
+        count_text_changes(test_body, exchange_body)
+      end
+
+    %{
+      fields_added: added,
+      fields_changed: changed,
+      fields_removed: removed,
+      total_changes: added + changed + removed,
+      size_change_bytes: exchange_size - test_size
+    }
+  end
+
+  # Private helper functions
+
+  defp get_response_body(%{response_text_body: body}) when is_binary(body), do: body
+  defp get_response_body(%{response_binary_body: body}) when is_binary(body), do: body
+
+  defp get_response_body(%{response_body_file_path: path}) when is_binary(path) do
+    case File.read(path) do
+      {:ok, content} -> content
+      {:error, _} -> ""
+    end
+  end
+
+  defp get_response_body(_), do: ""
+
+  defp is_json?(content_type) when is_binary(content_type) do
+    String.contains?(String.downcase(content_type), "json")
+  end
+
+  defp is_json?(_), do: false
+
+  defp is_text?(content_type) when is_binary(content_type) do
+    content_type_lower = String.downcase(content_type)
+
+    String.contains?(content_type_lower, "text") or
+      String.contains?(content_type_lower, "html") or
+      String.contains?(content_type_lower, "xml") or
+      String.contains?(content_type_lower, "javascript")
+  end
+
+  defp is_text?(_), do: false
+
+  # JSON diff using simple field comparison
+  defp diff_json(old_body, new_body) do
+    with {:ok, old_json} <- decode_json(old_body),
+         {:ok, new_json} <- decode_json(new_body) do
+      # Generate a simple textual diff
+      old_formatted = Jason.encode!(old_json, pretty: true)
+      new_formatted = Jason.encode!(new_json, pretty: true)
+
+      generate_text_diff(old_formatted, new_formatted)
+    else
+      _ ->
+        # Fall back to text diff if JSON parsing fails
+        diff_text(old_body, new_body)
+    end
+  end
+
+  defp decode_json(body) when is_binary(body) do
+    Jason.decode(body)
+  end
+
+  defp decode_json(_), do: {:error, :not_json}
+
+  # Text diff using line-by-line comparison
+  defp diff_text(old_body, new_body) do
+    generate_text_diff(old_body || "", new_body || "")
+  end
+
+  # Binary diff using hash comparison
+  defp diff_binary(old_body, new_body) do
+    old_hash = :crypto.hash(:sha256, old_body || "") |> Base.encode16()
+    new_hash = :crypto.hash(:sha256, new_body || "") |> Base.encode16()
+
+    old_size = byte_size(old_body || "")
+    new_size = byte_size(new_body || "")
+
+    if old_hash == new_hash do
+      "Binary content unchanged"
+    else
+      """
+      Binary content changed
+      Old: #{format_size(old_size)} (SHA256: #{String.slice(old_hash, 0..15)}...)
+      New: #{format_size(new_size)} (SHA256: #{String.slice(new_hash, 0..15)}...)
+      Size change: #{format_size_change(new_size - old_size)}
+      """
+    end
+  end
+
+  # Generate a unified diff format
+  defp generate_text_diff(old_text, new_text) do
+    old_lines = String.split(old_text, "\n")
+    new_lines = String.split(new_text, "\n")
+
+    # Simple diff algorithm: line by line comparison
+    # This is a basic implementation - could be enhanced with Myers diff algorithm
+    max_lines = max(length(old_lines), length(new_lines))
+
+    diff_lines =
+      for i <- 0..(max_lines - 1) do
+        old_line = Enum.at(old_lines, i)
+        new_line = Enum.at(new_lines, i)
+
+        cond do
+          old_line == new_line and old_line != nil ->
+            "  #{old_line}"
+
+          old_line == nil and new_line != nil ->
+            "+ #{new_line}"
+
+          old_line != nil and new_line == nil ->
+            "- #{old_line}"
+
+          old_line != new_line ->
+            "- #{old_line}\n+ #{new_line}"
+        end
+      end
+
+    Enum.join(diff_lines, "\n")
+  end
+
+  # Diff headers, excluding volatile ones
+  defp diff_headers(old_headers, new_headers) when is_map(old_headers) and is_map(new_headers) do
+    old_stable = filter_stable_headers(old_headers)
+    new_stable = filter_stable_headers(new_headers)
+
+    all_keys =
+      MapSet.union(
+        MapSet.new(Map.keys(old_stable)),
+        MapSet.new(Map.keys(new_stable))
+      )
+
+    Enum.reduce(all_keys, %{}, fn key, acc ->
+      old_value = Map.get(old_stable, key)
+      new_value = Map.get(new_stable, key)
+
+      cond do
+        old_value == new_value ->
+          acc
+
+        old_value == nil ->
+          Map.put(acc, key, %{change: "added", value: new_value})
+
+        new_value == nil ->
+          Map.put(acc, key, %{change: "removed", value: old_value})
+
+        true ->
+          Map.put(acc, key, %{change: "changed", old: old_value, new: new_value})
+      end
+    end)
+  end
+
+  defp diff_headers(_old, _new), do: %{}
+
+  defp filter_stable_headers(headers) when is_map(headers) do
+    headers
+    |> Enum.reject(fn {key, _value} ->
+      key_lower = String.downcase(to_string(key))
+
+      Enum.any?(@volatile_headers, fn excluded ->
+        String.starts_with?(key_lower, excluded)
+      end)
+    end)
+    |> Map.new()
+  end
+
+  defp filter_stable_headers(_), do: %{}
+
+  # Count changes in JSON
+  defp count_json_changes(old_body, new_body) do
+    with {:ok, old_json} <- decode_json(old_body),
+         {:ok, new_json} <- decode_json(new_body) do
+      old_fields = flatten_json(old_json)
+      new_fields = flatten_json(new_json)
+
+      old_keys = MapSet.new(Map.keys(old_fields))
+      new_keys = MapSet.new(Map.keys(new_fields))
+
+      added = MapSet.difference(new_keys, old_keys) |> MapSet.size()
+      removed = MapSet.difference(old_keys, new_keys) |> MapSet.size()
+
+      changed =
+        MapSet.intersection(old_keys, new_keys)
+        |> Enum.count(fn key ->
+          Map.get(old_fields, key) != Map.get(new_fields, key)
+        end)
+
+      {added, changed, removed}
+    else
+      _ -> {0, 0, 0}
+    end
+  end
+
+  # Count changes in text (line-based)
+  defp count_text_changes(old_body, new_body) do
+    old_lines = String.split(old_body || "", "\n") |> MapSet.new()
+    new_lines = String.split(new_body || "", "\n") |> MapSet.new()
+
+    added = MapSet.difference(new_lines, old_lines) |> MapSet.size()
+    removed = MapSet.difference(old_lines, new_lines) |> MapSet.size()
+
+    # Changed is harder to determine for text, so we estimate it
+    changed = 0
+
+    {added, changed, removed}
+  end
+
+  # Flatten nested JSON structure for comparison
+  defp flatten_json(json, prefix \\ "") do
+    case json do
+      map when is_map(map) ->
+        Enum.reduce(map, %{}, fn {key, value}, acc ->
+          new_prefix = if prefix == "", do: key, else: "#{prefix}.#{key}"
+          Map.merge(acc, flatten_json(value, new_prefix))
+        end)
+
+      list when is_list(list) ->
+        list
+        |> Enum.with_index()
+        |> Enum.reduce(%{}, fn {value, index}, acc ->
+          new_prefix = "#{prefix}[#{index}]"
+          Map.merge(acc, flatten_json(value, new_prefix))
+        end)
+
+      value ->
+        %{prefix => value}
+    end
+  end
+
+  defp format_size(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_size(bytes) when bytes < 1024 * 1024, do: "#{Float.round(bytes / 1024, 2)} KB"
+
+  defp format_size(bytes) when bytes < 1024 * 1024 * 1024,
+    do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
+
+  defp format_size(bytes), do: "#{Float.round(bytes / (1024 * 1024 * 1024), 2)} GB"
+
+  defp format_size_change(bytes) when bytes > 0, do: "+#{format_size(bytes)}"
+  defp format_size_change(bytes) when bytes < 0, do: "-#{format_size(abs(bytes))}"
+  defp format_size_change(0), do: "no change"
+end

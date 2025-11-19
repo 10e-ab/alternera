@@ -3311,11 +3311,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       </span>
                       <%= if !passed && execution_result do %>
                         <span class="text-gray-600 dark:text-gray-400">
-                           -  {Map.get(execution_result, "reason", "failed")}
+                          - {Map.get(execution_result, "reason", "failed")}
                         </span>
                         <%= if actual_value = Map.get(execution_result, "actual") do %>
                           <span class="text-gray-500 dark:text-gray-500">
-                             (actual:  {inspect(actual_value)})
+                            (actual: {inspect(actual_value)})
                           </span>
                         <% end %>
                       <% end %>

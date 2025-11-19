@@ -310,11 +310,13 @@ config :reactive_proxy, Oban,
     {Oban.Plugins.Cron,
      crontab: [
        # Run data cleanup every 6 hours (at 00:00, 06:00, 12:00, 18:00 UTC)
-       {"0 */6 * * *", ReactiveProxy.Workers.DataCleanupWorker}
+       {"0 */6 * * *", ReactiveProxy.Workers.DataCleanupWorker},
+       # Run mock staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC)
+       {"0 3,9,15,21 * * *", ReactiveProxy.Workers.MockStalenessChecker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],
-  queues: [default: 10, cleanup: 1]
+  queues: [default: 10, cleanup: 1, staleness_check: 2]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
