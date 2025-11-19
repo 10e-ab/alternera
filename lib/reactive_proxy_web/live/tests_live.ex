@@ -5,8 +5,10 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   use ReactiveProxyWeb, :live_view
   require Logger
+  require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecution
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -39,11 +41,13 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:expanded_rows, MapSet.new())
+      |> assign(:test_executions, %{})
       |> assign(:current_page, 1)
       |> assign(:per_page, get_row_limit(initial_filters))
       |> assign(:total_pages, 0)
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
+      |> assign(:timezone, "UTC")
       |> stream(:tests, [], reset: true)
       |> load_tests()
 
@@ -240,15 +244,28 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   def handle_event("toggle_expand", %{"test-id" => test_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
+    test_executions = socket.assigns.test_executions
+
+    is_expanding = not MapSet.member?(expanded_rows, test_id)
 
     updated_expanded =
-      if MapSet.member?(expanded_rows, test_id) do
-        MapSet.delete(expanded_rows, test_id)
-      else
+      if is_expanding do
         MapSet.put(expanded_rows, test_id)
+      else
+        MapSet.delete(expanded_rows, test_id)
       end
 
-    {:noreply, assign(socket, :expanded_rows, updated_expanded)}
+    socket = assign(socket, :expanded_rows, updated_expanded)
+
+    # Load executions when expanding (if not already loaded)
+    socket =
+      if is_expanding and not Map.has_key?(test_executions, test_id) do
+        load_test_executions(socket, test_id)
+      else
+        socket
+      end
+
+    {:noreply, socket}
   end
 
   def handle_event("close_editor", _, socket) do
@@ -307,6 +324,95 @@ defmodule ReactiveProxyWeb.TestsLive do
       Logger.error("Failed to save test: #{inspect(error)}")
       socket = notify_error(socket, "Failed to save test")
       {:noreply, socket}
+  end
+
+  def handle_event("refresh_executions", %{"test-id" => test_id}, socket) do
+    Logger.info("[Tests] Refreshing executions for test: #{test_id}")
+    socket = load_test_executions(socket, test_id)
+    {:noreply, socket}
+  end
+
+  def handle_event("stop_propagation", _params, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("client_expanded_row", %{"id" => test_id}, socket) do
+    # Handle expand from client-side (RowExpander hook)
+    Logger.debug("[Tests] client_expanded_row for test_id: #{test_id}")
+
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
+    test_executions = socket.assigns.test_executions
+
+    Logger.debug("[Tests] test_executions keys: #{inspect(Map.keys(test_executions))}")
+    Logger.debug("[Tests] Has key? #{Map.has_key?(test_executions, test_id)}")
+
+    socket = assign(socket, :expanded_rows, expanded_rows)
+
+    # Load executions if not already loaded
+    socket =
+      if not Map.has_key?(test_executions, test_id) do
+        Logger.debug("[Tests] Loading executions for test_id: #{test_id}")
+        socket = load_test_executions(socket, test_id)
+
+        # Force re-render of the stream item by getting fresh test data and streaming it
+        tenant_id = socket.assigns.tenant_id
+        current_user = socket.assigns.current_user
+
+        case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+          {:ok, test} ->
+            stream_insert(socket, :tests, test)
+
+          {:error, _} ->
+            socket
+        end
+      else
+        Logger.debug("[Tests] Executions already loaded for test_id: #{test_id}")
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("client_collapsed_row", %{"id" => test_id}, socket) do
+    # Handle collapse from client-side (RowExpander hook)
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
+    socket = assign(socket, :expanded_rows, expanded_rows)
+
+    # Force re-render of the stream item to update classes
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    socket =
+      case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+        {:ok, test} ->
+          stream_insert(socket, :tests, test)
+
+        {:error, _} ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("client_collapsed_rule", %{"id" => test_id}, socket) do
+    # Handle collapse from client-side (RowExpander hook - alternate event name)
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
+    socket = assign(socket, :expanded_rows, expanded_rows)
+
+    # Force re-render of the stream item to update classes
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    socket =
+      case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+        {:ok, test} ->
+          stream_insert(socket, :tests, test)
+
+        {:error, _} ->
+          socket
+      end
+
+    {:noreply, socket}
   end
 
   # Handle info callbacks from Editor LiveComponent
@@ -536,6 +642,94 @@ defmodule ReactiveProxyWeb.TestsLive do
       nil -> ~p"/tests"
       return_to when is_binary(return_to) -> return_to
       _ -> ~p"/tests"
+    end
+  end
+
+  # Load test executions for a specific test
+  defp load_test_executions(socket, test_id) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    Logger.debug("[Tests] Loading last 10 executions for test #{test_id}")
+
+    try do
+      # Query test executions - get last 10 regardless of time
+      executions =
+        TestExecution
+        |> Ash.Query.for_read(:read, %{},
+          actor: current_user,
+          authorize?: false,
+          tenant: tenant_id
+        )
+        |> Ash.Query.filter(test_id == ^test_id)
+        |> Ash.Query.sort(inserted_at: :desc)
+        |> Ash.Query.limit(10)
+        |> Ash.Query.load([:http_exchange, :test])
+        |> Ash.read!()
+
+      Logger.debug("[Tests] Loaded #{length(executions)} executions for test #{test_id}")
+
+      # Store in socket assigns
+      test_executions = Map.put(socket.assigns.test_executions, test_id, executions)
+      assign(socket, :test_executions, test_executions)
+    rescue
+      e ->
+        Logger.error("[Tests] Failed to load executions for test #{test_id}: #{inspect(e)}")
+        # Return socket with empty list on error
+        test_executions = Map.put(socket.assigns.test_executions, test_id, [])
+        assign(socket, :test_executions, test_executions)
+    end
+  end
+
+  # Helper function to format assertion values for display
+  def format_assertion_value(assertion) do
+    case assertion["type"] do
+      "status_code" ->
+        operator = assertion["operator"] || "equals"
+        value = assertion["value"]
+        "#{operator} #{value}"
+
+      "response_time" ->
+        operator = assertion["operator"] || "less_than"
+        value = assertion["value"]
+        "#{operator} #{value}ms"
+
+      "response_header" ->
+        header = assertion["header_name"] || "unknown"
+        operator = assertion["operator"] || "equals"
+        value = assertion["value"]
+        "#{header} #{operator} #{value}"
+
+      "response_body" ->
+        operator = assertion["operator"] || "contains"
+        value = assertion["value"] || ""
+        value_str = if is_binary(value), do: value, else: inspect(value)
+
+        truncated =
+          if String.length(value_str) > 100 do
+            String.slice(value_str, 0, 100) <> "..."
+          else
+            value_str
+          end
+
+        "#{operator} #{truncated}"
+
+      "request_body" ->
+        operator = assertion["operator"] || "contains"
+        value = assertion["value"] || ""
+        value_str = if is_binary(value), do: value, else: inspect(value)
+
+        truncated =
+          if String.length(value_str) > 100 do
+            String.slice(value_str, 0, 100) <> "..."
+          else
+            value_str
+          end
+
+        "#{operator} #{truncated}"
+
+      _ ->
+        assertion["value"] || assertion["expected"] || ""
     end
   end
 end

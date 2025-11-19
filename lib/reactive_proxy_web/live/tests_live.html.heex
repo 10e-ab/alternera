@@ -168,154 +168,236 @@
             </tr>
           </thead>
           <tbody
-            class="bg-white divide-y divide-gray-200 dark:bg-gray-800 dark:divide-gray-700"
             id="tests-list"
             phx-update="stream"
+            phx-hook="RowExpander"
+            class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
           >
-            <%= for {dom_id, test} <- @streams.tests do %>
-              <tr id={dom_id}>
-                <td class="px-4 py-4 whitespace-nowrap">
-                  <button
-                    phx-click="toggle_expand"
-                    phx-value-test-id={test.id}
-                    class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                  >
+            <tr
+              :for={{dom_id, test} <- @streams.tests}
+              id={dom_id}
+              data-row-id={test.id}
+              class={[
+                "group transition-all duration-150",
+                if(MapSet.member?(@expanded_rows, test.id),
+                  do:
+                    "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
+                  else:
+                    "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                )
+              ]}
+            >
+              <td colspan="7" class="p-0">
+                <!-- Main row content using table layout for perfect alignment -->
+                <div class="main-row-content table table-fixed w-full cursor-pointer">
+                  <div class="table-cell w-12 px-4 py-4 whitespace-nowrap align-middle">
                     <.icon
                       name={
                         if MapSet.member?(@expanded_rows, test.id),
                           do: "hero-chevron-down",
                           else: "hero-chevron-right"
                       }
-                      class="w-4 h-4"
+                      class="w-4 h-4 text-gray-400"
                     />
-                  </button>
-                </td>
-                <td class="px-6 py-4">
-                  <div class="text-sm font-medium text-gray-900 dark:text-white">
-                    {test.name || "Unnamed Test"}
                   </div>
-                  <div class="text-sm text-gray-500 dark:text-gray-400">
-                    {test.description || ""}
+                  <div class="table-cell px-6 py-4 align-middle">
+                    <div class="text-sm font-medium text-gray-900 dark:text-white">
+                      {test.name || "Unnamed Test"}
+                    </div>
+                    <div class="text-sm text-gray-500 dark:text-gray-400">
+                      {test.description || ""}
+                    </div>
                   </div>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <span class={[
-                    "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
-                    test.type == :mock &&
-                      "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-                    test.type == :assert &&
-                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-                  ]}>
-                    {String.capitalize(to_string(test.type))}
-                  </span>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                  {test.priority}
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                  {test.match_count || 0}
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <button
-                    phx-click="toggle_enabled"
-                    phx-value-test-id={test.id}
-                    class={[
-                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
-                      test.enabled &&
-                        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-                      !test.enabled &&
-                        "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-                    ]}
+                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
+                    <span class={[
+                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full",
+                      test.type == :mock &&
+                        "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+                      test.type == :assert &&
+                        "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                    ]}>
+                      {String.capitalize(to_string(test.type))}
+                    </span>
+                  </div>
+                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                    {test.priority}
+                  </div>
+                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                    {test.match_count || 0}
+                  </div>
+                  <div
+                    class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle"
+                    data-no-expand
                   >
-                    {if test.enabled, do: "Enabled", else: "Disabled"}
-                  </button>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-center text-sm font-medium">
-                  <.link
-                    navigate={~p"/tests/#{test.id}/edit"}
-                    class="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300 mr-3"
+                    <button
+                      phx-click="toggle_enabled"
+                      phx-value-test-id={test.id}
+                      class={[
+                        "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
+                        test.enabled &&
+                          "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                        !test.enabled &&
+                          "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                      ]}
+                    >
+                      {if test.enabled, do: "Enabled", else: "Disabled"}
+                    </button>
+                  </div>
+                  <div
+                    class="table-cell w-32 px-6 py-4 whitespace-nowrap text-center text-sm font-medium align-middle"
+                    data-no-expand
                   >
-                    Edit
-                  </.link>
-                  <button
-                    phx-click="delete_test"
-                    phx-value-test-id={test.id}
-                    data-confirm="Are you sure you want to delete this test?"
-                    class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-
-              <%!-- Expanded Row Details --%>
-              <%= if MapSet.member?(@expanded_rows, test.id) do %>
-                <tr
-                  id={"#{dom_id}-details"}
-                  class="bg-gray-50 dark:bg-gray-900"
+                    <.link
+                      navigate={~p"/tests/#{test.id}/edit"}
+                      class="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300 mr-3"
+                    >
+                      Edit
+                    </.link>
+                    <button
+                      phx-click="delete_test"
+                      phx-value-test-id={test.id}
+                      data-confirm="Are you sure you want to delete this test?"
+                      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+                
+<!-- Expanded details (render based on server state) -->
+                <div
+                  class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
+                  style={"display: #{if MapSet.member?(@expanded_rows, test.id), do: "block", else: "none"};"}
                 >
-                  <td colspan="7" class="px-6 py-4">
-                    <div class="grid grid-cols-2 gap-4 text-sm">
-                      <%!-- Conditions --%>
+                  <!-- Collapse header -->
+                  <div class="flex items-center mb-4">
+                    <button
+                      type="button"
+                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                      title="Collapse details"
+                      aria-label="Collapse row details"
+                    >
+                      <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                      <span class="hidden sm:inline">Collapse</span>
+                    </button>
+                    <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                      Test Details
+                    </h3>
+                  </div>
+                  
+<!-- Existing details content -->
+                  <div class="grid grid-cols-2 gap-4 text-sm">
+                    <%!-- Conditions --%>
+                    <div>
+                      <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                        Conditions
+                      </h4>
+                      <%= if test.conditions && is_map(test.conditions) && map_size(test.conditions) > 0 do %>
+                        <ul class="space-y-1">
+                          <%= for {_key, condition} <- test.conditions do %>
+                            <li class="text-gray-600 dark:text-gray-400">
+                              • {ReactiveProxyWeb.TestsLive.format_condition(condition)}
+                            </li>
+                          <% end %>
+                        </ul>
+                      <% else %>
+                        <p class="text-gray-500 dark:text-gray-500 italic">
+                          No conditions defined
+                        </p>
+                      <% end %>
+                    </div>
+
+                    <%!-- Response (for Mock tests) --%>
+                    <%= if test.type == :mock do %>
                       <div>
                         <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                          Conditions
+                          Response
                         </h4>
-                        <%= if test.conditions && is_map(test.conditions) && map_size(test.conditions) > 0 do %>
-                          <ul class="space-y-1">
-                            <%= for {_key, condition} <- test.conditions do %>
-                              <li class="text-gray-600 dark:text-gray-400">
-                                • {ReactiveProxyWeb.TestsLive.format_condition(condition)}
-                              </li>
-                            <% end %>
-                          </ul>
-                        <% else %>
-                          <p class="text-gray-500 dark:text-gray-500 italic">
-                            No conditions defined
-                          </p>
-                        <% end %>
+                        <div class="text-gray-600 dark:text-gray-400">
+                          <p>Status: {test.status_code || 200}</p>
+                          <p>Delay: {test.response_delay_ms || 0}ms</p>
+                        </div>
                       </div>
+                    <% end %>
 
-                      <%!-- Response/Assertions --%>
+                    <%!-- Assertions (for both Mock and Assert tests) --%>
+                    <% # Extract assertion list from test.assertions structure
+                    # For request assertions: test.assertions["request"]["assertions"]
+                    # For response assertions: test.assertions["assertions"]
+                    test_assertions =
+                      cond do
+                        test.assertions && is_map(test.assertions) ->
+                          request_assertions =
+                            get_in(test.assertions, ["request", "assertions"]) || []
+
+                          response_assertions = Map.get(test.assertions, "assertions", [])
+                          request_assertions ++ response_assertions
+
+                        true ->
+                          []
+                      end %>
+                    <%= if length(test_assertions) > 0 do %>
                       <div>
-                        <%= if test.type == :mock do %>
-                          <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                            Response
-                          </h4>
-                          <div class="text-gray-600 dark:text-gray-400">
-                            <p>Status: {test.status_code || 200}</p>
-                            <p>Delay: {test.response_delay_ms || 0}ms</p>
-                          </div>
-                        <% else %>
-                          <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                            Assertions
-                          </h4>
-                          <%= if test.assertions && is_map(test.assertions) && map_size(test.assertions) > 0 do %>
-                            <ul class="space-y-1">
-                              <%= for {_key, assertion} <- test.assertions do %>
-                                <li class="text-gray-600 dark:text-gray-400">
-                                  • {assertion["type"] || "unknown"}: {assertion["expected"] || ""}
-                                </li>
-                              <% end %>
-                            </ul>
-                          <% else %>
-                            <p class="text-gray-500 dark:text-gray-500 italic">
-                              No assertions defined
-                            </p>
+                        <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                          Assertions
+                        </h4>
+                        <ul class="space-y-1">
+                          <%= for assertion <- test_assertions do %>
+                            <li class="text-gray-600 dark:text-gray-400">
+                              • {assertion["type"] || "unknown"}: {format_assertion_value(
+                                assertion
+                              )}
+                            </li>
                           <% end %>
-                        <% end %>
+                        </ul>
                       </div>
+                    <% end %>
+                  </div>
+
+                  <%!-- Execution History Section --%>
+                  <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                    <div class="flex items-center justify-between mb-3">
+                      <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                        Recent Executions
+                      </h4>
+                      <button
+                        type="button"
+                        phx-click="refresh_executions"
+                        phx-value-test-id={test.id}
+                        class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
+                      >
+                        🔄 Refresh
+                      </button>
                     </div>
 
-                    <%!-- Timestamps --%>
-                    <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-500">
-                      Created: {test.inserted_at} | Updated: {test.updated_at} | Last matched: {test.last_matched_at ||
-                        "Never"}
-                    </div>
-                  </td>
-                </tr>
-              <% end %>
-            <% end %>
+                    <%= if executions = Map.get(@test_executions, test.id) do %>
+                      <%= if executions == [] do %>
+                        <p class="text-sm text-gray-500 dark:text-gray-500 italic">
+                          No executions found
+                        </p>
+                      <% else %>
+                        <ReactiveProxyWeb.Components.HttpExchangeComponents.test_execution_list
+                          executions={executions}
+                          timezone={@timezone}
+                        />
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                          Showing last {min(length(executions), 10)} of {length(executions)} executions
+                        </p>
+                      <% end %>
+                    <% else %>
+                      <p class="text-sm text-gray-400 dark:text-gray-500 italic">
+                        Loading executions...
+                      </p>
+                    <% end %>
+                  </div>
+
+                  <%!-- Timestamps --%>
+                  <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-500">
+                    Created: {test.inserted_at} | Updated: {test.updated_at}
+                  </div>
+                </div>
+              </td>
+            </tr>
           </tbody>
         </table>
 

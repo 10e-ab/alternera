@@ -1942,19 +1942,55 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # end
 
   defp perform_save(test, final_params, _test_params, tenant_id, current_user, socket) do
+    # Filter params to only accepted fields for the Test resource
+    accepted_fields = [
+      "name",
+      "description",
+      "type",
+      "enabled",
+      "priority",
+      "conditions",
+      "assertions",
+      "response_delay_ms",
+      "request_headers",
+      "query_params",
+      "request_text_body",
+      "request_binary_body",
+      "request_body_file_path",
+      "request_content_type",
+      "request_body_size",
+      "request_storage_type",
+      "request_is_truncated",
+      "status_code",
+      "response_headers",
+      "response_text_body",
+      "response_binary_body",
+      "response_body_file_path",
+      "response_content_type",
+      "response_body_size",
+      "response_storage_type",
+      "response_is_truncated",
+      "response_time_ms",
+      "client_ip",
+      "user_agent",
+      "created_from_request_id"
+    ]
+
+    filtered_params = Map.take(final_params, accepted_fields)
+
     # Add tenant_id only for create, not for update
     final_params_with_tenant =
       if Map.get(test, :id) do
         # For update, don't include tenant_id
-        final_params
+        filtered_params
       else
         # For create, include tenant_id
-        Map.put(final_params, "tenant_id", tenant_id)
+        Map.put(filtered_params, "tenant_id", tenant_id)
       end
 
     result =
       if Map.get(test, :id) do
-        Ash.update(test, final_params,
+        Ash.update(test, filtered_params,
           actor: current_user,
           tenant: tenant_id,
           authorize?: true

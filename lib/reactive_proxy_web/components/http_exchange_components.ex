@@ -3145,4 +3145,235 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp build_edit_link(base_path, _), do: base_path
+
+  @doc """
+  Renders a compact list of test executions for display in expanded test rows.
+  """
+  attr :executions, :list, required: true
+  attr :timezone, :string, default: "UTC"
+
+  def test_execution_list(assigns) do
+    ~H"""
+    <div class="space-y-2">
+      <div :for={execution <- @executions} class="space-y-1">
+        <div class="execution-row border border-gray-200 dark:border-gray-700 rounded p-3 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
+          <%!-- Header row with main info --%>
+          <div class="flex items-center gap-3 mb-2">
+            <%!-- Timestamp --%>
+            <span class="text-gray-600 dark:text-gray-400 text-xs w-20 flex-shrink-0">
+              {format_relative_time(execution.inserted_at, @timezone)}
+            </span>
+            <%!-- Test Type Badge --%>
+            <%= if execution.test do %>
+              <%= cond do %>
+                <% execution.test.type == :mock && execution.assertion_results && map_size(execution.assertion_results) > 0 -> %>
+                  <%!-- Mock test with assertion evaluation --%>
+                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+                    Assert
+                  </span>
+                <% execution.test.type == :mock -> %>
+                  <%!-- Mock response execution --%>
+                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                    Mock
+                  </span>
+                <% execution.test.type == :assert -> %>
+                  <%!-- Assert test execution --%>
+                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+                    Assert
+                  </span>
+                <% true -> %>
+                  <%!-- Fallback --%>
+                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                    {String.capitalize(to_string(execution.test.type))}
+                  </span>
+              <% end %>
+            <% end %>
+            <%!-- Result Badge --%>
+            <span class={[
+              "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0",
+              result_badge_class(execution.execution_result)
+            ]}>
+              <.icon name={badge_icon(execution.execution_result)} class="w-3 h-3 mr-1" />
+              {String.capitalize(to_string(execution.execution_result))}
+            </span>
+            <%!-- Match Type --%>
+            <span class="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
+              {format_match_type(execution.match_type)}
+            </span>
+            <%!-- Duration --%>
+            <%= if execution.execution_duration_ms do %>
+              <span class="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
+                {execution.execution_duration_ms}ms
+              </span>
+            <% end %>
+            <%!-- Link to Exchange (if available) --%>
+            <%= if execution.http_exchange do %>
+              <.link
+                navigate={~p"/monitor?exchange_id=#{execution.http_exchange.id}"}
+                class="text-xs text-blue-600 dark:text-blue-400 hover:underline ml-auto flex-shrink-0"
+              >
+                View Exchange →
+              </.link>
+            <% end %>
+          </div>
+
+          <%!-- Details row with HTTP exchange info --%>
+          <%= if execution.http_exchange do %>
+            <div class="text-xs text-gray-600 dark:text-gray-400 space-y-1 pl-2 border-l-2 border-gray-300 dark:border-gray-600">
+              <div class="flex items-center gap-2">
+                <span class="font-medium">{execution.http_exchange.method}</span>
+                <span class="text-gray-400">→</span>
+                <span class="truncate">{execution.http_exchange.url}</span>
+              </div>
+              <%= if execution.http_exchange.status_code do %>
+                <div>
+                  <span class="font-medium">Status:</span>
+                  <span class={[
+                    execution.http_exchange.status_code >= 200 &&
+                      execution.http_exchange.status_code < 300 &&
+                      "text-green-600 dark:text-green-400",
+                    execution.http_exchange.status_code >= 400 && "text-red-600 dark:text-red-400"
+                  ]}>
+                    {execution.http_exchange.status_code}
+                  </span>
+                  <%= if execution.http_exchange.response_time_ms do %>
+                    <span class="ml-2">
+                      ({execution.http_exchange.response_time_ms}ms)
+                    </span>
+                  <% end %>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+
+          <%!-- Assertion details (show all assertions from test) --%>
+          <% # Extract assertion list from test.assertions structure
+          # For request assertions: test.assertions["request"]["assertions"]
+          # For response assertions: test.assertions["assertions"]
+          test_assertions =
+            cond do
+              execution.test && execution.test.assertions && is_map(execution.test.assertions) ->
+                request_assertions =
+                  get_in(execution.test.assertions, ["request", "assertions"]) || []
+
+                response_assertions = Map.get(execution.test.assertions, "assertions", [])
+                request_assertions ++ response_assertions
+
+              true ->
+                []
+            end %>
+          <%= if length(test_assertions) > 0 do %>
+            <div class="mt-2 pl-2 border-l-2 border-gray-300 dark:border-gray-600 text-xs">
+              <div class="font-medium mb-1 text-gray-700 dark:text-gray-300">Assertion Rules:</div>
+              <ul class="space-y-1">
+                <%= for test_assertion <- test_assertions do %>
+                  <% # Find if this assertion was evaluated in execution_results
+                  assertion_type = test_assertion["type"]
+
+                  execution_result =
+                    if execution.assertion_results && is_map(execution.assertion_results) do
+                      execution.assertion_results
+                      |> Map.get("assertions", [])
+                      |> Enum.find(fn a -> Map.get(a, "assertion_type") == assertion_type end)
+                    else
+                      nil
+                    end
+
+                  passed =
+                    if execution_result, do: Map.get(execution_result, "passed", false), else: true %>
+                  <li class={[
+                    "flex items-start gap-2",
+                    passed && "text-green-600 dark:text-green-400",
+                    !passed && "text-red-600 dark:text-red-400"
+                  ]}>
+                    <span class="flex-shrink-0">
+                      <%= if passed do %>
+                        ✓
+                      <% else %>
+                        ✗
+                      <% end %>
+                    </span>
+                    <span>
+                      <span class="font-medium">{test_assertion["type"]}</span>
+                      <% # Format value - truncate body assertions to 100 chars
+                      raw_value = test_assertion["value"] || test_assertion["expected"] || ""
+                      value_str = if is_binary(raw_value), do: raw_value, else: inspect(raw_value)
+
+                      display_value =
+                        if String.contains?(test_assertion["type"] || "", "body") &&
+                             String.length(value_str) > 100 do
+                          String.slice(value_str, 0, 100) <> "..."
+                        else
+                          value_str
+                        end %>
+                      <span class="text-gray-600 dark:text-gray-400">
+                        {test_assertion["operator"] || ""} {display_value}
+                      </span>
+                      <%= if !passed && execution_result do %>
+                        <span class="text-gray-600 dark:text-gray-400">
+                           -  {Map.get(execution_result, "reason", "failed")}
+                        </span>
+                        <%= if actual_value = Map.get(execution_result, "actual") do %>
+                          <span class="text-gray-500 dark:text-gray-500">
+                             (actual:  {inspect(actual_value)})
+                          </span>
+                        <% end %>
+                      <% end %>
+                    </span>
+                  </li>
+                <% end %>
+              </ul>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # Helper functions for test execution display
+
+  defp format_relative_time(datetime, _timezone) when is_nil(datetime), do: "N/A"
+
+  defp format_relative_time(datetime, _timezone) do
+    now = DateTime.utc_now()
+    diff_seconds = DateTime.diff(now, datetime, :second)
+
+    cond do
+      diff_seconds < 60 ->
+        "#{diff_seconds}s ago"
+
+      diff_seconds < 3600 ->
+        minutes = div(diff_seconds, 60)
+        "#{minutes}m ago"
+
+      diff_seconds < 86400 ->
+        hours = div(diff_seconds, 3600)
+        "#{hours}h ago"
+
+      true ->
+        days = div(diff_seconds, 86400)
+        "#{days}d ago"
+    end
+  end
+
+  defp result_badge_class(:success),
+    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+  defp result_badge_class(:failure),
+    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+  defp result_badge_class(:error),
+    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+
+  defp result_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+
+  defp badge_icon(:success), do: "hero-check-circle"
+  defp badge_icon(:failure), do: "hero-x-circle"
+  defp badge_icon(:error), do: "hero-exclamation-circle"
+  defp badge_icon(_), do: "hero-question-mark-circle"
+
+  defp format_match_type(:header), do: "Header Match"
+  defp format_match_type(:conditions), do: "Conditions Match"
+  defp format_match_type(_), do: "Unknown"
 end
