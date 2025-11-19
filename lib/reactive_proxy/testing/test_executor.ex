@@ -796,8 +796,11 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp prepare_response_headers(test_response) do
-    # Start with original headers
-    original_headers = test_response.headers || %{}
+    # Start with original headers and normalize them
+    original_headers =
+      test_response.headers
+      |> normalize_headers_from_db()
+      |> (fn h -> h || %{} end).()
 
     # Add test metadata headers
     metadata_headers = %{
@@ -834,4 +837,35 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     end)
     |> Enum.into(%{})
   end
+
+  # Normalize headers from database format to simple key-value pairs.
+  # Handles both old structured format (with "name", "value", "enabled" keys)
+  # and simple key-value format.
+  defp normalize_headers_from_db(headers) when is_map(headers) do
+    # Check if headers are in structured format (values are maps with "name" key)
+    is_structured =
+      headers
+      |> Map.values()
+      |> Enum.any?(fn v -> is_map(v) && Map.has_key?(v, "name") end)
+
+    if is_structured do
+      # Convert structured format to flat map
+      headers
+      |> Map.values()
+      |> Enum.filter(fn header ->
+        # Only include enabled headers
+        Map.get(header, "enabled", true) == true
+      end)
+      |> Enum.map(fn header ->
+        {Map.get(header, "name", ""), Map.get(header, "value", "")}
+      end)
+      |> Enum.reject(fn {name, _value} -> name == "" end)
+      |> Map.new()
+    else
+      # Already in flat format, return as-is
+      headers
+    end
+  end
+
+  defp normalize_headers_from_db(_), do: %{}
 end
