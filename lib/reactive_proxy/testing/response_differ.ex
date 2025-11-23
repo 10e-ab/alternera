@@ -351,9 +351,16 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
       added_keys = MapSet.difference(new_keys, old_keys) |> MapSet.to_list()
       removed_keys = MapSet.difference(old_keys, new_keys) |> MapSet.to_list()
 
+      # Get array indices that exist in both old and new (for structural change detection)
+      old_array_indices = extract_array_indices(old_keys)
+      new_array_indices = extract_array_indices(new_keys)
+      common_array_indices = MapSet.intersection(old_array_indices, new_array_indices)
+
       # Categorize added/removed keys into array items vs object fields
-      {array_items_added, object_fields_added} = categorize_keys(added_keys)
-      {array_items_removed, object_fields_removed} = categorize_keys(removed_keys)
+      {array_items_added, object_fields_added} = categorize_keys(added_keys, common_array_indices)
+
+      {array_items_removed, object_fields_removed} =
+        categorize_keys(removed_keys, common_array_indices)
 
       # Count value changes (same key, different value)
       changed =
@@ -382,13 +389,34 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     end
   end
 
-  # Categorize keys into array items (contain [index]) and object fields
-  defp categorize_keys(keys) do
+  # Extract unique array index prefixes from keys
+  # e.g., from ["items[0].name", "items[1].name", "data[0]"] -> ["items[0]", "items[1]", "data[0]"]
+  defp extract_array_indices(keys) do
+    keys
+    |> Enum.flat_map(fn key ->
+      # Find all array index patterns in the key
+      Regex.scan(~r/^(.*?\[\d+\])/, key)
+      |> Enum.map(fn [_, prefix] -> prefix end)
+    end)
+    |> MapSet.new()
+  end
+
+  # Categorize keys into array item count changes vs structural/field changes
+  # - Array item count: fields within NEW array indices (not in common_indices)
+  # - Structural change: new fields within EXISTING array indices (in common_indices)
+  #   or non-array fields
+  defp categorize_keys(keys, common_array_indices) do
     Enum.split_with(keys, fn key ->
-      # A key is an array item if it ends with [index] pattern at the root level
-      # e.g., "items[5]" or "items[5].name" are array items
-      # but "metadata.tags" is an object field
-      Regex.match?(~r/\[\d+\]/, key)
+      # Check if this key belongs to a new array index (not in common)
+      case Regex.run(~r/^(.*?\[\d+\])/, key) do
+        [_, array_prefix] ->
+          # It's an array-related key - is it in a NEW array index?
+          not MapSet.member?(common_array_indices, array_prefix)
+
+        nil ->
+          # Not an array key - it's a structural/field change
+          false
+      end
     end)
   end
 

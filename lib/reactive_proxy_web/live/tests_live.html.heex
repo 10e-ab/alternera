@@ -196,13 +196,9 @@
                         Enum.any?(test.update_candidates, fn c ->
                           is_nil(c.applied_at) && is_nil(c.dismissed_at)
                         end) %>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
                       <div
-                        class={[
-                          "text-sm font-medium text-gray-900 dark:text-white",
-                          has_pending_updates && "truncate max-w-[200px]",
-                          !has_pending_updates && "truncate"
-                        ]}
+                        class="text-sm font-medium text-gray-900 dark:text-white truncate"
                         title={test.name || "Unnamed Test"}
                       >
                         {test.name || "Unnamed Test"}
@@ -1281,7 +1277,7 @@
                 "bg-gray-900 rounded-lg overflow-hidden",
                 body_is_ignored && "opacity-50"
               ]}>
-                <pre class="p-4 text-xs text-gray-100 font-mono overflow-x-auto whitespace-pre"><code>{@diff_candidate.response_diff}</code></pre>
+                <.colorized_diff diff={@diff_candidate.response_diff} />
               </div>
             </div>
           <% else %>

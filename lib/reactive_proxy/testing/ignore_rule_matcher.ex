@@ -121,6 +121,10 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
       is_nil(response_diff) or response_diff == "" or response_diff == "Binary content unchanged" ->
         true
 
+      # If the diff text contains no actual changes (no + or - lines), bodies are identical
+      no_actual_diff_changes?(response_diff) ->
+        true
+
       # Check granular ignore options (value changes vs structural changes)
       granular_body_changes_ignored?(body_rules, diff_summary) ->
         true
@@ -391,6 +395,21 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   defp get_ignore_rules(%{ignored_diff_patterns: rules}) when is_map(rules), do: rules
   defp get_ignore_rules(_), do: %{}
+
+  # Check if the diff text contains no actual changes (no + or - lines)
+  # This detects when bodies are identical but the diff still contains unchanged content
+  defp no_actual_diff_changes?(response_diff) when is_binary(response_diff) do
+    lines = String.split(response_diff, "\n")
+
+    # Count lines that indicate actual changes
+    has_additions = Enum.any?(lines, fn line -> String.starts_with?(line, "+ ") end)
+    has_removals = Enum.any?(lines, fn line -> String.starts_with?(line, "- ") end)
+
+    # If there are no additions or removals, the bodies are identical
+    not has_additions and not has_removals
+  end
+
+  defp no_actual_diff_changes?(_), do: false
 
   defp below_size_threshold?(body_rules, diff_summary) do
     threshold = body_rules["ignored_size_change_threshold"]

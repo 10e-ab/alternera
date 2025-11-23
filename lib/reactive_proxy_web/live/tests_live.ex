@@ -1305,6 +1305,42 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Private functions
 
+  @doc """
+  Renders a diff with syntax highlighting.
+  Added lines (+ ) are green, removed lines (- ) are red, unchanged lines (  ) are gray.
+  """
+  attr :diff, :string, required: true
+  attr :class, :string, default: ""
+
+  def colorized_diff(assigns) do
+    lines =
+      (assigns.diff || "")
+      |> String.split("\n")
+      |> Enum.map(fn line ->
+        cond do
+          String.starts_with?(line, "+ ") ->
+            {:added, line}
+
+          String.starts_with?(line, "- ") ->
+            {:removed, line}
+
+          true ->
+            {:unchanged, line}
+        end
+      end)
+
+    assigns = assign(assigns, :lines, lines)
+
+    ~H"""
+    <pre class={["p-4 text-xs font-mono overflow-x-auto whitespace-pre", @class]}><code><%= for {type, line} <- @lines do %><span class={line_class(type)}>{line}
+    </span><% end %></code></pre>
+    """
+  end
+
+  defp line_class(:added), do: "text-green-400"
+  defp line_class(:removed), do: "text-red-400"
+  defp line_class(_), do: "text-gray-400"
+
   defp update_test_update_available_flag(test_id, current_user, tenant_id) do
     import Ecto.Query
 

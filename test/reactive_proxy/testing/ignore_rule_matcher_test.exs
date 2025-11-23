@@ -60,8 +60,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
         }
       }
 
+      # Use proper diff format with + prefix to indicate actual changes
       diff_result = %{
-        response_diff: "some diff",
+        response_diff: "  unchanged line\n+ added line\n  another unchanged",
         headers_diff: %{},
         status_code_changed: false,
         diff_summary: %{content_type: "text"}
@@ -110,8 +111,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
     test "returns false when size change exceeds threshold" do
       rules = %{"body" => %{"ignored_size_change_threshold" => 100}}
 
+      # Use proper diff format with + prefix to indicate actual changes
       diff_result = %{
-        response_diff: "large change",
+        response_diff: "  context\n+ large change added",
         diff_summary: %{size_change_bytes: 500, content_type: "text"}
       }
 
@@ -121,8 +123,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
     test "returns false when no ignore rules match for text content" do
       rules = %{"body" => %{}}
 
+      # Use proper diff format with + prefix to indicate actual changes
       diff_result = %{
-        response_diff: "some text diff",
+        response_diff: "  context\n+ some text diff",
         diff_summary: %{content_type: "text", size_change_bytes: 100}
       }
 
@@ -286,8 +289,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
     test "returns false when granular option does not cover all changes" do
       rules = %{"body" => %{"ignore_value_changes" => true}}
 
+      # Use proper diff format with + prefix to indicate actual changes
       diff_result = %{
-        response_diff: "mixed changes",
+        response_diff: "  context\n+ mixed changes added",
         diff_summary: %{
           content_type: "json",
           fields_added: 1,
