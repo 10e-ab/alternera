@@ -3209,7 +3209,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <%!-- Link to Exchange (if available) --%>
             <%= if execution.http_exchange do %>
               <.link
-                navigate={~p"/monitor?exchange_id=#{execution.http_exchange.id}"}
+                navigate={~p"/monitor?id=#{execution.http_exchange.id}"}
                 class="text-xs text-blue-600 dark:text-blue-400 hover:underline ml-auto flex-shrink-0"
               >
                 View Exchange →
@@ -3243,6 +3243,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   <% end %>
                 </div>
               <% end %>
+              <div class="flex items-center gap-1">
+                <span class="font-medium">Exchange ID:</span>
+                <span class="font-mono text-gray-900 dark:text-white">
+                  {execution.http_exchange.id}
+                </span>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-execution-exchange-id-#{execution.id}"}
+                  data-copy-text={execution.http_exchange.id}
+                  class="inline-flex items-center p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy exchange ID to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-3 h-3" />
+                </button>
+              </div>
             </div>
           <% end %>
 
@@ -3270,27 +3286,48 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   <% # Find if this assertion was evaluated in execution_results
                   assertion_type = test_assertion["type"]
 
-                  execution_result =
+                  # Get all assertion results from execution
+                  all_assertion_results =
                     if execution.assertion_results && is_map(execution.assertion_results) do
-                      execution.assertion_results
-                      |> Map.get("assertions", [])
-                      |> Enum.find(fn a -> Map.get(a, "assertion_type") == assertion_type end)
+                      Map.get(execution.assertion_results, "assertions", [])
                     else
-                      nil
+                      []
                     end
 
-                  passed =
-                    if execution_result, do: Map.get(execution_result, "passed", false), else: true %>
+                  execution_result =
+                    Enum.find(all_assertion_results, fn a ->
+                      Map.get(a, "assertion_type") == assertion_type
+                    end)
+
+                  # Determine pass/fail status:
+                  # - If we have a specific result for this assertion, use it
+                  # - If no results at all and execution failed/errored, show as unknown (gray)
+                  # - If no results but execution succeeded, show as passed
+                  {passed, unknown} =
+                    cond do
+                      execution_result != nil ->
+                        {Map.get(execution_result, "passed", false), false}
+
+                      all_assertion_results == [] and execution.execution_result in [:error, :failure] ->
+                        {false, true}
+
+                      true ->
+                        {true, false}
+                    end %>
                   <li class={[
                     "flex items-start gap-2",
-                    passed && "text-green-600 dark:text-green-400",
-                    !passed && "text-red-600 dark:text-red-400"
+                    passed && !unknown && "text-green-600 dark:text-green-400",
+                    !passed && !unknown && "text-red-600 dark:text-red-400",
+                    unknown && "text-gray-500 dark:text-gray-400"
                   ]}>
                     <span class="flex-shrink-0">
-                      <%= if passed do %>
-                        ✓
-                      <% else %>
-                        ✗
+                      <%= cond do %>
+                        <% unknown -> %>
+                          ?
+                        <% passed -> %>
+                          ✓
+                        <% true -> %>
+                          ✗
                       <% end %>
                     </span>
                     <span>

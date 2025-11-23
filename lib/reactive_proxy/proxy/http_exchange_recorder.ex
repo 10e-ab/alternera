@@ -196,6 +196,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
+        # Create test execution with exchange ID if this was an assertion test
+        if assert_test_info = prepared_request[:assert_test_info] do
+          create_test_execution_for_assertion(
+            assert_test_info,
+            exchange.id,
+            tenant_id
+          )
+        end
+
         # Save rule executions now that we have the exchange ID
         Logger.debug(
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
@@ -863,6 +872,66 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     case Map.get(prepared_request, :assert_test_info) do
       %{test_execution_id: test_execution_id} -> test_execution_id
       _ -> nil
+    end
+  end
+
+  # Create test execution for assertion tests after exchange is created
+  defp create_test_execution_for_assertion(assert_test_info, exchange_id, tenant_id) do
+    alias ReactiveProxy.Testing.TestExecution
+
+    # Only create if we have assertion results (evaluation was done)
+    has_results = Map.has_key?(assert_test_info, :assertion_status)
+    test_id = assert_test_info[:test_id]
+
+    cond do
+      not has_results ->
+        Logger.debug(
+          "[HttpExchangeRecorder] No assertion results in assert_test_info, skipping execution creation"
+        )
+
+        nil
+
+      is_nil(test_id) ->
+        Logger.warning("[HttpExchangeRecorder] No test_id in assert_test_info")
+        nil
+
+      true ->
+        execution_data = %{
+          tenant_id: tenant_id,
+          test_id: test_id,
+          http_exchange_id: exchange_id,
+          match_type: :conditions,
+          matched_conditions: %{},
+          execution_type: :assert,
+          execution_result:
+            if(assert_test_info[:assertion_status] == :success, do: :success, else: :failure),
+          assertion_results: assert_test_info[:assertion_results],
+          matching_duration_ms: 0,
+          execution_duration_ms: assert_test_info[:evaluation_duration] || 0,
+          request_snapshot: assert_test_info[:request_snapshot]
+        }
+
+        try do
+          execution =
+            TestExecution.create!(execution_data,
+              actor: :system,
+              authorize?: false,
+              tenant: tenant_id
+            )
+
+          Logger.debug(
+            "[HttpExchangeRecorder] Created test execution #{execution.id} for exchange #{exchange_id}"
+          )
+
+          execution.id
+        rescue
+          error ->
+            Logger.error(
+              "[HttpExchangeRecorder] Failed to create test execution: #{inspect(error)}"
+            )
+
+            nil
+        end
     end
   end
 end

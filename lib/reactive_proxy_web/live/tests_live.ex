@@ -1064,7 +1064,15 @@ defmodule ReactiveProxyWeb.TestsLive do
   def handle_event("refresh_executions", %{"test-id" => test_id}, socket) do
     Logger.info("[Tests] Refreshing executions for test: #{test_id}")
     socket = load_test_executions(socket, test_id)
-    {:noreply, socket}
+
+    # Re-stream the test to trigger UI update (required for streams)
+    case find_test_in_stream(socket, test_id) do
+      {:ok, test} ->
+        {:noreply, stream_insert(socket, :tests, test)}
+
+      :not_found ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("toggle_section", %{"test-id" => test_id, "section" => section}, socket) do
@@ -1133,7 +1141,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         case Test
              |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
              |> Ash.Query.filter(id == ^test_id)
-             |> Ash.Query.load([:match_count, :update_candidates])
+             |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
              |> Ash.Query.select([
                :id,
                :name,
@@ -1179,7 +1187,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       case Test
            |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
            |> Ash.Query.filter(id == ^test_id)
-           |> Ash.Query.load([:match_count, :update_candidates])
+           |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
            |> Ash.Query.select([
              :id,
              :name,
@@ -1285,7 +1293,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     socket =
       case Test
            |> Ash.Query.filter(id == ^test_id)
-           |> Ash.Query.load([:match_count, :update_candidates])
+           |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
            |> Ash.Query.select([
              :id,
              :name,
@@ -1426,7 +1434,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       try do
         Test
         |> Ash.Query.sort([:priority, :inserted_at])
-        |> Ash.Query.load([:match_count, :update_candidates])
+        |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
         |> Ash.Query.select([
           :id,
           :name,
@@ -1611,6 +1619,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   # Load test executions for a specific test
+  # Only loads executions that occurred after the test was last updated
   defp load_test_executions(socket, test_id) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
@@ -1618,7 +1627,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     Logger.debug("[Tests] Loading last 10 executions for test #{test_id}")
 
     try do
-      # Query test executions - get last 10 regardless of time
+      # First get the test's updated_at to filter executions
+      test_updated_at =
+        case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+          {:ok, test} -> test.updated_at
+          _ -> nil
+        end
+
+      # Query test executions - only those after test was updated
       executions =
         TestExecution
         |> Ash.Query.for_read(:read, %{},
@@ -1627,12 +1643,21 @@ defmodule ReactiveProxyWeb.TestsLive do
           tenant: tenant_id
         )
         |> Ash.Query.filter(test_id == ^test_id)
+        |> then(fn query ->
+          if test_updated_at do
+            Ash.Query.filter(query, inserted_at >= ^test_updated_at)
+          else
+            query
+          end
+        end)
         |> Ash.Query.sort(inserted_at: :desc)
         |> Ash.Query.limit(10)
         |> Ash.Query.load([:http_exchange, :test])
         |> Ash.read!()
 
-      Logger.debug("[Tests] Loaded #{length(executions)} executions for test #{test_id}")
+      Logger.debug(
+        "[Tests] Loaded #{length(executions)} executions for test #{test_id} (after #{test_updated_at})"
+      )
 
       # Store in socket assigns
       test_executions = Map.put(socket.assigns.test_executions, test_id, executions)

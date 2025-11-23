@@ -2705,7 +2705,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                ) do
             {:ok, test} ->
               # Evaluate assertions synchronously to get result for headers
-              {status, assertion_results, evaluation_duration, test, request, response, tenant_id} =
+              {status, assertion_results, _evaluation_duration, _test, _request, _response,
+               _tenant_id} =
                 ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
                   test,
                   prepared_request,
@@ -2714,24 +2715,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   tenant_id
                 )
 
-              # Record execution asynchronously
-              Task.start(fn ->
-                ReactiveProxy.Testing.TestExecutor.record_assertion_execution(
-                  test,
-                  request,
-                  response,
-                  status,
-                  assertion_results,
-                  evaluation_duration,
-                  tenant_id
-                )
-              end)
+              # Test execution is created by HttpExchangeRecorder after exchange is saved
+              # (so we have the exchange_id to link them)
 
               # Return result info for adding headers
               %{
                 status: status,
                 test_id: assert_test_info.test_id,
-                test_execution_id: assert_test_info.test_execution_id,
                 assertion_results: assertion_results
               }
 
@@ -2760,8 +2750,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Record the exchange with headers included
     if should_record do
+      # Add assertion evaluation results to prepared_request for the recorder
+      prepared_request_with_assertion =
+        if assertion_result do
+          Map.update(prepared_request, :assert_test_info, nil, fn info ->
+            if info do
+              Map.merge(info, %{
+                assertion_status: assertion_result.status,
+                assertion_results: assertion_result.assertion_results,
+                evaluation_duration: 0
+              })
+            else
+              info
+            end
+          end)
+        else
+          prepared_request
+        end
+
       HttpExchangeRecorder.record_exchange_async(
-        prepared_request,
+        prepared_request_with_assertion,
         response_to_record,
         response_time,
         retry_count
@@ -3172,8 +3180,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                      ) do
                   {:ok, test} ->
                     # Evaluate assertions synchronously to get result for headers
-                    {status, assertion_results, evaluation_duration, test, request, response,
-                     tenant_id} =
+                    {status, assertion_results, _evaluation_duration, _test, _request, _response,
+                     _tenant_id} =
                       ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
                         test,
                         prepared_request,
@@ -3182,24 +3190,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         tenant_id
                       )
 
-                    # Record execution asynchronously
-                    Task.start(fn ->
-                      ReactiveProxy.Testing.TestExecutor.record_assertion_execution(
-                        test,
-                        request,
-                        response,
-                        status,
-                        assertion_results,
-                        evaluation_duration,
-                        tenant_id
-                      )
-                    end)
+                    # Test execution is created by HttpExchangeRecorder after exchange is saved
+                    # (so we have the exchange_id to link them)
 
                     # Return result info for adding headers
                     %{
                       status: status,
                       test_id: assert_test_info.test_id,
-                      test_execution_id: assert_test_info.test_execution_id,
                       assertion_results: assertion_results
                     }
 
@@ -3227,8 +3224,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           # Record the exchange with headers included
           if should_record do
+            # Add assertion evaluation results to prepared_request for the recorder
+            prepared_request_with_assertion =
+              if assertion_result do
+                Map.update(prepared_request, :assert_test_info, nil, fn info ->
+                  if info do
+                    Map.merge(info, %{
+                      assertion_status: assertion_result.status,
+                      assertion_results: assertion_result.assertion_results,
+                      evaluation_duration: 0
+                    })
+                  else
+                    info
+                  end
+                end)
+              else
+                prepared_request
+              end
+
             HttpExchangeRecorder.record_exchange_async(
-              prepared_request,
+              prepared_request_with_assertion,
               response_to_record,
               response_time,
               retry_count
@@ -5377,7 +5392,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "reactive-proxy-test-executed" => ["true"],
       "reactive-proxy-test-type" => ["assert"],
       "reactive-proxy-test-id" => [to_string(assertion_result.test_id)],
-      "reactive-proxy-test-execution-id" => [to_string(assertion_result.test_execution_id)],
       "reactive-proxy-test-result" => [to_string(assertion_result.status)]
     }
 

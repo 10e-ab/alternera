@@ -431,5 +431,12 @@ defmodule ReactiveProxy.Testing.Test do
       public? true
       description "Number of times this test has been executed (calculated on-demand)"
     end
+
+    first :last_execution_result, :executions, :execution_result do
+      public? true
+      sort inserted_at: :desc
+      filter expr(inserted_at >= parent(updated_at))
+      description "The result of the most recent execution (after test was updated)"
+    end
   end
 end
