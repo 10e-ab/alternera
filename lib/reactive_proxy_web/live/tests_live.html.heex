@@ -372,310 +372,385 @@
                       |> Enum.sort_by(& &1.similarity_score, :desc)
                     else
                       []
-                    end %>
-                  <%!-- Always show Refresh button for staleness check --%>
+                    end
+
+                  # Get section expanded state
+                  test_sections = Map.get(@expanded_sections, test.id, %{})
+                  staleness_expanded = Map.get(test_sections, "staleness", false) %>
+
+                  <%!-- Staleness Check Collapsible Section --%>
                   <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                    <div class="flex items-center justify-between mb-3">
-                      <%= if pending_candidates != [] do %>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 flex items-center">
+                    <button
+                      type="button"
+                      phx-click="toggle_section"
+                      phx-value-test-id={test.id}
+                      phx-value-section="staleness"
+                      class="w-full flex items-center justify-between text-left hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md px-2 py-1.5 -mx-2 transition-colors"
+                    >
+                      <div class="flex items-center gap-2">
+                        <%= if pending_candidates != [] do %>
                           <.icon
                             name="hero-exclamation-triangle"
-                            class="w-4 h-4 text-yellow-600 dark:text-yellow-400 mr-2"
-                          /> Available Updates ({length(pending_candidates)})
-                        </h4>
-                        <button
-                          type="button"
-                          phx-click="check_for_updates"
-                          phx-value-test-id={test.id}
-                          class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
-                        >
-                          🔄 Refresh
-                        </button>
-                      <% else %>
-                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                          Staleness Check
-                        </h4>
-                        <button
-                          type="button"
-                          phx-click="check_for_updates"
-                          phx-value-test-id={test.id}
-                          class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
-                        >
-                          🔄 Refresh
-                        </button>
-                      <% end %>
-                    </div>
-                    <%= if pending_candidates != [] do %>
-                      <%= for candidate <- Enum.take(pending_candidates, 3) do %>
-                        <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-3">
-                          <div class="flex justify-between items-start mb-2">
-                            <div class="flex-1">
-                              <div class="flex items-center gap-2 mb-1">
-                                <span class="text-sm font-medium text-gray-900 dark:text-white">
-                                  Similar exchange found
-                                </span>
-                                <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                                  {Float.round(candidate.similarity_score * 100, 1)}% match
-                                </span>
-                              </div>
-                              <div class="text-xs text-gray-600 dark:text-gray-400 space-y-0.5">
-                                <p>
-                                  Detected: {Calendar.strftime(
-                                    candidate.detected_at,
-                                    "%Y-%m-%d %H:%M:%S"
-                                  )}
-                                </p>
-                                <div class="flex items-center gap-1">
-                                  <span class="font-mono text-xs text-gray-600 dark:text-gray-400">
-                                    Exchange:
-                                  </span>
-                                  <span class="font-mono text-xs text-gray-900 dark:text-white">
-                                    {candidate.exchange_id}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    phx-hook="CopyContent"
-                                    id={"copy-exchange-id-#{candidate.id}"}
-                                    data-copy-text={candidate.exchange_id}
-                                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                                    title="Copy exchange ID to clipboard"
-                                  >
-                                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                                  </button>
+                            class="w-4 h-4 text-yellow-600 dark:text-yellow-400"
+                          />
+                          <span class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                            Staleness Check
+                          </span>
+                          <span class="px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-200 rounded-full">
+                            {length(pending_candidates)}
+                          </span>
+                        <% else %>
+                          <.icon
+                            name="hero-clock"
+                            class="w-4 h-4 text-gray-500 dark:text-gray-400"
+                          />
+                          <span class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                            Staleness Check
+                          </span>
+                        <% end %>
+                      </div>
+                      <.icon
+                        name={
+                          if staleness_expanded, do: "hero-chevron-up", else: "hero-chevron-down"
+                        }
+                        class="w-4 h-4 text-gray-400"
+                      />
+                    </button>
+
+                    <%= if staleness_expanded do %>
+                      <div class="mt-3">
+                        <div class="flex items-center justify-end mb-3">
+                          <button
+                            type="button"
+                            phx-click="check_for_updates"
+                            phx-value-test-id={test.id}
+                            class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
+                          >
+                            🔄 Refresh
+                          </button>
+                        </div>
+                        <%= if pending_candidates != [] do %>
+                          <%= for candidate <- Enum.take(pending_candidates, 3) do %>
+                            <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-3">
+                              <div class="flex justify-between items-start mb-2">
+                                <div class="flex-1">
+                                  <div class="flex items-center gap-2 mb-1">
+                                    <span class="text-sm font-medium text-gray-900 dark:text-white">
+                                      Similar exchange found
+                                    </span>
+                                    <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                                      {Float.round(candidate.similarity_score * 100, 1)}% match
+                                    </span>
+                                  </div>
+                                  <div class="text-xs text-gray-600 dark:text-gray-400 space-y-0.5">
+                                    <p>
+                                      Detected: {Calendar.strftime(
+                                        candidate.detected_at,
+                                        "%Y-%m-%d %H:%M:%S"
+                                      )}
+                                    </p>
+                                    <div class="flex items-center gap-1">
+                                      <span class="font-mono text-xs text-gray-600 dark:text-gray-400">
+                                        Exchange:
+                                      </span>
+                                      <span class="font-mono text-xs text-gray-900 dark:text-white">
+                                        {candidate.exchange_id}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        phx-hook="CopyContent"
+                                        id={"copy-exchange-id-#{candidate.id}"}
+                                        data-copy-text={candidate.exchange_id}
+                                        class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                                        title="Copy exchange ID to clipboard"
+                                      >
+                                        <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                          </div>
 
-                          <%= if candidate.diff_summary && is_map(candidate.diff_summary) do %>
-                            <% content_type =
-                              Map.get(candidate.diff_summary, "content_type", "unknown")
+                              <%= if candidate.diff_summary && is_map(candidate.diff_summary) do %>
+                                <% content_type =
+                                  Map.get(candidate.diff_summary, "content_type", "unknown")
 
-                            fields_added = Map.get(candidate.diff_summary, "fields_added", 0)
-                            fields_removed = Map.get(candidate.diff_summary, "fields_removed", 0)
-                            fields_changed = Map.get(candidate.diff_summary, "fields_changed", 0)
-                            # For single-line text (1 added + 1 removed = value changed)
-                            is_simple_text_change =
-                              content_type == "text" && fields_added == 1 && fields_removed == 1 &&
-                                fields_changed == 0
+                                fields_added = Map.get(candidate.diff_summary, "fields_added", 0)
 
-                            # Count header changes
-                            headers_diff = candidate.headers_diff || %{}
+                                fields_removed =
+                                  Map.get(candidate.diff_summary, "fields_removed", 0)
 
-                            header_count =
-                              if is_map(headers_diff), do: map_size(headers_diff), else: 0
+                                fields_changed =
+                                  Map.get(candidate.diff_summary, "fields_changed", 0)
 
-                            # Check if body changes are ignored
-                            body_rules = Map.get(test.ignored_diff_patterns || %{}, "body", %{})
-                            body_ignore_all = body_rules["ignore_all"] == true
-                            body_ignore_values = body_rules["ignore_value_changes"] == true
-                            has_body_value_changes = fields_changed > 0 or is_simple_text_change
+                                # For single-line text (1 added + 1 removed = value changed)
+                                is_simple_text_change =
+                                  content_type == "text" && fields_added == 1 &&
+                                    fields_removed == 1 &&
+                                    fields_changed == 0
 
-                            has_body_structural =
-                              (fields_added > 0 or fields_removed > 0) and
-                                not is_simple_text_change
+                                # Count header changes
+                                headers_diff = candidate.headers_diff || %{}
 
-                            body_is_ignored =
-                              body_ignore_all or
-                                (body_ignore_values and has_body_value_changes and
-                                   not has_body_structural)
+                                header_count =
+                                  if is_map(headers_diff), do: map_size(headers_diff), else: 0
 
-                            # Check if headers are ignored
-                            header_rules =
-                              Map.get(test.ignored_diff_patterns || %{}, "headers", %{})
+                                # Check if body changes are ignored
+                                body_rules =
+                                  Map.get(test.ignored_diff_patterns || %{}, "body", %{})
 
-                            headers_ignore_all = header_rules["ignore_all"] == true
+                                body_ignore_all = body_rules["ignore_all"] == true
+                                body_ignore_values = body_rules["ignore_value_changes"] == true
 
-                            headers_ignore_value_changes =
-                              header_rules["ignore_value_changes"] == true
+                                has_body_value_changes =
+                                  fields_changed > 0 or is_simple_text_change
 
-                            ignored_header_list = Map.get(header_rules, "ignored", [])
+                                has_body_structural =
+                                  (fields_added > 0 or fields_removed > 0) and
+                                    not is_simple_text_change
 
-                            ignored_header_names =
-                              Enum.map(ignored_header_list, fn h ->
-                                String.downcase(h["name"] || "")
-                              end)
+                                body_is_ignored =
+                                  body_ignore_all or
+                                    (body_ignore_values and has_body_value_changes and
+                                       not has_body_structural)
 
-                            # Check if all headers are value changes (for ignore_value_changes rule)
-                            all_headers_are_value_changes =
-                              Enum.all?(headers_diff, fn {_, change} ->
-                                Map.get(change, "change") == "changed"
-                              end)
+                                # Check if headers are ignored
+                                header_rules =
+                                  Map.get(test.ignored_diff_patterns || %{}, "headers", %{})
 
-                            # Calculate non-ignored headers considering all rules
-                            non_ignored_headers =
-                              Enum.reject(Map.keys(headers_diff), fn h ->
-                                is_individually_ignored =
-                                  String.downcase(h) in ignored_header_names
+                                headers_ignore_all = header_rules["ignore_all"] == true
 
-                                change_type = Map.get(Map.get(headers_diff, h, %{}), "change")
+                                headers_ignore_value_changes =
+                                  header_rules["ignore_value_changes"] == true
 
-                                is_covered_by_value_changes =
-                                  headers_ignore_value_changes and change_type == "changed"
+                                ignored_header_list = Map.get(header_rules, "ignored", [])
 
-                                is_individually_ignored or is_covered_by_value_changes
-                              end)
+                                ignored_header_names =
+                                  Enum.map(ignored_header_list, fn h ->
+                                    String.downcase(h["name"] || "")
+                                  end)
 
-                            headers_all_ignored =
-                              headers_ignore_all or
-                                (header_count > 0 and length(non_ignored_headers) == 0) or
-                                (headers_ignore_value_changes and all_headers_are_value_changes and
-                                   header_count > 0) %>
-                            <div class="text-xs text-gray-700 dark:text-gray-300 mb-3">
-                              <p class="font-medium mb-1">Changes detected:</p>
-                              <ul class="space-y-0.5 ml-4">
-                                <%= if is_simple_text_change do %>
-                                  <li class={[
-                                    body_is_ignored && "line-through opacity-60",
-                                    body_is_ignored && "text-gray-500 dark:text-gray-500",
-                                    not body_is_ignored && "text-yellow-700 dark:text-yellow-400"
-                                  ]}>
-                                    ~ Body value changed {if body_is_ignored,
-                                      do: "(ignored)",
-                                      else: ""}
-                                  </li>
-                                <% else %>
-                                  <%= if fields_added > 0 do %>
-                                    <li class={[
-                                      body_is_ignored && "line-through opacity-60",
-                                      body_is_ignored && "text-gray-500 dark:text-gray-500",
-                                      not body_is_ignored && "text-green-700 dark:text-green-400"
-                                    ]}>
-                                      + {fields_added} body {if content_type == "json",
-                                        do: "fields",
-                                        else: "lines"} added {if body_is_ignored,
-                                        do: "(ignored)",
-                                        else: ""}
-                                    </li>
-                                  <% end %>
-                                  <%= if fields_changed > 0 do %>
-                                    <li class={[
-                                      body_is_ignored && "line-through opacity-60",
-                                      body_is_ignored && "text-gray-500 dark:text-gray-500",
-                                      not body_is_ignored &&
-                                        "text-yellow-700 dark:text-yellow-400"
-                                    ]}>
-                                      ~ {fields_changed} body {if content_type == "json",
-                                        do: "fields",
-                                        else: "lines"} changed {if body_is_ignored,
-                                        do: "(ignored)",
-                                        else: ""}
-                                    </li>
-                                  <% end %>
-                                  <%= if fields_removed > 0 do %>
-                                    <li class={[
-                                      body_is_ignored && "line-through opacity-60",
-                                      body_is_ignored && "text-gray-500 dark:text-gray-500",
-                                      not body_is_ignored && "text-red-700 dark:text-red-400"
-                                    ]}>
-                                      - {fields_removed} body {if content_type == "json",
-                                        do: "fields",
-                                        else: "lines"} removed {if body_is_ignored,
-                                        do: "(ignored)",
-                                        else: ""}
-                                    </li>
-                                  <% end %>
-                                <% end %>
-                                <%= if header_count > 0 do %>
-                                  <% header_suffix = if(header_count > 1, do: "s", else: "")
+                                # Check if all headers are value changes (for ignore_value_changes rule)
+                                all_headers_are_value_changes =
+                                  Enum.all?(headers_diff, fn {_, change} ->
+                                    Map.get(change, "change") == "changed"
+                                  end)
 
-                                  header_status =
-                                    cond do
-                                      headers_all_ignored ->
-                                        "(ignored)"
+                                # Calculate non-ignored headers considering all rules
+                                non_ignored_headers =
+                                  Enum.reject(Map.keys(headers_diff), fn h ->
+                                    is_individually_ignored =
+                                      String.downcase(h) in ignored_header_names
 
-                                      length(non_ignored_headers) < header_count ->
-                                        "(#{length(non_ignored_headers)} active)"
+                                    change_type = Map.get(Map.get(headers_diff, h, %{}), "change")
 
-                                      true ->
-                                        ""
-                                    end %>
-                                  <li class={[
-                                    headers_all_ignored && "line-through opacity-60",
-                                    headers_all_ignored && "text-gray-500 dark:text-gray-500",
-                                    not headers_all_ignored && "text-blue-700 dark:text-blue-400"
-                                  ]}>
-                                    ↔ {header_count} header{header_suffix} changed {header_status}
-                                  </li>
-                                <% end %>
-                                <%= if candidate.status_code_changed do %>
-                                  <li class="text-orange-700 dark:text-orange-400">
-                                    ! Status code changed
-                                  </li>
-                                <% end %>
-                              </ul>
+                                    is_covered_by_value_changes =
+                                      headers_ignore_value_changes and change_type == "changed"
+
+                                    is_individually_ignored or is_covered_by_value_changes
+                                  end)
+
+                                headers_all_ignored =
+                                  headers_ignore_all or
+                                    (header_count > 0 and length(non_ignored_headers) == 0) or
+                                    (headers_ignore_value_changes and
+                                       all_headers_are_value_changes and
+                                       header_count > 0) %>
+                                <div class="text-xs text-gray-700 dark:text-gray-300 mb-3">
+                                  <p class="font-medium mb-1">Changes detected:</p>
+                                  <ul class="space-y-0.5 ml-4">
+                                    <%= if is_simple_text_change do %>
+                                      <li class={[
+                                        body_is_ignored && "line-through opacity-60",
+                                        body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                        not body_is_ignored &&
+                                          "text-yellow-700 dark:text-yellow-400"
+                                      ]}>
+                                        ~ Body value changed {if body_is_ignored,
+                                          do: "(ignored)",
+                                          else: ""}
+                                      </li>
+                                    <% else %>
+                                      <%= if fields_added > 0 do %>
+                                        <li class={[
+                                          body_is_ignored && "line-through opacity-60",
+                                          body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                          not body_is_ignored &&
+                                            "text-green-700 dark:text-green-400"
+                                        ]}>
+                                          + {fields_added} body {if content_type == "json",
+                                            do: "fields",
+                                            else: "lines"} added {if body_is_ignored,
+                                            do: "(ignored)",
+                                            else: ""}
+                                        </li>
+                                      <% end %>
+                                      <%= if fields_changed > 0 do %>
+                                        <li class={[
+                                          body_is_ignored && "line-through opacity-60",
+                                          body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                          not body_is_ignored &&
+                                            "text-yellow-700 dark:text-yellow-400"
+                                        ]}>
+                                          ~ {fields_changed} body {if content_type == "json",
+                                            do: "fields",
+                                            else: "lines"} changed {if body_is_ignored,
+                                            do: "(ignored)",
+                                            else: ""}
+                                        </li>
+                                      <% end %>
+                                      <%= if fields_removed > 0 do %>
+                                        <li class={[
+                                          body_is_ignored && "line-through opacity-60",
+                                          body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                          not body_is_ignored && "text-red-700 dark:text-red-400"
+                                        ]}>
+                                          - {fields_removed} body {if content_type == "json",
+                                            do: "fields",
+                                            else: "lines"} removed {if body_is_ignored,
+                                            do: "(ignored)",
+                                            else: ""}
+                                        </li>
+                                      <% end %>
+                                    <% end %>
+                                    <%= if header_count > 0 do %>
+                                      <% header_suffix = if(header_count > 1, do: "s", else: "")
+
+                                      header_status =
+                                        cond do
+                                          headers_all_ignored ->
+                                            "(ignored)"
+
+                                          length(non_ignored_headers) < header_count ->
+                                            "(#{length(non_ignored_headers)} active)"
+
+                                          true ->
+                                            ""
+                                        end %>
+                                      <li class={[
+                                        headers_all_ignored && "line-through opacity-60",
+                                        headers_all_ignored && "text-gray-500 dark:text-gray-500",
+                                        not headers_all_ignored &&
+                                          "text-blue-700 dark:text-blue-400"
+                                      ]}>
+                                        ↔ {header_count} header{header_suffix} changed {header_status}
+                                      </li>
+                                    <% end %>
+                                    <%= if candidate.status_code_changed do %>
+                                      <li class="text-orange-700 dark:text-orange-400">
+                                        ! Status code changed
+                                      </li>
+                                    <% end %>
+                                  </ul>
+                                </div>
+                              <% end %>
+
+                              <div class="flex gap-2 mt-3">
+                                <button
+                                  type="button"
+                                  phx-click="view_diff"
+                                  phx-value-candidate-id={candidate.id}
+                                  phx-value-test-id={test.id}
+                                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-100 hover:bg-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:hover:bg-blue-800 rounded-md transition-colors"
+                                >
+                                  <.icon name="hero-eye" class="w-3.5 h-3.5 mr-1" /> View Diff
+                                </button>
+                                <button
+                                  type="button"
+                                  phx-click="apply_update"
+                                  phx-value-candidate-id={candidate.id}
+                                  phx-value-test-id={test.id}
+                                  data-confirm="Are you sure you want to apply this update? This will replace the current test response."
+                                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-600 rounded-md transition-colors"
+                                >
+                                  <.icon name="hero-check" class="w-3.5 h-3.5 mr-1" />
+                                  Apply Update
+                                </button>
+                                <button
+                                  type="button"
+                                  phx-click="dismiss_update"
+                                  phx-value-candidate-id={candidate.id}
+                                  phx-value-test-id={test.id}
+                                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 rounded-md transition-colors"
+                                >
+                                  <.icon name="hero-x-mark" class="w-3.5 h-3.5 mr-1" /> Dismiss
+                                </button>
+                              </div>
                             </div>
                           <% end %>
-
-                          <div class="flex gap-2 mt-3">
-                            <button
-                              type="button"
-                              phx-click="view_diff"
-                              phx-value-candidate-id={candidate.id}
-                              phx-value-test-id={test.id}
-                              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-100 hover:bg-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:hover:bg-blue-800 rounded-md transition-colors"
-                            >
-                              <.icon name="hero-eye" class="w-3.5 h-3.5 mr-1" /> View Diff
-                            </button>
-                            <button
-                              type="button"
-                              phx-click="apply_update"
-                              phx-value-candidate-id={candidate.id}
-                              phx-value-test-id={test.id}
-                              data-confirm="Are you sure you want to apply this update? This will replace the current test response."
-                              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-600 rounded-md transition-colors"
-                            >
-                              <.icon name="hero-check" class="w-3.5 h-3.5 mr-1" /> Apply Update
-                            </button>
-                            <button
-                              type="button"
-                              phx-click="dismiss_update"
-                              phx-value-candidate-id={candidate.id}
-                              phx-value-test-id={test.id}
-                              class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 rounded-md transition-colors"
-                            >
-                              <.icon name="hero-x-mark" class="w-3.5 h-3.5 mr-1" /> Dismiss
-                            </button>
-                          </div>
-                        </div>
-                      <% end %>
+                        <% end %>
+                      </div>
                     <% end %>
                   </div>
 
-                  <%!-- Execution History Section --%>
-                  <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                    <div class="flex items-center justify-between mb-3">
-                      <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                        Recent Executions
-                      </h4>
-                      <button
-                        type="button"
-                        phx-click="refresh_executions"
-                        phx-value-test-id={test.id}
-                        class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
-                      >
-                        🔄 Refresh
-                      </button>
-                    </div>
+                  <%!-- Execution History Collapsible Section --%>
+                  <% executions_expanded = Map.get(test_sections, "executions", false)
+                  executions = Map.get(@test_executions, test.id)
+                  execution_count = if is_list(executions), do: length(executions), else: 0 %>
 
-                    <%= if executions = Map.get(@test_executions, test.id) do %>
-                      <%= if executions == [] do %>
-                        <p class="text-sm text-gray-500 dark:text-gray-500 italic">
-                          No executions found
-                        </p>
-                      <% else %>
-                        <ReactiveProxyWeb.Components.HttpExchangeComponents.test_execution_list
-                          executions={executions}
-                          timezone={@timezone}
+                  <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                    <button
+                      type="button"
+                      phx-click="toggle_section"
+                      phx-value-test-id={test.id}
+                      phx-value-section="executions"
+                      class="w-full flex items-center justify-between text-left hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md px-2 py-1.5 -mx-2 transition-colors"
+                    >
+                      <div class="flex items-center gap-2">
+                        <.icon
+                          name="hero-play-circle"
+                          class="w-4 h-4 text-gray-500 dark:text-gray-400"
                         />
-                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                          Showing last {min(length(executions), 10)} of {length(executions)} executions
-                        </p>
-                      <% end %>
-                    <% else %>
-                      <p class="text-sm text-gray-400 dark:text-gray-500 italic">
-                        Loading executions...
-                      </p>
+                        <span class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                          Recent Executions
+                        </span>
+                        <%= if execution_count > 0 do %>
+                          <span class="px-2 py-0.5 text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200 rounded-full">
+                            {execution_count}
+                          </span>
+                        <% end %>
+                      </div>
+                      <.icon
+                        name={
+                          if executions_expanded, do: "hero-chevron-up", else: "hero-chevron-down"
+                        }
+                        class="w-4 h-4 text-gray-400"
+                      />
+                    </button>
+
+                    <%= if executions_expanded do %>
+                      <div class="mt-3">
+                        <div class="flex items-center justify-end mb-3">
+                          <button
+                            type="button"
+                            phx-click="refresh_executions"
+                            phx-value-test-id={test.id}
+                            class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
+                          >
+                            🔄 Refresh
+                          </button>
+                        </div>
+
+                        <%= if executions do %>
+                          <%= if executions == [] do %>
+                            <p class="text-sm text-gray-500 dark:text-gray-500 italic">
+                              No executions found
+                            </p>
+                          <% else %>
+                            <ReactiveProxyWeb.Components.HttpExchangeComponents.test_execution_list
+                              executions={executions}
+                              timezone={@timezone}
+                            />
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                              Showing last {min(length(executions), 10)} of {length(executions)} executions
+                            </p>
+                          <% end %>
+                        <% else %>
+                          <p class="text-sm text-gray-400 dark:text-gray-500 italic">
+                            Loading executions...
+                          </p>
+                        <% end %>
+                      </div>
                     <% end %>
                   </div>
 

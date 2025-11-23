@@ -46,6 +46,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:expanded_rows, MapSet.new())
+      |> assign(:expanded_sections, %{})
       |> assign(:test_executions, %{})
       |> assign(:current_page, 1)
       |> assign(:per_page, get_row_limit(initial_filters))
@@ -1064,6 +1065,43 @@ defmodule ReactiveProxyWeb.TestsLive do
     Logger.info("[Tests] Refreshing executions for test: #{test_id}")
     socket = load_test_executions(socket, test_id)
     {:noreply, socket}
+  end
+
+  def handle_event("toggle_section", %{"test-id" => test_id, "section" => section}, socket) do
+    Logger.debug("[Tests] toggle_section: test_id=#{test_id}, section=#{section}")
+
+    expanded_sections = socket.assigns.expanded_sections
+    test_sections = Map.get(expanded_sections, test_id, %{})
+    is_expanded = Map.get(test_sections, section, false)
+
+    updated_test_sections = Map.put(test_sections, section, !is_expanded)
+    updated_expanded_sections = Map.put(expanded_sections, test_id, updated_test_sections)
+
+    # Need to re-insert stream item to trigger re-render
+    socket = assign(socket, :expanded_sections, updated_expanded_sections)
+
+    # Find and re-stream the test to force UI update
+    case find_test_in_stream(socket, test_id) do
+      {:ok, test} ->
+        {:noreply, stream_insert(socket, :tests, test)}
+
+      :not_found ->
+        {:noreply, socket}
+    end
+  end
+
+  defp find_test_in_stream(socket, test_id) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case Ash.get(Test, test_id,
+           actor: current_user,
+           tenant: tenant_id,
+           load: [:match_count, :update_candidates]
+         ) do
+      {:ok, test} -> {:ok, test}
+      {:error, _} -> :not_found
+    end
   end
 
   def handle_event("stop_propagation", _params, socket) do
