@@ -188,41 +188,48 @@
                 <!-- Main row content using table layout for perfect alignment -->
                 <div class="main-row-content table table-fixed w-full cursor-pointer">
                   <div class="table-cell px-6 py-4 align-middle">
-                    <div class="text-sm font-medium text-gray-900 dark:text-white">
-                      {test.name || "Unnamed Test"}
-                    </div>
-                    <div class="text-sm text-gray-500 dark:text-gray-400">
-                      {test.description || ""}
-                    </div>
-                  </div>
-                  <div class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle">
-                    <div class="flex flex-col gap-1">
-                      <span class={[
-                        "inline-flex justify-center px-2 py-1 text-xs font-semibold rounded-full w-16",
-                        test.type == :mock &&
-                          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-                        test.type == :assert &&
-                          "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-                      ]}>
-                        {String.capitalize(to_string(test.type))}
-                      </span>
-                      <% # Check if there are pending update candidates
-                      has_pending_updates =
-                        test.update_available &&
-                          Ash.Resource.loaded?(test, :update_candidates) &&
-                          is_list(test.update_candidates) &&
-                          Enum.any?(test.update_candidates, fn c ->
-                            is_nil(c.applied_at) && is_nil(c.dismissed_at)
-                          end) %>
+                    <% # Check if there are pending update candidates
+                    has_pending_updates =
+                      test.update_available &&
+                        Ash.Resource.loaded?(test, :update_candidates) &&
+                        is_list(test.update_candidates) &&
+                        Enum.any?(test.update_candidates, fn c ->
+                          is_nil(c.applied_at) && is_nil(c.dismissed_at)
+                        end) %>
+                    <div class="flex items-center gap-2">
+                      <div
+                        class={[
+                          "text-sm font-medium text-gray-900 dark:text-white",
+                          has_pending_updates && "truncate max-w-[200px]",
+                          !has_pending_updates && "truncate"
+                        ]}
+                        title={test.name || "Unnamed Test"}
+                      >
+                        {test.name || "Unnamed Test"}
+                      </div>
                       <%= if has_pending_updates do %>
                         <span
-                          class="inline-flex items-center justify-center px-4 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                          class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
                           title="Update available - newer exchange found"
                         >
                           <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
                         </span>
                       <% end %>
                     </div>
+                    <div class="text-sm text-gray-500 dark:text-gray-400 truncate">
+                      {test.description || ""}
+                    </div>
+                  </div>
+                  <div class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle">
+                    <span class={[
+                      "inline-flex justify-center px-2 py-1 text-xs font-semibold rounded-full w-16",
+                      test.type == :mock &&
+                        "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+                      test.type == :assert &&
+                        "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                    ]}>
+                      {String.capitalize(to_string(test.type))}
+                    </span>
                   </div>
                   <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                     {test.priority}
@@ -370,9 +377,10 @@
                     else
                       []
                     end %>
-                  <%= if pending_candidates != [] do %>
-                    <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                      <div class="flex items-center justify-between mb-3">
+                  <%!-- Always show Refresh button for staleness check --%>
+                  <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                    <div class="flex items-center justify-between mb-3">
+                      <%= if pending_candidates != [] do %>
                         <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 flex items-center">
                           <.icon
                             name="hero-exclamation-triangle"
@@ -385,9 +393,23 @@
                           phx-value-test-id={test.id}
                           class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
                         >
-                          🔄 Check Again
+                          🔄 Refresh
                         </button>
-                      </div>
+                      <% else %>
+                        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                          Staleness Check
+                        </h4>
+                        <button
+                          type="button"
+                          phx-click="check_for_updates"
+                          phx-value-test-id={test.id}
+                          class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
+                        >
+                          🔄 Refresh
+                        </button>
+                      <% end %>
+                    </div>
+                    <%= if pending_candidates != [] do %>
                       <%= for candidate <- Enum.take(pending_candidates, 3) do %>
                         <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-3">
                           <div class="flex justify-between items-start mb-2">
@@ -430,22 +452,154 @@
                           </div>
 
                           <%= if candidate.diff_summary && is_map(candidate.diff_summary) do %>
+                            <% content_type =
+                              Map.get(candidate.diff_summary, "content_type", "unknown")
+
+                            fields_added = Map.get(candidate.diff_summary, "fields_added", 0)
+                            fields_removed = Map.get(candidate.diff_summary, "fields_removed", 0)
+                            fields_changed = Map.get(candidate.diff_summary, "fields_changed", 0)
+                            # For single-line text (1 added + 1 removed = value changed)
+                            is_simple_text_change =
+                              content_type == "text" && fields_added == 1 && fields_removed == 1 &&
+                                fields_changed == 0
+
+                            # Count header changes
+                            headers_diff = candidate.headers_diff || %{}
+
+                            header_count =
+                              if is_map(headers_diff), do: map_size(headers_diff), else: 0
+
+                            # Check if body changes are ignored
+                            body_rules = Map.get(test.ignored_diff_patterns || %{}, "body", %{})
+                            body_ignore_all = body_rules["ignore_all"] == true
+                            body_ignore_values = body_rules["ignore_value_changes"] == true
+                            has_body_value_changes = fields_changed > 0 or is_simple_text_change
+
+                            has_body_structural =
+                              (fields_added > 0 or fields_removed > 0) and
+                                not is_simple_text_change
+
+                            body_is_ignored =
+                              body_ignore_all or
+                                (body_ignore_values and has_body_value_changes and
+                                   not has_body_structural)
+
+                            # Check if headers are ignored
+                            header_rules =
+                              Map.get(test.ignored_diff_patterns || %{}, "headers", %{})
+
+                            headers_ignore_all = header_rules["ignore_all"] == true
+
+                            headers_ignore_value_changes =
+                              header_rules["ignore_value_changes"] == true
+
+                            ignored_header_list = Map.get(header_rules, "ignored", [])
+
+                            ignored_header_names =
+                              Enum.map(ignored_header_list, fn h ->
+                                String.downcase(h["name"] || "")
+                              end)
+
+                            # Check if all headers are value changes (for ignore_value_changes rule)
+                            all_headers_are_value_changes =
+                              Enum.all?(headers_diff, fn {_, change} ->
+                                Map.get(change, "change") == "changed"
+                              end)
+
+                            # Calculate non-ignored headers considering all rules
+                            non_ignored_headers =
+                              Enum.reject(Map.keys(headers_diff), fn h ->
+                                is_individually_ignored =
+                                  String.downcase(h) in ignored_header_names
+
+                                change_type = Map.get(Map.get(headers_diff, h, %{}), "change")
+
+                                is_covered_by_value_changes =
+                                  headers_ignore_value_changes and change_type == "changed"
+
+                                is_individually_ignored or is_covered_by_value_changes
+                              end)
+
+                            headers_all_ignored =
+                              headers_ignore_all or
+                                (header_count > 0 and length(non_ignored_headers) == 0) or
+                                (headers_ignore_value_changes and all_headers_are_value_changes and
+                                   header_count > 0) %>
                             <div class="text-xs text-gray-700 dark:text-gray-300 mb-3">
                               <p class="font-medium mb-1">Changes detected:</p>
                               <ul class="space-y-0.5 ml-4">
-                                <%= if Map.get(candidate.diff_summary, "fields_added", 0) > 0 do %>
-                                  <li class="text-green-700 dark:text-green-400">
-                                    + {candidate.diff_summary["fields_added"]} fields added
+                                <%= if is_simple_text_change do %>
+                                  <li class={[
+                                    body_is_ignored && "line-through opacity-60",
+                                    body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                    not body_is_ignored && "text-yellow-700 dark:text-yellow-400"
+                                  ]}>
+                                    ~ Body value changed {if body_is_ignored,
+                                      do: "(ignored)",
+                                      else: ""}
                                   </li>
+                                <% else %>
+                                  <%= if fields_added > 0 do %>
+                                    <li class={[
+                                      body_is_ignored && "line-through opacity-60",
+                                      body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                      not body_is_ignored && "text-green-700 dark:text-green-400"
+                                    ]}>
+                                      + {fields_added} body {if content_type == "json",
+                                        do: "fields",
+                                        else: "lines"} added {if body_is_ignored,
+                                        do: "(ignored)",
+                                        else: ""}
+                                    </li>
+                                  <% end %>
+                                  <%= if fields_changed > 0 do %>
+                                    <li class={[
+                                      body_is_ignored && "line-through opacity-60",
+                                      body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                      not body_is_ignored &&
+                                        "text-yellow-700 dark:text-yellow-400"
+                                    ]}>
+                                      ~ {fields_changed} body {if content_type == "json",
+                                        do: "fields",
+                                        else: "lines"} changed {if body_is_ignored,
+                                        do: "(ignored)",
+                                        else: ""}
+                                    </li>
+                                  <% end %>
+                                  <%= if fields_removed > 0 do %>
+                                    <li class={[
+                                      body_is_ignored && "line-through opacity-60",
+                                      body_is_ignored && "text-gray-500 dark:text-gray-500",
+                                      not body_is_ignored && "text-red-700 dark:text-red-400"
+                                    ]}>
+                                      - {fields_removed} body {if content_type == "json",
+                                        do: "fields",
+                                        else: "lines"} removed {if body_is_ignored,
+                                        do: "(ignored)",
+                                        else: ""}
+                                    </li>
+                                  <% end %>
                                 <% end %>
-                                <%= if Map.get(candidate.diff_summary, "fields_changed", 0) > 0 do %>
-                                  <li class="text-yellow-700 dark:text-yellow-400">
-                                    ~ {candidate.diff_summary["fields_changed"]} fields changed
-                                  </li>
-                                <% end %>
-                                <%= if Map.get(candidate.diff_summary, "fields_removed", 0) > 0 do %>
-                                  <li class="text-red-700 dark:text-red-400">
-                                    - {candidate.diff_summary["fields_removed"]} fields removed
+                                <%= if header_count > 0 do %>
+                                  <% header_suffix = if(header_count > 1, do: "s", else: "")
+
+                                  header_status =
+                                    cond do
+                                      headers_all_ignored ->
+                                        "(ignored)"
+
+                                      length(non_ignored_headers) < header_count ->
+                                        "(#{length(non_ignored_headers)} active)"
+
+                                      true ->
+                                        ""
+                                    end %>
+                                  <li class={[
+                                    headers_all_ignored && "line-through opacity-60",
+                                    headers_all_ignored && "text-gray-500 dark:text-gray-500",
+                                    not headers_all_ignored && "text-blue-700 dark:text-blue-400"
+                                  ]}>
+                                    ↔ {header_count} header{header_suffix} changed {header_status}
                                   </li>
                                 <% end %>
                                 <%= if candidate.status_code_changed do %>
@@ -489,8 +643,8 @@
                           </div>
                         </div>
                       <% end %>
-                    </div>
-                  <% end %>
+                    <% end %>
+                  </div>
 
                   <%!-- Execution History Section --%>
                   <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
@@ -599,6 +753,937 @@
           tenant_id={@tenant_id}
           current_user={@current_user}
         />
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Diff Modal --%>
+  <%= if @show_diff_modal && @diff_candidate && @diff_test do %>
+    <div class="fixed inset-0 bg-gray-900 bg-opacity-75 overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+      <div
+        class="relative w-full max-w-6xl bg-white dark:bg-gray-800 rounded-lg shadow-xl"
+        phx-click-away="close_diff_modal"
+      >
+        <%!-- Modal Header --%>
+        <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+          <div>
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+              Response Diff
+            </h3>
+            <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              {@diff_test.name}
+            </p>
+          </div>
+          <button
+            type="button"
+            phx-click="close_diff_modal"
+            class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+          >
+            <.icon name="hero-x-mark" class="w-6 h-6" />
+          </button>
+        </div>
+
+        <%!-- Active Ignore Rules --%>
+        <% ignore_rules = @diff_test.ignored_diff_patterns || %{}
+        header_rules = Map.get(ignore_rules, "headers", %{})
+        ignored_headers = Map.get(header_rules, "ignored", [])
+        has_header_ignore_all = header_rules["ignore_all"] == true
+        has_header_ignore_values = header_rules["ignore_value_changes"] == true
+        body_rules = Map.get(ignore_rules, "body", %{})
+        has_body_ignore_all = body_rules["ignore_all"] == true
+        has_body_ignore_values = body_rules["ignore_value_changes"] == true
+        has_body_ignore_structure = body_rules["ignore_structural_changes"] == true
+        has_body_ignore_array = body_rules["ignore_array_length_changes"] == true
+        status_rules = Map.get(ignore_rules, "status_code", %{})
+        has_status_ignore_changes = status_rules["ignore_changes"] == true
+        allowed_status_codes = Map.get(status_rules, "allowed_status_codes", [])
+        has_allowed_status_codes = length(allowed_status_codes) > 0
+
+        has_any_rules =
+          length(ignored_headers) > 0 || has_header_ignore_all || has_header_ignore_values ||
+            has_body_ignore_all || has_body_ignore_values ||
+            has_body_ignore_structure || has_body_ignore_array || has_status_ignore_changes ||
+            has_allowed_status_codes %>
+        <%= if has_any_rules do %>
+          <div class="px-6 py-3 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                <.icon name="hero-funnel" class="w-3 h-3 inline" /> Active filters:
+              </span>
+              <%!-- Header ignore rules --%>
+              <%= if has_header_ignore_all do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+                  <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> All header changes
+                </span>
+              <% end %>
+              <%= if has_header_ignore_values do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200">
+                  <.icon name="hero-pencil" class="w-3 h-3 mr-1" /> Header value changes
+                </span>
+              <% end %>
+              <%= for header <- ignored_headers do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                  <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />
+                  Header: {if is_map(header), do: header["name"] || "unknown", else: header}
+                </span>
+              <% end %>
+              <%!-- Body ignore rules --%>
+              <%= if has_body_ignore_all do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                  <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> All body changes
+                </span>
+              <% end %>
+              <%= if has_body_ignore_values do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                  <.icon name="hero-pencil" class="w-3 h-3 mr-1" /> Body value changes
+                </span>
+              <% end %>
+              <%= if has_body_ignore_structure do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+                  <.icon name="hero-square-3-stack-3d" class="w-3 h-3 mr-1" /> Structural changes
+                </span>
+              <% end %>
+              <%= if has_body_ignore_array do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                  <.icon name="hero-list-bullet" class="w-3 h-3 mr-1" /> Array length changes
+                </span>
+              <% end %>
+              <%!-- Status code ignore rules --%>
+              <%= if has_status_ignore_changes do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+                  <.icon name="hero-hashtag" class="w-3 h-3 mr-1" /> Status code changes
+                </span>
+              <% end %>
+              <%= if has_allowed_status_codes do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                  <.icon name="hero-list-bullet" class="w-3 h-3 mr-1" />
+                  Allowed: {Enum.join(allowed_status_codes, ", ")}
+                </span>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+
+        <%!-- Modal Body --%>
+        <div class="px-6 py-4 max-h-[70vh] overflow-y-auto">
+          <%!-- Summary Section --%>
+          <%= if @diff_candidate.diff_summary && is_map(@diff_candidate.diff_summary) do %>
+            <div class="mb-6 space-y-4">
+              <%!-- Structural Changes (JSON only) --%>
+              <% content_type = Map.get(@diff_candidate.diff_summary, "content_type", "unknown") %>
+              <% structural_changes =
+                Map.get(@diff_candidate.diff_summary, "fields_added", 0) +
+                  Map.get(@diff_candidate.diff_summary, "fields_removed", 0) %>
+              <%= if structural_changes > 0 && content_type == "json" do %>
+                <div class="p-4 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg">
+                  <div class="flex items-center gap-2 mb-3">
+                    <.icon name="hero-cube" class="w-5 h-5 text-purple-600 dark:text-purple-400" />
+                    <h4 class="text-sm font-semibold text-purple-900 dark:text-purple-100">
+                      Structural Changes
+                    </h4>
+                    <span class="text-xs text-purple-600 dark:text-purple-400">
+                      (Fields added or removed)
+                    </span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-3">
+                    <div class="p-3 bg-white dark:bg-gray-800 rounded border border-purple-200 dark:border-purple-700">
+                      <div class="flex items-center gap-2">
+                        <.icon
+                          name="hero-plus-circle"
+                          class="w-4 h-4 text-green-600 dark:text-green-400"
+                        />
+                        <div class="text-xl font-bold text-green-600 dark:text-green-400">
+                          {Map.get(@diff_candidate.diff_summary, "fields_added", 0)}
+                        </div>
+                        <div class="text-xs text-gray-600 dark:text-gray-400">
+                          Fields Added
+                        </div>
+                      </div>
+                    </div>
+                    <div class="p-3 bg-white dark:bg-gray-800 rounded border border-purple-200 dark:border-purple-700">
+                      <div class="flex items-center gap-2">
+                        <.icon
+                          name="hero-minus-circle"
+                          class="w-4 h-4 text-red-600 dark:text-red-400"
+                        />
+                        <div class="text-xl font-bold text-red-600 dark:text-red-400">
+                          {Map.get(@diff_candidate.diff_summary, "fields_removed", 0)}
+                        </div>
+                        <div class="text-xs text-gray-600 dark:text-gray-400">
+                          Fields Removed
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+              <%!-- Value & Other Changes Summary --%>
+              <% value_changes = Map.get(@diff_candidate.diff_summary, "fields_changed", 0)
+              array_items_added = Map.get(@diff_candidate.diff_summary, "array_items_added", 0)
+
+              array_items_removed =
+                Map.get(@diff_candidate.diff_summary, "array_items_removed", 0)
+
+              has_array_changes = array_items_added > 0 or array_items_removed > 0
+              headers_diff = @diff_candidate.headers_diff || %{}
+              header_changes_count = map_size(headers_diff)
+
+              has_any_changes =
+                value_changes > 0 or @diff_candidate.status_code_changed or has_array_changes or
+                  header_changes_count > 0
+
+              # Get ignore rules to show filtered state
+              ignore_rules = @diff_test.ignored_diff_patterns || %{}
+              body_rules = Map.get(ignore_rules, "body", %{})
+              header_rules = Map.get(ignore_rules, "headers", %{})
+              status_rules = Map.get(ignore_rules, "status_code", %{})
+
+              # Check what's ignored
+              body_ignore_all = body_rules["ignore_all"] == true
+              body_ignore_values = body_rules["ignore_value_changes"] == true
+              body_ignore_array = body_rules["ignore_array_length_changes"] == true
+              values_ignored = body_ignore_all or body_ignore_values
+              array_ignored = body_ignore_all or body_ignore_array
+
+              headers_ignore_all = header_rules["ignore_all"] == true
+              headers_ignore_values = header_rules["ignore_value_changes"] == true
+              # Check if all headers are covered
+              ignored_header_list = Map.get(header_rules, "ignored", [])
+
+              ignored_header_names =
+                Enum.map(ignored_header_list, fn h -> String.downcase(h["name"] || "") end)
+
+              all_headers_covered =
+                headers_ignore_all or
+                  Enum.all?(Map.keys(headers_diff), fn h ->
+                    String.downcase(h) in ignored_header_names or
+                      (headers_ignore_values and Map.get(headers_diff[h], "change") == "changed")
+                  end)
+
+              headers_ignored =
+                headers_ignore_all or (header_changes_count > 0 and all_headers_covered)
+
+              status_ignore_changes = status_rules["ignore_changes"] == true
+              allowed_codes = Map.get(status_rules, "allowed_status_codes", [])
+              status_code_old = Map.get(@diff_candidate, :status_code_old)
+              status_code_new = Map.get(@diff_candidate, :status_code_new)
+
+              status_ignored =
+                status_ignore_changes or
+                  (status_code_old in allowed_codes and status_code_new in allowed_codes) %>
+              <%= if has_any_changes do %>
+                <div class="p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
+                  <div class="flex items-center gap-2 mb-3">
+                    <.icon
+                      name="hero-pencil-square"
+                      class="w-5 h-5 text-blue-600 dark:text-blue-400"
+                    />
+                    <h4 class="text-sm font-semibold text-blue-900 dark:text-blue-100">
+                      Changes Summary
+                    </h4>
+                  </div>
+                  <div class="flex flex-wrap gap-3">
+                    <%= if value_changes > 0 do %>
+                      <div class={[
+                        "p-3 bg-white dark:bg-gray-800 rounded border border-blue-200 dark:border-blue-700 relative",
+                        values_ignored && "opacity-50"
+                      ]}>
+                        <div class="flex items-center gap-2">
+                          <.icon
+                            name="hero-arrow-path"
+                            class={[
+                              "w-4 h-4",
+                              values_ignored && "text-gray-400",
+                              not values_ignored && "text-yellow-600 dark:text-yellow-400"
+                            ]}
+                          />
+                          <div class={[
+                            "text-xl font-bold",
+                            values_ignored && "text-gray-400 line-through",
+                            not values_ignored && "text-yellow-600 dark:text-yellow-400"
+                          ]}>
+                            {value_changes}
+                          </div>
+                          <div class="text-xs text-gray-600 dark:text-gray-400">
+                            Fields Modified
+                          </div>
+                          <%= if values_ignored do %>
+                            <.icon
+                              name="hero-eye-slash"
+                              class="w-3 h-3 text-gray-400"
+                              title="Filtered"
+                            />
+                          <% end %>
+                        </div>
+                      </div>
+                    <% end %>
+                    <%= if has_array_changes do %>
+                      <div class={[
+                        "p-3 bg-white dark:bg-gray-800 rounded border border-blue-200 dark:border-blue-700 relative",
+                        array_ignored && "opacity-50"
+                      ]}>
+                        <div class="flex items-center gap-2">
+                          <.icon
+                            name="hero-list-bullet"
+                            class={[
+                              "w-4 h-4",
+                              array_ignored && "text-gray-400",
+                              not array_ignored && "text-cyan-600 dark:text-cyan-400"
+                            ]}
+                          />
+                          <div class={[
+                            "text-xl font-bold",
+                            array_ignored && "text-gray-400 line-through",
+                            not array_ignored && "text-cyan-600 dark:text-cyan-400"
+                          ]}>
+                            {if array_items_added > 0 and array_items_removed > 0 do
+                              "+#{array_items_added}/-#{array_items_removed}"
+                            else
+                              if array_items_added > 0,
+                                do: "+#{array_items_added}",
+                                else: "-#{array_items_removed}"
+                            end}
+                          </div>
+                          <div class="text-xs text-gray-600 dark:text-gray-400">
+                            Array Items
+                          </div>
+                          <%= if array_ignored do %>
+                            <.icon
+                              name="hero-eye-slash"
+                              class="w-3 h-3 text-gray-400"
+                              title="Filtered"
+                            />
+                          <% end %>
+                        </div>
+                      </div>
+                    <% end %>
+                    <%= if header_changes_count > 0 do %>
+                      <div class={[
+                        "p-3 bg-white dark:bg-gray-800 rounded border border-blue-200 dark:border-blue-700 relative",
+                        headers_ignored && "opacity-50"
+                      ]}>
+                        <div class="flex items-center gap-2">
+                          <.icon
+                            name="hero-bars-3"
+                            class={[
+                              "w-4 h-4",
+                              headers_ignored && "text-gray-400",
+                              not headers_ignored && "text-purple-600 dark:text-purple-400"
+                            ]}
+                          />
+                          <div class={[
+                            "text-xl font-bold",
+                            headers_ignored && "text-gray-400 line-through",
+                            not headers_ignored && "text-purple-600 dark:text-purple-400"
+                          ]}>
+                            {header_changes_count}
+                          </div>
+                          <div class="text-xs text-gray-600 dark:text-gray-400">
+                            Headers Changed
+                          </div>
+                          <%= if headers_ignored do %>
+                            <.icon
+                              name="hero-eye-slash"
+                              class="w-3 h-3 text-gray-400"
+                              title="Filtered"
+                            />
+                          <% end %>
+                        </div>
+                      </div>
+                    <% end %>
+                    <%= if @diff_candidate.status_code_changed do %>
+                      <div class={[
+                        "p-3 bg-white dark:bg-gray-800 rounded border border-blue-200 dark:border-blue-700 relative",
+                        status_ignored && "opacity-50"
+                      ]}>
+                        <div class="flex items-center gap-2">
+                          <.icon
+                            name="hero-hashtag"
+                            class={[
+                              "w-4 h-4",
+                              status_ignored && "text-gray-400",
+                              not status_ignored && "text-orange-600 dark:text-orange-400"
+                            ]}
+                          />
+                          <div class={[
+                            "text-xl font-bold",
+                            status_ignored && "text-gray-400 line-through",
+                            not status_ignored && "text-orange-600 dark:text-orange-400"
+                          ]}>
+                            {if @diff_candidate.status_code_old && @diff_candidate.status_code_new do
+                              "#{@diff_candidate.status_code_old} → #{@diff_candidate.status_code_new}"
+                            else
+                              "Changed"
+                            end}
+                          </div>
+                          <div class="text-xs text-gray-600 dark:text-gray-400">Status Code</div>
+                          <%= if status_ignored do %>
+                            <.icon
+                              name="hero-eye-slash"
+                              class="w-3 h-3 text-gray-400"
+                              title="Filtered"
+                            />
+                          <% end %>
+                        </div>
+                      </div>
+                    <% end %>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+
+          <%!-- Response Diff --%>
+          <% has_body_diff =
+            @diff_candidate.response_diff && is_binary(@diff_candidate.response_diff) &&
+              String.trim(@diff_candidate.response_diff) != ""
+
+          # Check if body diff is ignored by rules
+          body_rules = Map.get(@diff_test.ignored_diff_patterns || %{}, "body", %{})
+          body_ignore_all = body_rules["ignore_all"] == true
+          body_ignore_values = body_rules["ignore_value_changes"] == true
+          body_ignore_structure = body_rules["ignore_structural_changes"] == true
+          body_ignore_array = body_rules["ignore_array_length_changes"] == true
+          # Check if the specific changes in this diff are covered by the granular rules
+          diff_summary = @diff_candidate.diff_summary || %{}
+          content_type = Map.get(diff_summary, "content_type", "unknown")
+          fields_added = Map.get(diff_summary, "fields_added", 0)
+          fields_removed = Map.get(diff_summary, "fields_removed", 0)
+          fields_changed = Map.get(diff_summary, "fields_changed", 0)
+          # For text content: 1 line added + 1 line removed = value change (not structural)
+          is_text_value_change =
+            content_type == "text" and fields_added == 1 and fields_removed == 1 and
+              fields_changed == 0
+
+          has_value_changes = fields_changed > 0 or is_text_value_change
+
+          has_structural_changes =
+            (fields_added > 0 or fields_removed > 0) and not is_text_value_change
+
+          has_array_changes =
+            Map.get(diff_summary, "array_items_added", 0) > 0 or
+              Map.get(diff_summary, "array_items_removed", 0) > 0
+
+          value_changes_covered = not has_value_changes or body_ignore_values
+          structural_covered = not has_structural_changes or body_ignore_structure
+          array_covered = not has_array_changes or body_ignore_array
+
+          body_is_ignored =
+            body_ignore_all or
+              (value_changes_covered and structural_covered and array_covered and
+                 (has_value_changes or has_structural_changes or has_array_changes)) %>
+          <%= if has_body_diff do %>
+            <div class={["mb-6", body_is_ignored && "opacity-60"]}>
+              <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center gap-2">
+                  <h4 class={[
+                    "text-sm font-semibold",
+                    body_is_ignored && "line-through text-gray-500 dark:text-gray-400",
+                    not body_is_ignored && "text-gray-900 dark:text-white"
+                  ]}>
+                    Response Body Changes
+                  </h4>
+                  <%= if body_is_ignored do %>
+                    <span class="px-2 py-1 text-xs rounded-full bg-blue-200 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
+                      <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignored
+                    </span>
+                  <% end %>
+                </div>
+                <%= if not body_is_ignored do %>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      phx-click="apply_body_only"
+                      phx-value-candidate-id={@diff_candidate.id}
+                      phx-value-test-id={@diff_test.id}
+                      class="px-3 py-1.5 text-xs font-medium text-green-700 bg-green-100 hover:bg-green-200 rounded-md dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800 transition-colors"
+                    >
+                      <.icon name="hero-check" class="w-3 h-3 inline mr-1" /> Apply Body
+                    </button>
+                    <%!-- Granular body ignore dropdown --%>
+                    <div class="relative" id="body-ignore-dropdown" phx-hook="Dropdown">
+                      <button
+                        type="button"
+                        class="px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 transition-colors inline-flex items-center"
+                        data-dropdown-toggle
+                      >
+                        <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignore
+                        <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
+                      </button>
+                      <div
+                        class="hidden absolute right-0 mt-1 w-56 bg-white dark:bg-gray-800 rounded-md shadow-lg ring-1 ring-black ring-opacity-5 z-50"
+                        data-dropdown-menu
+                      >
+                        <div class="py-1">
+                          <button
+                            type="button"
+                            phx-click="ignore_body_diff"
+                            phx-value-test-id={@diff_test.id}
+                            phx-value-candidate-id={@diff_candidate.id}
+                            phx-value-ignore-type="all"
+                            class="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                          >
+                            <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-2" />
+                            <span class="font-medium">Ignore All Changes</span>
+                            <p class="text-gray-500 dark:text-gray-400 mt-0.5 ml-5">
+                              Ignore all body differences
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            phx-click="ignore_body_diff"
+                            phx-value-test-id={@diff_test.id}
+                            phx-value-candidate-id={@diff_candidate.id}
+                            phx-value-ignore-type="value_changes"
+                            class="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                          >
+                            <.icon name="hero-pencil" class="w-3 h-3 inline mr-2" />
+                            <span class="font-medium">Ignore Value Changes</span>
+                            <p class="text-gray-500 dark:text-gray-400 mt-0.5 ml-5">
+                              Ignore when field values change
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            phx-click="ignore_body_diff"
+                            phx-value-test-id={@diff_test.id}
+                            phx-value-candidate-id={@diff_candidate.id}
+                            phx-value-ignore-type="structural_changes"
+                            class="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                          >
+                            <.icon name="hero-squares-plus" class="w-3 h-3 inline mr-2" />
+                            <span class="font-medium">Ignore Structural Changes</span>
+                            <p class="text-gray-500 dark:text-gray-400 mt-0.5 ml-5">
+                              Ignore when fields are added/removed
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            phx-click="ignore_body_diff"
+                            phx-value-test-id={@diff_test.id}
+                            phx-value-candidate-id={@diff_candidate.id}
+                            phx-value-ignore-type="array_length_changes"
+                            class="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                          >
+                            <.icon name="hero-queue-list" class="w-3 h-3 inline mr-2" />
+                            <span class="font-medium">Ignore Array Length Changes</span>
+                            <p class="text-gray-500 dark:text-gray-400 mt-0.5 ml-5">
+                              Ignore when arrays have different item counts
+                            </p>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                <% end %>
+              </div>
+              <div class={[
+                "bg-gray-900 rounded-lg overflow-hidden",
+                body_is_ignored && "opacity-50"
+              ]}>
+                <pre class="p-4 text-xs text-gray-100 font-mono overflow-x-auto whitespace-pre"><code>{@diff_candidate.response_diff}</code></pre>
+              </div>
+            </div>
+          <% else %>
+            <%!-- No body changes --%>
+            <div class="mb-6">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  Response Body Changes
+                </h4>
+              </div>
+              <div class="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+                <div class="flex items-center gap-3 text-gray-500 dark:text-gray-400">
+                  <.icon name="hero-check-circle" class="w-5 h-5 text-green-500" />
+                  <span class="text-sm">No body changes detected</span>
+                </div>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- Headers Diff --%>
+          <%= if @diff_candidate.headers_diff && is_map(@diff_candidate.headers_diff) && map_size(@diff_candidate.headers_diff) > 0 do %>
+            <% # Get header ignore rules
+            header_rules = Map.get(@diff_test.ignored_diff_patterns || %{}, "headers", %{})
+            headers_ignore_all = header_rules["ignore_all"] == true
+            headers_ignore_value_changes = header_rules["ignore_value_changes"] == true
+            ignored_header_list = Map.get(header_rules, "ignored", [])
+
+            ignored_header_names =
+              Enum.map(ignored_header_list, fn h -> String.downcase(h["name"] || "") end)
+
+            # Check if all headers are covered by ignore rules
+            headers_all_ignored =
+              headers_ignore_all or
+                (headers_ignore_value_changes and
+                   Enum.all?(@diff_candidate.headers_diff, fn {_, change} ->
+                     Map.get(change, "change") == "changed"
+                   end)) %>
+            <div class="mb-6">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  Header Changes
+                </h4>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    phx-click="apply_headers_only"
+                    phx-value-candidate-id={@diff_candidate.id}
+                    phx-value-test-id={@diff_test.id}
+                    class="px-3 py-1.5 text-xs font-medium text-green-700 bg-green-100 hover:bg-green-200 rounded-md dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800 transition-colors"
+                  >
+                    <.icon name="hero-check" class="w-3 h-3 inline mr-1" /> Apply All Headers
+                  </button>
+                  <%!-- Granular header ignore dropdown --%>
+                  <div class="relative" id="header-ignore-dropdown" phx-hook="Dropdown">
+                    <button
+                      type="button"
+                      class="px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 transition-colors inline-flex items-center"
+                      data-dropdown-toggle
+                    >
+                      <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignore
+                      <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
+                    </button>
+                    <div
+                      class="hidden absolute right-0 mt-1 w-56 bg-white dark:bg-gray-800 rounded-md shadow-lg ring-1 ring-black ring-opacity-5 z-50"
+                      data-dropdown-menu
+                    >
+                      <div class="py-1">
+                        <button
+                          type="button"
+                          phx-click="ignore_header_diff"
+                          phx-value-test-id={@diff_test.id}
+                          phx-value-candidate-id={@diff_candidate.id}
+                          phx-value-ignore-type="all"
+                          class="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                        >
+                          <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-2" />
+                          <span class="font-medium">Ignore All Headers</span>
+                          <p class="text-gray-500 dark:text-gray-400 mt-0.5 ml-5">
+                            Ignore all header differences
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          phx-click="ignore_header_diff"
+                          phx-value-test-id={@diff_test.id}
+                          phx-value-candidate-id={@diff_candidate.id}
+                          phx-value-ignore-type="value_changes"
+                          class="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                        >
+                          <.icon name="hero-pencil" class="w-3 h-3 inline mr-2" />
+                          <span class="font-medium">Ignore Value Changes</span>
+                          <p class="text-gray-500 dark:text-gray-400 mt-0.5 ml-5">
+                            Ignore when header values change (not added/removed)
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class={["space-y-2", headers_all_ignored && "opacity-50"]}>
+                <%= for {header_name, change} <- @diff_candidate.headers_diff do %>
+                  <% is_skipped = MapSet.member?(@skipped_headers, header_name)
+                  change_type = Map.get(change, "change")
+                  is_individually_ignored = String.downcase(header_name) in ignored_header_names
+
+                  is_covered_by_value_changes =
+                    headers_ignore_value_changes and change_type == "changed"
+
+                  is_ignored =
+                    headers_ignore_all or is_individually_ignored or is_covered_by_value_changes
+
+                  is_dimmed = is_skipped or is_ignored %>
+                  <div class={[
+                    "p-3 rounded transition-all",
+                    is_dimmed && "bg-gray-200 dark:bg-gray-800 opacity-60",
+                    not is_dimmed && "bg-gray-50 dark:bg-gray-900"
+                  ]}>
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center gap-2">
+                        <span class={[
+                          "font-mono text-sm font-semibold",
+                          is_dimmed && "line-through text-gray-500 dark:text-gray-400",
+                          not is_dimmed && "text-gray-900 dark:text-white"
+                        ]}>
+                          {header_name}
+                        </span>
+                        <span class={[
+                          "px-2 py-1 text-xs rounded-full",
+                          is_ignored &&
+                            "bg-blue-200 text-blue-700 dark:bg-blue-900 dark:text-blue-300",
+                          is_skipped && not is_ignored &&
+                            "bg-gray-300 text-gray-600 dark:bg-gray-700 dark:text-gray-400",
+                          not is_dimmed && Map.get(change, "change") == "added" &&
+                            "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                          not is_dimmed && Map.get(change, "change") == "removed" &&
+                            "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                          not is_dimmed && Map.get(change, "change") == "changed" &&
+                            "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                        ]}>
+                          <%= cond do %>
+                            <% is_ignored -> %>
+                              <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignored
+                            <% is_skipped -> %>
+                              Skipped
+                            <% true -> %>
+                              {String.capitalize(Map.get(change, "change", ""))}
+                          <% end %>
+                        </span>
+                      </div>
+                      <div class="flex items-center gap-1">
+                        <%= cond do %>
+                          <% is_ignored -> %>
+                            <%!-- Badge already shows "Ignored", no action buttons needed --%>
+                          <% is_skipped -> %>
+                            <button
+                              type="button"
+                              phx-click="unskip_header"
+                              phx-value-header-name={header_name}
+                              class="px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-100 rounded transition-colors dark:text-blue-400 dark:hover:text-blue-200 dark:hover:bg-blue-900"
+                              title="Include this header in apply"
+                            >
+                              <.icon name="hero-arrow-uturn-left" class="w-3 h-3 inline mr-1" />
+                              Restore
+                            </button>
+                          <% true -> %>
+                            <button
+                              type="button"
+                              phx-click="skip_header"
+                              phx-value-header-name={header_name}
+                              class="px-2 py-1 text-xs font-medium text-orange-600 hover:text-orange-800 hover:bg-orange-100 rounded transition-colors dark:text-orange-400 dark:hover:text-orange-200 dark:hover:bg-orange-900"
+                              title="Skip this header when applying"
+                            >
+                              <.icon name="hero-minus-circle" class="w-3 h-3 inline mr-1" /> Skip
+                            </button>
+                            <button
+                              type="button"
+                              phx-click="ignore_header"
+                              phx-value-test-id={@diff_test.id}
+                              phx-value-header-name={header_name}
+                              phx-value-candidate-id={@diff_candidate.id}
+                              class="px-2 py-1 text-xs font-medium text-gray-500 hover:text-gray-700 hover:bg-gray-200 rounded transition-colors dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
+                              title={"Ignore changes to #{header_name} header forever"}
+                            >
+                              <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignore
+                            </button>
+                        <% end %>
+                      </div>
+                    </div>
+                    <%= if Map.get(change, "change") == "added" do %>
+                      <div class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                        <span class="text-green-600 dark:text-green-400">+ </span>
+                        {Map.get(change, "value", "")}
+                      </div>
+                    <% end %>
+                    <%= if Map.get(change, "change") == "removed" do %>
+                      <div class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                        <span class="text-red-600 dark:text-red-400">- </span>
+                        {Map.get(change, "value", "")}
+                      </div>
+                    <% end %>
+                    <%= if Map.get(change, "change") == "changed" do %>
+                      <div class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                        <div>
+                          <span class="text-red-600 dark:text-red-400">- </span>
+                          {Map.get(change, "old", "")}
+                        </div>
+                        <div>
+                          <span class="text-green-600 dark:text-green-400">+ </span>
+                          {Map.get(change, "new", "")}
+                        </div>
+                      </div>
+                    <% end %>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          <% else %>
+            <%!-- No header changes --%>
+            <div class="mb-6">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  Header Changes
+                </h4>
+              </div>
+              <div class="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+                <div class="flex items-center gap-3 text-gray-500 dark:text-gray-400">
+                  <.icon name="hero-check-circle" class="w-5 h-5 text-green-500" />
+                  <span class="text-sm">No header changes detected</span>
+                </div>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- Status Code Diff --%>
+          <%= if @diff_candidate.status_code_changed do %>
+            <% # Check if status code changes are ignored
+            status_rules = Map.get(@diff_test.ignored_diff_patterns || %{}, "status_code", %{})
+            status_ignore_changes = status_rules["ignore_changes"] == true
+            allowed_status_codes = Map.get(status_rules, "allowed_status_codes", [])
+            status_code_old = Map.get(@diff_candidate, :status_code_old) || @diff_test.status_code
+            status_code_new = Map.get(@diff_candidate, :status_code_new)
+            # Check if both codes are in allowed list
+            old_is_allowed = status_code_old in allowed_status_codes
+            new_is_allowed = status_code_new in allowed_status_codes
+            both_allowed = old_is_allowed && new_is_allowed
+            is_ignored = status_ignore_changes || both_allowed
+            # Determine which codes need to be added
+            codes_to_add =
+              Enum.reject([status_code_old, status_code_new], fn c ->
+                c == nil || c in allowed_status_codes
+              end) %>
+            <div class="mb-6">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  Status Code Change
+                </h4>
+                <div class="flex items-center gap-2">
+                  <%= if status_code_new != nil && not is_ignored do %>
+                    <button
+                      type="button"
+                      phx-click="apply_status_code"
+                      phx-value-candidate-id={@diff_candidate.id}
+                      phx-value-test-id={@diff_test.id}
+                      phx-value-status-code={status_code_new}
+                      class="px-3 py-1.5 text-xs font-medium text-green-700 bg-green-100 hover:bg-green-200 rounded-md dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800 transition-colors"
+                    >
+                      <.icon name="hero-check" class="w-3 h-3 inline mr-1" /> Apply Status Code
+                    </button>
+                  <% end %>
+                  <%= if length(codes_to_add) > 0 do %>
+                    <button
+                      type="button"
+                      phx-click="add_allowed_status_codes"
+                      phx-value-test-id={@diff_test.id}
+                      phx-value-codes={Jason.encode!(codes_to_add)}
+                      class="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-100 hover:bg-blue-200 rounded-md dark:bg-blue-900 dark:text-blue-200 dark:hover:bg-blue-800 transition-colors"
+                    >
+                      <.icon name="hero-plus" class="w-3 h-3 inline mr-1" />
+                      Allow {Enum.join(codes_to_add, ", ")}
+                    </button>
+                  <% end %>
+                  <%= if not status_ignore_changes do %>
+                    <button
+                      type="button"
+                      phx-click="ignore_status_code_diff"
+                      phx-value-test-id={@diff_test.id}
+                      phx-value-candidate-id={@diff_candidate.id}
+                      class="px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 transition-colors"
+                    >
+                      <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignore All
+                    </button>
+                  <% end %>
+                </div>
+              </div>
+              <div class={["p-3 rounded bg-gray-50 dark:bg-gray-900", is_ignored && "opacity-50"]}>
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-4">
+                    <div class="flex items-center gap-2">
+                      <span class={[
+                        "font-mono text-lg font-bold",
+                        is_ignored && "line-through text-gray-500 dark:text-gray-400",
+                        not is_ignored && "text-red-600 dark:text-red-400 line-through"
+                      ]}>
+                        {status_code_old || "?"}
+                      </span>
+                      <%= if old_is_allowed do %>
+                        <.icon
+                          name="hero-check-circle"
+                          class="w-4 h-4 text-green-500"
+                          title="Allowed"
+                        />
+                      <% end %>
+                      <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
+                      <span class={[
+                        "font-mono text-lg font-bold",
+                        is_ignored && "text-gray-500 dark:text-gray-400",
+                        not is_ignored && "text-green-600 dark:text-green-400"
+                      ]}>
+                        {status_code_new || "?"}
+                      </span>
+                      <%= if new_is_allowed do %>
+                        <.icon
+                          name="hero-check-circle"
+                          class="w-4 h-4 text-green-500"
+                          title="Allowed"
+                        />
+                      <% end %>
+                    </div>
+                    <%= cond do %>
+                      <% status_ignore_changes -> %>
+                        <span class="px-2 py-1 text-xs rounded-full bg-blue-200 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
+                          <.icon name="hero-eye-slash" class="w-3 h-3 inline mr-1" /> Ignored
+                        </span>
+                      <% both_allowed -> %>
+                        <span class="px-2 py-1 text-xs rounded-full bg-green-200 text-green-700 dark:bg-green-900 dark:text-green-300">
+                          <.icon name="hero-check" class="w-3 h-3 inline mr-1" /> All Allowed
+                        </span>
+                      <% true -> %>
+                        <span class="px-2 py-1 text-xs rounded-full bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+                          Changed
+                        </span>
+                    <% end %>
+                  </div>
+                </div>
+                <%!-- Show allowed status codes if any --%>
+                <%= if allowed_status_codes != [] do %>
+                  <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-xs text-gray-500 dark:text-gray-400">Allowed codes:</span>
+                      <%= for code <- allowed_status_codes do %>
+                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                          {code}
+                        </span>
+                      <% end %>
+                    </div>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          <% else %>
+            <%!-- No status code changes --%>
+            <div class="mb-6">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  Status Code Change
+                </h4>
+              </div>
+              <div class="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+                <div class="flex items-center gap-3 text-gray-500 dark:text-gray-400">
+                  <.icon name="hero-check-circle" class="w-5 h-5 text-green-500" />
+                  <span class="text-sm">No status code change detected</span>
+                </div>
+              </div>
+            </div>
+          <% end %>
+        </div>
+
+        <%!-- Modal Footer --%>
+        <div class="flex justify-between items-center px-6 py-4 border-t border-gray-200 dark:border-gray-700">
+          <div class="text-xs text-gray-500 dark:text-gray-400">
+            Similarity: {Float.round((@diff_candidate.similarity_score || 0) * 100, 1)}%
+          </div>
+          <div class="flex gap-3">
+            <button
+              type="button"
+              phx-click="dismiss_update"
+              phx-value-candidate-id={@diff_candidate.id}
+              phx-value-test-id={@diff_test.id}
+              class="px-4 py-2 text-sm font-medium text-gray-600 bg-gray-100 border border-gray-300 rounded-md hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+            >
+              Dismiss
+            </button>
+            <button
+              type="button"
+              phx-click="close_diff_modal"
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   <% end %>

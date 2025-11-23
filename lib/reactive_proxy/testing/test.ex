@@ -70,7 +70,8 @@ defmodule ReactiveProxy.Testing.Test do
         :update_available,
         :last_updated_from_exchange_id,
         :similarity_config,
-        :url_pattern_config
+        :url_pattern_config,
+        :ignored_diff_patterns
       ]
     end
 
@@ -112,7 +113,8 @@ defmodule ReactiveProxy.Testing.Test do
         :update_available,
         :last_updated_from_exchange_id,
         :similarity_config,
-        :url_pattern_config
+        :url_pattern_config,
+        :ignored_diff_patterns
       ]
     end
 
@@ -370,6 +372,38 @@ defmodule ReactiveProxy.Testing.Test do
       public? true
       default %{}
       description "URL pattern configuration for finding similar exchanges"
+    end
+
+    attribute :ignored_diff_patterns, :map do
+      public? true
+      default %{}
+
+      description """
+      Configuration for ignoring specific diff patterns when checking for staleness.
+
+      Structure:
+      %{
+        "body" => %{
+          "ignore_all" => false,
+          "ignored_field_patterns" => [
+            %{"path" => "$.metadata.timestamp", "reason" => "Dynamic field"}
+          ],
+          "ignored_size_change_threshold" => 100
+        },
+        "headers" => %{
+          "ignored" => [
+            %{"name" => "x-request-id", "change_types" => ["added", "removed", "changed"]}
+          ],
+          "ignored_patterns" => [
+            %{"pattern" => "x-trace-*", "reason" => "All trace headers are dynamic"}
+          ]
+        },
+        "status_code" => %{
+          "ignore_changes" => false,
+          "ignored_transitions" => [%{"from" => 200, "to" => 201}]
+        }
+      }
+      """
     end
 
     timestamps()

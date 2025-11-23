@@ -826,6 +826,41 @@ const SortableConditions = {
   }
 };
 
+// Dropdown Hook to handle toggle menus
+const Dropdown = {
+  mounted() {
+    this.toggle = this.el.querySelector('[data-dropdown-toggle]');
+    this.menu = this.el.querySelector('[data-dropdown-menu]');
+
+    if (this.toggle && this.menu) {
+      this.toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.menu.classList.toggle('hidden');
+      });
+
+      // Close on click outside
+      this.closeHandler = (e) => {
+        if (!this.el.contains(e.target)) {
+          this.menu.classList.add('hidden');
+        }
+      };
+      document.addEventListener('click', this.closeHandler);
+
+      // Close when clicking a menu item (after the click event fires)
+      this.menu.addEventListener('click', () => {
+        // Small delay to allow phx-click to fire first
+        setTimeout(() => this.menu.classList.add('hidden'), 50);
+      });
+    }
+  },
+
+  destroyed() {
+    if (this.closeHandler) {
+      document.removeEventListener('click', this.closeHandler);
+    }
+  }
+};
+
 // Modal Hook to handle reactive show/hide
 const ModalHook = {
   mounted() {
@@ -973,6 +1008,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Notification: NotificationHook,
     CopyContent: CopyContent,
     Modal: ModalHook,
+    Dropdown: Dropdown,
     SortableConditions: SortableConditions,
     PrettifyJson: PrettifyJson,
   },

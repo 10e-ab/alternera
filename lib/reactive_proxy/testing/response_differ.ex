@@ -25,12 +25,20 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     "age",
     "expires",
     "last-modified",
+    "content-length",
+    "transfer-encoding",
     "x-request-id",
     "x-response-id",
     "x-runtime",
     "x-powered-by",
     "server",
     "via",
+    "cf-ray",
+    "x-amz-request-id",
+    "x-amz-id-2",
+    "x-cache",
+    "x-served-by",
+    "x-timer",
     "reactive-proxy-"
   ]
 
@@ -84,13 +92,21 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     test_content_type = test.response_content_type || ""
     exchange_content_type = exchange.response_content_type || ""
 
+    Logger.debug("""
+    [ResponseDiffer] Diffing responses:
+      Test content type: #{inspect(test_content_type)}
+      Exchange content type: #{inspect(exchange_content_type)}
+      Test body size: #{byte_size(test_body || "")} bytes
+      Exchange body size: #{byte_size(exchange_body || "")} bytes
+    """)
+
     cond do
       # Both are JSON
       is_json?(test_content_type) and is_json?(exchange_content_type) ->
         diff_json(test_body, exchange_body)
 
-      # Both are text
-      is_text?(test_content_type) and is_text?(exchange_content_type) ->
+      # Both are text or at least one is text (try text diff)
+      is_text?(test_content_type) or is_text?(exchange_content_type) ->
         diff_text(test_body, exchange_body)
 
       # Binary or mixed types
@@ -116,21 +132,53 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     test_size = byte_size(test_body || "")
     exchange_size = byte_size(exchange_body || "")
 
-    # Parse JSON if applicable
-    {added, changed, removed} =
-      if is_json?(test.response_content_type) and is_json?(exchange.response_content_type) do
-        count_json_changes(test_body, exchange_body)
-      else
-        count_text_changes(test_body, exchange_body)
-      end
+    test_content_type = test.response_content_type || ""
+    exchange_content_type = exchange.response_content_type || ""
 
-    %{
-      fields_added: added,
-      fields_changed: changed,
-      fields_removed: removed,
-      total_changes: added + changed + removed,
-      size_change_bytes: exchange_size - test_size
-    }
+    # Determine content type for summary
+    cond do
+      is_json?(test_content_type) and is_json?(exchange_content_type) ->
+        json_counts = count_json_changes(test_body, exchange_body)
+
+        %{
+          content_type: "json",
+          fields_added: json_counts.fields_added,
+          fields_changed: json_counts.fields_changed,
+          fields_removed: json_counts.fields_removed,
+          array_items_added: json_counts.array_items_added,
+          array_items_removed: json_counts.array_items_removed,
+          total_changes:
+            json_counts.fields_added + json_counts.fields_changed + json_counts.fields_removed +
+              json_counts.array_items_added + json_counts.array_items_removed,
+          size_change_bytes: exchange_size - test_size
+        }
+
+      is_text?(test_content_type) or is_text?(exchange_content_type) ->
+        {text_added, text_changed, text_removed} = count_text_changes(test_body, exchange_body)
+
+        %{
+          content_type: "text",
+          fields_added: text_added,
+          fields_changed: text_changed,
+          fields_removed: text_removed,
+          array_items_added: 0,
+          array_items_removed: 0,
+          total_changes: text_added + text_changed + text_removed,
+          size_change_bytes: exchange_size - test_size
+        }
+
+      true ->
+        %{
+          content_type: "binary",
+          fields_added: 0,
+          fields_changed: 0,
+          fields_removed: 0,
+          array_items_added: 0,
+          array_items_removed: 0,
+          total_changes: 0,
+          size_change_bytes: exchange_size - test_size
+        }
+    end
   end
 
   # Private helper functions
@@ -290,7 +338,7 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
   defp filter_stable_headers(_), do: %{}
 
-  # Count changes in JSON
+  # Count changes in JSON with detailed categorization
   defp count_json_changes(old_body, new_body) do
     with {:ok, old_json} <- decode_json(old_body),
          {:ok, new_json} <- decode_json(new_body) do
@@ -300,19 +348,48 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
       old_keys = MapSet.new(Map.keys(old_fields))
       new_keys = MapSet.new(Map.keys(new_fields))
 
-      added = MapSet.difference(new_keys, old_keys) |> MapSet.size()
-      removed = MapSet.difference(old_keys, new_keys) |> MapSet.size()
+      added_keys = MapSet.difference(new_keys, old_keys) |> MapSet.to_list()
+      removed_keys = MapSet.difference(old_keys, new_keys) |> MapSet.to_list()
 
+      # Categorize added/removed keys into array items vs object fields
+      {array_items_added, object_fields_added} = categorize_keys(added_keys)
+      {array_items_removed, object_fields_removed} = categorize_keys(removed_keys)
+
+      # Count value changes (same key, different value)
       changed =
         MapSet.intersection(old_keys, new_keys)
         |> Enum.count(fn key ->
           Map.get(old_fields, key) != Map.get(new_fields, key)
         end)
 
-      {added, changed, removed}
+      # Return detailed counts
+      %{
+        fields_added: length(object_fields_added),
+        fields_removed: length(object_fields_removed),
+        fields_changed: changed,
+        array_items_added: length(array_items_added),
+        array_items_removed: length(array_items_removed)
+      }
     else
-      _ -> {0, 0, 0}
+      _ ->
+        %{
+          fields_added: 0,
+          fields_removed: 0,
+          fields_changed: 0,
+          array_items_added: 0,
+          array_items_removed: 0
+        }
     end
+  end
+
+  # Categorize keys into array items (contain [index]) and object fields
+  defp categorize_keys(keys) do
+    Enum.split_with(keys, fn key ->
+      # A key is an array item if it ends with [index] pattern at the root level
+      # e.g., "items[5]" or "items[5].name" are array items
+      # but "metadata.tags" is an object field
+      Regex.match?(~r/\[\d+\]/, key)
+    end)
   end
 
   # Count changes in text (line-based)

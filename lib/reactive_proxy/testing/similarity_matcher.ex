@@ -99,33 +99,128 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     newer_than = Keyword.get(opts, :newer_than, test.updated_at)
     weights = Keyword.get(opts, :weights, @default_weights)
 
+    # Extract URL and method from test conditions for filtering
+    test_url = get_test_url_from_conditions(test)
+    test_method = get_test_method_from_conditions(test)
+
+    # Parse URL to get base URL without query params
+    test_url_without_query =
+      if test_url do
+        uri = URI.parse(test_url)
+        URI.to_string(%{uri | query: nil, fragment: nil})
+      else
+        nil
+      end
+
+    Logger.info(
+      "[SimilarityMatcher] Looking for exchanges matching URL: #{inspect(test_url_without_query)}, Method: #{inspect(test_method || "ANY")}"
+    )
+
     # Build base query using Ash filter expressions
     require Ash.Query
 
+    # When we have a specific URL to match, use max limit (1000)
+    # since we'll filter by exact URL match in Elixir
+    query_limit = if test_url_without_query, do: 1000, else: limit
+
     query =
       ReactiveProxy.Proxy.HttpExchange
-      |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
-      |> Ash.Query.limit(limit)
-      |> Ash.Query.sort(inserted_at: :desc)
+      |> Ash.Query.for_read(:search, %{tenant_id: tenant_id, limit: query_limit})
+      |> Ash.Query.sort(created_at: :desc)
 
     # Add time filter if newer_than is provided
     query =
       if newer_than do
-        Ash.Query.filter(query, inserted_at > ^newer_than)
+        # Convert to naive datetime if it's a UTC datetime
+        newer_than_naive = DateTime.to_naive(newer_than)
+        Ash.Query.filter(query, created_at > ^newer_than_naive)
       else
         query
       end
 
-    # Execute query
-    case Ash.read(query, tenant: tenant_id) do
+    # Filter by method if specified in test conditions
+    query =
+      if test_method do
+        Ash.Query.filter(query, method == ^String.upcase(test_method))
+      else
+        query
+      end
+
+    # IMPORTANT: Exclude exchanges that were responded to by a test/mock
+    # We only want to compare against real backend responses
+    query = Ash.Query.filter(query, test_executed == false or is_nil(test_executed))
+
+    # Execute query and filter by URL in Elixir (since URL comparison is complex)
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
       {:ok, exchanges} ->
-        exchanges
-        |> Enum.map(fn exchange ->
-          score = calculate_similarity(test, exchange, weights)
-          %{exchange: exchange, score: score}
-        end)
-        |> Enum.filter(fn %{score: score} -> score >= threshold end)
-        |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+        Logger.info("[SimilarityMatcher] Query returned #{length(exchanges)} total exchanges")
+
+        # Filter by URL without query params
+        matching_exchanges =
+          if test_url_without_query do
+            normalized_test_url = normalize_url_for_comparison(test_url_without_query)
+
+            Logger.info(
+              "[SimilarityMatcher] Normalized test URL: #{inspect(normalized_test_url)}"
+            )
+
+            matches =
+              exchanges
+              |> Enum.filter(fn exchange ->
+                normalized_exchange_url = normalize_url_for_comparison(exchange.url)
+                matches = normalized_exchange_url == normalized_test_url
+
+                # Log first few comparisons for debugging
+                if Enum.count(exchanges) > 0 and exchange == List.first(exchanges) do
+                  Logger.info("[SimilarityMatcher] Sample exchange URL: #{inspect(exchange.url)}")
+
+                  Logger.info(
+                    "[SimilarityMatcher] Normalized: #{inspect(normalized_exchange_url)}"
+                  )
+
+                  Logger.info("[SimilarityMatcher] Matches: #{matches}")
+                end
+
+                matches
+              end)
+
+            matches
+          else
+            exchanges
+          end
+
+        Logger.info(
+          "[SimilarityMatcher] Found #{length(matching_exchanges)} exchanges matching URL and method"
+        )
+
+        scored_exchanges =
+          matching_exchanges
+          |> Enum.map(fn exchange ->
+            score = calculate_similarity(test, exchange, weights)
+            %{exchange: exchange, score: score}
+          end)
+
+        above_threshold =
+          Enum.filter(scored_exchanges, fn %{score: score} -> score >= threshold end)
+
+        Logger.info(
+          "[SimilarityMatcher] #{length(above_threshold)} exchanges above threshold #{threshold}"
+        )
+
+        if length(above_threshold) == 0 and length(exchanges) > 0 do
+          # Log the top 3 scores for debugging
+          top_scores =
+            scored_exchanges
+            |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+            |> Enum.take(3)
+            |> Enum.map(fn %{exchange: ex, score: score} ->
+              "Exchange #{ex.id}: #{score}"
+            end)
+
+          Logger.info("[SimilarityMatcher] Top scores: #{Enum.join(top_scores, ", ")}")
+        end
+
+        Enum.sort_by(above_threshold, fn %{score: score} -> score end, :desc)
 
       {:error, error} ->
         Logger.error("Failed to query exchanges for similarity: #{inspect(error)}")
@@ -164,11 +259,26 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       |> Enum.filter(fn {_dim, weight} -> weight > 0 end)
       |> Enum.reduce(0.0, fn {_dim, weight}, acc -> acc + weight end)
 
-    if total_weight > 0 do
-      weighted_sum / total_weight
-    else
-      0.0
-    end
+    final_score =
+      if total_weight > 0 do
+        weighted_sum / total_weight
+      else
+        0.0
+      end
+
+    # Debug logging
+    Logger.debug("""
+    [SimilarityMatcher] Calculated similarity for test #{test.id} and exchange #{exchange.id}:
+      Scores: #{inspect(scores)}
+      Weights: #{inspect(weights)}
+      Weighted sum: #{weighted_sum}
+      Total weight: #{total_weight}
+      Final score: #{final_score}
+      Test URL pattern: #{inspect(extract_url_pattern(test))}
+      Exchange URL: #{inspect(exchange.url)}
+    """)
+
+    final_score
   end
 
   @doc """
@@ -212,7 +322,13 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     "#{uri.scheme}://*/#{String.trim_leading(path, "/")}"
   end
 
-  def extract_url_pattern(_test), do: "*"
+  def extract_url_pattern(test) do
+    # Try to extract URL from conditions
+    case get_test_url_from_conditions(test) do
+      url when is_binary(url) -> extract_url_pattern(%{url: url})
+      _ -> "*"
+    end
+  end
 
   # Private helper functions for scoring
 
@@ -221,7 +337,47 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     if String.upcase(test_method) == String.upcase(exchange_method), do: 1.0, else: 0.0
   end
 
+  # If test doesn't have a method specified (no method condition), treat it as a wildcard match
+  defp score_method_match(test, %{method: _exchange_method}) do
+    # Try to extract method from conditions
+    case get_test_method_from_conditions(test) do
+      method when is_binary(method) ->
+        # Recursively call with the extracted method
+        score_method_match(%{method: method}, %{method: _exchange_method})
+
+      nil ->
+        # No method condition means wildcard - matches any method
+        1.0
+    end
+  end
+
   defp score_method_match(_test, _exchange), do: 0.0
+
+  # Extract URL from test conditions
+  defp get_test_url_from_conditions(%{conditions: conditions}) when is_map(conditions) do
+    # Find the first URL condition
+    conditions
+    |> Enum.find_value(fn {_key, condition} ->
+      if is_map(condition) and condition["type"] == "url" do
+        condition["pattern"]
+      end
+    end)
+  end
+
+  defp get_test_url_from_conditions(_test), do: nil
+
+  # Extract method from test conditions
+  defp get_test_method_from_conditions(%{conditions: conditions}) when is_map(conditions) do
+    # Find the first method condition
+    conditions
+    |> Enum.find_value(fn {_key, condition} ->
+      if is_map(condition) and condition["type"] == "method" do
+        condition["pattern"] || condition["value"]
+      end
+    end)
+  end
+
+  defp get_test_method_from_conditions(_test), do: nil
 
   defp score_path_match(test, exchange) do
     test_pattern = extract_url_pattern(test)
@@ -231,7 +387,9 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       1.0
     else
       # Fall back to partial path matching
-      test_path = URI.parse(test.url || "").path || ""
+      # Extract URL from conditions if available
+      test_url = get_test_url_from_conditions(test)
+      test_path = URI.parse(test_url || "").path || ""
       exchange_path = URI.parse(exchange_url || "").path || ""
 
       if test_path != "" and exchange_path != "" do
@@ -257,7 +415,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   end
 
   defp score_domain_match(test, exchange) do
-    test_domain = URI.parse(test.url || "").host
+    test_url = get_test_url_from_conditions(test)
+    test_domain = URI.parse(test_url || "").host
     exchange_domain = URI.parse(exchange.url || "").host
 
     cond do
@@ -323,7 +482,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
   defp score_status_code_match(test, exchange) do
     test_code = test.status_code
-    exchange_code = exchange.response_status_code
+    exchange_code = exchange.status_code
 
     cond do
       is_nil(test_code) or is_nil(exchange_code) ->
@@ -384,4 +543,22 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   end
 
   defp filter_headers(_), do: %{}
+
+  # Normalize URL for comparison by removing query params, fragments, and default ports
+  defp normalize_url_for_comparison(url) when is_binary(url) do
+    uri = URI.parse(url)
+
+    # Remove default ports (80 for http, 443 for https)
+    normalized_port =
+      case {uri.scheme, uri.port} do
+        {"http", 80} -> nil
+        {"https", 443} -> nil
+        {_, port} -> port
+      end
+
+    %{uri | query: nil, fragment: nil, port: normalized_port}
+    |> URI.to_string()
+  end
+
+  defp normalize_url_for_comparison(_), do: ""
 end

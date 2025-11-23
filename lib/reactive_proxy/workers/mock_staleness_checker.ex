@@ -42,7 +42,14 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Testing.{Test, TestUpdateCandidate, SimilarityMatcher, ResponseDiffer}
+
+  alias ReactiveProxy.Testing.{
+    Test,
+    TestUpdateCandidate,
+    SimilarityMatcher,
+    ResponseDiffer,
+    IgnoreRuleMatcher
+  }
 
   @batch_size 50
   @exchange_limit 100
@@ -59,6 +66,31 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
   - %{"tenant_id" => uuid}: Processes staleness check for specific tenant
   """
   @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id, "test_id" => test_id}} = _job)
+      when is_binary(tenant_id) and is_binary(test_id) do
+    Logger.info("Starting mock staleness check for test #{test_id} in tenant #{tenant_id}")
+    start_time = System.monotonic_time(:millisecond)
+
+    # Check the test (no need to load tenant for single test checks)
+    result = check_single_test(test_id, tenant_id)
+
+    duration_ms = System.monotonic_time(:millisecond) - start_time
+
+    # Broadcast result to LiveView (even if there was an error)
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "tenant:#{tenant_id}:tests",
+      {:staleness_check_complete, test_id, result}
+    )
+
+    Logger.info(
+      "Completed mock staleness check for test #{test_id} in #{duration_ms}ms: " <>
+        "#{result.candidates_created} update candidates created"
+    )
+
+    {:ok, result}
+  end
+
   def perform(%Oban.Job{args: %{"tenant_id" => tenant_id}} = _job) when is_binary(tenant_id) do
     Logger.info("Starting mock staleness check for tenant #{tenant_id}")
     start_time = System.monotonic_time(:millisecond)
@@ -115,6 +147,40 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
     Ash.get(Tenant, tenant_id)
   end
 
+  defp check_single_test(test_id, tenant_id) do
+    # Load the specific test using Ash.get (more reliable than query filters)
+    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+      {:ok, test} ->
+        # Check if test is eligible (enabled and type is :mock)
+        if test.enabled and test.type == :mock do
+          # Check this specific test for staleness
+          result = check_test_for_staleness(test, tenant_id)
+
+          case result do
+            {:ok, count} ->
+              %{candidates_created: count, test_found: true}
+
+            {:error, _} ->
+              %{candidates_created: 0, test_found: true, error: true}
+          end
+        else
+          Logger.warning(
+            "Test #{test_id} not eligible for staleness check (enabled: #{test.enabled}, type: #{test.type})"
+          )
+
+          %{candidates_created: 0, test_found: false}
+        end
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        Logger.warning("Test #{test_id} not found")
+        %{candidates_created: 0, test_found: false}
+
+      {:error, error} ->
+        Logger.error("Failed to load test #{test_id}: #{inspect(error)}")
+        %{candidates_created: 0, test_found: false, error: true}
+    end
+  end
+
   defp check_tenant_mocks(tenant) do
     # Get all enabled mock-type tests that need checking
     tests = get_tests_to_check(tenant.id)
@@ -160,6 +226,7 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
       |> Ash.Query.sort(updated_at: :asc)
       |> Ash.Query.select([
         :id,
+        :tenant_id,
         :url,
         :method,
         :query_params,
@@ -172,7 +239,8 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
         :response_content_type,
         :updated_at,
         :similarity_config,
-        :url_pattern_config
+        :url_pattern_config,
+        :ignored_diff_patterns
       ])
 
     case Ash.read(query, tenant: tenant_id) do
@@ -212,13 +280,16 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
   end
 
   defp process_test(test, tenant_id) do
+    # Look for exchanges from the last 24 hours
+    newer_than = DateTime.utc_now() |> DateTime.add(-24, :hour)
+
     # Find similar exchanges
     similar_exchanges =
       SimilarityMatcher.find_similar_exchanges(test,
         tenant_id: tenant_id,
         threshold: @similarity_threshold,
         limit: @exchange_limit,
-        newer_than: test.updated_at
+        newer_than: newer_than
       )
 
     # Update last_staleness_check_at timestamp
@@ -228,46 +299,74 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
 
       # Create update candidates for top matches
-      candidates_created =
+      results =
         similar_exchanges
         |> Enum.take(3)
         |> Enum.map(fn %{exchange: exchange, score: score} ->
           create_update_candidate(test, exchange, score, tenant_id)
         end)
-        |> Enum.count(&match?({:ok, _}, &1))
 
-      # Mark test as having updates available
-      if candidates_created > 0 do
+      candidates_created = Enum.count(results, &match?({:ok, _}, &1))
+      candidates_skipped = Enum.count(results, &match?({:skipped, :already_exists}, &1))
+
+      # Mark test as having updates available if new candidates were created
+      # OR if candidates were skipped because they already exist (meaning pending candidates exist)
+      if candidates_created > 0 or candidates_skipped > 0 do
         mark_update_available(test, true)
       end
 
       {:ok, candidates_created}
     else
-      # No similar exchanges found, mark as no updates
-      mark_update_available(test, false)
+      # No similar exchanges found - but check if there are existing pending candidates
+      # before marking as no updates (they might have been created in previous runs)
+      if has_pending_candidates?(test.id, tenant_id) do
+        mark_update_available(test, true)
+      else
+        mark_update_available(test, false)
+      end
+
       {:ok, 0}
     end
   end
 
   defp create_update_candidate(test, exchange, similarity_score, tenant_id) do
-    # Generate diff
-    diff_result = ResponseDiffer.generate_diff(test, exchange)
+    # Check if a candidate already exists for this test+exchange pair
+    # (pending, applied, or dismissed - don't suggest the same exchange twice)
+    if candidate_exists?(test.id, exchange.id, tenant_id) do
+      Logger.debug(
+        "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - candidate already exists"
+      )
 
-    # Create the update candidate
-    TestUpdateCandidate.create(
-      %{
-        tenant_id: tenant_id,
-        test_id: test.id,
-        exchange_id: exchange.id,
-        similarity_score: similarity_score,
-        diff_summary: diff_result.diff_summary,
-        response_diff: diff_result.response_diff,
-        headers_diff: diff_result.headers_diff,
-        status_code_changed: diff_result.status_code_changed,
-        detected_at: DateTime.utc_now()
-      },
-      tenant: tenant_id
-    )
+      {:skipped, :already_exists}
+    else
+      # Generate diff
+      diff_result = ResponseDiffer.generate_diff(test, exchange)
+
+      # Check if all changes should be ignored based on test's ignore rules
+      if IgnoreRuleMatcher.should_ignore_candidate?(test, diff_result) do
+        Logger.debug(
+          "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - all changes covered by ignore rules"
+        )
+
+        {:skipped, :ignored_by_rules}
+      else
+        # Create the update candidate
+        TestUpdateCandidate.create(
+          %{
+            tenant_id: tenant_id,
+            test_id: test.id,
+            exchange_id: exchange.id,
+            similarity_score: similarity_score,
+            diff_summary: diff_result.diff_summary,
+            response_diff: diff_result.response_diff,
+            headers_diff: diff_result.headers_diff,
+            status_code_changed: diff_result.status_code_changed,
+            detected_at: DateTime.utc_now()
+          },
+          tenant: tenant_id
+        )
+      end
+    end
   rescue
     error ->
       Logger.error(
@@ -277,22 +376,63 @@ defmodule ReactiveProxy.Workers.MockStalenessChecker do
       {:error, error}
   end
 
+  # Check if a candidate already exists for this test+exchange pair
+  # (either pending, applied, or dismissed - we don't want to suggest the same exchange twice)
+  defp candidate_exists?(test_id, exchange_id, tenant_id) do
+    import Ecto.Query
+
+    ReactiveProxy.Repo.exists?(
+      from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+        where:
+          c.test_id == ^test_id and
+            c.exchange_id == ^exchange_id and
+            c.tenant_id == ^tenant_id
+      )
+    )
+  end
+
+  defp has_pending_candidates?(test_id, tenant_id) do
+    import Ecto.Query
+
+    ReactiveProxy.Repo.exists?(
+      from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+        where:
+          c.test_id == ^test_id and
+            c.tenant_id == ^tenant_id and
+            is_nil(c.applied_at) and
+            is_nil(c.dismissed_at)
+      )
+    )
+  end
+
   defp update_check_timestamp(test) do
-    Test.update(test, %{last_staleness_check_at: DateTime.utc_now()})
-  rescue
-    error ->
-      Logger.error("Failed to update check timestamp for test #{test.id}: #{inspect(error)}")
-      {:error, error}
+    case Test.update(test, %{last_staleness_check_at: DateTime.utc_now()},
+           tenant: test.tenant_id,
+           authorize?: false
+         ) do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to update check timestamp for test #{test.id}: #{inspect(error)}")
+        {:error, error}
+    end
   end
 
   defp mark_update_available(test, available) do
-    Test.update(test, %{update_available: available})
-  rescue
-    error ->
-      Logger.error(
-        "Failed to update update_available flag for test #{test.id}: #{inspect(error)}"
-      )
+    case Test.update(test, %{update_available: available},
+           tenant: test.tenant_id,
+           authorize?: false
+         ) do
+      {:ok, _} ->
+        :ok
 
-      {:error, error}
+      {:error, error} ->
+        Logger.error(
+          "Failed to update update_available flag for test #{test.id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
   end
 end

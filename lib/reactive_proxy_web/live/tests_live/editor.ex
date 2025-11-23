@@ -450,7 +450,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     exchange_data =
       get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
 
-    socket = assign(socket, :exchange_data, exchange_data)
+    socket =
+      socket
+      |> assign(:exchange_data, exchange_data)
+      |> assign_new(:show_ignore_rules, fn -> false end)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
 
@@ -2015,7 +2018,84 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  @impl true
+  def handle_event("toggle_ignore_rules", _params, socket) do
+    {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}
+  end
+
+  @impl true
+  def handle_event(
+        "remove_ignore_rule",
+        %{"rule-type" => rule_type, "identifier" => identifier},
+        socket
+      ) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    alias ReactiveProxy.Testing.Test
+
+    test = socket.assigns.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      # Remove the ignore rule
+      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, rule_type, identifier)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          # Update local test state
+          Process.put({__MODULE__, :local_test}, updated_test)
+          socket = assign(socket, :test, updated_test)
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("[TestEditor] Failed to remove ignore rule: #{inspect(error)}")
+          socket = assign(socket, :form_error, "Failed to remove ignore rule")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("[TestEditor] Exception removing ignore rule: #{inspect(e)}")
+        socket = assign(socket, :form_error, "An error occurred while removing the ignore rule")
+        {:noreply, socket}
+    end
+  end
+
   # Helper functions
+
+  defp count_ignore_rules(nil), do: 0
+  defp count_ignore_rules(rules) when not is_map(rules), do: 0
+
+  defp count_ignore_rules(rules) do
+    body_rules = Map.get(rules, "body", %{})
+    header_rules = Map.get(rules, "headers", %{})
+    status_rules = Map.get(rules, "status_code", %{})
+
+    # Count body rules including granular options
+    body_count =
+      if(body_rules["ignore_all"] == true, do: 1, else: 0) +
+        if(body_rules["ignore_value_changes"] == true, do: 1, else: 0) +
+        if(body_rules["ignore_structural_changes"] == true, do: 1, else: 0) +
+        if(body_rules["ignore_array_length_changes"] == true, do: 1, else: 0) +
+        length(Map.get(body_rules, "ignored_field_patterns", []))
+
+    # Count header rules including ignore_all and ignore_value_changes
+    header_count =
+      if(header_rules["ignore_all"] == true, do: 1, else: 0) +
+        if(header_rules["ignore_value_changes"] == true, do: 1, else: 0) +
+        length(Map.get(header_rules, "ignored", [])) +
+        length(Map.get(header_rules, "ignored_patterns", []))
+
+    # Count status code rules including allowed_status_codes
+    status_count =
+      if(status_rules["ignore_changes"] == true, do: 1, else: 0) +
+        length(Map.get(status_rules, "ignored_transitions", [])) +
+        length(Map.get(status_rules, "allowed_status_codes", []))
+
+    body_count + header_count + status_count
+  end
 
   defp condition_types do
     [
@@ -3012,6 +3092,409 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <%!-- End THIRD COLUMN --%>
         </div>
         <%!-- End three column grid --%>
+
+        <%!-- Ignore Rules Section (only for existing tests with type mock) --%>
+        <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" do %>
+          <div class="mt-6 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+            <button
+              type="button"
+              phx-click="toggle_ignore_rules"
+              phx-target={@myself}
+              class="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 flex items-center justify-between text-left hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            >
+              <div class="flex items-center gap-2">
+                <.icon name="hero-eye-slash" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Diff Ignore Rules
+                </span>
+                <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
+                <% rule_count = count_ignore_rules(ignore_rules) %>
+                <%= if rule_count > 0 do %>
+                  <span class="px-2 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200 rounded-full">
+                    {rule_count}
+                  </span>
+                <% end %>
+              </div>
+              <.icon
+                name={if @show_ignore_rules, do: "hero-chevron-up", else: "hero-chevron-down"}
+                class="w-5 h-5 text-gray-400"
+              />
+            </button>
+
+            <%= if @show_ignore_rules do %>
+              <div class="p-4 space-y-4 bg-white dark:bg-gray-900">
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Configure which differences to ignore when checking for stale mocks. Ignored changes won't trigger update candidates.
+                </p>
+
+                <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
+
+                <%!-- Body Ignore Rules --%>
+                <div class="space-y-2">
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Body Ignore Rules
+                  </h4>
+                  <% body_rules = Map.get(ignore_rules, "body", %{}) %>
+                  <% has_any_body_rule =
+                    body_rules["ignore_all"] == true or
+                      body_rules["ignore_value_changes"] == true or
+                      body_rules["ignore_structural_changes"] == true or
+                      body_rules["ignore_array_length_changes"] == true or
+                      Map.get(body_rules, "ignored_field_patterns", []) != [] %>
+
+                  <%= if body_rules["ignore_all"] == true do %>
+                    <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
+                      <div>
+                        <.icon name="hero-eye-slash" class="w-4 h-4 inline mr-1 text-yellow-600" />
+                        <span class="text-sm text-yellow-800 dark:text-yellow-200">
+                          All body changes ignored
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="body"
+                        phx-value-identifier="ignore_all"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%= if body_rules["ignore_value_changes"] == true do %>
+                    <div class="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded">
+                      <div>
+                        <.icon name="hero-pencil" class="w-4 h-4 inline mr-1 text-blue-600" />
+                        <span class="text-sm text-blue-800 dark:text-blue-200">
+                          Value changes ignored
+                        </span>
+                        <span class="ml-1 text-xs text-blue-600 dark:text-blue-400">
+                          (when field values change)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="body"
+                        phx-value-identifier="ignore_value_changes"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%= if body_rules["ignore_structural_changes"] == true do %>
+                    <div class="flex items-center justify-between p-2 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded">
+                      <div>
+                        <.icon name="hero-squares-plus" class="w-4 h-4 inline mr-1 text-purple-600" />
+                        <span class="text-sm text-purple-800 dark:text-purple-200">
+                          Structural changes ignored
+                        </span>
+                        <span class="ml-1 text-xs text-purple-600 dark:text-purple-400">
+                          (when fields are added/removed)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="body"
+                        phx-value-identifier="ignore_structural_changes"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%= if body_rules["ignore_array_length_changes"] == true do %>
+                    <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
+                      <div>
+                        <.icon name="hero-queue-list" class="w-4 h-4 inline mr-1 text-green-600" />
+                        <span class="text-sm text-green-800 dark:text-green-200">
+                          Array length changes ignored
+                        </span>
+                        <span class="ml-1 text-xs text-green-600 dark:text-green-400">
+                          (when arrays have different item counts)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="body"
+                        phx-value-identifier="ignore_array_length_changes"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <% field_patterns = Map.get(body_rules, "ignored_field_patterns", []) %>
+                  <%= if field_patterns != [] do %>
+                    <%= for pattern <- field_patterns do %>
+                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                        <div>
+                          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                            {pattern["path"]}
+                          </code>
+                          <%= if pattern["reason"] do %>
+                            <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
+                          <% end %>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="body"
+                          phx-value-identifier={pattern["path"]}
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    <% end %>
+                  <% end %>
+
+                  <%= unless has_any_body_rule do %>
+                    <p class="text-xs text-gray-400 dark:text-gray-500 italic">
+                      No body ignore rules configured
+                    </p>
+                  <% end %>
+                </div>
+
+                <%!-- Header Ignore Rules --%>
+                <div class="space-y-2">
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Header Ignore Rules
+                  </h4>
+                  <% header_rules = Map.get(ignore_rules, "headers", %{}) %>
+                  <% header_ignore_all = header_rules["ignore_all"] == true %>
+                  <% header_ignore_value_changes = header_rules["ignore_value_changes"] == true %>
+                  <% ignored_headers = Map.get(header_rules, "ignored", []) %>
+                  <% ignored_patterns = Map.get(header_rules, "ignored_patterns", []) %>
+
+                  <%!-- Global header ignore rules --%>
+                  <%= if header_ignore_all do %>
+                    <div class="flex items-center justify-between p-2 bg-orange-50 dark:bg-orange-900/20 rounded border border-orange-200 dark:border-orange-800">
+                      <div class="flex items-center gap-2">
+                        <.icon
+                          name="hero-eye-slash"
+                          class="w-4 h-4 text-orange-600 dark:text-orange-400"
+                        />
+                        <span class="text-xs font-medium text-orange-700 dark:text-orange-300">
+                          Ignore all header changes
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="headers"
+                        phx-value-identifier="ignore_all"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%= if header_ignore_value_changes do %>
+                    <div class="flex items-center justify-between p-2 bg-cyan-50 dark:bg-cyan-900/20 rounded border border-cyan-200 dark:border-cyan-800">
+                      <div class="flex items-center gap-2">
+                        <.icon name="hero-pencil" class="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                        <span class="text-xs font-medium text-cyan-700 dark:text-cyan-300">
+                          Ignore header value changes
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="headers"
+                        phx-value-identifier="ignore_value_changes"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%!-- Individual header ignore rules --%>
+                  <%= if ignored_headers != [] do %>
+                    <%= for header <- ignored_headers do %>
+                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                        <div>
+                          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                            {header["name"]}
+                          </code>
+                          <%= if header["reason"] do %>
+                            <span class="ml-2 text-xs text-gray-500">({header["reason"]})</span>
+                          <% end %>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="headers"
+                          phx-value-identifier={header["name"]}
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    <% end %>
+                  <% end %>
+
+                  <%= if ignored_patterns != [] do %>
+                    <%= for pattern <- ignored_patterns do %>
+                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                        <div>
+                          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                            {pattern["pattern"]}
+                          </code>
+                          <span class="ml-1 text-xs text-purple-600 dark:text-purple-400">
+                            (wildcard)
+                          </span>
+                          <%= if pattern["reason"] do %>
+                            <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
+                          <% end %>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="headers"
+                          phx-value-identifier={pattern["pattern"]}
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    <% end %>
+                  <% end %>
+
+                  <%= if not header_ignore_all and not header_ignore_value_changes and ignored_headers == [] and ignored_patterns == [] do %>
+                    <p class="text-xs text-gray-400 dark:text-gray-500 italic">
+                      No header ignore rules configured
+                    </p>
+                  <% end %>
+                </div>
+
+                <%!-- Status Code Ignore Rules --%>
+                <div class="space-y-2">
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Status Code Ignore Rules
+                  </h4>
+                  <% status_rules = Map.get(ignore_rules, "status_code", %{})
+                  allowed_status_codes = Map.get(status_rules, "allowed_status_codes", [])
+                  transitions = Map.get(status_rules, "ignored_transitions", [])
+                  has_ignore_changes = status_rules["ignore_changes"] == true
+
+                  has_any_status_rules =
+                    has_ignore_changes || allowed_status_codes != [] || transitions != [] %>
+
+                  <%= if has_ignore_changes do %>
+                    <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
+                      <span class="text-sm text-yellow-800 dark:text-yellow-200">
+                        All status code changes ignored
+                      </span>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="status_code"
+                        phx-value-identifier="ignore_changes"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%!-- Allowed Status Codes --%>
+                  <%= if allowed_status_codes != [] do %>
+                    <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-sm text-green-800 dark:text-green-200">Allowed codes:</span>
+                        <%= for code <- allowed_status_codes do %>
+                          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                            {code}
+                            <button
+                              type="button"
+                              phx-click="remove_ignore_rule"
+                              phx-target={@myself}
+                              phx-value-rule-type="status_code"
+                              phx-value-identifier={"allowed:#{code}"}
+                              class="text-green-600 hover:text-red-600 dark:text-green-400 dark:hover:text-red-400"
+                              title={"Remove #{code} from allowed list"}
+                            >
+                              <.icon name="hero-x-mark" class="w-3 h-3" />
+                            </button>
+                          </span>
+                        <% end %>
+                      </div>
+                      <button
+                        type="button"
+                        phx-click="remove_ignore_rule"
+                        phx-target={@myself}
+                        phx-value-rule-type="status_code"
+                        phx-value-identifier="allowed_status_codes"
+                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        title="Remove all allowed codes"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  <% end %>
+
+                  <%!-- Ignored Transitions --%>
+                  <%= if transitions != [] do %>
+                    <%= for transition <- transitions do %>
+                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                        <div>
+                          <span class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                            {transition["from"]} → {transition["to"]}
+                          </span>
+                          <%= if transition["reason"] do %>
+                            <span class="ml-2 text-xs text-gray-500">({transition["reason"]})</span>
+                          <% end %>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="status_code"
+                          phx-value-identifier={"#{transition["from"]}->#{transition["to"]}"}
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    <% end %>
+                  <% end %>
+
+                  <%= if not has_any_status_rules do %>
+                    <p class="text-xs text-gray-400 dark:text-gray-500 italic">
+                      No status code ignore rules configured
+                    </p>
+                  <% end %>
+                </div>
+
+                <%!-- Info about adding rules --%>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                  <.icon name="hero-information-circle" class="w-4 h-4 inline mr-1" />
+                  To add ignore rules, use the "Ignore Forever" buttons in the diff view when reviewing update candidates.
+                </p>
+              </div>
+            <% end %>
+          </div>
+        <% end %>
 
         <%!-- Form Actions --%>
         <div class="mt-6 flex items-center justify-end gap-3">

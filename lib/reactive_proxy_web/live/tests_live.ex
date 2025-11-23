@@ -20,6 +20,11 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns[:current_user]
     tenant_id = current_user.current_tenant_id
 
+    # Subscribe to staleness check results if connected
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
+    end
+
     # Initialize filters
     initial_filters = %{
       "all" => "",
@@ -48,6 +53,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
       |> assign(:timezone, "UTC")
+      |> assign(:show_diff_modal, false)
+      |> assign(:diff_candidate, nil)
+      |> assign(:diff_test, nil)
+      |> assign(:skipped_headers, MapSet.new())
       |> stream(:tests, [], reset: true)
       |> load_tests()
 
@@ -280,23 +289,111 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  def handle_event("check_for_updates", %{"test-id" => _test_id}, socket) do
+  def handle_event("check_for_updates", %{"test-id" => test_id}, socket) do
     tenant_id = socket.assigns.tenant_id
+    _current_user = socket.assigns.current_user
+    liveview_pid = self()
 
-    # Queue an Oban job to check this specific test for staleness
-    %{tenant_id: tenant_id}
-    |> ReactiveProxy.Workers.MockStalenessChecker.new()
-    |> Oban.insert()
+    socket = notify_info(socket, "Checking for updates...")
 
-    socket = notify_success(socket, "Staleness check queued - results will appear shortly")
+    # Run staleness check in a Task to avoid blocking the LiveView
+    Task.start(fn ->
+      # Simulate the worker job
+      fake_job = %Oban.Job{
+        args: %{"tenant_id" => tenant_id, "test_id" => test_id},
+        worker: "ReactiveProxy.Workers.MockStalenessChecker"
+      }
+
+      # Run the worker's perform function
+      case ReactiveProxy.Workers.MockStalenessChecker.perform(fake_job) do
+        {:ok, result} ->
+          Logger.info("[Tests] Staleness check completed: #{inspect(result)}")
+          # Send message back to LiveView to update the UI
+          send(liveview_pid, {:staleness_check_complete, test_id, result})
+
+        {:error, error} ->
+          Logger.error("[Tests] Staleness check failed: #{inspect(error)}")
+
+          send(
+            liveview_pid,
+            {:staleness_check_complete, test_id, %{error: true, message: inspect(error)}}
+          )
+      end
+    end)
+
     {:noreply, socket}
   end
 
-  def handle_event("view_diff", %{"candidate-id" => _candidate_id, "test-id" => _test_id}, socket) do
-    # For now, just show a notification that the diff viewer is coming soon
-    # In a future iteration, this would open a modal with side-by-side diff
-    socket = notify_info(socket, "Diff viewer coming soon - use apply/dismiss for now")
+  def handle_event("view_diff", %{"candidate-id" => candidate_id, "test-id" => test_id}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.TestUpdateCandidate
+      alias ReactiveProxy.Proxy.HttpExchange
+
+      # Load the candidate with all diff data
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+
+      # Load the test
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Load the exchange to get the new status code (if status code changed)
+      candidate =
+        if candidate.status_code_changed do
+          case Ash.get(HttpExchange, candidate.exchange_id, tenant: tenant_id, authorize?: false) do
+            {:ok, exchange} ->
+              # Add computed status code values to candidate map
+              candidate
+              |> Map.put(:status_code_old, test.status_code)
+              |> Map.put(:status_code_new, exchange.status_code)
+
+            {:error, _} ->
+              # Exchange not found, just show "Changed" without values
+              candidate
+              |> Map.put(:status_code_old, test.status_code)
+              |> Map.put(:status_code_new, nil)
+          end
+        else
+          candidate
+        end
+
+      socket =
+        socket
+        |> assign(:show_diff_modal, true)
+        |> assign(:diff_candidate, candidate)
+        |> assign(:diff_test, test)
+        |> assign(:skipped_headers, MapSet.new())
+
+      {:noreply, socket}
+    rescue
+      error ->
+        Logger.error("Failed to load diff data: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to load diff data")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_diff_modal", _, socket) do
+    socket =
+      socket
+      |> assign(:show_diff_modal, false)
+      |> assign(:diff_candidate, nil)
+      |> assign(:diff_test, nil)
+      |> assign(:skipped_headers, MapSet.new())
+
     {:noreply, socket}
+  end
+
+  def handle_event("skip_header", %{"header-name" => header_name}, socket) do
+    skipped = MapSet.put(socket.assigns.skipped_headers, header_name)
+    {:noreply, assign(socket, :skipped_headers, skipped)}
+  end
+
+  def handle_event("unskip_header", %{"header-name" => header_name}, socket) do
+    skipped = MapSet.delete(socket.assigns.skipped_headers, header_name)
+    {:noreply, assign(socket, :skipped_headers, skipped)}
   end
 
   def handle_event(
@@ -330,8 +427,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         response_binary_body: exchange.response_binary_body,
         response_content_type: exchange.response_content_type,
         response_body_size: exchange.response_body_size,
-        last_updated_from_exchange_id: exchange.id,
-        update_available: false
+        last_updated_from_exchange_id: exchange.id
       }
 
       case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
@@ -339,8 +435,14 @@ defmodule ReactiveProxyWeb.TestsLive do
           # Mark candidate as applied
           TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
 
+          # Update the test's update_available flag based on remaining pending candidates
+          update_test_update_available_flag(test_id, current_user, tenant_id)
+
           socket =
             socket
+            |> assign(:show_diff_modal, false)
+            |> assign(:diff_candidate, nil)
+            |> assign(:diff_test, nil)
             |> notify_success("Test updated successfully from exchange")
             |> load_tests()
 
@@ -361,7 +463,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   def handle_event(
         "dismiss_update",
-        %{"candidate-id" => candidate_id, "test-id" => _test_id},
+        %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
     current_user = socket.assigns.current_user
@@ -380,8 +482,14 @@ defmodule ReactiveProxyWeb.TestsLive do
              tenant: tenant_id
            ) do
         {:ok, _dismissed_candidate} ->
+          # Update the test's update_available flag based on remaining pending candidates
+          update_test_update_available_flag(test_id, current_user, tenant_id)
+
           socket =
             socket
+            |> assign(:show_diff_modal, false)
+            |> assign(:diff_candidate, nil)
+            |> assign(:diff_test, nil)
             |> notify_success("Update dismissed")
             |> load_tests()
 
@@ -396,6 +504,512 @@ defmodule ReactiveProxyWeb.TestsLive do
       e ->
         Logger.error("Exception in dismiss_update: #{inspect(e)}")
         socket = notify_error(socket, "An error occurred while dismissing the update")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "apply_body_only",
+        %{"candidate-id" => candidate_id, "test-id" => test_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.TestUpdateCandidate
+
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+
+      exchange =
+        Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+          actor: current_user,
+          tenant: tenant_id
+        )
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Update only body-related fields
+      update_params = %{
+        response_text_body: exchange.response_text_body,
+        response_binary_body: exchange.response_binary_body,
+        response_content_type: exchange.response_content_type,
+        response_body_size: exchange.response_body_size,
+        last_updated_from_exchange_id: exchange.id
+      }
+
+      case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
+        {:ok, _updated_test} ->
+          TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+
+          # Update the test's update_available flag based on remaining pending candidates
+          update_test_update_available_flag(test_id, current_user, tenant_id)
+
+          socket =
+            socket
+            |> assign(:show_diff_modal, false)
+            |> assign(:diff_candidate, nil)
+            |> assign(:diff_test, nil)
+            |> notify_success("Response body updated successfully")
+            |> load_tests()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to apply body update: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to apply body update")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in apply_body_only: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while applying body update")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "apply_headers_only",
+        %{"candidate-id" => candidate_id, "test-id" => test_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    skipped_headers = socket.assigns.skipped_headers
+
+    try do
+      alias ReactiveProxy.Testing.TestUpdateCandidate
+
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+
+      exchange =
+        Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+          actor: current_user,
+          tenant: tenant_id
+        )
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Build new headers by applying only non-skipped changes
+      new_headers =
+        if MapSet.size(skipped_headers) == 0 do
+          # No headers skipped, use exchange headers directly
+          exchange.response_headers
+        else
+          # Start with test's current headers
+          current_headers = test.response_headers || %{}
+          headers_diff = candidate.headers_diff || %{}
+
+          # Apply each change that isn't skipped
+          Enum.reduce(headers_diff, current_headers, fn {header_name, change}, acc ->
+            if MapSet.member?(skipped_headers, header_name) do
+              # Skip this header - keep original
+              acc
+            else
+              change_type = Map.get(change, "change") || Map.get(change, :change)
+
+              case change_type do
+                "added" ->
+                  value = Map.get(change, "value") || Map.get(change, :value)
+                  Map.put(acc, header_name, value)
+
+                "changed" ->
+                  value = Map.get(change, "new") || Map.get(change, :new)
+                  Map.put(acc, header_name, value)
+
+                "removed" ->
+                  Map.delete(acc, header_name)
+
+                _ ->
+                  acc
+              end
+            end
+          end)
+        end
+
+      # Update only header-related fields
+      update_params = %{
+        response_headers: new_headers,
+        last_updated_from_exchange_id: exchange.id
+      }
+
+      case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
+        {:ok, _updated_test} ->
+          TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+
+          # Update the test's update_available flag based on remaining pending candidates
+          update_test_update_available_flag(test_id, current_user, tenant_id)
+
+          skipped_count = MapSet.size(skipped_headers)
+
+          message =
+            if skipped_count > 0 do
+              "Response headers updated (#{skipped_count} skipped)"
+            else
+              "Response headers updated successfully"
+            end
+
+          socket =
+            socket
+            |> assign(:show_diff_modal, false)
+            |> assign(:diff_candidate, nil)
+            |> assign(:diff_test, nil)
+            |> assign(:skipped_headers, MapSet.new())
+            |> notify_success(message)
+            |> load_tests()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to apply headers update: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to apply headers update")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in apply_headers_only: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while applying headers update")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "ignore_header",
+        %{"test-id" => test_id, "header-name" => header_name} = _params,
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Add header to ignore rules
+      updated_rules =
+        IgnoreRuleMatcher.add_ignore_rule(test, "headers", %{
+          "name" => header_name,
+          "reason" => "User ignored from diff view"
+        })
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          # Keep the header in headers_diff but update the test's ignore rules
+          # The UI will show it as ignored based on the updated_test's ignored_diff_patterns
+          candidate = socket.assigns.diff_candidate
+
+          # Check if all header changes are now ignored
+          all_headers_ignored =
+            if candidate do
+              current_headers_diff = candidate.headers_diff || %{}
+              header_rules = Map.get(updated_rules, "headers", %{})
+              ignored_headers = Map.get(header_rules, "ignored", [])
+
+              ignored_header_names =
+                Enum.map(ignored_headers, & &1["name"]) |> Enum.map(&String.downcase/1)
+
+              # Check if all headers in the diff are now ignored
+              Enum.all?(Map.keys(current_headers_diff), fn h ->
+                String.downcase(h) in ignored_header_names
+              end)
+            else
+              false
+            end
+
+          # Check if all changes are ignored (headers + body)
+          body_diff = candidate && candidate.response_diff
+          has_body_changes = body_diff && body_diff != "" && body_diff != "null"
+          all_changes_ignored = all_headers_ignored and not has_body_changes
+
+          socket =
+            if all_changes_ignored do
+              # All changes are now covered by ignore rules - dismiss the candidate and close modal
+              alias ReactiveProxy.Testing.TestUpdateCandidate
+
+              if candidate do
+                TestUpdateCandidate.dismiss_update(
+                  candidate,
+                  %{dismissed_reason: "All changes covered by ignore rules"},
+                  actor: current_user,
+                  tenant: tenant_id
+                )
+              end
+
+              # Update the test's update_available flag
+              update_test_update_available_flag(test_id, current_user, tenant_id)
+
+              socket
+              |> assign(:show_diff_modal, false)
+              |> assign(:diff_candidate, nil)
+              |> assign(:diff_test, nil)
+              |> notify_success("All changes ignored - update dismissed")
+              |> load_tests()
+            else
+              socket
+              |> assign(:diff_test, updated_test)
+              |> notify_success("Header '#{header_name}' will be ignored in future checks")
+            end
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add header ignore rule: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to add ignore rule")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in ignore_header: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while adding ignore rule")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "ignore_body_diff",
+        %{"test-id" => test_id} = params,
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    ignore_type = Map.get(params, "ignore-type", "all")
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Determine which rule to add based on ignore type
+      {rule, success_message} =
+        case ignore_type do
+          "value_changes" ->
+            {%{"ignore_value_changes" => true},
+             "Value changes will be ignored in future diff checks"}
+
+          "structural_changes" ->
+            {%{"ignore_structural_changes" => true},
+             "Structural changes (fields added/removed) will be ignored in future diff checks"}
+
+          "array_length_changes" ->
+            {%{"ignore_array_length_changes" => true},
+             "Array length changes will be ignored in future diff checks"}
+
+          _ ->
+            # Default to "all" - ignore_all
+            {%{"ignore_all" => true}, "All body changes will be ignored in future diff checks"}
+        end
+
+      updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> notify_success(success_message)
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add body ignore rule: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to add ignore rule")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in ignore_body_diff: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while adding ignore rule")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "ignore_header_diff",
+        %{"test-id" => test_id} = params,
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    ignore_type = Map.get(params, "ignore-type", "all")
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      # Determine which rule to add based on ignore type
+      {rule, success_message} =
+        case ignore_type do
+          "value_changes" ->
+            {%{"ignore_value_changes" => true},
+             "Header value changes will be ignored in future diff checks"}
+
+          _ ->
+            # Default to "all" - ignore_all
+            {%{"ignore_all" => true}, "All header changes will be ignored in future diff checks"}
+        end
+
+      updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "headers", rule)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> notify_success(success_message)
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add header ignore rule: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to add ignore rule")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in ignore_header_diff: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while adding ignore rule")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "apply_status_code",
+        %{"test-id" => test_id, "status-code" => status_code_str},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+      status_code = String.to_integer(status_code_str)
+
+      case Test.update(test, %{status_code: status_code},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> notify_success("Status code updated to #{status_code}")
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to apply status code: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to apply status code")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in apply_status_code: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while applying status code")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "ignore_status_code_diff",
+        %{"test-id" => test_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      rule = %{"ignore_changes" => true}
+      updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "status_code", rule)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, _updated_test} ->
+          socket =
+            socket
+            |> notify_success("Status code changes will be ignored in future diff checks")
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add status code ignore rule: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to add ignore rule")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in ignore_status_code_diff: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while adding ignore rule")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "add_allowed_status_codes",
+        %{"test-id" => test_id, "codes" => codes_json},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+      codes = Jason.decode!(codes_json)
+
+      # Get current allowed codes and merge with new ones
+      current_rules = test.ignored_diff_patterns || %{}
+      status_rules = Map.get(current_rules, "status_code", %{})
+      current_allowed = Map.get(status_rules, "allowed_status_codes", [])
+
+      # Add all codes that aren't already in the list
+      new_allowed = Enum.uniq(current_allowed ++ codes)
+
+      rule = %{"set_allowed_status_codes" => new_allowed}
+      updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "status_code", rule)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          codes_str = Enum.join(codes, ", ")
+
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> notify_success("Status codes #{codes_str} added to allowed list")
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add allowed status codes: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to add allowed status codes")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in add_allowed_status_codes: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while adding allowed status codes")
         {:noreply, socket}
     end
   end
@@ -496,7 +1110,8 @@ defmodule ReactiveProxyWeb.TestsLive do
                :conditions,
                :assertions,
                :status_code,
-               :response_delay_ms
+               :response_delay_ms,
+               :ignored_diff_patterns
              ])
              |> Ash.read_one(actor: current_user, tenant: tenant_id) do
           {:ok, test} when not is_nil(test) ->
@@ -541,7 +1156,8 @@ defmodule ReactiveProxyWeb.TestsLive do
              :conditions,
              :assertions,
              :status_code,
-             :response_delay_ms
+             :response_delay_ms,
+             :ignored_diff_patterns
            ])
            |> Ash.read_one(actor: current_user, tenant: tenant_id) do
         {:ok, test} when not is_nil(test) ->
@@ -621,7 +1237,102 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, assign(socket, :selected_test, updated_test)}
   end
 
+  def handle_info({:staleness_check_complete, test_id, result}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    Logger.info("[Tests] Staleness check complete for test #{test_id}: #{inspect(result)}")
+
+    # Reload the test with update_candidates to get the latest state
+    socket =
+      case Test
+           |> Ash.Query.filter(id == ^test_id)
+           |> Ash.Query.load([:match_count, :update_candidates])
+           |> Ash.Query.select([
+             :id,
+             :name,
+             :description,
+             :type,
+             :enabled,
+             :priority,
+             :update_available,
+             :last_staleness_check_at,
+             :inserted_at,
+             :updated_at,
+             :conditions,
+             :assertions,
+             :status_code,
+             :response_delay_ms,
+             :ignored_diff_patterns
+           ])
+           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+        {:ok, test} when not is_nil(test) ->
+          # Update the stream with fresh test data
+          socket = stream_insert(socket, :tests, test)
+
+          # Notify user based on results
+          socket =
+            cond do
+              not result.test_found ->
+                notify_error(socket, "Test not found or not eligible for staleness check")
+
+              Map.get(result, :error, false) ->
+                notify_error(socket, "An error occurred while checking for updates")
+
+              result.candidates_created > 0 ->
+                notify_success(
+                  socket,
+                  "Found #{result.candidates_created} update(s) for this test"
+                )
+
+              true ->
+                notify_info(socket, "No updates found - your test is up to date")
+            end
+
+          socket
+
+        {:ok, nil} ->
+          Logger.warning("[Tests] Test #{test_id} not found when reloading after staleness check")
+          notify_error(socket, "Test not found")
+
+        {:error, error} ->
+          Logger.error("[Tests] Failed to reload test #{test_id}: #{inspect(error)}")
+          notify_error(socket, "Failed to reload test data")
+      end
+
+    {:noreply, socket}
+  end
+
   # Private functions
+
+  defp update_test_update_available_flag(test_id, current_user, tenant_id) do
+    import Ecto.Query
+
+    # Check if there are any remaining pending candidates for this test
+    has_pending =
+      ReactiveProxy.Repo.exists?(
+        from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+          where:
+            c.test_id == ^test_id and
+              c.tenant_id == ^tenant_id and
+              is_nil(c.applied_at) and
+              is_nil(c.dismissed_at)
+        )
+      )
+
+    # Update the test's update_available flag
+    case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+      {:ok, test} ->
+        Test.update(test, %{update_available: has_pending},
+          actor: current_user,
+          tenant: tenant_id
+        )
+
+      {:error, error} ->
+        Logger.error("Failed to get test #{test_id} for flag update: #{inspect(error)}")
+        {:error, error}
+    end
+  end
 
   defp load_tests(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -656,7 +1367,8 @@ defmodule ReactiveProxyWeb.TestsLive do
           :conditions,
           :assertions,
           :status_code,
-          :response_delay_ms
+          :response_delay_ms,
+          :ignored_diff_patterns
         ])
         |> Ash.read!(actor: current_user, tenant: tenant_id)
         |> apply_filters(filters)
