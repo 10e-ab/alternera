@@ -190,3 +190,69 @@
 [data-theme="dark"] .json-expanded-nested::before {
   color: #d2a8ff;
 }
+
+/* XML Syntax Highlighting */
+.xml-tag {
+  color: #6e7781; /* Gray for < > */
+}
+
+.xml-tag-name {
+  color: #0969da; /* Blue for element names */
+  font-weight: 600;
+}
+
+.xml-attr-name {
+  color: #953800; /* Orange for attribute names */
+  font-weight: 500;
+}
+
+.xml-attr-value {
+  color: #0a3069; /* Dark green for attribute values */
+}
+
+.xml-text {
+  color: #1f2328; /* Dark gray for text content */
+}
+
+.xml-comment {
+  color: #6e7781; /* Gray for comments */
+  font-style: italic;
+}
+
+.xml-declaration {
+  color: #8250df; /* Purple for XML declaration */
+  font-weight: 600;
+}
+
+/* Dark mode colors for XML */
+[data-theme="dark"] .xml-tag {
+  color: #8b949e; /* Light gray for < > */
+}
+
+[data-theme="dark"] .xml-tag-name {
+  color: #79c0ff; /* Light blue for element names */
+  font-weight: 600;
+}
+
+[data-theme="dark"] .xml-attr-name {
+  color: #ffa657; /* Light orange for attribute names */
+  font-weight: 500;
+}
+
+[data-theme="dark"] .xml-attr-value {
+  color: #a5d6ff; /* Light green for attribute values */
+}
+
+[data-theme="dark"] .xml-text {
+  color: #c9d1d9; /* Light gray for text content */
+}
+
+[data-theme="dark"] .xml-comment {
+  color: #8b949e; /* Light gray for comments */
+  font-style: italic;
+}
+
+[data-theme="dark"] .xml-declaration {
+  color: #d2a8ff; /* Light purple for XML declaration */
+  font-weight: 600;
+}

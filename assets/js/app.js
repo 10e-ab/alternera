@@ -173,6 +173,216 @@ function colorizeJSON(jsonString) {
   return result;
 }
 
+/**
+ * Colorizes XML content with syntax highlighting using HTML spans.
+ * This function applies CSS classes for different XML elements:
+ * - .xml-tag: element tags (<tag>, </tag>)
+ * - .xml-tag-name: tag names
+ * - .xml-attr-name: attribute names
+ * - .xml-attr-value: attribute values
+ * - .xml-text: text content
+ * - .xml-comment: XML comments
+ * - .xml-declaration: XML declaration (<?xml ?>)
+ */
+function colorizeXML(xmlString) {
+  if (!xmlString || typeof xmlString !== 'string') {
+    return xmlString || '';
+  }
+
+  let result = '';
+  let i = 0;
+  const len = xmlString.length;
+
+  while (i < len) {
+    const char = xmlString[i];
+
+    // Handle XML comments
+    if (char === '<' && xmlString.substr(i, 4) === '<!--') {
+      let commentEnd = xmlString.indexOf('-->', i);
+      if (commentEnd === -1) commentEnd = len;
+      else commentEnd += 3;
+
+      const comment = xmlString.substring(i, commentEnd)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      result += '<span class="xml-comment">' + comment + '</span>';
+      i = commentEnd;
+      continue;
+    }
+
+    // Handle XML declaration (<?xml ?>)
+    if (char === '<' && xmlString.substr(i, 2) === '<?') {
+      let declEnd = xmlString.indexOf('?>', i);
+      if (declEnd === -1) declEnd = len;
+      else declEnd += 2;
+
+      const declaration = xmlString.substring(i, declEnd)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      result += '<span class="xml-declaration">' + declaration + '</span>';
+      i = declEnd;
+      continue;
+    }
+
+    // Handle XML tags
+    if (char === '<') {
+      let tagEnd = i;
+      let inQuote = false;
+      let quoteChar = null;
+
+      // Find end of tag, respecting quoted attributes
+      while (tagEnd < len) {
+        const c = xmlString[tagEnd];
+        if ((c === '"' || c === "'") && (tagEnd === i + 1 || xmlString[tagEnd - 1] !== '\\')) {
+          if (!inQuote) {
+            inQuote = true;
+            quoteChar = c;
+          } else if (c === quoteChar) {
+            inQuote = false;
+            quoteChar = null;
+          }
+        }
+        if (c === '>' && !inQuote) {
+          tagEnd++;
+          break;
+        }
+        tagEnd++;
+      }
+
+      const tagContent = xmlString.substring(i, tagEnd);
+      result += colorizeXMLTag(tagContent);
+      i = tagEnd;
+      continue;
+    }
+
+    // Handle text content
+    if (char !== '<') {
+      let textEnd = i;
+      while (textEnd < len && xmlString[textEnd] !== '<') {
+        textEnd++;
+      }
+      const text = xmlString.substring(i, textEnd).trim();
+      if (text) {
+        const escapedText = text
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        result += '<span class="xml-text">' + escapedText + '</span>';
+      } else {
+        // Preserve whitespace
+        result += xmlString.substring(i, textEnd);
+      }
+      i = textEnd;
+      continue;
+    }
+
+    i++;
+  }
+
+  return result;
+}
+
+/**
+ * Helper function to colorize individual XML tags
+ */
+function colorizeXMLTag(tagString) {
+  // Escape HTML entities first
+  let result = '<span class="xml-tag">&lt;';
+  let i = 1; // Skip opening <
+  const len = tagString.length - 1; // Skip closing >
+
+  // Handle closing tags
+  if (tagString[1] === '/') {
+    result += '/';
+    i++;
+  }
+
+  // Extract tag name
+  let tagName = '';
+  while (i < len && !/[\s/>]/.test(tagString[i])) {
+    tagName += tagString[i];
+    i++;
+  }
+
+  result += '<span class="xml-tag-name">' + tagName + '</span>';
+
+  // Handle self-closing check and attributes
+  let inAttrValue = false;
+  let quoteChar = null;
+
+  while (i < len) {
+    const char = tagString[i];
+
+    if (char === '"' || char === "'") {
+      if (!inAttrValue) {
+        inAttrValue = true;
+        quoteChar = char;
+        result += char;
+      } else if (char === quoteChar) {
+        inAttrValue = false;
+        quoteChar = null;
+        result += '</span>' + char;
+      } else {
+        result += char;
+      }
+      i++;
+      continue;
+    }
+
+    if (inAttrValue) {
+      // Inside attribute value
+      if (char === '<') result += '&lt;';
+      else if (char === '>') result += '&gt;';
+      else if (char === '&') result += '&amp;';
+      else result += char;
+      i++;
+      continue;
+    }
+
+    // Handle attribute names
+    if (/[a-zA-Z_:]/.test(char)) {
+      let attrName = '';
+      while (i < len && /[a-zA-Z0-9_:\-.]/.test(tagString[i])) {
+        attrName += tagString[i];
+        i++;
+      }
+      result += '<span class="xml-attr-name">' + attrName + '</span>';
+      continue;
+    }
+
+    // Handle equals sign
+    if (char === '=') {
+      result += char;
+      i++;
+      // Skip whitespace before quote
+      while (i < len && /\s/.test(tagString[i])) {
+        result += tagString[i];
+        i++;
+      }
+      // Start attribute value span
+      if (i < len && (tagString[i] === '"' || tagString[i] === "'")) {
+        result += '<span class="xml-attr-value">';
+      }
+      continue;
+    }
+
+    // Handle self-closing slash
+    if (char === '/' && i + 1 < len && tagString[i + 1] === '>') {
+      result += '/';
+      i++;
+      continue;
+    }
+
+    result += char;
+    i++;
+  }
+
+  result += '&gt;</span>';
+  return result;
+}
+
 // Hook to handle body display and prettification
 const BodyDisplay = {
   mounted() {
@@ -185,13 +395,21 @@ const BodyDisplay = {
     const isJSONAttr = this.el.dataset.isJson;
     this.isJSON = isJSONAttr === 'true';
 
+    // Check if this is XML content
+    const isXMLAttr = this.el.dataset.isXml;
+    this.isXML = isXMLAttr === 'true';
+
     if (this.isPrettified) {
       // Content is already prettified, we need to get the original from data attribute
       this.originalContent = this.el.dataset.originalContent || this.el.textContent;
 
-      // Apply syntax highlighting if it's JSON
+      // Apply syntax highlighting if it's JSON or XML
       if (this.isJSON) {
         const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+        this.prettifiedContent = colorized;
+      } else if (this.isXML) {
+        const colorized = colorizeXML(this.el.textContent);
         this.el.innerHTML = colorized;
         this.prettifiedContent = colorized;
       } else {
@@ -202,9 +420,12 @@ const BodyDisplay = {
       this.originalContent = this.el.textContent;
       this.prettifiedContent = null;
 
-      // Even if not prettified initially, if it's JSON we should apply colors
+      // Even if not prettified initially, if it's JSON or XML we should apply colors
       if (this.isJSON) {
         const colorized = colorizeJSON(this.el.textContent);
+        this.el.innerHTML = colorized;
+      } else if (this.isXML) {
+        const colorized = colorizeXML(this.el.textContent);
         this.el.innerHTML = colorized;
       }
     }
