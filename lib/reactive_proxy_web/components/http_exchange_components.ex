@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.XmlFormatter
+  alias ReactiveProxyWeb.HtmlFormatter
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import reactive_button component
@@ -1023,7 +1024,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  Renders JSON/XML content with prettification and expansion controls.
+  Renders JSON/XML/HTML content with prettification and expansion controls.
   """
   attr :content, :string, required: true
   attr :raw_content, :string, default: nil
@@ -1032,6 +1033,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :record_type, :string, required: true
   attr :is_json, :boolean, default: false
   attr :is_xml, :boolean, default: false
+  attr :is_html, :boolean, default: false
   attr :has_nested, :boolean, default: false
   attr :is_prettified, :boolean, default: false
   attr :storage_type, :atom, default: nil
@@ -1074,25 +1076,35 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <div class="relative">
         <div class="absolute top-2 right-2 z-10 flex gap-1">
           <button
-            :if={(@is_json || @is_xml) && !@is_prettified}
+            :if={(@is_json || @is_xml || @is_html) && !@is_prettified}
             type="button"
             phx-click="prettify_body"
             phx-value-body-id={@body_id}
             phx-value-record-id={@record_id}
             phx-value-record-type={@record_type}
             class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
-            title={"Prettify #{if @is_json, do: "JSON", else: "XML"}"}
+            title={"Prettify #{cond do
+              @is_json -> "JSON"
+              @is_xml -> "XML"
+              @is_html -> "HTML"
+              true -> "content"
+            end}"}
           >
             <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
           </button>
 
           <button
-            :if={(@is_json || @is_xml) && @is_prettified}
+            :if={(@is_json || @is_xml || @is_html) && @is_prettified}
             type="button"
             phx-click="show_raw_body"
             phx-value-body-id={@body_id}
             class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
-            title={"Show raw #{if @is_json, do: "JSON", else: "XML"}"}
+            title={"Show raw #{cond do
+              @is_json -> "JSON"
+              @is_xml -> "XML"
+              @is_html -> "HTML"
+              true -> "content"
+            end}"}
           >
             <.icon name="hero-document-text" class="w-3 h-3 mr-1" /> Raw
           </button>
@@ -1121,6 +1133,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           data-has-nested={to_string(@has_nested)}
           data-is-json={to_string(@is_json)}
           data-is-xml={to_string(@is_xml)}
+          data-is-html={to_string(@is_html)}
           data-record-id={@record_id}
           data-record-type={@record_type}
         ><%= @content %></pre>
@@ -1254,6 +1267,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         content_type = Map.get(assigns.record, content_type_field)
         is_json = is_json_content?(content_type, content)
         is_xml = XmlFormatter.is_xml_content?(content_type, content)
+        is_html = HtmlFormatter.is_html_content?(content_type, content)
 
         # Check for nested JSON if this is JSON content
         has_nested =
@@ -1266,7 +1280,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             false
           end
 
-        # Prettify JSON or XML by default if it's structured content
+        # Prettify JSON, XML, or HTML by default if it's structured content
         # Note: Syntax highlighting is done client-side via JavaScript
         {display_content, is_prettified} =
           cond do
@@ -1284,6 +1298,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 :error -> {content, false}
               end
 
+            is_html ->
+              case HtmlFormatter.prettify_html(content) do
+                {:ok, prettified} -> {prettified, true}
+                # Fall back to raw if prettification fails
+                :error -> {content, false}
+              end
+
             true ->
               {content, false}
           end
@@ -1293,6 +1314,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         assigns = assign(assigns, :raw_content, content)
         assigns = assign(assigns, :is_json, is_json)
         assigns = assign(assigns, :is_xml, is_xml)
+        assigns = assign(assigns, :is_html, is_html)
         assigns = assign(assigns, :has_nested, has_nested)
         assigns = assign(assigns, :record_id, to_string(assigns.record.id))
 
@@ -1352,6 +1374,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             record_type={@record_type}
             is_json={@is_json}
             is_xml={@is_xml}
+            is_html={@is_html}
             has_nested={@has_nested}
             storage_type={@storage_type}
             body_size={@body_size}

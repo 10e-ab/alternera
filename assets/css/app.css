@@ -256,3 +256,69 @@
   color: #d2a8ff; /* Light purple for XML declaration */
   font-weight: 600;
 }
+
+/* HTML Syntax Highlighting */
+.html-tag {
+  color: #6e7781; /* Gray for < > */
+}
+
+.html-tag-name {
+  color: #116329; /* Dark green for element names */
+  font-weight: 600;
+}
+
+.html-attr-name {
+  color: #953800; /* Orange for attribute names */
+  font-weight: 500;
+}
+
+.html-attr-value {
+  color: #0550ae; /* Blue for attribute values */
+}
+
+.html-text {
+  color: #1f2328; /* Dark gray for text content */
+}
+
+.html-comment {
+  color: #6e7781; /* Gray for comments */
+  font-style: italic;
+}
+
+.html-doctype {
+  color: #8250df; /* Purple for DOCTYPE */
+  font-weight: 600;
+}
+
+/* Dark mode colors for HTML */
+[data-theme="dark"] .html-tag {
+  color: #8b949e; /* Light gray for < > */
+}
+
+[data-theme="dark"] .html-tag-name {
+  color: #7ee787; /* Light green for element names */
+  font-weight: 600;
+}
+
+[data-theme="dark"] .html-attr-name {
+  color: #ffa657; /* Light orange for attribute names */
+  font-weight: 500;
+}
+
+[data-theme="dark"] .html-attr-value {
+  color: #79c0ff; /* Light blue for attribute values */
+}
+
+[data-theme="dark"] .html-text {
+  color: #c9d1d9; /* Light gray for text content */
+}
+
+[data-theme="dark"] .html-comment {
+  color: #8b949e; /* Light gray for comments */
+  font-style: italic;
+}
+
+[data-theme="dark"] .html-doctype {
+  color: #d2a8ff; /* Light purple for DOCTYPE */
+  font-weight: 600;
+}
