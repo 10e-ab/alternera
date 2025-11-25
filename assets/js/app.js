@@ -635,19 +635,23 @@ const BodyDisplay = {
     // Check if prettified state changed in data attribute
     const isPrettifiedAttr = this.el.dataset.isPrettified;
     const isJSONAttr = this.el.dataset.isJson;
+    const isXMLAttr = this.el.dataset.isXml;
 
     this.isPrettified = isPrettifiedAttr === 'true';
     this.isJSON = isJSONAttr === 'true';
+    this.isXML = isXMLAttr === 'true';
 
     // Check if content needs colorization
-    // If it's prettified JSON but doesn't have our color spans, we need to colorize
-    if (this.isPrettified && this.isJSON) {
-      const hasColorSpans = this.el.innerHTML.includes('class="json-');
+    // If it's prettified JSON/XML but doesn't have our color spans, we need to colorize
+    if (this.isPrettified && (this.isJSON || this.isXML)) {
+      const hasColorSpans = this.el.innerHTML.includes('class="json-') || this.el.innerHTML.includes('class="xml-');
       const currentTextContent = this.el.textContent;
       const contentChanged = this.originalTextContent !== currentTextContent;
 
       console.log('[BodyDisplay] updated:', {
         id: this.el.id,
+        isJSON: this.isJSON,
+        isXML: this.isXML,
         hasColorSpans,
         contentChanged,
         textContentLength: currentTextContent.length
@@ -657,9 +661,16 @@ const BodyDisplay = {
       if (!hasColorSpans || contentChanged) {
         console.log('[BodyDisplay] Applying colorization in updated()');
         this.originalTextContent = currentTextContent;
-        const colorized = colorizeJSON(this.el.textContent);
-        this.el.innerHTML = colorized;
-        this.prettifiedContent = colorized;
+
+        if (this.isJSON) {
+          const colorized = colorizeJSON(this.el.textContent);
+          this.el.innerHTML = colorized;
+          this.prettifiedContent = colorized;
+        } else if (this.isXML) {
+          const colorized = colorizeXML(this.el.textContent);
+          this.el.innerHTML = colorized;
+          this.prettifiedContent = colorized;
+        }
       }
     }
   }
