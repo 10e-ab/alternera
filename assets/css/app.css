@@ -263,17 +263,17 @@
 }
 
 .html-tag-name {
-  color: #116329; /* Dark green for element names */
+  color: #0969da; /* Blue for element names (same as JSON keys) */
   font-weight: 600;
 }
 
 .html-attr-name {
-  color: #953800; /* Orange for attribute names */
+  color: #953800; /* Orange for attribute names (same as JSON numbers) */
   font-weight: 500;
 }
 
 .html-attr-value {
-  color: #0550ae; /* Blue for attribute values */
+  color: #0a3069; /* Dark green for attribute values (same as JSON strings) */
 }
 
 .html-text {
@@ -286,7 +286,7 @@
 }
 
 .html-doctype {
-  color: #8250df; /* Purple for DOCTYPE */
+  color: #8250df; /* Purple for DOCTYPE (same as JSON booleans) */
   font-weight: 600;
 }
 
@@ -296,17 +296,17 @@
 }
 
 [data-theme="dark"] .html-tag-name {
-  color: #7ee787; /* Light green for element names */
+  color: #79c0ff; /* Light blue for element names (same as JSON keys) */
   font-weight: 600;
 }
 
 [data-theme="dark"] .html-attr-name {
-  color: #ffa657; /* Light orange for attribute names */
+  color: #ffa657; /* Light orange for attribute names (same as JSON numbers) */
   font-weight: 500;
 }
 
 [data-theme="dark"] .html-attr-value {
-  color: #79c0ff; /* Light blue for attribute values */
+  color: #a5d6ff; /* Light green for attribute values (same as JSON strings) */
 }
 
 [data-theme="dark"] .html-text {
@@ -319,6 +319,6 @@
 }
 
 [data-theme="dark"] .html-doctype {
-  color: #d2a8ff; /* Light purple for DOCTYPE */
+  color: #d2a8ff; /* Light purple for DOCTYPE (same as JSON booleans) */
   font-weight: 600;
 }
