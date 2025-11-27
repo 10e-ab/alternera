@@ -1255,22 +1255,34 @@ defmodule ReactiveProxyWeb.SearchLive do
                  authorize?: true
                ) do
             {:ok, created_test} ->
-              # Update the test to add conditions:
-              # 1. HTTP method condition from the exchange
-              # 2. REACTIVE-PROXY-MOCK-ID header condition with the test's ID
-              updated_conditions = %{
+              # Build conditions: method + URL + mock-id header (for mocks)
+              base_conditions = %{
                 "0" => %{
                   "type" => "method",
                   "operator" => "equals",
                   "value" => exchange.method || "GET"
                 },
                 "1" => %{
-                  "type" => "header",
-                  "field" => "REACTIVE-PROXY-MOCK-ID",
-                  "operator" => "equals",
-                  "value" => created_test.id
+                  "type" => "url",
+                  "operator" => "equals_without_query",
+                  "pattern" => exchange.url || "/"
                 }
               }
+
+              # For mocks, add a default REACTIVE-PROXY-MOCK-ID header condition
+              updated_conditions =
+                if test_type == :mock do
+                  mock_id = Ash.UUID.generate()
+
+                  Map.put(base_conditions, "2", %{
+                    "type" => "header",
+                    "field" => "REACTIVE-PROXY-MOCK-ID",
+                    "operator" => "equals",
+                    "value" => mock_id
+                  })
+                else
+                  base_conditions
+                end
 
               case Ash.update(created_test, %{"conditions" => updated_conditions},
                      actor: current_user,

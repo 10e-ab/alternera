@@ -3865,7 +3865,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                  authorize?: true
                ) do
             {:ok, created_test} ->
-              # Build conditions: method + URL + any reactive-proxy-* headers
+              # Build conditions: method + URL + mock-id header (for mocks) + any reactive-proxy-* headers
               base_conditions = %{
                 "0" => %{
                   "type" => "method",
@@ -3879,15 +3879,33 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 }
               }
 
+              # For mocks, add a default REACTIVE-PROXY-MOCK-ID header condition
+              base_conditions =
+                if test_type == :mock do
+                  mock_id = Ash.UUID.generate()
+
+                  Map.put(base_conditions, "2", %{
+                    "type" => "header",
+                    "field" => "REACTIVE-PROXY-MOCK-ID",
+                    "operator" => "equals",
+                    "value" => mock_id
+                  })
+                else
+                  base_conditions
+                end
+
               # Add header conditions for any reactive-proxy-* headers
               request_headers = exchange.request_headers || %{}
+
+              # Determine starting index for reactive headers
+              starting_index = if test_type == :mock, do: 3, else: 2
 
               reactive_headers =
                 request_headers
                 |> Enum.filter(fn {key, _value} ->
                   String.downcase(key) |> String.starts_with?("reactive-proxy-")
                 end)
-                |> Enum.with_index(2)
+                |> Enum.with_index(starting_index)
                 |> Enum.map(fn {{key, value}, index} ->
                   {Integer.to_string(index),
                    %{
