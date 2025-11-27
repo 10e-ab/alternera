@@ -1406,15 +1406,18 @@ const ModalHook = {
   }
 };
 
-// Hook to prettify JSON in textareas
+// Hook to prettify JSON, XML, and HTML in textareas
 const PrettifyJson = {
   mounted() {
     // Listen for custom prettify event
     this.el.addEventListener("prettify-json", () => {
-      try {
-        const content = this.el.value;
-        if (!content.trim()) return;
+      const content = this.el.value;
 
+      if (!content.trim()) {
+        return;
+      }
+
+      try {
         // Try to parse and prettify JSON
         const parsed = JSON.parse(content);
         const prettified = JSON.stringify(parsed, null, 2);
@@ -1432,11 +1435,103 @@ const PrettifyJson = {
           this.el.value = prettified;
           this.el.dispatchEvent(new Event('input', { bubbles: true }));
         } catch (e2) {
-          // Still not valid JSON, do nothing
-          console.error('Invalid JSON:', e2.message);
+          // Not valid JSON, try XML or HTML
+          const trimmedContent = content.trim();
+          if (trimmedContent.startsWith('<')) {
+            try {
+              const formatted = this.formatXmlOrHtml(trimmedContent);
+              this.el.value = formatted;
+              this.el.dispatchEvent(new Event('input', { bubbles: true }));
+            } catch (e3) {
+              // XML/HTML formatting failed, keep original content
+              console.error('Failed to format content:', e3.message);
+            }
+          }
         }
       }
     });
+  },
+
+  formatXmlOrHtml(content) {
+    // Simple XML/HTML formatter
+    let formatted = content;
+
+    // Preserve XML declaration if present
+    let xmlDeclaration = '';
+    const xmlDeclMatch = content.match(/^<\?xml[^?]*\?>/);
+    if (xmlDeclMatch) {
+      xmlDeclaration = xmlDeclMatch[0] + '\n';
+      formatted = content.substring(xmlDeclMatch[0].length).trim();
+    }
+
+    // Remove all whitespace between tags
+    formatted = formatted.replace(/>\s+</g, '><');
+
+    // Add line breaks and indentation
+    let indent = 0;
+    let result = '';
+    let inTag = false;
+    let inClosingTag = false;
+    let tagContent = '';
+    let hasTextContent = false;
+
+    for (let i = 0; i < formatted.length; i++) {
+      const char = formatted[i];
+      const nextChar = formatted[i + 1];
+
+      if (char === '<') {
+        // Check if closing tag
+        if (nextChar === '/') {
+          inClosingTag = true;
+
+          // If previous content was text, don't add newline
+          if (!hasTextContent) {
+            indent--;
+            result += '\n' + '  '.repeat(indent);
+          }
+          hasTextContent = false;
+        } else if (nextChar !== '!' && nextChar !== '?') {
+          // Opening tag (not comment or declaration)
+          if (result.length > 0) {
+            result += '\n' + '  '.repeat(indent);
+          }
+        } else {
+          // Comment or declaration
+          if (result.length > 0) {
+            result += '\n' + '  '.repeat(indent);
+          }
+        }
+        inTag = true;
+        tagContent = char;
+      } else if (char === '>') {
+        tagContent += char;
+        result += tagContent;
+
+        // Check if self-closing tag
+        if (tagContent.endsWith('/>') || tagContent.startsWith('<?') || tagContent.startsWith('<!')) {
+          // Self-closing, comment, or declaration - no indent change
+        } else if (inClosingTag) {
+          // Closing tag - indent already decreased
+          inClosingTag = false;
+        } else {
+          // Opening tag - increase indent
+          indent++;
+        }
+
+        inTag = false;
+        tagContent = '';
+      } else if (inTag) {
+        tagContent += char;
+      } else {
+        // Text content between tags
+        if (char.trim()) {
+          result += char;
+          hasTextContent = true;
+        }
+      }
+    }
+
+    return xmlDeclaration + result;
   }
 };
 

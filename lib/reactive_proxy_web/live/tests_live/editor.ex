@@ -617,68 +617,78 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("add_condition", %{"condition_type" => type}, socket) when type != "" do
-    test = socket.assigns.test
-    conditions = test.conditions || %{}
+  def handle_event("add_condition", params, socket) do
+    type = params["condition_type"] || ""
 
-    Logger.info("[TestEditor] Adding condition of type: #{type}")
-    Logger.info("[TestEditor] Current conditions: #{inspect(conditions)}")
+    Logger.debug("[TestEditor.add_condition] Received params: #{inspect(params)}")
+    Logger.debug("[TestEditor.add_condition] Extracted type: #{inspect(type)}")
 
-    # Find the highest number in existing keys and add 1
-    max_num =
-      conditions
-      |> Map.keys()
-      |> Enum.map(fn key ->
-        case key do
-          "0" -> 0
-          "item_" <> num -> String.to_integer(num)
-          num when is_binary(num) -> String.to_integer(num)
-          _ -> 0
+    if type == "" do
+      {:noreply, socket}
+    else
+      test = socket.assigns.test
+      conditions = test.conditions || %{}
+
+      Logger.info("[TestEditor] Adding condition of type: #{type}")
+      Logger.info("[TestEditor] Current conditions: #{inspect(conditions)}")
+
+      # Find the highest number in existing keys and add 1
+      max_num =
+        conditions
+        |> Map.keys()
+        |> Enum.map(fn key ->
+          case key do
+            "0" -> 0
+            "item_" <> num -> String.to_integer(num)
+            num when is_binary(num) -> String.to_integer(num)
+            _ -> 0
+          end
+        end)
+        |> Enum.max(fn -> -1 end)
+
+      next_num = max_num + 1
+      next_key = if next_num == 0, do: "0", else: "item_#{next_num}"
+
+      Logger.info("[TestEditor] Next key: #{next_key}")
+
+      # Extract smart defaults from test data
+      host = get_host_from_test(test)
+      path = get_path_from_description(test)
+      url = build_url_from_test(test, host, path)
+      method = get_method_from_test(test)
+      protocol = guess_protocol_from_test(test)
+
+      # Create new condition based on type with smart defaults
+      new_condition =
+        case type do
+          "url" -> %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
+          "host" -> %{"type" => "host", "operator" => "matches", "pattern" => host}
+          "path" -> %{"type" => "path", "operator" => "matches", "pattern" => path}
+          "method" -> %{"type" => "method", "value" => method}
+          "protocol" -> %{"type" => "protocol", "value" => protocol}
+          "header" -> %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
+          "query" -> %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
+          "port" -> %{"type" => "port", "operator" => "equals", "value" => ""}
+          _ -> %{"type" => type}
         end
-      end)
-      |> Enum.max(fn -> -1 end)
 
-    next_num = max_num + 1
-    next_key = if next_num == 0, do: "0", else: "item_#{next_num}"
+      updated_conditions = Map.put(conditions, next_key, new_condition)
+      Logger.info("[TestEditor] Updated conditions: #{inspect(updated_conditions)}")
 
-    Logger.info("[TestEditor] Next key: #{next_key}")
+      updated_test = Map.put(test, :conditions, updated_conditions)
 
-    # Extract smart defaults from test data
-    host = get_host_from_test(test)
-    path = get_path_from_description(test)
-    url = build_url_from_test(test, host, path)
-    method = test.method || "GET"
-    protocol = guess_protocol_from_test(test)
+      Logger.info(
+        "[TestEditor] Updated test conditions field: #{inspect(updated_test.conditions)}"
+      )
 
-    # Create new condition based on type with smart defaults
-    new_condition =
-      case type do
-        "url" -> %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
-        "host" -> %{"type" => "host", "operator" => "matches", "pattern" => host}
-        "path" -> %{"type" => "path", "operator" => "matches", "pattern" => path}
-        "method" -> %{"type" => "method", "value" => method}
-        "protocol" -> %{"type" => "protocol", "value" => protocol}
-        "header" -> %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
-        "query" -> %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
-        "port" -> %{"type" => "port", "operator" => "equals", "value" => ""}
-        _ -> %{"type" => type}
-      end
+      socket =
+        socket
+        |> assign(:test, updated_test)
+        |> assign(:add_condition_select, "")
 
-    updated_conditions = Map.put(conditions, next_key, new_condition)
-    Logger.info("[TestEditor] Updated conditions: #{inspect(updated_conditions)}")
-
-    updated_test = Map.put(test, :conditions, updated_conditions)
-    Logger.info("[TestEditor] Updated test conditions field: #{inspect(updated_test.conditions)}")
-
-    socket =
-      socket
-      |> assign(:test, updated_test)
-      |> assign(:add_condition_select, "")
-
-    {:noreply, socket}
+      {:noreply, socket}
+    end
   end
-
-  def handle_event("add_condition", _params, socket), do: {:noreply, socket}
 
   def handle_event("remove_condition", %{"key" => key}, socket) do
     test = socket.assigns.test
@@ -2204,6 +2214,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  defp get_method_from_test(test) do
+    # Try to find method condition in the conditions map
+    conditions = test.conditions || %{}
+
+    method_condition =
+      Enum.find_value(conditions, fn {_key, condition} ->
+        if is_map(condition) && condition["type"] == "method" do
+          condition["value"]
+        end
+      end)
+
+    method_condition || "GET"
+  end
+
   defp prepare_test_params(params) do
     params
     |> Map.update("enabled", true, fn v -> v == "true" end)
@@ -3027,7 +3051,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                     type="button"
                     phx-click={JS.dispatch("prettify-json", to: "#test_response_body")}
                     class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                    title="Format JSON"
+                    title="Format JSON, XML, or HTML"
                   >
                     <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
                   </button>
