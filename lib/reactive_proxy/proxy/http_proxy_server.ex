@@ -6868,15 +6868,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         test_execution_id = Map.get(metadata, :test_execution_id)
 
         # Prepare exchange data
+        # Handle streaming bodies - extract text if available, otherwise mark as unavailable
+        {request_body, request_body_size} = extract_body_for_recording(request_data[:body])
+        {response_body, response_body_size} = extract_body_for_recording(response.body)
+
         exchange_data = %{
           # Request data
           method: request_data[:method] || "GET",
           url: url,
           request_headers: request_data[:headers] || %{},
           query_params: extract_query_params(request_data),
-          request_text_body: request_data[:body],
+          request_text_body: request_body,
           request_content_type: get_header(request_data[:headers], "content-type"),
-          request_body_size: byte_size(request_data[:body] || ""),
+          request_body_size: request_body_size,
           request_storage_type: :inline_text,
           request_is_truncated: false,
           client_ip: request_data[:client_ip],
@@ -6888,10 +6892,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Response data
           status_code: response.status,
           response_headers: normalize_headers_for_storage(response.headers),
-          response_text_body: response.body,
+          response_text_body: response_body,
           response_content_type:
             extract_content_type(get_header(response.headers, "content-type")),
-          response_body_size: byte_size(response.body || ""),
+          response_body_size: response_body_size,
           response_storage_type: :inline_text,
           response_is_truncated: false,
           response_time_ms: response_time_ms,
@@ -7026,6 +7030,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp normalize_headers_for_storage(headers), do: headers
+
+  # Helper to extract body content for recording, handling streaming bodies
+  defp extract_body_for_recording(body) when is_binary(body) do
+    {body, byte_size(body)}
+  end
+
+  defp extract_body_for_recording({:stream, _type, _stream_data}) do
+    # Streaming body - cannot be recorded inline
+    # The actual body will be saved by the streaming collector
+    {nil, 0}
+  end
+
+  defp extract_body_for_recording(nil) do
+    {nil, 0}
+  end
+
+  defp extract_body_for_recording(_other) do
+    # Unknown body type
+    {nil, 0}
+  end
 
   defp extract_content_type(nil), do: nil
   # Take first if list
