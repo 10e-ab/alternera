@@ -66,17 +66,50 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   @impl true
   def handle_params(params, _url, socket) do
+    # Build current_uri from params for navbar link preservation
+    current_uri = build_current_uri(params)
+
+    # Store the URL params so we can use them for navigation links
+    socket =
+      socket
+      |> assign(:url_params, params)
+      |> assign(:current_uri, current_uri)
+
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
   defp apply_action(socket, :edit, %{"id" => id} = params) do
-    case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+    # Load test with all necessary fields including query_params
+    query =
+      Test
+      |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
+      |> Ash.Query.filter(id: id)
+
+    case Ash.read_one(query, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
       {:ok, test} ->
+        # Build return path from params (excluding "id")
+        # This preserves filter state when returning from edit
+        return_to =
+          case Map.get(params, "return_to") do
+            nil ->
+              # Build return path from current params
+              filter_params = Map.delete(params, "id")
+
+              if map_size(filter_params) > 0 do
+                "/tests?" <> URI.encode_query(filter_params)
+              else
+                nil
+              end
+
+            path ->
+              path
+          end
+
         socket
         |> assign(:page_title, "Edit Test")
         |> assign(:selected_test, test)
         |> assign(:show_editor, true)
-        |> assign(:return_to, Map.get(params, "return_to"))
+        |> assign(:return_to, return_to)
 
       {:error, _} ->
         socket
@@ -1450,7 +1483,8 @@ defmodule ReactiveProxyWeb.TestsLive do
           :assertions,
           :status_code,
           :response_delay_ms,
-          :ignored_diff_patterns
+          :ignored_diff_patterns,
+          :query_params
         ])
         |> Ash.read!(actor: current_user, tenant: tenant_id)
         |> apply_filters(filters)
@@ -1720,6 +1754,17 @@ defmodule ReactiveProxyWeb.TestsLive do
 
       _ ->
         assertion["value"] || assertion["expected"] || ""
+    end
+  end
+
+  defp build_current_uri(params) when is_map(params) do
+    # Remove the "id" param if present (used for edit route)
+    params = Map.delete(params, "id")
+
+    if map_size(params) > 0 do
+      "/tests?" <> URI.encode_query(params)
+    else
+      "/tests"
     end
   end
 end

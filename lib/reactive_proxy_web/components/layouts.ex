@@ -56,6 +56,7 @@ defmodule ReactiveProxyWeb.Layouts do
         assigns
         |> assign(:monitor_query, query_string)
         |> assign(:search_query, query_string)
+        |> assign(:tests_query, query_string)
         |> assign(:rules_query, query_string)
         |> assign(:settings_query, query_string)
         |> assign(:admin_query, query_string)
@@ -65,6 +66,7 @@ defmodule ReactiveProxyWeb.Layouts do
         assigns
         |> assign_new(:monitor_query, fn -> "" end)
         |> assign_new(:search_query, fn -> "" end)
+        |> assign_new(:tests_query, fn -> "" end)
         |> assign_new(:rules_query, fn -> "" end)
         |> assign_new(:settings_query, fn -> "" end)
         |> assign_new(:admin_query, fn -> "" end)
@@ -125,7 +127,7 @@ defmodule ReactiveProxyWeb.Layouts do
           </li>
           <li>
             <.link
-              navigate="/tests"
+              navigate={"/tests" <> @tests_query}
               class={[
                 "px-3 py-2 rounded-md text-sm font-medium",
                 String.starts_with?(@current_path, "/tests") &&
