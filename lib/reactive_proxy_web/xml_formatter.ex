@@ -55,7 +55,8 @@ defmodule ReactiveProxyWeb.XmlFormatter do
       iex> XmlFormatter.is_xml_content?("text/plain", "plain text")
       false
   """
-  def is_xml_content?(content_type, content) when is_binary(content_type) and is_binary(content) do
+  def is_xml_content?(content_type, content)
+      when is_binary(content_type) and is_binary(content) do
     cond do
       # Check content type
       String.contains?(String.downcase(content_type), ["xml", "soap"]) ->
@@ -110,8 +111,8 @@ defmodule ReactiveProxyWeb.XmlFormatter do
             attrs_list ->
               formatted_attrs =
                 Enum.map(attrs_list, fn
-                  {:xmlAttribute, attr_name, _expanded, _nsinfo, _namespace, _parents, _pos, _lang,
-                   attr_value, _normalized} ->
+                  {:xmlAttribute, attr_name, _expanded, _nsinfo, _namespace, _parents, _pos,
+                   _lang, attr_value, _normalized} ->
                     " #{to_string(attr_name)}=\"#{escape_xml(to_string(attr_value))}\""
                 end)
 
