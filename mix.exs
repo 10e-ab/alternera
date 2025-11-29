@@ -106,6 +106,7 @@ defmodule ReactiveProxy.MixProject do
       {:gettext, "~> 0.26"},
       {:jason, "~> 1.2"},
       {:warpath, "~> 0.6"},
+      {:sweet_xml, "~> 0.7"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
       {:tzdata, "~> 1.1"},

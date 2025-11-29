@@ -4,7 +4,163 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Testing
+  alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Proxy.HttpExchange
+
+  # Helper functions for JSONPath and XPath extraction
+
+  defp extract_json_path_value(body, json_path) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, json_data} ->
+        case Warpath.query(json_data, json_path) do
+          {:ok, []} ->
+            {:ok, nil}
+
+          {:ok, [value | _]} ->
+            {:ok, value_to_string(value)}
+
+          {:ok, value} when not is_list(value) ->
+            {:ok, value_to_string(value)}
+
+          {:error, reason} ->
+            {:error, "JSONPath error: #{inspect(reason)}"}
+        end
+
+      {:error, reason} ->
+        {:error, "JSON parse error: #{inspect(reason)}"}
+    end
+  rescue
+    e -> {:error, "JSONPath extraction failed: #{inspect(e)}"}
+  end
+
+  defp extract_json_path_value(_, _), do: {:error, "No request body"}
+
+  # Convert extracted value to string - handles simple types and complex objects
+  defp value_to_string(value) when is_binary(value), do: value
+  defp value_to_string(value) when is_number(value), do: to_string(value)
+  defp value_to_string(value) when is_boolean(value), do: to_string(value)
+  defp value_to_string(value) when is_atom(value) and not is_nil(value), do: to_string(value)
+  defp value_to_string(nil), do: nil
+
+  defp value_to_string(value) when is_map(value) or is_list(value) do
+    # For complex objects, convert to JSON string
+    case Jason.encode(value) do
+      {:ok, json_string} -> json_string
+      {:error, _} -> inspect(value)
+    end
+  end
+
+  defp value_to_string(value), do: inspect(value)
+
+  defp extract_xpath_value(body, xpath) when is_binary(body) do
+    import SweetXml, only: [parse: 1]
+
+    try do
+      # Check for unsupported namespace wildcard syntax
+      if String.contains?(xpath, "*:") do
+        {:error,
+         "Namespace wildcard syntax (e.g., //*:identifier) is not supported. Use: //*[local-name()='identifier']"}
+      else
+        xml_doc = parse(body)
+
+        # Use :xmerl_xpath directly for runtime XPath evaluation
+        # Convert XPath string to charlist for Erlang
+        xpath_charlist = String.to_charlist(xpath)
+
+        result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+
+        # Check if XPath found any elements
+        case result do
+          # No elements found
+          [] ->
+            {:ok, nil}
+
+          # Elements found - serialize to XML string
+          [first_match | _] ->
+            extracted_value =
+              case first_match do
+                # XML Element - serialize the entire element to XML string
+                {:xmlElement, _, _, _, _, _, _, _, _, _, _, _} ->
+                  serialize_xml_element(first_match)
+
+                # Attribute value
+                {:xmlAttribute, _, _, _, _, _, _, _, value, _} when is_list(value) ->
+                  List.to_string(value)
+
+                # Text node
+                {:xmlText, _, _, _, value, _} when is_list(value) ->
+                  List.to_string(value)
+
+                # Other cases
+                _ ->
+                  nil
+              end
+
+            {:ok, extracted_value}
+        end
+      end
+    rescue
+      error -> {:error, "XPath extraction failed: #{inspect(error)}"}
+    catch
+      :exit, reason -> {:error, "XML parse error: #{inspect(reason)}"}
+      :throw, reason -> {:error, "XPath error: #{inspect(reason)}"}
+    end
+  end
+
+  defp extract_xpath_value(_, _), do: {:error, "No request body"}
+
+  defp extract_text_from_element(text_nodes) do
+    text_nodes
+    |> Enum.filter(fn
+      {:xmlText, _, _, _, _, _} -> true
+      _ -> false
+    end)
+    |> Enum.map(fn {:xmlText, _, _, _, value, _} ->
+      if is_list(value), do: List.to_string(value), else: ""
+    end)
+    |> Enum.join("")
+  end
+
+  # Serialize an XML element to a string
+  defp serialize_xml_element(xml_element) do
+    try do
+      # Use xmerl to export the element to an iolist, then convert to string
+      [xml_element]
+      |> :xmerl.export_simple(:xmerl_xml)
+      |> IO.iodata_to_binary()
+    rescue
+      error ->
+        Logger.warning("[TestEditor] Failed to serialize XML element: #{inspect(error)}")
+        nil
+    end
+  end
+
+  # Evaluate a single condition against the source request
+  # Returns {:match, details} or {:no_match, details}
+  defp evaluate_condition_against_request(condition, exchange_data) do
+    # Build a request map from exchange_data
+    # Use host and scheme from exchange URL, not from request headers
+    # NOTE: TestMatcher expects :scheme not :protocol
+    request = %{
+      method: Map.get(exchange_data, :method, ""),
+      path: Map.get(exchange_data, :path, ""),
+      host: Map.get(exchange_data, :host, ""),
+      scheme: Map.get(exchange_data, :scheme, "https"),
+      protocol: Map.get(exchange_data, :scheme, "https"),
+      port: Map.get(exchange_data, :port),
+      headers: Map.get(exchange_data, :request_headers, %{}),
+      query_params: Map.get(exchange_data, :query_params, %{}),
+      body: Map.get(exchange_data, :request_body, "")
+    }
+
+    # Use TestMatcher to evaluate with details
+    TestMatcher.evaluate_condition_with_details(condition, request)
+  end
+
+  defp get_host_from_headers(exchange_data) do
+    headers = Map.get(exchange_data, :request_headers, %{})
+    headers["host"] || headers["Host"] || ""
+  end
 
   # Get request and response data from the linked exchange
   defp get_exchange_data(test, tenant_id, current_user) do
@@ -22,11 +178,31 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             response_headers = Map.get(exchange, :response_headers) || %{}
             query_params = Map.get(exchange, :query_params) || %{}
 
+            # Extract path, host, scheme, and port from URL if not available
+            {path, host, scheme, port} =
+              case Map.get(exchange, :url) do
+                nil ->
+                  {Map.get(exchange, :path, ""), "", "https", nil}
+
+                url ->
+                  case URI.parse(url) do
+                    %URI{path: p, host: h, scheme: s, port: port} ->
+                      {p || "/", h || "", s || "https", port}
+
+                    _ ->
+                      {Map.get(exchange, :path, ""), "", "https", nil}
+                  end
+              end
+
             %{
               request_body: Map.get(exchange, :request_text_body) || "",
               response_body: Map.get(exchange, :response_text_body) || "",
               status_code: Map.get(exchange, :status_code),
               method: Map.get(exchange, :method),
+              path: path,
+              host: host,
+              scheme: scheme,
+              port: port,
               response_time_ms: Map.get(exchange, :response_time_ms),
               request_headers: request_headers,
               response_headers: response_headers,
@@ -47,6 +223,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               response_body: "",
               status_code: nil,
               method: nil,
+              path: "",
+              host: "",
+              scheme: "https",
+              port: nil,
               response_time_ms: nil,
               request_headers: %{},
               response_headers: %{},
@@ -64,6 +244,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           response_body: "",
           status_code: nil,
           method: nil,
+          path: "",
+          host: "",
+          scheme: "https",
+          port: nil,
           response_time_ms: nil,
           request_headers: %{},
           response_headers: %{},
@@ -82,6 +266,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           response_body: "",
           status_code: nil,
           method: nil,
+          path: "",
+          host: "",
+          scheme: "https",
+          port: nil,
           response_time_ms: nil,
           request_headers: %{},
           response_headers: %{},
@@ -450,9 +638,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     exchange_data =
       get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
 
+    # Evaluate all conditions against source request for initial match status
+    condition_match_status =
+      if should_update_test do
+        conditions = Map.get(socket.assigns.test, :conditions, %{})
+
+        Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
+          match_result = evaluate_condition_against_request(condition, exchange_data)
+          Map.put(acc, key, match_result)
+        end)
+      else
+        # Keep existing match status
+        socket.assigns[:condition_match_status] || %{}
+      end
+
     socket =
       socket
       |> assign(:exchange_data, exchange_data)
+      |> assign(:condition_match_status, condition_match_status)
+      |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
@@ -658,18 +862,83 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       method = get_method_from_test(test)
       protocol = guess_protocol_from_test(test)
 
+      # Get port from exchange_data
+      exchange_data = socket.assigns.exchange_data
+      port = Map.get(exchange_data, :port) || ""
+      port_value = if is_integer(port), do: Integer.to_string(port), else: port
+
       # Create new condition based on type with smart defaults
       new_condition =
         case type do
-          "url" -> %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
-          "host" -> %{"type" => "host", "operator" => "matches", "pattern" => host}
-          "path" -> %{"type" => "path", "operator" => "matches", "pattern" => path}
-          "method" -> %{"type" => "method", "value" => method}
-          "protocol" -> %{"type" => "protocol", "value" => protocol}
-          "header" -> %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
-          "query" -> %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
-          "port" -> %{"type" => "port", "operator" => "equals", "value" => ""}
-          _ -> %{"type" => type}
+          "url" ->
+            %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
+
+          "host" ->
+            %{"type" => "host", "operator" => "matches", "pattern" => host}
+
+          "path" ->
+            %{"type" => "path", "operator" => "matches", "pattern" => path}
+
+          "method" ->
+            %{"type" => "method", "value" => method}
+
+          "protocol" ->
+            %{"type" => "protocol", "value" => protocol}
+
+          "header" ->
+            %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
+
+          "query" ->
+            %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
+
+          "port" ->
+            %{"type" => "port", "operator" => "equals", "value" => port_value}
+
+          "request_body" ->
+            %{"type" => "request_body", "operator" => "contains", "value" => ""}
+
+          "request_body_json" ->
+            base_condition = %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$",
+              "expected_value" => ""
+            }
+
+            # Auto-populate expected_value with extracted JSON
+            exchange_data = socket.assigns.exchange_data
+            request_body = Map.get(exchange_data, :request_body, "")
+
+            case extract_json_path_value(request_body, "$") do
+              {:ok, extracted_value} when extracted_value != nil ->
+                Map.put(base_condition, "expected_value", extracted_value)
+
+              _ ->
+                base_condition
+            end
+
+          "request_body_xml" ->
+            base_condition = %{
+              "type" => "request_body_xml",
+              "operator" => "xpath",
+              "xpath" => "/*",
+              "expected_value" => ""
+            }
+
+            # Auto-populate expected_value with extracted XML
+            exchange_data = socket.assigns.exchange_data
+            request_body = Map.get(exchange_data, :request_body, "")
+
+            case extract_xpath_value(request_body, "/*") do
+              {:ok, extracted_value} when extracted_value != nil ->
+                Map.put(base_condition, "expected_value", extracted_value)
+
+              _ ->
+                base_condition
+            end
+
+          _ ->
+            %{"type" => type}
         end
 
       updated_conditions = Map.put(conditions, next_key, new_condition)
@@ -695,7 +964,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_conditions = Map.delete(test.conditions || %{}, key)
     updated_test = %{test | conditions: updated_conditions}
 
-    {:noreply, assign(socket, :test, updated_test)}
+    # Also clean up validation errors and match status for this condition
+    updated_validation_errors =
+      Map.delete(socket.assigns[:condition_validation_errors] || %{}, key)
+
+    updated_match_status = Map.delete(socket.assigns[:condition_match_status] || %{}, key)
+
+    socket =
+      socket
+      |> assign(:test, updated_test)
+      |> assign(:condition_validation_errors, updated_validation_errors)
+      |> assign(:condition_match_status, updated_match_status)
+
+    {:noreply, socket}
   end
 
   def handle_event("toggle_condition", %{"key" => key}, socket) do
@@ -847,8 +1128,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.info("[TestEditor] update_condition params: #{inspect(params)}")
 
     # Extract parameters - handle multiple patterns:
-    # 1. phx-value-* pattern (from blur events): %{"key" => "...", "field" => "...", "value" => "..."}
-    # 2. Select change pattern: %{"_target" => ["operator"], "operator" => "value", "key" => "...", "field" => "..."}
+    # 1. phx-value-* pattern (from blur/keyup events): %{"key" => "...", "field" => "...", "value" => "..."}
+    # 2. Select change with phx-value-key/field: %{"_target" => ["operator"], "operator" => "value", "key" => "...", "field" => "..."}
+    # 3. Select with name attribute: %{"_target" => ["condition-item_3-operator"], "condition-item_3-operator" => "value"}
     {key, field, value} =
       cond do
         # Pattern 1: Direct key/field/value from phx-value-*
@@ -860,6 +1142,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           # For select changes, the value is under params[field]
           field_name = params["field"]
           {params["key"], field_name, params[field_name]}
+
+        # Pattern 3: Select with name="condition-{key}-{field}"
+        params["_target"] && is_list(params["_target"]) && length(params["_target"]) > 0 ->
+          target_name = List.first(params["_target"])
+          # Parse "condition-item_3-operator" to extract key and field
+          case Regex.run(~r/^condition-(.+)-(.+)$/, target_name) do
+            [_, extracted_key, extracted_field] ->
+              {extracted_key, extracted_field, params[target_name]}
+
+            _ ->
+              {nil, nil, nil}
+          end
 
         true ->
           {nil, nil, nil}
@@ -907,12 +1201,99 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           updated_condition
         end
 
+      # Auto-populate expected_value when json_path or xpath is entered
+      # Also track validation errors
+      {updated_condition, validation_error} =
+        cond do
+          field == "json_path" && value != "" ->
+            exchange_data = socket.assigns.exchange_data
+            request_body = Map.get(exchange_data, :request_body, "")
+
+            case extract_json_path_value(request_body, value) do
+              {:ok, extracted_value} when extracted_value != nil ->
+                Logger.info(
+                  "[TestEditor] Auto-populated expected_value from JSONPath: #{inspect(extracted_value)}"
+                )
+
+                {Map.put(updated_condition, "expected_value", extracted_value), nil}
+
+              {:ok, nil} ->
+                Logger.info("[TestEditor] JSONPath returned nil (path exists but no value)")
+                {updated_condition, nil}
+
+              {:error, reason} ->
+                Logger.warning("[TestEditor] JSONPath extraction failed: #{reason}")
+                {updated_condition, reason}
+            end
+
+          field == "xpath" && value != "" ->
+            exchange_data = socket.assigns.exchange_data
+            request_body = Map.get(exchange_data, :request_body, "")
+
+            case extract_xpath_value(request_body, value) do
+              {:ok, extracted_value} when extracted_value != nil ->
+                Logger.info(
+                  "[TestEditor] Auto-populated expected_value from XPath (#{byte_size(extracted_value)} bytes)"
+                )
+
+                {Map.put(updated_condition, "expected_value", extracted_value), nil}
+
+              {:ok, nil} ->
+                Logger.info("[TestEditor] XPath returned nil (element not found)")
+                {updated_condition, nil}
+
+              {:error, reason} ->
+                Logger.warning("[TestEditor] XPath extraction failed: #{reason}")
+                {updated_condition, reason}
+            end
+
+          true ->
+            {updated_condition, nil}
+        end
+
       updated_conditions = Map.put(conditions, key, updated_condition)
       updated_test = Map.put(test, :conditions, updated_conditions)
 
       Logger.info("[TestEditor] Updated condition: #{inspect(updated_condition)}")
 
-      {:noreply, assign(socket, :test, updated_test)}
+      # Evaluate condition against source request and store match status
+      exchange_data = socket.assigns.exchange_data
+      condition_match_status = socket.assigns[:condition_match_status] || %{}
+
+      match_result = evaluate_condition_against_request(updated_condition, exchange_data)
+
+      updated_condition_match_status = Map.put(condition_match_status, key, match_result)
+
+      match_status_text =
+        case match_result do
+          {:match, _} -> "MATCH"
+          {:no_match, _} -> "NO MATCH"
+          _ -> "UNKNOWN"
+        end
+
+      Logger.info("[TestEditor] Condition #{key} match status: #{match_status_text}")
+
+      # Store validation errors per condition
+      condition_validation_errors = socket.assigns[:condition_validation_errors] || %{}
+
+      updated_validation_errors =
+        if validation_error do
+          Map.put(condition_validation_errors, key, validation_error)
+        else
+          Map.delete(condition_validation_errors, key)
+        end
+
+      # Store in process dictionary to persist across update/2 calls
+      Process.put({__MODULE__, :local_test}, updated_test)
+
+      # Send the updated test to the parent immediately to prevent it from being overwritten
+      send(self(), {:update_test_conditions, updated_test})
+
+      {:noreply,
+       socket
+       |> assign(:test, updated_test)
+       |> assign(:condition_match_status, updated_condition_match_status)
+       |> assign(:condition_validation_errors, updated_validation_errors)}
     else
       Logger.warning(
         "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
@@ -2116,7 +2497,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {"Protocol", "protocol"},
       {"Header", "header"},
       {"Query Parameter", "query"},
-      {"Port", "port"}
+      {"Port", "port"},
+      {"Request Body", "request_body"},
+      {"Request Body JSON", "request_body_json"},
+      {"Request Body XML", "request_body_xml"}
     ]
   end
 
@@ -2527,6 +2911,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   <option value="header">Header</option>
                   <option value="query">Query Parameter</option>
                   <option value="port">Port</option>
+                  <option value="request_body">Request Body</option>
+                  <option value="request_body_json">Request Body JSON</option>
+                  <option value="request_body_xml">Request Body XML</option>
                 </select>
               </div>
 
@@ -2591,10 +2978,77 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                             Query Parameter
                           <% "port" -> %>
                             Port
+                          <% "request_body" -> %>
+                            Request Body
+                          <% "request_body_json" -> %>
+                            Request Body JSON
+                          <% "request_body_xml" -> %>
+                            Request Body XML
                           <% _ -> %>
                             {condition["type"] || "Condition"}
                         <% end %>
                       </span>
+                      <%!-- Match indicator --%>
+                      <%= if @test.created_from_request_id do %>
+                        <%= case Map.get(@condition_match_status, key) do %>
+                          <% {:match, _details} -> %>
+                            <span
+                              class="inline-flex items-center text-green-600 dark:text-green-400"
+                              title="Condition matches source request"
+                            >
+                              <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
+                            </span>
+                          <% {:no_match, details} -> %>
+                            <div class="flex flex-col gap-1">
+                              <span
+                                class="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
+                                title={"Full value: #{to_string(details[:actual] || "nil")}"}
+                              >
+                                <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
+                                <span class="text-xs font-medium">Mismatch</span>
+                              </span>
+                              <div class="text-xs text-gray-600 dark:text-gray-400 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded border border-red-200 dark:border-red-800">
+                                <span class="font-semibold">Linked exchange has:</span>
+                                <span class="font-mono">
+                                  {String.slice(to_string(details[:actual] || "nil"), 0, 150)}{if String.length(
+                                                                                                    to_string(
+                                                                                                      details[
+                                                                                                        :actual
+                                                                                                      ] ||
+                                                                                                        ""
+                                                                                                    )
+                                                                                                  ) >
+                                                                                                    150,
+                                                                                                  do:
+                                                                                                    "..."}
+                                </span>
+                              </div>
+                            </div>
+                          <% true -> %>
+                            <%!-- Legacy format support --%>
+                            <span
+                              class="inline-flex items-center text-green-600 dark:text-green-400"
+                              title="Condition matches source request"
+                            >
+                              <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
+                            </span>
+                          <% false -> %>
+                            <%!-- Legacy format support --%>
+                            <span
+                              class="inline-flex items-center text-red-600 dark:text-red-400"
+                              title="Condition does not match source request"
+                            >
+                              <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
+                            </span>
+                          <% _ -> %>
+                            <span
+                              class="inline-flex items-center text-gray-400 dark:text-gray-500"
+                              title="Evaluating..."
+                            >
+                              <.icon name="hero-question-mark-circle" class="h-3.5 w-3.5" />
+                            </span>
+                        <% end %>
+                      <% end %>
                     </div>
                     <button
                       type="button"
@@ -2711,7 +3165,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         <input
                           type="text"
                           value={Map.get(condition, "pattern", "")}
-                          phx-blur="update_condition"
+                          phx-keyup="update_condition"
+                          phx-debounce="300"
                           phx-value-key={key}
                           phx-value-field="pattern"
                           phx-target={@myself}
@@ -2723,7 +3178,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                       <input
                         type="text"
                         value={Map.get(condition, "pattern", "")}
-                        phx-blur="update_condition"
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
                         phx-value-key={key}
                         phx-value-field="pattern"
                         phx-target={@myself}
@@ -2734,7 +3190,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                       <input
                         type="text"
                         value={Map.get(condition, "pattern", "")}
-                        phx-blur="update_condition"
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
                         phx-value-key={key}
                         phx-value-field="pattern"
                         phx-target={@myself}
@@ -2787,7 +3244,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         <input
                           type="text"
                           value={Map.get(condition, "value", "")}
-                          phx-blur="update_condition"
+                          phx-keyup="update_condition"
+                          phx-debounce="300"
                           phx-value-key={key}
                           phx-value-field="value"
                           phx-target={@myself}
@@ -2841,7 +3299,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         <input
                           type="text"
                           value={Map.get(condition, "value", "")}
-                          phx-blur="update_condition"
+                          phx-keyup="update_condition"
+                          phx-debounce="300"
                           phx-value-key={key}
                           phx-value-field="value"
                           phx-target={@myself}
@@ -2853,13 +3312,130 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                       <input
                         type="text"
                         value={Map.get(condition, "value", "")}
-                        phx-blur="update_condition"
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
                         phx-value-key={key}
                         phx-value-field="value"
                         phx-target={@myself}
                         placeholder="e.g., 8080"
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />
+                    <% "request_body" -> %>
+                      <div class="space-y-2">
+                        <select
+                          id={"condition-#{key}-operator"}
+                          name={"condition-#{key}-operator"}
+                          phx-change="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="operator"
+                          phx-target={@myself}
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        >
+                          <option
+                            value="contains"
+                            selected={Map.get(condition, "operator", "contains") == "contains"}
+                          >
+                            Contains
+                          </option>
+                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                            Equals (exact match)
+                          </option>
+                          <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                            Regex
+                          </option>
+                        </select>
+                        <input
+                          type="text"
+                          value={Map.get(condition, "value", "")}
+                          phx-keyup="update_condition"
+                          phx-debounce="300"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-target={@myself}
+                          placeholder="Text to match in request body"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                      </div>
+                    <% "request_body_json" -> %>
+                      <div class="space-y-2">
+                        <div>
+                          <input
+                            type="text"
+                            value={Map.get(condition, "json_path", "")}
+                            phx-keyup="update_condition"
+                            phx-debounce="500"
+                            phx-keyup="update_condition"
+                            phx-debounce="300"
+                            phx-value-key={key}
+                            phx-value-field="json_path"
+                            phx-target={@myself}
+                            placeholder="JSON path (e.g., $.user.role)"
+                            class={[
+                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                              if(Map.get(@condition_validation_errors, key),
+                                do: "border-red-500 focus:ring-red-500 dark:border-red-400",
+                                else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                              )
+                            ]}
+                          />
+                          <%= if error = Map.get(@condition_validation_errors, key) do %>
+                            <p class="mt-1 text-xs text-red-600 dark:text-red-400">
+                              <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
+                              {error}
+                            </p>
+                          <% end %>
+                        </div>
+                        <textarea
+                          rows="3"
+                          phx-keyup="update_condition"
+                          phx-debounce="300"
+                          phx-value-key={key}
+                          phx-value-field="expected_value"
+                          phx-target={@myself}
+                          placeholder="Expected value (leave empty to check existence)"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                        ><%= Map.get(condition, "expected_value", "") %></textarea>
+                      </div>
+                    <% "request_body_xml" -> %>
+                      <div class="space-y-2">
+                        <div>
+                          <input
+                            type="text"
+                            value={Map.get(condition, "xpath", "")}
+                            phx-keyup="update_condition"
+                            phx-debounce="500"
+                            phx-keyup="update_condition"
+                            phx-debounce="300"
+                            phx-value-key={key}
+                            phx-value-field="xpath"
+                            phx-target={@myself}
+                            placeholder="XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+                            class={[
+                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                              if(Map.get(@condition_validation_errors, key),
+                                do: "border-red-500 focus:ring-red-500 dark:border-red-400",
+                                else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                              )
+                            ]}
+                          />
+                          <%= if error = Map.get(@condition_validation_errors, key) do %>
+                            <p class="mt-1 text-xs text-red-600 dark:text-red-400">
+                              <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
+                              {error}
+                            </p>
+                          <% end %>
+                        </div>
+                        <textarea
+                          rows="3"
+                          phx-keyup="update_condition"
+                          phx-debounce="300"
+                          phx-value-key={key}
+                          phx-value-field="expected_value"
+                          phx-target={@myself}
+                          placeholder="Expected value (leave empty to check existence)"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                        ><%= Map.get(condition, "expected_value", "") %></textarea>
+                      </div>
                     <% _ -> %>
                       <div class="text-sm text-gray-500">Unknown condition type</div>
                   <% end %>

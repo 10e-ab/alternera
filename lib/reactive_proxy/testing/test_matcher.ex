@@ -85,10 +85,270 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       |> Map.values()
       |> Enum.filter(fn condition -> Map.get(condition, "enabled", true) end)
       |> Enum.all?(fn condition ->
-        evaluate_condition(condition, request)
+        case evaluate_condition(condition, request) do
+          {:match, _details} -> true
+          :no_match -> false
+        end
       end)
     end
   end
+
+  @doc """
+  Evaluates a single condition and returns detailed match information.
+  Returns {:match, details} or {:no_match, details} where details contains
+  expected and actual values.
+  """
+  def evaluate_condition_with_details(condition, request) do
+    case evaluate_condition(condition, request) do
+      {:match, details} ->
+        {:match, details}
+
+      :no_match ->
+        # Re-evaluate to get the actual value for mismatch details
+        details = extract_condition_details(condition, request)
+        {:no_match, details}
+    end
+  end
+
+  defp extract_condition_details(condition, request) do
+    case Map.get(condition, "type") do
+      "method" ->
+        expected = Map.get(condition, "value")
+        actual = request.method
+
+        %{
+          type: "method",
+          expected: expected,
+          actual: actual
+        }
+
+      "url" ->
+        pattern = Map.get(condition, "pattern")
+        operator = Map.get(condition, "operator", "equals")
+        raw_actual = build_url_from_request(request, operator)
+
+        Logger.debug("[TestMatcher.extract_condition_details] URL condition:")
+        Logger.debug("  Raw pattern: #{inspect(pattern)}")
+        Logger.debug("  Raw actual: #{inspect(raw_actual)}")
+        Logger.debug("  Operator: #{inspect(operator)}")
+
+        # Apply the same normalization as evaluation logic
+        normalized_actual = normalize_url(raw_actual)
+        normalized_pattern = normalize_url(pattern)
+
+        Logger.debug("  Normalized pattern: #{inspect(normalized_pattern)}")
+        Logger.debug("  Normalized actual: #{inspect(normalized_actual)}")
+
+        # Apply query param stripping if needed
+        {final_actual, final_pattern} =
+          if operator == "equals_without_query" do
+            {strip_query_params(normalized_actual), strip_query_params(normalized_pattern)}
+          else
+            {normalized_actual, normalized_pattern}
+          end
+
+        Logger.debug("  Final pattern: #{inspect(final_pattern)}")
+        Logger.debug("  Final actual: #{inspect(final_actual)}")
+        Logger.debug("  Trimmed pattern: #{inspect(String.trim(final_pattern))}")
+        Logger.debug("  Match?: #{final_actual == String.trim(final_pattern)}")
+
+        %{
+          type: "url",
+          expected: String.trim(final_pattern),
+          actual: final_actual
+        }
+
+      "host" ->
+        # Support both "pattern" and "value" for backward compatibility
+        expected = Map.get(condition, "value") || Map.get(condition, "pattern")
+        actual = request.host
+
+        %{
+          type: "host",
+          expected: expected,
+          actual: actual
+        }
+
+      "path" ->
+        pattern = Map.get(condition, "pattern")
+        actual = request.path
+
+        %{
+          type: "path",
+          expected: pattern,
+          actual: actual
+        }
+
+      "header" ->
+        field = Map.get(condition, "field")
+        expected = Map.get(condition, "value")
+        actual = get_header_value(request.headers, field)
+
+        %{
+          type: "header",
+          field: field,
+          expected: expected,
+          actual: actual
+        }
+
+      "query" ->
+        field = Map.get(condition, "field")
+        expected = Map.get(condition, "value")
+        actual = Map.get(request.query_params, field)
+
+        %{
+          type: "query",
+          field: field,
+          expected: expected,
+          actual: actual
+        }
+
+      "request_body" ->
+        expected = Map.get(condition, "value")
+        actual = get_request_body_as_string(request)
+
+        %{
+          type: "request_body",
+          expected: expected,
+          actual: actual
+        }
+
+      "request_body_json" ->
+        json_path = Map.get(condition, "json_path", "$")
+        expected = Map.get(condition, "expected_value")
+        body = get_request_body_as_string(request)
+
+        actual =
+          case parse_json_body(body) do
+            {:ok, json_data} ->
+              case Warpath.query(json_data, json_path) do
+                {:ok, value} -> value
+                {:error, _} -> nil
+              end
+
+            {:error, _} ->
+              nil
+          end
+
+        %{
+          type: "json",
+          path: json_path,
+          expected: expected,
+          actual: serialize_for_display(actual)
+        }
+
+      "request_body_xml" ->
+        xpath = Map.get(condition, "xpath", "//root")
+        expected = Map.get(condition, "expected_value")
+        body = get_request_body_as_string(request)
+
+        actual =
+          case parse_xml_body(body) do
+            {:ok, xml_doc} ->
+              try do
+                xpath_charlist = String.to_charlist(xpath)
+                raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+
+                if String.starts_with?(expected || "", ["<?xml", "<"]) do
+                  # Serialize for XML comparison
+                  raw_result
+                  |> Enum.map(&serialize_xml_element/1)
+                  |> Enum.reject(&is_nil/1)
+                  |> List.first()
+                else
+                  # Extract text values
+                  raw_result
+                  |> Enum.map(&extract_xml_node_value/1)
+                  |> Enum.reject(&(&1 == nil || &1 == ""))
+                  |> List.first()
+                end
+              rescue
+                _ -> nil
+              end
+
+            {:error, _} ->
+              nil
+          end
+
+        %{
+          type: "xml",
+          path: xpath,
+          expected: expected,
+          actual: actual
+        }
+
+      "port" ->
+        expected = Map.get(condition, "value")
+        actual = HttpUtils.extract_port_from_request(request)
+
+        %{
+          type: "port",
+          expected: expected,
+          actual: actual
+        }
+
+      _ ->
+        %{type: "unknown", expected: nil, actual: nil}
+    end
+  end
+
+  defp build_url_from_request(request, operator \\ "equals") do
+    # Build URL from request components
+    scheme = if Map.get(request, :protocol) == "https", do: "https", else: "http"
+    host = request.host || ""
+
+    # Handle empty string path
+    path =
+      case request.path do
+        nil -> "/"
+        "" -> "/"
+        p -> p
+      end
+
+    Logger.debug(
+      "[TestMatcher] Building URL - host: #{inspect(host)}, path: #{inspect(path)}, query_params: #{inspect(request.query_params)}, operator: #{operator}"
+    )
+
+    # Only include query params if operator is not "equals_without_query"
+    query_string =
+      if operator == "equals_without_query" do
+        ""
+      else
+        case request.query_params do
+          params when params == %{} or is_nil(params) ->
+            ""
+
+          params ->
+            "?" <>
+              (params
+               |> Enum.map(fn {k, v} -> "#{k}=#{v}" end)
+               |> Enum.join("&"))
+        end
+      end
+
+    url = "#{scheme}://#{host}#{path}#{query_string}"
+    Logger.debug("[TestMatcher] Built URL: #{inspect(url)}")
+    url
+  end
+
+  defp get_header_value(headers, field) when is_map(headers) and is_binary(field) do
+    # Try exact match first, then case-insensitive
+    headers[field] || headers[String.downcase(field)] ||
+      Enum.find_value(headers, fn {k, v} ->
+        if String.downcase(k) == String.downcase(field), do: v
+      end)
+  end
+
+  defp get_header_value(_, _), do: nil
+
+  defp serialize_for_display(value) when is_map(value) or is_list(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _} -> inspect(value)
+    end
+  end
+
+  defp serialize_for_display(value), do: value
 
   # Private functions
 
@@ -180,7 +440,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
     # Build the full URL from request components
     scheme = request[:scheme] || "http"
-    host = HttpUtils.get_host_from_request(request)
+    # Use request[:host] directly to avoid header precedence issues
+    host = request[:host] || HttpUtils.get_host_from_request(request)
     path = request[:path] || "/"
     query_string = request[:query_string] || ""
     port = request[:port]
@@ -372,6 +633,114 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     else
       :no_match
     end
+  end
+
+  defp evaluate_condition(%{"type" => "request_body"} = condition, request) do
+    operator = Map.get(condition, "operator", "contains")
+    expected_value = Map.get(condition, "value", "")
+
+    # Get request body as string
+    body = get_request_body_as_string(request)
+
+    Logger.debug("[TestMatcher] Request body condition:")
+    Logger.debug("  Operator: #{operator}")
+    Logger.debug("  Expected: #{inspect(expected_value)}")
+    Logger.debug("  Body length: #{byte_size(body)}")
+
+    matched = match_body_text?(body, expected_value, operator)
+
+    if matched do
+      {:match, %{request_body: %{operator: operator, expected: expected_value, matched: true}}}
+    else
+      :no_match
+    end
+  rescue
+    error ->
+      Logger.error("[TestMatcher] Error evaluating request_body condition: #{inspect(error)}")
+      :no_match
+  end
+
+  defp evaluate_condition(%{"type" => "request_body_json"} = condition, request) do
+    operator = Map.get(condition, "operator", "json_path")
+    json_path = Map.get(condition, "json_path", "$")
+    # Normalize empty string to nil for existence checks
+    expected_value =
+      case Map.get(condition, "expected_value") do
+        "" -> nil
+        val -> val
+      end
+
+    # Get request body as string
+    body = get_request_body_as_string(request)
+
+    Logger.debug("[TestMatcher] Request body JSON condition:")
+    Logger.debug("  JSON path: #{json_path}")
+
+    Logger.debug(
+      "  Expected: #{inspect(expected_value)} (existence check: #{expected_value == nil})"
+    )
+
+    case parse_json_body(body) do
+      {:ok, json_data} ->
+        case evaluate_json_path(json_data, json_path, expected_value, operator) do
+          {:match, details} ->
+            {:match, %{request_body_json: details}}
+
+          :no_match ->
+            :no_match
+        end
+
+      {:error, reason} ->
+        Logger.warning("[TestMatcher] Failed to parse JSON body: #{reason}")
+        :no_match
+    end
+  rescue
+    error ->
+      Logger.error(
+        "[TestMatcher] Error evaluating request_body_json condition: #{inspect(error)}"
+      )
+
+      :no_match
+  end
+
+  defp evaluate_condition(%{"type" => "request_body_xml"} = condition, request) do
+    operator = Map.get(condition, "operator", "xpath")
+    xpath = Map.get(condition, "xpath", "//root")
+    # Normalize empty string to nil for existence checks
+    expected_value =
+      case Map.get(condition, "expected_value") do
+        "" -> nil
+        val -> val
+      end
+
+    # Get request body as string
+    body = get_request_body_as_string(request)
+
+    Logger.debug("[TestMatcher] Request body XML condition:")
+    Logger.debug("  XPath: #{xpath}")
+
+    Logger.debug(
+      "  Expected: #{inspect(expected_value)} (existence check: #{expected_value == nil})"
+    )
+
+    case parse_xml_body(body) do
+      {:ok, xml_doc} ->
+        case evaluate_xpath(xml_doc, xpath, expected_value, operator) do
+          {:match, details} ->
+            {:match, %{request_body_xml: details}}
+
+          :no_match ->
+            :no_match
+        end
+
+      {:error, reason} ->
+        Logger.warning("[TestMatcher] Failed to parse XML body: #{reason}")
+        :no_match
+    end
+  rescue
+    error ->
+      Logger.error("[TestMatcher] Error evaluating request_body_xml condition: #{inspect(error)}")
+      :no_match
   end
 
   defp evaluate_condition(condition, _request) do
@@ -566,6 +935,355 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       _ ->
         :ets.delete_all_objects(:test_pattern_cache)
         :ok
+    end
+  end
+
+  # Body condition helpers
+
+  defp get_request_body_as_string(request) do
+    cond do
+      # Check for body key (standard)
+      Map.has_key?(request, :body) && request.body != nil ->
+        ensure_string(request.body)
+
+      # Check for request_body key (alternative)
+      Map.has_key?(request, :request_body) && request.request_body != nil ->
+        ensure_string(request.request_body)
+
+      # No body found
+      true ->
+        ""
+    end
+  end
+
+  defp ensure_string(body) when is_binary(body), do: body
+  defp ensure_string(body) when is_list(body), do: IO.iodata_to_binary(body)
+  defp ensure_string(_body), do: ""
+
+  defp match_body_text?(body, expected, operator) do
+    case operator do
+      "equals" ->
+        body == expected
+
+      "contains" ->
+        String.contains?(body, expected)
+
+      "regex" ->
+        case compile_regex(expected) do
+          {:ok, regex} -> Regex.match?(regex, body)
+          {:error, _} -> false
+        end
+
+      _ ->
+        # Default to contains
+        String.contains?(body, expected)
+    end
+  end
+
+  defp parse_json_body(body) when body == "" or body == nil do
+    {:error, "Empty body"}
+  end
+
+  defp parse_json_body(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, data} -> {:ok, data}
+      {:error, error} -> {:error, "JSON parse error: #{inspect(error)}"}
+    end
+  end
+
+  defp parse_json_body(_body) do
+    {:error, "Invalid body type"}
+  end
+
+  defp evaluate_json_path(json_data, json_path, expected_value, operator) do
+    case Warpath.query(json_data, json_path) do
+      {:ok, nil} ->
+        Logger.debug("[TestMatcher] JSON path returned no results")
+        :no_match
+
+      {:ok, actual_value} ->
+        Logger.debug("[TestMatcher] JSON path result: #{inspect(actual_value)}")
+
+        # Check if result matches the expected value
+        matched =
+          case operator do
+            "json_path" when expected_value == nil ->
+              # Just check that path exists and has a non-nil value
+              actual_value != nil
+
+            "json_path" ->
+              # Check if value matches expected value
+              # Handle both single values and arrays
+              if is_list(actual_value) do
+                Enum.any?(actual_value, fn item ->
+                  match_json_value?(item, expected_value)
+                end)
+              else
+                match_json_value?(actual_value, expected_value)
+              end
+
+            _ ->
+              false
+          end
+
+        if matched do
+          {:match,
+           %{
+             json_path: json_path,
+             expected: expected_value,
+             actual: actual_value,
+             operator: operator
+           }}
+        else
+          :no_match
+        end
+
+      {:error, error} ->
+        Logger.warning("[TestMatcher] JSON path query failed: #{inspect(error)}")
+        :no_match
+    end
+  end
+
+  defp match_json_value?(actual, expected) do
+    cond do
+      # Exact match
+      actual == expected ->
+        true
+
+      # JSON structure comparison - if expected is a JSON string and actual is a structure
+      (is_map(actual) || is_list(actual)) && is_binary(expected) &&
+          String.starts_with?(expected, ["{", "["]) ->
+        # Parse expected JSON string and compare structures
+        case Jason.decode(expected) do
+          {:ok, expected_structure} ->
+            actual == expected_structure
+
+          {:error, _} ->
+            # If parsing fails, fall back to string comparison
+            serialize_json_value(actual) == expected
+        end
+
+      # If actual is a structure but expected isn't JSON, serialize actual for comparison
+      (is_map(actual) || is_list(actual)) && is_binary(expected) ->
+        serialize_json_value(actual) == expected
+
+      # String comparison (case-insensitive if both strings)
+      is_binary(actual) && is_binary(expected) ->
+        String.downcase(actual) == String.downcase(expected)
+
+      # Numeric comparison (convert to string for comparison)
+      is_number(actual) || is_number(expected) ->
+        to_string(actual) == to_string(expected)
+
+      # Default to strict equality
+      true ->
+        actual == expected
+    end
+  end
+
+  # Serialize a JSON value (map or list) to a JSON string
+  defp serialize_json_value(value) when is_map(value) or is_list(value) do
+    case Jason.encode(value) do
+      {:ok, json_string} -> json_string
+      {:error, _} -> inspect(value)
+    end
+  end
+
+  defp serialize_json_value(value), do: to_string(value)
+
+  # XML/XPath helpers
+
+  defp parse_xml_body(body) when body == "" or body == nil do
+    {:error, "Empty body"}
+  end
+
+  defp parse_xml_body(body) when is_binary(body) do
+    # SweetXml.parse can throw or exit on invalid XML
+    try do
+      import SweetXml, only: [parse: 1]
+      doc = parse(body)
+      {:ok, doc}
+    rescue
+      error ->
+        {:error, "XML parse error: #{inspect(error)}"}
+    catch
+      :exit, reason ->
+        {:error, "XML parse error: #{inspect(reason)}"}
+
+      :throw, reason ->
+        {:error, "XML parse error: #{inspect(reason)}"}
+    end
+  end
+
+  defp parse_xml_body(_body) do
+    {:error, "Invalid body type"}
+  end
+
+  defp evaluate_xpath(xml_doc, xpath, expected_value, operator) do
+    try do
+      # Check for unsupported namespace wildcard syntax and provide helpful error
+      if String.contains?(xpath, "*:") do
+        raise ArgumentError, """
+        Namespace wildcard syntax (e.g., //*:identifier) is not supported.
+        Use local-name() function instead: //*[local-name()='identifier']
+        """
+      end
+
+      # Use :xmerl_xpath directly for runtime XPath evaluation
+      xpath_charlist = String.to_charlist(xpath)
+      raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+
+      Logger.debug("[TestMatcher] Raw XPath result: #{inspect(raw_result)}")
+
+      # For existence checks (no expected value), just check if XPath returned anything
+      # For value checks, determine if we need to compare serialized XML or text values
+      {matched, actual_value} =
+        case expected_value do
+          nil ->
+            # Existence check - element exists if XPath returned any nodes
+            element_exists = raw_result != []
+            Logger.debug("[TestMatcher] XPath existence check: #{element_exists}")
+            {element_exists, "exists"}
+
+          expected when is_binary(expected) ->
+            # Value check - determine comparison method based on expected value
+            # If expected value looks like XML, serialize and compare XML
+            # Otherwise extract text and compare text values
+            is_xml_comparison = String.starts_with?(expected, ["<?xml", "<"])
+
+            if is_xml_comparison do
+              Logger.debug("[TestMatcher] XPath XML comparison mode")
+
+              # Serialize matched elements and compare
+              serialized_results =
+                raw_result
+                |> Enum.map(&serialize_xml_element/1)
+                |> Enum.reject(&is_nil/1)
+
+              Logger.debug("[TestMatcher] Serialized #{length(serialized_results)} elements")
+
+              is_match =
+                Enum.any?(serialized_results, fn serialized ->
+                  match_xml_value?(serialized, expected)
+                end)
+
+              {is_match, List.first(serialized_results)}
+            else
+              # Text comparison mode
+              normalized_result =
+                raw_result
+                |> Enum.map(&extract_xml_node_value/1)
+                |> Enum.reject(&(&1 == nil || &1 == ""))
+
+              Logger.debug("[TestMatcher] XPath extracted values: #{inspect(normalized_result)}")
+
+              is_match =
+                case normalized_result do
+                  [] ->
+                    false
+
+                  results ->
+                    Enum.any?(results, fn actual ->
+                      match_xml_value?(actual, expected)
+                    end)
+                end
+
+              {is_match, normalized_result}
+            end
+        end
+
+      if matched do
+        {:match,
+         %{
+           xpath: xpath,
+           expected: expected_value,
+           actual: actual_value,
+           operator: operator
+         }}
+      else
+        :no_match
+      end
+    rescue
+      error ->
+        Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
+        :no_match
+    catch
+      :exit, error ->
+        Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
+        :no_match
+    end
+  end
+
+  # Extract value from different XML node types returned by :xmerl_xpath
+  defp extract_xml_node_value({:xmlElement, _, _, _, _, _, _, _, text_nodes, _, _, _}) do
+    # Element with text content - extract all text nodes
+    text_nodes
+    |> Enum.filter(fn
+      {:xmlText, _, _, _, _, _} -> true
+      _ -> false
+    end)
+    |> Enum.map(fn {:xmlText, _, _, _, value, _} ->
+      if is_list(value), do: List.to_string(value), else: ""
+    end)
+    |> Enum.join("")
+    |> case do
+      "" -> nil
+      text -> text
+    end
+  end
+
+  defp extract_xml_node_value({:xmlAttribute, _, _, _, _, _, _, _, value, _})
+       when is_list(value) do
+    # Attribute value
+    List.to_string(value)
+  end
+
+  defp extract_xml_node_value({:xmlText, _, _, _, value, _}) when is_list(value) do
+    # Text node
+    List.to_string(value)
+  end
+
+  defp extract_xml_node_value(_), do: nil
+
+  # Serialize an XML element to a string for comparison
+  defp serialize_xml_element({:xmlElement, _, _, _, _, _, _, _, _, _, _, _} = element) do
+    try do
+      [element]
+      |> :xmerl.export_simple(:xmerl_xml)
+      |> IO.iodata_to_binary()
+    rescue
+      _error -> nil
+    end
+  end
+
+  defp serialize_xml_element(_), do: nil
+
+  defp normalize_xml_value(value) when is_list(value) do
+    # Convert charlist to string
+    to_string(value)
+  end
+
+  defp normalize_xml_value(value) when is_binary(value), do: value
+  defp normalize_xml_value(value), do: to_string(value)
+
+  defp match_xml_value?(actual, expected) do
+    # Similar to JSON value matching
+    cond do
+      # Exact match
+      actual == expected ->
+        true
+
+      # String comparison (case-insensitive if both strings)
+      is_binary(actual) && is_binary(expected) ->
+        String.downcase(String.trim(actual)) == String.downcase(String.trim(expected))
+
+      # Numeric comparison
+      is_number(actual) || is_number(expected) ->
+        to_string(actual) == to_string(expected)
+
+      # Default to strict equality
+      true ->
+        actual == expected
     end
   end
 end

@@ -40,6 +40,15 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
+  - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
+  - Could auto-convert user-friendly `/*:identifier` pattern (XPath 2.0 style)
+  - Limitation: Erlang's xmerl only supports XPath 1.0 (no native XPath 2.0 library exists)
+  - Conservative approach: Only convert `/*:` (root element) and `//*:` (descendant) patterns
+  - Simple regex implementation: `String.replace(~r{/\*:(\w+)}, "/*[local-name()='\\1']")`
+  - Benefits: More intuitive for users, handles 90% of common namespace wildcard use cases
+  - Risks: Edge cases with string literals, complex nested expressions
+  - Consideration: Show converted XPath in tooltip/hint for transparency
 - [ ] Should we combine the search and monitor page?
 - [ ] Add support for mTLS authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
