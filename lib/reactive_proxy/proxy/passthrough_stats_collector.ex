@@ -509,7 +509,18 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp merge_hosts(hosts1, hosts2) do
-    Map.merge(hosts1, hosts2, fn _k, v1, v2 -> v1 + v2 end)
+    Map.merge(hosts1, hosts2, fn _k, v1, v2 ->
+      # Handle both old format (integer) and new format (map with count and reasons)
+      count1 = if is_integer(v1), do: v1, else: Map.get(v1, :count, 0)
+      count2 = if is_integer(v2), do: v2, else: Map.get(v2, :count, 0)
+      reasons1 = if is_map(v1), do: Map.get(v1, :reasons, %{}), else: %{}
+      reasons2 = if is_map(v2), do: Map.get(v2, :reasons, %{}), else: %{}
+
+      %{
+        count: count1 + count2,
+        reasons: merge_reasons(reasons1, reasons2)
+      }
+    end)
   end
 
   defp merge_reasons(reasons1, reasons2) do
