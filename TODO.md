@@ -1,6 +1,7 @@
 # TODO List
 
 ## UI/Frontend
+- [ ] Unify statistics UI element and add collapse feature, save the state as a query param and apply it to all pages, create a component for it
 
 ### High Priority
 
