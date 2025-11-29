@@ -1417,11 +1417,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp build_rules_uri(params) do
     # Filter out params that are used for routing (like "id" for edit action)
     # and keep other params like filters from other pages
+    # Note: Exclude lists as URI.encode_query doesn't support them
     query_params =
       params
       |> Map.drop(["id"])
       |> Enum.filter(fn
-        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, list} when is_list(list) -> false
         {_key, ""} -> false
         {_key, nil} -> false
         {_key, _value} -> true
