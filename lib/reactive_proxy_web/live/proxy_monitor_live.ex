@@ -150,7 +150,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:rate_limit_stats, rate_limit_stats)
       |> assign(:current_uri, current_uri)
       |> assign(:url_params, url_params)
-      |> assign(:return_to, current_uri)
+      |> assign_new(:return_to, fn -> current_uri end)
       |> assign(:last_request_id, get_last_request_id(exchanges))
       |> assign(:expanded_rows, MapSet.new())
       |> stream_configure(:http_exchanges,
@@ -6601,14 +6601,30 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       page = socket.assigns[:ws_messages_page] || 1
       per_page = socket.assigns[:ws_messages_per_page] || 20
 
-      # First, get all session IDs for this tenant
+      # Get time range from filters to limit sessions
+      time_range_minutes =
+        case filters["time_range"] do
+          time_range when is_binary(time_range) and time_range != "" ->
+            String.to_integer(time_range)
+
+          _ ->
+            socket.assigns[:time_range] || 1440
+        end
+
+      cutoff = DateTime.utc_now() |> DateTime.add(-time_range_minutes * 60, :second)
+
+      # First, get session IDs for this tenant filtered by time range
+      # Only get sessions that have messages within the time range
       session_ids =
         ReactiveProxy.Proxy.WebSocketSession
         |> Ash.Query.select([:id])
+        |> Ash.Query.filter(connected_at > ^cutoff or disconnected_at > ^cutoff)
         |> Ash.read!(tenant: tenant_id, authorize?: false)
         |> Enum.map(& &1.id)
 
-      Logger.info("[WS Messages] Found #{length(session_ids)} sessions for tenant #{tenant_id}")
+      Logger.info(
+        "[WS Messages] Found #{length(session_ids)} sessions for tenant #{tenant_id} within last #{time_range_minutes} minutes"
+      )
 
       # If no sessions, return empty result
       if Enum.empty?(session_ids) do
