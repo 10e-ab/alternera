@@ -2609,6 +2609,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :rules_filters, :map, default: %{}
   attr :filter_form, :any, default: nil
   attr :rules_active_filter_count, :integer, default: 0
+  attr :return_to, :string, default: nil
 
   def applied_rules_table(assigns) do
     ~H"""
