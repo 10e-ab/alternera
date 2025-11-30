@@ -50,36 +50,64 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :query, :map, required: true
   attr :path, :string, default: ""
   attr :depth, :integer, default: 0
+  attr :collapsed, :boolean, default: false, doc: "Whether the search builder is collapsed"
 
   slot :time_range_filter, required: false
   slot :action_buttons, required: false
 
   def advanced_search(assigns) do
     ~H"""
-    <div class="advanced-search-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
-      <div class="mb-4 flex items-center justify-between">
-        <div>
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
-            Advanced Search
-          </h3>
-          <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
-            Build complex queries with AND/OR logic and nested groups
-          </p>
+    <div class={[
+      "advanced-search-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm transition-all",
+      if(@collapsed, do: "px-3 py-1.5", else: "p-4")
+    ]}>
+      <button
+        :if={@collapsed}
+        type="button"
+        phx-click="toggle_advanced_search"
+        class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand advanced search"
+      >
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
         </div>
-        <%= if @action_buttons != [] do %>
-          <div class="flex items-center gap-2">
-            {render_slot(@action_buttons)}
+        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+          Advanced Search
+        </h3>
+      </button>
+
+      <div :if={!@collapsed} class="mb-4">
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            phx-click="toggle_advanced_search"
+            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Collapse advanced search"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-down" class="w-4 h-4" />
+            </div>
+            <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+              Build complex queries with AND/OR logic and nested groups
+            </p>
+          </button>
+          <%= if @action_buttons != [] do %>
+            <div class="flex items-center gap-2 ml-2">
+              {render_slot(@action_buttons)}
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <div :if={!@collapsed}>
+        <.query_group query={@query} path={@path} depth={@depth} />
+
+        <%= if @time_range_filter != [] do %>
+          <div class="mt-3">
+            {render_slot(@time_range_filter)}
           </div>
         <% end %>
       </div>
-
-      <.query_group query={@query} path={@path} depth={@depth} />
-
-      <%= if @time_range_filter != [] do %>
-        <div class="mt-3">
-          {render_slot(@time_range_filter)}
-        </div>
-      <% end %>
     </div>
     """
   end

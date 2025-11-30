@@ -196,6 +196,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:active_tab, active_tab)
       |> assign(:stats_collapsed, stats_collapsed)
+      |> assign(:filters_collapsed, false)
       |> assign(:passthrough_stats, %{
         intentional: %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}},
         fallback: %{count: 0, fallback_rate: 0.0, reasons: %{}, hosts: %{}},
@@ -462,6 +463,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     new_stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
     stats_collapsed_changed = new_stats_collapsed != socket.assigns.stats_collapsed
 
+    # Check for collapsed filters parameter change
+    new_filters_collapsed = parse_pause_param(Map.get(params, "filters_collapsed"))
+    filters_collapsed_changed = new_filters_collapsed != socket.assigns.filters_collapsed
+
     # Check if filters actually changed to avoid infinite loops
     filters_changed = filters != socket.assigns.filters
 
@@ -472,6 +477,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> Map.put("time_range", to_string(new_time_range))
       |> Map.put("paused", to_string(new_paused))
       |> Map.put("stats_collapsed", to_string(new_stats_collapsed))
+      |> Map.put("filters_collapsed", to_string(new_filters_collapsed))
 
     socket =
       if filters_changed do
@@ -605,6 +611,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
         socket
         |> assign(:stats_collapsed, new_stats_collapsed)
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> assign(:return_to, current_uri)
+      else
+        socket
+      end
+
+    socket =
+      if filters_collapsed_changed do
+        # Update collapsed filters state and current_uri
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:filters_collapsed, new_filters_collapsed)
         |> assign(:url_params, url_params)
         |> assign(:current_uri, current_uri)
         |> assign(:return_to, current_uri)
@@ -1669,7 +1689,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     new_stats_collapsed = !socket.assigns.stats_collapsed
 
     # Update URL with new collapsed state
-    url_params = Map.put(socket.assigns.url_params, "stats_collapsed", to_string(new_stats_collapsed))
+    url_params =
+      Map.put(socket.assigns.url_params, "stats_collapsed", to_string(new_stats_collapsed))
+
+    path = build_current_uri(url_params)
+
+    {:noreply, push_patch(socket, to: path)}
+  end
+
+  def handle_event("toggle_filters", _params, socket) do
+    # Toggle the global filters collapsed state
+    new_filters_collapsed = !socket.assigns.filters_collapsed
+
+    # Update URL with new collapsed state
+    url_params =
+      Map.put(socket.assigns.url_params, "filters_collapsed", to_string(new_filters_collapsed))
+
     path = build_current_uri(url_params)
 
     {:noreply, push_patch(socket, to: path)}
@@ -6029,6 +6064,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> Enum.reject(fn
           # Keep stats_collapsed even when "false"
           {"stats_collapsed", _value} -> false
+          # Keep filters_collapsed even when "false"
+          {"filters_collapsed", _value} -> false
           # Keep paused even when "false"
           {"paused", _value} -> false
           # Remove other empty values

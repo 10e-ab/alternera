@@ -113,6 +113,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:search_mode, search_mode)
       |> assign(:query_structure, query_structure)
       |> assign(:query_modified, false)
+      |> assign(:simple_search_collapsed, false)
+      |> assign(:advanced_search_collapsed, false)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
       |> assign(:show_save_dialog, false)
@@ -138,6 +140,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Check for search mode change
     new_search_mode = Map.get(params, "search_tab", "simple")
     search_mode_changed = new_search_mode != socket.assigns.search_mode
+
+    # Check for collapsed filters parameter change - each mode has independent state
+    # Simple and advanced search panels are separate, they don't share collapse state
 
     # Load or update advanced query structure from URL
     new_query_structure =
@@ -191,6 +196,19 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       {:noreply, socket}
     else
+      # Even if we don't reload, update current_uri if query structure changed
+      socket =
+        if query_structure_changed do
+          current_uri = build_uri_with_all_params("/search", params, filters)
+
+          socket
+          |> assign(:url_params, params)
+          |> assign(:current_uri, current_uri)
+          |> assign(:query_structure, new_query_structure)
+        else
+          socket
+        end
+
       {:noreply, socket}
     end
   end
@@ -835,7 +853,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("clear_advanced_query", _, socket) do
     socket = assign_query_structure(socket, QueryHelper.default_query())
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    path = build_search_url(socket)
+    socket = assign(socket, :current_uri, path)
+    {:noreply, push_patch(socket, to: path)}
   end
 
   def handle_event(
@@ -929,6 +949,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Prevent form submission for select/dropdown forms (do nothing, just prevent default)
   def handle_event("prevent_submit", _params, socket) do
     {:noreply, socket}
+  end
+
+  def handle_event("toggle_simple_search", _params, socket) do
+    new_collapsed = !socket.assigns.simple_search_collapsed
+    {:noreply, assign(socket, :simple_search_collapsed, new_collapsed)}
+  end
+
+  def handle_event("toggle_advanced_search", _params, socket) do
+    new_collapsed = !socket.assigns.advanced_search_collapsed
+    {:noreply, assign(socket, :advanced_search_collapsed, new_collapsed)}
   end
 
   def handle_event("advanced_search", _, socket) do
@@ -1772,6 +1802,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # Parse boolean parameter from URL string
+  defp parse_boolean_param(nil, default), do: default
+  defp parse_boolean_param("", default), do: default
+  defp parse_boolean_param("true", _default), do: true
+  defp parse_boolean_param("false", _default), do: false
+  defp parse_boolean_param(_, default), do: default
+
   # Parse body size filter string (e.g., ">100KB", "<1MB", "500B")
   defp parse_body_size(nil), do: :error
   defp parse_body_size(""), do: :error
@@ -2261,6 +2298,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       else
         params
       end
+
+    # Remove advanced_query from existing params before merging
+    # (it will be re-added from params if we're in advanced mode)
+    existing_params = Map.delete(existing_params, "advanced_query")
 
     # Merge with existing params (new params take precedence)
     combined_params = Map.merge(existing_params, params)

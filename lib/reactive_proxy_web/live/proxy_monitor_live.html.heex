@@ -52,6 +52,7 @@
         :if={@active_tab == "recorded"}
         id="recorded_stats"
         title="System Statistics"
+        subtitle="Monitor queue, rate, memory, and protection status"
         collapsed={@stats_collapsed}
         class="mb-6"
       >
@@ -192,9 +193,47 @@
       <%!-- Filter Panel (only for recorded tab) --%>
       <div
         :if={@active_tab == "recorded"}
-        class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4"
+        class={[
+          "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+          if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+        ]}
       >
-        <.form for={@filter_form} phx-change="update_filters" id="filter-form">
+        <button
+          :if={@filters_collapsed}
+          type="button"
+          phx-click="toggle_filters"
+          class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Expand filters"
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon name="hero-chevron-right" class="w-4 h-4" />
+          </div>
+          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+            Filters
+          </h3>
+        </button>
+
+        <button
+          :if={!@filters_collapsed}
+          type="button"
+          phx-click="toggle_filters"
+          class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Collapse filters"
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon name="hero-chevron-down" class="w-4 h-4" />
+          </div>
+          <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+            Filter HTTP exchanges with multiple criteria
+          </p>
+        </button>
+
+        <.form
+          :if={!@filters_collapsed}
+          for={@filter_form}
+          phx-change="update_filters"
+          id="filter-form"
+        >
           <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4" id="filter-inputs">
             <%!-- Method Filter --%>
             <.reactive_filter_checkbox_group
@@ -494,6 +533,7 @@
           pending_updates={@pending_updates}
           timezone={@timezone}
           stats_collapsed={@stats_collapsed}
+          filters_collapsed={@filters_collapsed}
         />
       </div>
 
@@ -514,6 +554,7 @@
           filter_form={Map.get(assigns, :filter_form)}
           rules_active_filter_count={Map.get(assigns, :rules_active_filter_count, 0)}
           return_to={@return_to}
+          filters_collapsed={@filters_collapsed}
         />
       </div>
 
@@ -523,6 +564,7 @@
         <.statistics_panel
           id="websocket_stats"
           title="WebSocket Statistics"
+          subtitle="Real-time session metrics and activity"
           collapsed={@stats_collapsed}
           grid_cols="4"
         >
@@ -557,8 +599,42 @@
         </.statistics_panel>
 
         <%!-- Filter Panel --%>
-        <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+        <div class={[
+          "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
+          if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+        ]}>
+          <button
+            :if={@filters_collapsed}
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Expand filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            </div>
+            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+              Filters
+            </h3>
+          </button>
+
+          <button
+            :if={!@filters_collapsed}
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Collapse filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-down" class="w-4 h-4" />
+            </div>
+            <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+              Filter WebSocket sessions
+            </p>
+          </button>
+
           <.form
+            :if={!@filters_collapsed}
             for={Map.get(assigns, :ws_session_filter_form, %{})}
             phx-change="update_ws_session_filters"
             id="ws-session-filter-form"
@@ -1122,8 +1198,42 @@
       <%!-- WebSocket Messages Tab (new dedicated view) --%>
       <div :if={@active_tab == "websocket_messages"} class="space-y-6">
         <%!-- Filter Panel --%>
-        <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+        <div class={[
+          "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+          if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+        ]}>
+          <button
+            :if={@filters_collapsed}
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Expand filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            </div>
+            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+              Filters
+            </h3>
+          </button>
+
+          <button
+            :if={!@filters_collapsed}
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Collapse filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-down" class="w-4 h-4" />
+            </div>
+            <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+              Filter WebSocket messages
+            </p>
+          </button>
+
           <.form
+            :if={!@filters_collapsed}
             for={@ws_message_filter_form}
             phx-change="update_ws_message_filters"
             id="ws-message-filter-form"
@@ -1428,8 +1538,48 @@
       <%!-- SSL Errors Tab --%>
       <div :if={@active_tab == "ssl_errors"} class="space-y-6">
         <%!-- Error Filter Panel --%>
-        <div class="mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
-          <.form for={@error_filter_form} phx-change="update_error_filters" id="error-filter-form">
+        <div class={[
+          "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+          if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+        ]}>
+          <%!-- Collapsed State --%>
+          <button
+            :if={@filters_collapsed}
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Expand filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            </div>
+            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+              Filters
+            </h3>
+          </button>
+
+          <%!-- Expanded State --%>
+          <button
+            :if={!@filters_collapsed}
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Collapse filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-down" class="w-4 h-4" />
+            </div>
+            <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+              Filter SSL errors
+            </p>
+          </button>
+
+          <.form
+            :if={!@filters_collapsed}
+            for={@error_filter_form}
+            phx-change="update_error_filters"
+            id="error-filter-form"
+          >
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
               <%!-- Time Range Filter --%>
               <div>

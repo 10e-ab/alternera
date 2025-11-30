@@ -2610,13 +2610,50 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :filter_form, :any, default: nil
   attr :rules_active_filter_count, :integer, default: 0
   attr :return_to, :string, default: nil
+  attr :filters_collapsed, :boolean, default: false
 
   def applied_rules_table(assigns) do
     ~H"""
     <div class="space-y-6">
       <%!-- Filter Panel --%>
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+      <div class={[
+        "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
+        if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+      ]}>
+        <%!-- Collapsed State --%>
+        <button
+          :if={@filters_collapsed}
+          type="button"
+          phx-click="toggle_filters"
+          class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Expand filters"
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon name="hero-chevron-right" class="w-4 h-4" />
+          </div>
+          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+            Filters
+          </h3>
+        </button>
+
+        <%!-- Expanded State --%>
+        <button
+          :if={!@filters_collapsed}
+          type="button"
+          phx-click="toggle_filters"
+          class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Collapse filters"
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon name="hero-chevron-down" class="w-4 h-4" />
+          </div>
+          <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+            Filter applied routing rules
+          </p>
+        </button>
+
         <.form
+          :if={!@filters_collapsed}
           for={Map.get(assigns, :filter_form, %{})}
           phx-change="update_rules_filters"
           id="rules-filter-form"
