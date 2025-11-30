@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
       <.statistics_panel
         id="passthrough_stats"
         title="Passthrough Traffic Statistics"
+        subtitle="Monitor HTTPS passthrough, HTTP passthrough, fallback, and rate limited traffic"
         collapsed={@stats_collapsed}
         grid_cols="4"
       >
@@ -170,7 +171,11 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
       assign(
         assigns,
         :is_empty,
-        Map.get(assigns.stats, :connections, Map.get(assigns.stats, :requests, Map.get(assigns.stats, :count, 0))) == 0
+        Map.get(
+          assigns.stats,
+          :connections,
+          Map.get(assigns.stats, :requests, Map.get(assigns.stats, :count, 0))
+        ) == 0
       )
 
     ~H"""
@@ -179,7 +184,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         <h3 class="text-sm font-medium text-gray-900 dark:text-white">
           {@title}
         </h3>
-        <span class={["inline-flex items-center px-2 py-1 rounded-full text-xs font-medium", @badge_color]}>
+        <span class={[
+          "inline-flex items-center px-2 py-1 rounded-full text-xs font-medium",
+          @badge_color
+        ]}>
           {@badge_text}
         </span>
       </div>
@@ -187,12 +195,18 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
       <div class="space-y-2">
         <div :for={metric <- @metric} class="flex justify-between items-center">
           <span class="text-xs text-gray-600 dark:text-gray-400">{metric.label}</span>
-          <span class={["text-lg font-semibold", Map.get(metric, :value_color, "text-gray-900 dark:text-white")]}>
+          <span class={[
+            "text-lg font-semibold",
+            Map.get(metric, :value_color, "text-gray-900 dark:text-white")
+          ]}>
             {metric.value}
           </span>
         </div>
 
-        <div :for={breakdown <- @breakdown} class="mt-3 pt-3 border-t border-gray-300 dark:border-gray-600">
+        <div
+          :for={breakdown <- @breakdown}
+          class="mt-3 pt-3 border-t border-gray-300 dark:border-gray-600"
+        >
           <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">
             {breakdown.title}
           </h4>

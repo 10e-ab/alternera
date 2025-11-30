@@ -112,6 +112,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:recording_mode, recording_mode)
       |> assign(:search_mode, search_mode)
       |> assign(:query_structure, query_structure)
+      |> assign(:query_modified, false)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
       |> assign(:show_save_dialog, false)
@@ -708,7 +709,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("add_condition", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.add_condition(query, path)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -716,7 +717,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     query = socket.assigns.query_structure
     index = String.to_integer(index_str)
     updated_query = QueryHelper.remove_condition(query, path, index)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -731,7 +732,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     Logger.debug("[Search] Updated query structure after field change: #{inspect(updated_query)}")
 
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -744,7 +745,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     index = String.to_integer(index_str)
     updated_query = QueryHelper.update_condition_operator(query, path, index, operator)
 
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -785,21 +786,21 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     Logger.debug("[Search] Updated query structure after value change: #{inspect(updated_query)}")
 
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_combinator", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_combinator(query, path)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_group_not", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_group_not(query, path)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -807,33 +808,33 @@ defmodule ReactiveProxyWeb.SearchLive do
     index = String.to_integer(index_str)
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_condition_enabled(query, path, index)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_group_enabled", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_group_enabled(query, path)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
   def handle_event("add_group", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.add_group(query, path)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
   def handle_event("remove_group", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.remove_group(query, path)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
   def handle_event("clear_advanced_query", _, socket) do
-    socket = assign(socket, query_structure: QueryHelper.default_query())
+    socket = assign_query_structure(socket, QueryHelper.default_query())
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -844,7 +845,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       ) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.reorder_condition(query, path, from_idx, to_idx)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -860,7 +861,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       ) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.move_condition(query, from_path, to_path, from_idx, to_idx)
-    socket = assign(socket, query_structure: updated_query)
+    socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -923,6 +924,11 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:query_structure, updated_query)
 
     {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  # Prevent form submission for select/dropdown forms (do nothing, just prevent default)
+  def handle_event("prevent_submit", _params, socket) do
+    {:noreply, socket}
   end
 
   def handle_event("advanced_search", _, socket) do
@@ -1030,6 +1036,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           socket
           |> assign(:saved_searches, saved_searches)
           |> assign(:current_saved_search, saved_search)
+          |> assign(:query_modified, false)
           |> assign(:show_save_dialog, false)
           |> notify_info("Search saved successfully!")
 
@@ -1063,6 +1070,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         socket =
           socket
           |> assign(:query_structure, saved_search.query_structure)
+          |> assign(:query_modified, false)
           |> assign(:search_mode, saved_search.search_mode)
           |> assign(:current_saved_search, saved_search)
           |> assign(:show_load_dialog, false)
@@ -1139,6 +1147,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:current_saved_search, nil)
+      |> assign(:query_modified, false)
       |> assign(:query_structure, QueryHelper.default_query())
       |> push_patch(to: build_search_url(socket))
 
@@ -2307,5 +2316,29 @@ defmodule ReactiveProxyWeb.SearchLive do
     error ->
       Logger.error("Failed to load saved searches: #{inspect(error)}")
       []
+  end
+
+  # Check if the current query structure has been modified from the saved search
+  defp query_modified?(socket) do
+    current_saved_search = socket.assigns[:current_saved_search]
+    current_query = socket.assigns[:query_structure]
+
+    case current_saved_search do
+      nil ->
+        false
+
+      saved_search ->
+        # Compare the current query structure with the saved one
+        saved_search.query_structure != current_query
+    end
+  end
+
+  # Helper to assign query structure and update modified status
+  defp assign_query_structure(socket, query_structure) do
+    socket =
+      socket
+      |> assign(:query_structure, query_structure)
+
+    assign(socket, :query_modified, query_modified?(socket))
   end
 end

@@ -256,21 +256,19 @@
       <% else %>
         <%!-- Advanced Search Component --%>
         <div class="mb-6">
-          <%!-- Saved Searches Toolbar --%>
-          <div class="mb-4 flex items-center justify-between bg-white dark:bg-gray-800 rounded-lg p-3 shadow-sm">
-            <div class="flex items-center gap-2">
+          <.advanced_search query={@query_structure}>
+            <:action_buttons>
               <%= if @current_saved_search do %>
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300 mr-2">
                   <.icon name="hero-bookmark-solid" class="w-4 h-4 inline-block text-blue-600" />
                   {@current_saved_search.name}
-                </span>
-              <% else %>
-                <span class="text-sm text-gray-500 dark:text-gray-400">
-                  Unsaved Search
+                  <%= if @query_modified do %>
+                    <span class="ml-1 text-xs text-amber-600 dark:text-amber-400 font-normal italic">
+                      (modified)
+                    </span>
+                  <% end %>
                 </span>
               <% end %>
-            </div>
-            <div class="flex items-center gap-2">
               <button
                 type="button"
                 phx-click="new_search"
@@ -293,12 +291,14 @@
                 <.icon name="hero-bookmark" class="w-4 h-4 inline-block mr-1" />
                 {if @current_saved_search, do: "Update", else: "Save"}
               </button>
-            </div>
-          </div>
-
-          <.advanced_search query={@query_structure}>
+            </:action_buttons>
             <:time_range_filter>
-              <.form for={@filter_form} phx-change="update_filters" id="advanced-time-filter">
+              <.form
+                for={@filter_form}
+                phx-change="update_filters"
+                phx-submit="advanced_search"
+                id="advanced-time-filter"
+              >
                 <div class="flex flex-col gap-4">
                   <%!-- First Row: Time Range Selector and Buttons --%>
                   <div class="flex items-end gap-4">

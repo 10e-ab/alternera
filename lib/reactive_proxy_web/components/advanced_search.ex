@@ -24,9 +24,27 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     * `path` - The path to this group in the query structure (default: "")
     * `depth` - Current nesting depth (default: 0)
 
+  ## Slots
+
+    * `action_buttons` - Optional buttons to display on the right side of the header
+    * `time_range_filter` - Optional time range filter controls to display below the query builder
+
   ## Examples
 
       <.advanced_search query={@query_structure} />
+
+      <.advanced_search query={@query_structure}>
+        <:action_buttons>
+          <button>New</button>
+          <button>Load</button>
+          <button>Save</button>
+        </:action_buttons>
+        <:time_range_filter>
+          <.form ...>
+            <!-- time range controls -->
+          </.form>
+        </:time_range_filter>
+      </.advanced_search>
 
   """
   attr :query, :map, required: true
@@ -34,17 +52,25 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :depth, :integer, default: 0
 
   slot :time_range_filter, required: false
+  slot :action_buttons, required: false
 
   def advanced_search(assigns) do
     ~H"""
     <div class="advanced-search-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
-      <div class="mb-4">
-        <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
-          Advanced Search
-        </h3>
-        <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
-          Build complex queries with AND/OR logic and nested groups
-        </p>
+      <div class="mb-4 flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            Advanced Search
+          </h3>
+          <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
+            Build complex queries with AND/OR logic and nested groups
+          </p>
+        </div>
+        <%= if @action_buttons != [] do %>
+          <div class="flex items-center gap-2">
+            {render_slot(@action_buttons)}
+          </div>
+        <% end %>
       </div>
 
       <.query_group query={@query} path={@path} depth={@depth} />
@@ -284,7 +310,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       </label>
 
       <%!-- Field selector --%>
-      <form phx-change="update_condition_field">
+      <form phx-change="update_condition_field" phx-submit="prevent_submit">
         <input type="hidden" name="path" value={@path} />
         <input type="hidden" name="index" value={@index} />
         <select
@@ -304,7 +330,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
       <%!-- Operator selector (hidden if only one operator) --%>
       <%= if length(@available_operators) > 1 do %>
-        <form phx-change="update_condition_operator">
+        <form phx-change="update_condition_operator" phx-submit="prevent_submit">
           <input type="hidden" name="path" value={@path} />
           <input type="hidden" name="index" value={@index} />
           <select
@@ -327,7 +353,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <%!-- Value input --%>
       <%= if @field_type == :json and @operator in ["eq", "not_eq"] do %>
         <%!-- Two-field input for headers/query_params with eq/not_eq --%>
-        <form phx-change="update_condition_value">
+        <form phx-change="update_condition_value" phx-submit="advanced_search">
           <input type="hidden" name="path" value={@path} />
           <input type="hidden" name="index" value={@index} />
           <div class="flex gap-2 items-center">
@@ -352,7 +378,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <%= if @field_type == :enum do %>
           <%= if @operator in ["in", "not_in"] do %>
             <%!-- Multi-select for 'in' and 'not_in' operators --%>
-            <form phx-change="update_condition_value">
+            <form phx-change="update_condition_value" phx-submit="prevent_submit">
               <input type="hidden" name="path" value={@path} />
               <input type="hidden" name="index" value={@index} />
               <select
@@ -372,7 +398,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             </form>
           <% else %>
             <%!-- Single-select for 'eq' and 'not_eq' operators --%>
-            <form phx-change="update_condition_value">
+            <form phx-change="update_condition_value" phx-submit="prevent_submit">
               <input type="hidden" name="path" value={@path} />
               <input type="hidden" name="index" value={@index} />
               <select
@@ -389,7 +415,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <% end %>
         <% else %>
           <%!-- Text/Number input --%>
-          <form phx-change="update_condition_value">
+          <form phx-change="update_condition_value" phx-submit="advanced_search">
             <input type="hidden" name="path" value={@path} />
             <input type="hidden" name="index" value={@index} />
             <input

@@ -71,30 +71,50 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
       if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
       @class
     ]}>
-      <%!-- Title Section with Collapse Button --%>
-      <div class={["flex items-center gap-1.5", if(!@collapsed, do: "mb-3", else: "mb-0")]}>
+      <%!-- Collapsed State: Show title --%>
+      <div :if={@collapsed} class="flex items-center gap-1.5">
         <button
           type="button"
           phx-click="toggle_stats_panel"
           class="flex-shrink-0 p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
-          aria-label={if @collapsed, do: "Expand statistics", else: "Collapse statistics"}
+          aria-label="Expand statistics"
         >
-          <.icon
-            name={if @collapsed, do: "hero-chevron-right", else: "hero-chevron-down"}
-            class="w-4 h-4"
-          />
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
         </button>
         <div class="flex-1">
-          <h2 class={[
-            "font-semibold text-gray-900 dark:text-white",
-            if(@collapsed, do: "text-sm", else: "text-lg")
-          ]}>
+          <h2 class="text-sm font-semibold text-gray-900 dark:text-white">
             {@title}
           </h2>
-          <p :if={@subtitle && !@collapsed} class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        </div>
+      </div>
+
+      <%!-- Expanded State: Show subtitle only --%>
+      <div :if={!@collapsed && @subtitle} class="flex items-center gap-1.5 mb-3">
+        <button
+          type="button"
+          phx-click="toggle_stats_panel"
+          class="flex-shrink-0 p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
+          aria-label="Collapse statistics"
+        >
+          <.icon name="hero-chevron-down" class="w-4 h-4" />
+        </button>
+        <div class="flex-1">
+          <p class="text-sm text-gray-600 dark:text-gray-400">
             {@subtitle}
           </p>
         </div>
+      </div>
+
+      <%!-- Expanded State without subtitle: Show chevron only --%>
+      <div :if={!@collapsed && !@subtitle} class="mb-3">
+        <button
+          type="button"
+          phx-click="toggle_stats_panel"
+          class="p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
+          aria-label="Collapse statistics"
+        >
+          <.icon name="hero-chevron-down" class="w-4 h-4" />
+        </button>
       </div>
 
       <%!-- Statistics Grid (collapsible) --%>
