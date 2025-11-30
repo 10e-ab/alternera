@@ -1802,13 +1802,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Parse boolean parameter from URL string
-  defp parse_boolean_param(nil, default), do: default
-  defp parse_boolean_param("", default), do: default
-  defp parse_boolean_param("true", _default), do: true
-  defp parse_boolean_param("false", _default), do: false
-  defp parse_boolean_param(_, default), do: default
-
   # Parse body size filter string (e.g., ">100KB", "<1MB", "500B")
   defp parse_body_size(nil), do: :error
   defp parse_body_size(""), do: :error
