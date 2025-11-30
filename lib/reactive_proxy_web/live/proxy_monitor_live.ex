@@ -132,11 +132,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Read active tab from URL params, default to "recorded"
     active_tab = Map.get(params, "monitor_tab", "recorded")
 
+    # Parse collapsed statistics state (applies to all panels)
+    stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
+
     # Store all URL params for building current_uri
     url_params =
       params
       |> Map.put("monitor_tab", active_tab)
       |> Map.put("time_range", to_string(time_range))
+      |> Map.put("stats_collapsed", to_string(stats_collapsed))
 
     # Build current_uri from params for navbar link preservation
     current_uri = build_current_uri(url_params)
@@ -191,6 +195,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:memory_usage, "0 KB")
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:active_tab, active_tab)
+      |> assign(:stats_collapsed, stats_collapsed)
       |> assign(:passthrough_stats, %{
         intentional: %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}},
         fallback: %{count: 0, fallback_rate: 0.0, reasons: %{}, hosts: %{}},
@@ -453,6 +458,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     new_paused = parse_pause_param(Map.get(params, "paused"))
     pause_changed = new_paused != socket.assigns.paused
 
+    # Check for collapsed stats parameter change
+    new_stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
+    stats_collapsed_changed = new_stats_collapsed != socket.assigns.stats_collapsed
+
     # Check if filters actually changed to avoid infinite loops
     filters_changed = filters != socket.assigns.filters
 
@@ -462,6 +471,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> Map.put("monitor_tab", new_tab)
       |> Map.put("time_range", to_string(new_time_range))
       |> Map.put("paused", to_string(new_paused))
+      |> Map.put("stats_collapsed", to_string(new_stats_collapsed))
 
     socket =
       if filters_changed do
@@ -584,6 +594,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         socket
         |> assign(:paused, new_paused)
         |> assign(:manually_paused, new_paused)
+      else
+        socket
+      end
+
+    socket =
+      if stats_collapsed_changed do
+        # Update collapsed stats state and current_uri
+        current_uri = build_current_uri(url_params)
+
+        socket
+        |> assign(:stats_collapsed, new_stats_collapsed)
+        |> assign(:url_params, url_params)
+        |> assign(:current_uri, current_uri)
+        |> assign(:return_to, current_uri)
       else
         socket
       end
@@ -1635,6 +1659,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # 1. Update the paused and manually_paused assigns
     # 2. Notify StreamBuffer of the pause state change
     url_params = Map.put(socket.assigns.url_params, "paused", to_string(new_paused_state))
+    path = build_current_uri(url_params)
+
+    {:noreply, push_patch(socket, to: path)}
+  end
+
+  def handle_event("toggle_stats_panel", _params, socket) do
+    # Toggle the global stats collapsed state
+    new_stats_collapsed = !socket.assigns.stats_collapsed
+
+    # Update URL with new collapsed state
+    url_params = Map.put(socket.assigns.url_params, "stats_collapsed", to_string(new_stats_collapsed))
     path = build_current_uri(url_params)
 
     {:noreply, push_patch(socket, to: path)}
@@ -5984,15 +6019,28 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp build_current_uri(params) when is_map(params) do
     if map_size(params) > 0 do
       # Convert list values to comma-separated strings for URI encoding
+      # Filter out empty string values to keep URL clean (but keep important false values)
       normalized_params =
         params
         |> Enum.map(fn
           {key, value} when is_list(value) -> {key, Enum.join(value, ",")}
           {key, value} -> {key, value}
         end)
+        |> Enum.reject(fn
+          # Keep stats_collapsed even when "false"
+          {"stats_collapsed", _value} -> false
+          # Keep paused even when "false"
+          {"paused", _value} -> false
+          # Remove other empty values
+          {_key, value} -> value == ""
+        end)
         |> Enum.into(%{})
 
-      "/monitor?" <> URI.encode_query(normalized_params)
+      if map_size(normalized_params) > 0 do
+        "/monitor?" <> URI.encode_query(normalized_params)
+      else
+        "/monitor"
+      end
     else
       "/monitor"
     end

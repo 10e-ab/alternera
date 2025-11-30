@@ -1,7 +1,6 @@
 # TODO List
 
 ## UI/Frontend
-- [ ] Unify statistics UI element and add collapse feature, save the state as a query param and apply it to all pages, create a component for it
 
 ### High Priority
 
@@ -62,6 +61,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] Unify statistics UI element and add collapse feature, save the state as a query param and apply it to all pages, create a component for it
 - [x] Add default values for mask parameters in settings page with "Load Defaults" button
   - Added Settings.Defaults module with configurable defaults from config.exs
   - Includes common mask headers (authorization, cookie, x-api-key, etc.)

@@ -18,222 +18,118 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :pending_updates, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
+  attr :stats_collapsed, :boolean, required: true
 
   def passthrough_stats_component(assigns) do
     ~H"""
     <div class="space-y-6">
       <%!-- Statistics Cards --%>
-      <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6">
-        <%!-- HTTPS Passthrough (Ignored Hosts) --%>
-        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-              HTTPS Passthrough
-            </h3>
-            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100">
-              Ignored
-            </span>
-          </div>
-
-          <div class="space-y-3">
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Connections</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_number(@stats.intentional.connections)}
-              </span>
-            </div>
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Bytes Sent</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_bytes(@stats.intentional.bytes_sent)}
-              </span>
-            </div>
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Bytes Received</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_bytes(@stats.intentional.bytes_received)}
-              </span>
-            </div>
-
-            <div :if={@stats.intentional.connections == 0} class="text-center py-4">
-              <p class="text-gray-500 dark:text-gray-400 text-sm">
-                No HTTPS passthrough traffic
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <%!-- HTTP Passthrough --%>
-        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-              HTTP Passthrough
-            </h3>
-            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100">
-              Ignored
-            </span>
-          </div>
-
-          <div class="space-y-3">
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Total Requests</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_number(@stats.http.requests)}
-              </span>
-            </div>
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Avg Response Time</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_duration(@stats.http.avg_response_time_ms)}
-              </span>
-            </div>
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Requests/sec</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_rate(@stats.http.requests_per_second)}
-              </span>
-            </div>
-
-            <div
-              :if={map_size(@stats.http.status_codes) > 0}
-              class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
-            >
-              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Status Codes</h4>
-              <div class="space-y-1">
-                <div
-                  :for={{code, count} <- @stats.http.status_codes}
-                  class="flex justify-between text-sm"
-                >
-                  <span class={status_code_color(code)}>{code}</span>
-                  <span class="text-gray-900 dark:text-white font-medium">
-                    {format_number(count)}
-                  </span>
-                </div>
+      <.statistics_panel
+        id="passthrough_stats"
+        title="Passthrough Traffic Statistics"
+        collapsed={@stats_collapsed}
+        grid_cols="4"
+      >
+        <:stat>
+          <.passthrough_stat_card
+            title="HTTPS Passthrough"
+            badge_text="Ignored"
+            badge_color="bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
+            stats={@stats.intentional}
+            empty_message="No HTTPS passthrough traffic"
+          >
+            <:metric label="Connections" value={format_number(@stats.intentional.connections)} />
+            <:metric label="Bytes Sent" value={format_bytes(@stats.intentional.bytes_sent)} />
+            <:metric
+              label="Bytes Received"
+              value={format_bytes(@stats.intentional.bytes_received)}
+            />
+          </.passthrough_stat_card>
+        </:stat>
+        <:stat>
+          <.passthrough_stat_card
+            title="HTTP Passthrough"
+            badge_text="Ignored"
+            badge_color="bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+            stats={@stats.http}
+            empty_message="No HTTP passthrough traffic"
+          >
+            <:metric label="Total Requests" value={format_number(@stats.http.requests)} />
+            <:metric
+              label="Avg Response Time"
+              value={format_duration(@stats.http.avg_response_time_ms)}
+            />
+            <:metric label="Requests/sec" value={format_rate(@stats.http.requests_per_second)} />
+            <:breakdown :if={map_size(@stats.http.status_codes) > 0} title="Status Codes">
+              <div
+                :for={{code, count} <- @stats.http.status_codes}
+                class="flex justify-between text-sm"
+              >
+                <span class={status_code_color(code)}>{code}</span>
+                <span class="text-gray-900 dark:text-white font-medium">
+                  {format_number(count)}
+                </span>
               </div>
-            </div>
-
-            <div :if={@stats.http.requests == 0} class="text-center py-4">
-              <p class="text-gray-500 dark:text-gray-400 text-sm">No HTTP passthrough traffic</p>
-            </div>
-          </div>
-        </div>
-
-        <%!-- HTTPS Fallback (MITM Failed) --%>
-        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-              HTTPS Fallback
-            </h3>
-            <span class={[
-              "inline-flex items-center px-2 py-1 rounded-full text-xs font-medium",
-              fallback_severity_class(@stats.fallback.fallback_rate)
-            ]}>
-              MITM Failed
-            </span>
-          </div>
-
-          <div class="space-y-3">
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Fallback Count</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_number(@stats.fallback.count)}
-              </span>
-            </div>
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">Fallback Rate</span>
-              <span class={[
-                "text-lg font-medium",
-                fallback_rate_color(@stats.fallback.fallback_rate)
-              ]}>
-                {format_percentage(@stats.fallback.fallback_rate)}
-              </span>
-            </div>
-
-            <div
-              :if={map_size(@stats.fallback.reasons) > 0}
-              class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
-            >
-              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Failure Reasons
-              </h4>
-              <div class="space-y-1">
-                <div
-                  :for={{reason, count} <- @stats.fallback.reasons}
-                  class="flex justify-between text-sm"
-                >
-                  <span class="text-gray-600 dark:text-gray-400">{format_reason(reason)}</span>
-                  <span class="text-gray-900 dark:text-white font-medium">
-                    {format_number(count)}
-                  </span>
-                </div>
+            </:breakdown>
+          </.passthrough_stat_card>
+        </:stat>
+        <:stat>
+          <.passthrough_stat_card
+            title="HTTPS Fallback"
+            badge_text="MITM Failed"
+            badge_color={fallback_severity_class(@stats.fallback.fallback_rate)}
+            stats={@stats.fallback}
+            empty_message="No fallback events"
+          >
+            <:metric label="Fallback Count" value={format_number(@stats.fallback.count)} />
+            <:metric
+              label="Fallback Rate"
+              value={format_percentage(@stats.fallback.fallback_rate)}
+              value_color={fallback_rate_color(@stats.fallback.fallback_rate)}
+            />
+            <:breakdown :if={map_size(@stats.fallback.reasons) > 0} title="Failure Reasons">
+              <div
+                :for={{reason, count} <- @stats.fallback.reasons}
+                class="flex justify-between text-sm"
+              >
+                <span class="text-gray-600 dark:text-gray-400">{format_reason(reason)}</span>
+                <span class="text-gray-900 dark:text-white font-medium">
+                  {format_number(count)}
+                </span>
               </div>
-            </div>
-
-            <div :if={@stats.fallback.count == 0} class="text-center py-4">
-              <p class="text-gray-500 dark:text-gray-400 text-sm">No fallback events</p>
-            </div>
-          </div>
-        </div>
-
-        <%!-- Rate Limited Traffic --%>
-        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-              Rate Limited
-            </h3>
-            <span class={[
-              "inline-flex items-center px-2 py-1 rounded-full text-xs font-medium",
-              rate_limit_severity_class(get_rate_limited_count(@stats))
-            ]}>
-              Not Recorded
-            </span>
-          </div>
-
-          <div class="space-y-3">
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">HTTP Requests</span>
-              <span class="text-lg font-medium text-gray-900 dark:text-white">
-                {format_number(get_rate_limited_count(@stats))}
-              </span>
-            </div>
-            <div class="flex justify-between items-center">
-              <span class="text-sm text-gray-600 dark:text-gray-400">% of Total</span>
-              <span class={[
-                "text-lg font-medium",
-                rate_limit_percentage_color(get_rate_limited_percentage(@stats))
-              ]}>
-                {format_percentage(get_rate_limited_percentage(@stats))}
-              </span>
-            </div>
-
-            <div
-              :if={get_rate_limited_count(@stats) > 0}
-              class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
-            >
-              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Rate Limit Reasons
-              </h4>
-              <div class="space-y-1">
-                <div
-                  :for={{reason, count} <- get_rate_limited_reasons(@stats)}
-                  class="flex justify-between text-sm"
-                >
-                  <span class="text-gray-600 dark:text-gray-400">
-                    {format_rate_limit_reason(reason)}
-                  </span>
-                  <span class="text-gray-900 dark:text-white font-medium">
-                    {format_number(count)}
-                  </span>
-                </div>
+            </:breakdown>
+          </.passthrough_stat_card>
+        </:stat>
+        <:stat>
+          <.passthrough_stat_card
+            title="Rate Limited"
+            badge_text="Not Recorded"
+            badge_color={rate_limit_severity_class(get_rate_limited_count(@stats))}
+            stats={%{count: get_rate_limited_count(@stats)}}
+            empty_message="No rate-limited traffic"
+          >
+            <:metric label="HTTP Requests" value={format_number(get_rate_limited_count(@stats))} />
+            <:metric
+              label="% of Total"
+              value={format_percentage(get_rate_limited_percentage(@stats))}
+              value_color={rate_limit_percentage_color(get_rate_limited_percentage(@stats))}
+            />
+            <:breakdown :if={get_rate_limited_count(@stats) > 0} title="Rate Limit Reasons">
+              <div
+                :for={{reason, count} <- get_rate_limited_reasons(@stats)}
+                class="flex justify-between text-sm"
+              >
+                <span class="text-gray-600 dark:text-gray-400">
+                  {format_rate_limit_reason(reason)}
+                </span>
+                <span class="text-gray-900 dark:text-white font-medium">
+                  {format_number(count)}
+                </span>
               </div>
-            </div>
-
-            <div :if={get_rate_limited_count(@stats) == 0} class="text-center py-4">
-              <p class="text-gray-500 dark:text-gray-400 text-sm">No rate-limited traffic</p>
-            </div>
-          </div>
-        </div>
-      </div>
+            </:breakdown>
+          </.passthrough_stat_card>
+        </:stat>
+      </.statistics_panel>
 
       <%!-- Hosts Table --%>
       <.passthrough_hosts_table
@@ -247,6 +143,70 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         recording_mode={@recording_mode}
         timezone={@timezone}
       />
+    </div>
+    """
+  end
+
+  # Specialized card component for passthrough statistics
+  attr :title, :string, required: true
+  attr :badge_text, :string, required: true
+  attr :badge_color, :string, required: true
+  attr :stats, :map, required: true
+  attr :empty_message, :string, required: true
+
+  slot :metric, doc: "Individual metric rows" do
+    attr :label, :string, required: true
+    attr :value, :any, required: true
+    attr :value_color, :string
+  end
+
+  slot :breakdown, doc: "Optional breakdown section" do
+    attr :title, :string, required: true
+  end
+
+  defp passthrough_stat_card(assigns) do
+    # Determine if stats are empty based on common patterns
+    assigns =
+      assign(
+        assigns,
+        :is_empty,
+        Map.get(assigns.stats, :connections, Map.get(assigns.stats, :requests, Map.get(assigns.stats, :count, 0))) == 0
+      )
+
+    ~H"""
+    <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-medium text-gray-900 dark:text-white">
+          {@title}
+        </h3>
+        <span class={["inline-flex items-center px-2 py-1 rounded-full text-xs font-medium", @badge_color]}>
+          {@badge_text}
+        </span>
+      </div>
+
+      <div class="space-y-2">
+        <div :for={metric <- @metric} class="flex justify-between items-center">
+          <span class="text-xs text-gray-600 dark:text-gray-400">{metric.label}</span>
+          <span class={["text-lg font-semibold", Map.get(metric, :value_color, "text-gray-900 dark:text-white")]}>
+            {metric.value}
+          </span>
+        </div>
+
+        <div :for={breakdown <- @breakdown} class="mt-3 pt-3 border-t border-gray-300 dark:border-gray-600">
+          <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">
+            {breakdown.title}
+          </h4>
+          <div class="space-y-1">
+            {render_slot(breakdown)}
+          </div>
+        </div>
+
+        <div :if={@is_empty} class="text-center py-4">
+          <p class="text-gray-500 dark:text-gray-400 text-xs">
+            {@empty_message}
+          </p>
+        </div>
+      </div>
     </div>
     """
   end

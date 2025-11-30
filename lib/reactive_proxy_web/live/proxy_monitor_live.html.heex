@@ -48,23 +48,22 @@
       </div>
 
       <%!-- Statistics Section (only for recorded tab) --%>
-      <div
+      <.statistics_panel
         :if={@active_tab == "recorded"}
-        class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6 mb-6"
+        id="recorded_stats"
+        title="System Statistics"
+        collapsed={@stats_collapsed}
+        class="mb-6"
       >
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-          System Statistics
-        </h2>
-
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-          <%!-- Dropped Messages --%>
+        <:stat>
           <.reactive_stat_card
             label="Dropped"
             value={@dropped_messages}
             unit="messages"
             color={if @dropped_messages > 0, do: "red", else: "default"}
           />
-          <%!-- Message Queue --%>
+        </:stat>
+        <:stat>
           <.reactive_stat_card
             label="Queue"
             unit="pending"
@@ -78,11 +77,13 @@
           >
             {@message_queue_len}
           </.reactive_stat_card>
-          <%!-- Message Rate --%>
+        </:stat>
+        <:stat>
           <.reactive_stat_card label="Rate" unit="msg/sec">
             {Float.round(@message_rate, 1)}
           </.reactive_stat_card>
-          <%!-- Memory Usage --%>
+        </:stat>
+        <:stat>
           <.reactive_stat_card
             label="Memory"
             value={@memory_usage}
@@ -93,7 +94,8 @@
                 else: "default"
             }
           />
-          <%!-- Circuit Breaker Status --%>
+        </:stat>
+        <:stat>
           <.reactive_stat_card
             label="Protection"
             unit="status"
@@ -124,17 +126,8 @@
                 Normal
             <% end %>
           </.reactive_stat_card>
-        </div>
-
-        <%!-- Warnings/Alerts --%>
-        <div
-          :if={
-            @dropped_messages > 0 || @message_queue_len > 100 || @circuit_breaker_open ||
-              @rate_limit_stats.http_mode == :passthrough ||
-              @rate_limit_stats.websocket_mode == :passthrough
-          }
-          class="mt-4 space-y-2"
-        >
+        </:stat>
+        <:alerts>
           <.reactive_alert_box
             :if={@circuit_breaker_open}
             variant="error"
@@ -193,8 +186,8 @@
               do: "while paused",
               else: "(high load)"}
           </.reactive_alert_box>
-        </div>
-      </div>
+        </:alerts>
+      </.statistics_panel>
 
       <%!-- Filter Panel (only for recorded tab) --%>
       <div
@@ -500,6 +493,7 @@
           paused={@paused}
           pending_updates={@pending_updates}
           timezone={@timezone}
+          stats_collapsed={@stats_collapsed}
         />
       </div>
 
@@ -526,45 +520,41 @@
       <%!-- WebSocket Traffic Table (only for websocket tab) --%>
       <div :if={@active_tab == "websocket"} class="space-y-6">
         <%!-- WebSocket Statistics --%>
-        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-            WebSocket Statistics
-          </h2>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-                Active Sessions
-              </div>
-              <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                {Map.get(@ws_stats, :active_sessions, 0)}
-              </div>
-            </div>
-            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-                Total Sessions
-              </div>
-              <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                {Map.get(@ws_stats, :total_sessions, 0)}
-              </div>
-            </div>
-            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-                Messages Sent
-              </div>
-              <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                {Map.get(@ws_stats, :messages_sent, 0)}
-              </div>
-            </div>
-            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
-              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-                Messages Received
-              </div>
-              <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                {Map.get(@ws_stats, :messages_received, 0)}
-              </div>
-            </div>
-          </div>
-        </div>
+        <.statistics_panel
+          id="websocket_stats"
+          title="WebSocket Statistics"
+          collapsed={@stats_collapsed}
+          grid_cols="4"
+        >
+          <:stat>
+            <.reactive_stat_card
+              label="Active Sessions"
+              value={Map.get(@ws_stats, :active_sessions, 0)}
+              unit="sessions"
+            />
+          </:stat>
+          <:stat>
+            <.reactive_stat_card
+              label="Total Sessions"
+              value={Map.get(@ws_stats, :total_sessions, 0)}
+              unit="sessions"
+            />
+          </:stat>
+          <:stat>
+            <.reactive_stat_card
+              label="Messages Sent"
+              value={Map.get(@ws_stats, :messages_sent, 0)}
+              unit="messages"
+            />
+          </:stat>
+          <:stat>
+            <.reactive_stat_card
+              label="Messages Received"
+              value={Map.get(@ws_stats, :messages_received, 0)}
+              unit="messages"
+            />
+          </:stat>
+        </.statistics_panel>
 
         <%!-- Filter Panel --%>
         <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
