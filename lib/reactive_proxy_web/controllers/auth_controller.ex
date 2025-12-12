@@ -47,8 +47,12 @@ defmodule ReactiveProxyWeb.AuthController do
   def sign_out(conn, _params) do
     return_to = get_session(conn, :return_to) || ~p"/monitor"
 
+    # Use Plug.Conn.clear_session/1 instead of AshAuthentication's clear_session/2
+    # to avoid token revocation errors for Tenant resource which uses API key auth
+    # without a token_resource configured
     conn
-    |> clear_session(:reactive_proxy)
+    |> Plug.Conn.clear_session()
+    |> Plug.Conn.configure_session(renew: true)
     |> put_flash(:info, "You are now signed out")
     |> redirect(to: return_to)
   end
