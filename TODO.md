@@ -1,6 +1,7 @@
 # TODO List
 
 ## UI/Frontend
+- [x] Fix styling login page
 
 ### High Priority
 
