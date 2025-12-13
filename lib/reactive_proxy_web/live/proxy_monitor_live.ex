@@ -8121,27 +8121,35 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     per_page = socket.assigns[:ws_per_page] || 20
     filters = socket.assigns[:ws_session_filters] || %{}
 
-    # Calculate start time from time range (handle custom date range)
-    start_time =
+    # Calculate date range (handle custom date range)
+    {from_date, to_date} =
       if ws_time_range == :custom do
-        {from_date, _to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second)
+        calculate_date_range(
+          :custom,
+          socket.assigns[:date_from],
+          socket.assigns[:date_to],
+          socket.assigns[:timezone] || "UTC"
+        )
       else
-        DateTime.add(DateTime.utc_now(), -ws_time_range * 60, :second)
+        start_time = DateTime.add(DateTime.utc_now(), -ws_time_range * 60, :second)
+        {start_time, nil}
       end
+
+    # Use from_date for backward compatibility with existing Ash query
+    start_time = from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second)
 
     # Build base query with time range filter
     base_query =
       WebSocketSession
       |> Ash.Query.new()
       |> Ash.Query.filter(connected_at > ^start_time)
+      |> then(fn query ->
+        if to_date do
+          Ash.Query.filter(query, connected_at <= ^to_date)
+        else
+          query
+        end
+      end)
       |> Ash.Query.sort(connected_at: :desc)
       |> apply_ws_session_filters(filters)
 
@@ -8166,12 +8174,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
 
-    # Calculate statistics from all sessions in time range (not just current page)
-    all_sessions =
-      base_query
-      |> Ash.read!(tenant: tenant_id, authorize?: false)
-
-    stats = calculate_websocket_stats(all_sessions, tenant_id)
+    # Calculate statistics using database aggregation (efficient - no need to load all sessions)
+    stats = calculate_websocket_stats_from_db(tenant_id, from_date, to_date, filters)
 
     # ALWAYS reset the stream, just like load_rule_executions does
     socket
@@ -8181,23 +8185,88 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> stream(:websocket_sessions, sessions, reset: true)
   end
 
-  defp calculate_websocket_stats(sessions, _tenant_id) do
-    active_count = Enum.count(sessions, &(&1.status in ["connecting", "connected"]))
+  defp calculate_websocket_stats_from_db(tenant_id, from_date, to_date, filters) do
+    # Use Ecto directly for efficient database aggregation
+    import Ecto.Query
+    alias ReactiveProxy.Repo
 
-    # Calculate aggregate stats from sessions
-    {total_messages_sent, total_messages_received} =
-      Enum.reduce(sessions, {0, 0}, fn session, {sent_acc, recv_acc} ->
-        sent = session.messages_sent || 0
-        recv = session.messages_received || 0
-        {sent_acc + sent, recv_acc + recv}
-      end)
+    # Convert tenant_id to binary UUID for Ecto
+    {:ok, tenant_id_binary} = Ecto.UUID.dump(tenant_id)
+
+    # Convert DateTime to NaiveDateTime for database comparison
+    # The database stores connected_at as timestamp without timezone
+    from_date_naive = if from_date, do: DateTime.to_naive(from_date), else: nil
+    to_date_naive = if to_date, do: DateTime.to_naive(to_date), else: nil
+
+    # Build base query with time range
+    base_query =
+      from ws in "websocket_sessions",
+        where: ws.tenant_id == ^tenant_id_binary
+
+    # Apply date range filters
+    base_query =
+      if from_date_naive do
+        from ws in base_query, where: ws.connected_at > ^from_date_naive
+      else
+        base_query
+      end
+
+    base_query =
+      if to_date_naive do
+        from ws in base_query, where: ws.connected_at <= ^to_date_naive
+      else
+        base_query
+      end
+
+    # Apply filters if any
+    query = apply_ws_session_filters_to_ecto_query(base_query, filters)
+
+    # Get all stats in a single efficient database query
+    {total, active, sent, received} =
+      query
+      |> select([ws], {
+        count(ws.id),
+        fragment("COUNT(*) FILTER (WHERE status IN (?, ?))", "connecting", "connected"),
+        sum(ws.messages_sent),
+        sum(ws.messages_received)
+      })
+      |> Repo.one!()
+
+    # Convert Decimal to integer for sums (PostgreSQL sum returns Decimal)
+    messages_sent = if sent, do: Decimal.to_integer(sent), else: 0
+    messages_received = if received, do: Decimal.to_integer(received), else: 0
 
     %{
-      active_sessions: active_count,
-      total_sessions: length(sessions),
-      messages_sent: total_messages_sent,
-      messages_received: total_messages_received
+      total_sessions: total || 0,
+      active_sessions: active || 0,
+      messages_sent: messages_sent,
+      messages_received: messages_received
     }
+  end
+
+  defp apply_ws_session_filters_to_ecto_query(query, filters) do
+    # Apply the same filters as apply_ws_session_filters but for Ecto queries
+    import Ecto.Query
+
+    query
+    |> then(fn q ->
+      case filters["upstream_host"] do
+        host when is_binary(host) and host != "" ->
+          from ws in q, where: ilike(ws.upstream_host, ^"%#{host}%")
+
+        _ ->
+          q
+      end
+    end)
+    |> then(fn q ->
+      case filters["status"] do
+        status when is_binary(status) and status != "" and status != "all" ->
+          from ws in q, where: ws.status == ^status
+
+        _ ->
+          q
+      end
+    end)
   end
 
   # Load WebSocket messages with filters
