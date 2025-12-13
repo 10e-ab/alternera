@@ -58,8 +58,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   def advanced_search(assigns) do
     ~H"""
     <div class={[
-      "advanced-search-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm transition-all",
-      if(@collapsed, do: "px-3 py-1.5", else: "p-4")
+      "advanced-search-builder transition-all",
+      if(@collapsed, do: "px-3 py-1.5", else: "")
     ]}>
       <button
         :if={@collapsed}

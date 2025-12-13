@@ -19,73 +19,76 @@
         </p>
       </div>
 
-      <%!-- Search Mode Toggle --%>
-      <div class="mb-4 flex items-center gap-4">
-        <div class="flex bg-gray-100 dark:bg-gray-800 rounded-lg p-1">
-          <button
-            type="button"
-            phx-click="toggle_search_mode"
-            class={[
-              "px-4 py-2 rounded-md font-medium text-sm transition-colors",
-              @search_mode == "simple" && "bg-white dark:bg-gray-700 shadow",
-              @search_mode != "simple" && "text-gray-600 dark:text-gray-400"
-            ]}
-          >
-            Simple Search
-          </button>
-          <button
-            type="button"
-            phx-click="toggle_search_mode"
-            class={[
-              "px-4 py-2 rounded-md font-medium text-sm transition-colors",
-              @search_mode == "advanced" && "bg-white dark:bg-gray-700 shadow",
-              @search_mode != "advanced" && "text-gray-600 dark:text-gray-400"
-            ]}
-          >
-            Advanced Search
-          </button>
-        </div>
-      </div>
+      <%!-- Timeline Chart --%>
+      <.timeline_chart
+        id="timeline-chart"
+        collapsed={@timeline_collapsed}
+        loading={@timeline_loading}
+        has_data={@timeline_has_data}
+        total_count={@timeline_total_count}
+        resolution={@timeline_resolution}
+        bucket_duration={@timeline_bucket_duration}
+      />
 
       <%!-- Conditional render based on search mode --%>
       <%= if @search_mode == "simple" do %>
         <%!-- Filter Panel --%>
         <div class={[
-          "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all relative",
-          if(@simple_search_collapsed, do: "px-3 py-1.5", else: "p-4")
+          "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+          if(@simple_search_collapsed, do: "px-3 py-1.5", else: "")
         ]}>
-          <button
-            :if={@simple_search_collapsed}
-            type="button"
-            phx-click="toggle_simple_search"
-            class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-            aria-label="Expand filters"
-          >
-            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-              <.icon name="hero-chevron-right" class="w-4 h-4" />
+          <%= if @simple_search_collapsed do %>
+            <%!-- Collapsed State --%>
+            <div class="flex items-center gap-2" phx-click="toggle_simple_search">
+              <div class="flex items-center gap-1.5 flex-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1">
+                <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+                  <.icon name="hero-chevron-right" class="w-4 h-4" />
+                </div>
+                <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+                  Search
+                </h3>
+              </div>
+              <button
+                type="button"
+                phx-click="search"
+                class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
+                aria-label="Search"
+                onclick="event.stopPropagation()"
+              >
+                <.icon name="hero-magnifying-glass" class="w-4 h-4" />
+              </button>
             </div>
-            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-              Simple Search
-            </h3>
-          </button>
-
-          <button
-            :if={!@simple_search_collapsed}
-            type="button"
-            phx-click="toggle_simple_search"
-            class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-            aria-label="Collapse filters"
-          >
-            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-              <.icon name="hero-chevron-down" class="w-4 h-4" />
+          <% else %>
+            <%!-- Tabs Header --%>
+            <div class="flex border-b border-gray-200 dark:border-gray-700">
+              <button
+                type="button"
+                phx-click="toggle_simple_search"
+                class="px-3 py-3 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 transition-colors border-b-2 -mb-px border-transparent"
+                aria-label="Collapse filters"
+              >
+                <.icon name="hero-chevron-down" class="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                phx-click="toggle_search_mode"
+                class="px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px border-blue-500 text-blue-600 dark:text-blue-400"
+              >
+                Search
+              </button>
+              <button
+                type="button"
+                phx-click="toggle_search_mode"
+                class="px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+              >
+                Advanced Search
+              </button>
+              <div class="flex-1 cursor-pointer" phx-click="toggle_simple_search"></div>
             </div>
-            <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-              Filter HTTP exchanges with multiple criteria
-            </p>
-          </button>
 
+            <%!-- Content --%>
+            <div class="p-4">
           <.form
-            :if={!@simple_search_collapsed}
             for={@filter_form}
             phx-change="update_filters"
             phx-submit="search"
@@ -286,11 +289,67 @@
               </:left_content>
             </.reactive_filter_action_bar>
           </.form>
+            </div>
+          <% end %>
         </div>
       <% else %>
         <%!-- Advanced Search Component --%>
-        <div class="mb-6">
-          <.advanced_search query={@query_structure} collapsed={@advanced_search_collapsed}>
+        <div class={[
+          "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+          if(@advanced_search_collapsed, do: "px-3 py-1.5", else: "")
+        ]}>
+          <%= if @advanced_search_collapsed do %>
+            <%!-- Collapsed State --%>
+            <div class="flex items-center gap-2" phx-click="toggle_advanced_search">
+              <div class="flex items-center gap-1.5 flex-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1">
+                <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+                  <.icon name="hero-chevron-right" class="w-4 h-4" />
+                </div>
+                <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+                  Advanced Search
+                </h3>
+              </div>
+              <button
+                type="button"
+                phx-click="advanced_search"
+                class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
+                aria-label="Search"
+                onclick="event.stopPropagation()"
+              >
+                <.icon name="hero-magnifying-glass" class="w-4 h-4" />
+              </button>
+            </div>
+          <% else %>
+            <%!-- Tabs Header --%>
+            <div class="flex border-b border-gray-200 dark:border-gray-700">
+              <button
+                type="button"
+                phx-click="toggle_advanced_search"
+                class="px-3 py-3 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 transition-colors border-b-2 -mb-px border-transparent"
+                aria-label="Collapse advanced search"
+              >
+                <.icon name="hero-chevron-down" class="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                phx-click="toggle_search_mode"
+                class="px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+              >
+                Search
+              </button>
+              <button
+                type="button"
+                phx-click="toggle_search_mode"
+                class="px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px border-blue-500 text-blue-600 dark:text-blue-400"
+              >
+                Advanced Search
+              </button>
+              <div class="flex-1 cursor-pointer" phx-click="toggle_advanced_search"></div>
+            </div>
+
+            <%!-- Content --%>
+            <div class="p-4">
+          <.advanced_search query={@query_structure} collapsed={false}>
             <:action_buttons>
               <%= if @current_saved_search do %>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300 mr-2">
@@ -418,6 +477,8 @@
               </.form>
             </:time_range_filter>
           </.advanced_search>
+            </div>
+          <% end %>
         </div>
 
         <%!-- Save Search Dialog --%>
