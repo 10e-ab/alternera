@@ -7,10 +7,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch}
+  alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.AdvancedSearch
+  import ReactiveProxyWeb.Components.TimelineChart
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -122,6 +123,14 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:save_form, to_form(%{"name" => "", "description" => "", "shared" => "false"}))
       |> assign(:search_shared, false)
       |> assign(:show_test_details, false)
+      # Timeline assigns
+      |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
+      |> assign(:timeline_loading, false)
+      |> assign(:timeline_has_data, false)
+      |> assign(:timeline_total_count, 0)
+      |> assign(:timeline_resolution, nil)
+      |> assign(:timeline_bucket_duration, 60)
+      |> assign(:timeline_buckets, [])
       |> stream(:http_exchanges, [], reset: true)
 
     # Defer data loading to after mount completes
@@ -141,8 +150,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     new_search_mode = Map.get(params, "search_tab", "simple")
     search_mode_changed = new_search_mode != socket.assigns.search_mode
 
-    # Check for collapsed filters parameter change - each mode has independent state
-    # Simple and advanced search panels are separate, they don't share collapse state
+    # Check for timeline collapsed state change
+    new_timeline_collapsed = params["timeline_collapsed"] == "true"
+    timeline_collapsed_changed = new_timeline_collapsed != socket.assigns.timeline_collapsed
+
+    # Update timeline collapsed state if changed
+    socket =
+      if timeline_collapsed_changed do
+        assign(socket, :timeline_collapsed, new_timeline_collapsed)
+      else
+        socket
+      end
 
     # Load or update advanced query structure from URL
     new_query_structure =
@@ -961,6 +979,83 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, assign(socket, :advanced_search_collapsed, new_collapsed)}
   end
 
+  # Timeline event handlers
+
+  def handle_event("toggle_timeline", _params, socket) do
+    new_collapsed = !socket.assigns.timeline_collapsed
+    socket = assign(socket, :timeline_collapsed, new_collapsed)
+
+    # Load timeline data when expanding (if we have valid filters)
+    socket =
+      if !new_collapsed do
+        tenant_id = socket.assigns.current_tenant_id
+        date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
+
+        if tenant_id && date_range != {nil, nil} do
+          load_timeline_data(socket, tenant_id, date_range)
+        else
+          socket
+        end
+      else
+        # Clear timeline data when collapsing
+        socket
+        |> assign(:timeline_has_data, false)
+        |> assign(:timeline_loading, false)
+      end
+
+    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+  end
+
+  def handle_event("timeline_zoom", %{"from" => from_str, "to" => to_str}, socket) do
+    Logger.info("[Timeline] Zoom event: from=#{from_str}, to=#{to_str}")
+
+    # Parse the ISO8601 timestamps from the client
+    with {:ok, from, _} <- DateTime.from_iso8601(from_str),
+         {:ok, to, _} <- DateTime.from_iso8601(to_str) do
+      # Format dates for datetime-local inputs (YYYY-MM-DDTHH:MM:SS format)
+      # Convert from UTC to user's timezone since parse_datetime expects local time
+      timezone = socket.assigns.timezone
+      from_formatted = format_datetime_local(from, timezone)
+      to_formatted = format_datetime_local(to, timezone)
+
+      # Build URL params directly - don't update socket.assigns.filters here
+      # Let handle_params detect the change and trigger the search
+      existing_params = socket.assigns[:url_params] || %{}
+
+      new_params =
+        existing_params
+        |> Map.put("time_range", "custom")
+        |> Map.put("date_from", from_formatted)
+        |> Map.put("date_to", to_formatted)
+
+      path = build_uri_with_all_params("/search", new_params, %{})
+      Logger.info("[Timeline] Patching to: #{path}")
+      {:noreply, push_patch(socket, to: path)}
+    else
+      _ ->
+        Logger.error("[Timeline] Invalid zoom timestamps: from=#{from_str}, to=#{to_str}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("timeline_reset_zoom", _params, socket) do
+    # Reset to default time range (e.g., last 5 minutes)
+    filters =
+      socket.assigns.filters
+      |> Map.put("time_range", "5")
+      |> Map.put("date_from", "")
+      |> Map.put("date_to", "")
+
+    socket =
+      socket
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+
+    # Build new URL and patch
+    path = build_search_url(socket)
+    {:noreply, push_patch(socket, to: path)}
+  end
+
   def handle_event("advanced_search", _, socket) do
     Logger.info("[Search] Advanced search triggered")
 
@@ -1189,6 +1284,73 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, load_and_filter_data(socket)}
   end
 
+  # Handle progressive timeline loading
+  def handle_info({:load_timeline_batch, request, continuation, is_first}, socket) do
+    case Timeline.load_timeline_batch(request, continuation) do
+      {:ok, buckets, next_continuation} ->
+        # Send init event on first batch
+        socket =
+          if is_first do
+            resolution =
+              request.resolution || Timeline.calculate_resolution(request.from, request.to)
+
+            socket
+            |> push_event("timeline:init", %{
+              resolution: to_string(resolution),
+              bucket_duration_seconds: Timeline.bucket_duration_seconds(resolution),
+              from: DateTime.to_iso8601(request.from),
+              to: DateTime.to_iso8601(request.to),
+              theme: "dark"
+            })
+          else
+            socket
+          end
+
+        # Send data batch
+        socket =
+          socket
+          |> push_event("timeline:data", %{
+            buckets:
+              Enum.map(buckets, fn b ->
+                %{t: DateTime.to_iso8601(b.bucket_start), count: b.count}
+              end),
+            mode: if(is_first, do: "replace", else: "append"),
+            has_more: next_continuation != nil,
+            total_count: length(buckets)
+          })
+          |> assign(:timeline_has_data, socket.assigns.timeline_has_data || length(buckets) > 0)
+          |> assign(:timeline_buckets, socket.assigns.timeline_buckets ++ buckets)
+
+        # Load next batch if there's more data
+        if next_continuation do
+          send(self(), {:load_timeline_batch, request, next_continuation, false})
+          {:noreply, socket}
+        else
+          # Done loading
+          resolution =
+            request.resolution || Timeline.calculate_resolution(request.from, request.to)
+
+          {:noreply,
+           socket
+           |> assign(:timeline_loading, false)
+           |> assign(:timeline_resolution, resolution)
+           |> assign(:timeline_bucket_duration, Timeline.bucket_duration_seconds(resolution))}
+        end
+
+      {:error, error} ->
+        Logger.error("[Timeline] Failed to load timeline batch: #{inspect(error)}")
+
+        {:noreply,
+         socket
+         |> assign(:timeline_loading, false)
+         |> assign(:timeline_has_data, false)
+         |> push_event("timeline:error", %{
+           message: "Failed to load timeline",
+           code: "query_error"
+         })}
+    end
+  end
+
   # List of illegal/reserved headers that should never be set in tests
   @illegal_headers [
     "content-length",
@@ -1407,12 +1569,15 @@ defmodule ReactiveProxyWeb.SearchLive do
               advanced_query_with_date =
                 case date_range do
                   {from, to} when from != nil and to != nil ->
-                    Logger.debug(
-                      "[Search] Applying date range to advanced query: #{from} to #{to}"
+                    # Round up to_date to end of minute if seconds are 0
+                    to_rounded = round_up_to_end_of_minute(to)
+
+                    Logger.info(
+                      "[Search] Date range: from=#{inspect(from)} to_original=#{inspect(to)} to_rounded=#{inspect(to_rounded)}"
                     )
 
                     import Ash.Query
-                    filter(advanced_query, requested_at >= ^from and requested_at <= ^to)
+                    filter(advanced_query, requested_at >= ^from and requested_at <= ^to_rounded)
 
                   {nil, nil} ->
                     advanced_query
@@ -1524,6 +1689,16 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         true ->
           socket
+      end
+
+    # Load timeline data if we have a tenant and valid date range
+    socket =
+      if tenant_id && date_range != {nil, nil} && !socket.assigns.timeline_collapsed do
+        load_timeline_data(socket, tenant_id, date_range)
+      else
+        socket
+        |> assign(:timeline_has_data, false)
+        |> assign(:timeline_buckets, [])
       end
 
     socket
@@ -1992,11 +2167,19 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Parse datetime string from HTML datetime-local input
+  # Supports both formats: "YYYY-MM-DDTHH:MM" and "YYYY-MM-DDTHH:MM:SS"
   defp parse_datetime("", _timezone), do: nil
   defp parse_datetime(nil, _timezone), do: nil
 
   defp parse_datetime(datetime_str, timezone) do
-    case NaiveDateTime.from_iso8601(datetime_str <> ":00") do
+    # Try parsing with seconds first, then without
+    naive_result =
+      case NaiveDateTime.from_iso8601(datetime_str) do
+        {:ok, _} = result -> result
+        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
+      end
+
+    case naive_result do
       {:ok, naive_dt} ->
         # Convert from local timezone to UTC
         case DateTime.from_naive(naive_dt, timezone) do
@@ -2040,6 +2223,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     end)
     |> then(fn q ->
       if to_date do
+        # Round up to end of minute if seconds are 0
+        to_date = round_up_to_end_of_minute(to_date)
         # Use Ash filter macro syntax
         filter(q, requested_at <= ^to_date)
       else
@@ -2272,7 +2457,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     existing_params = socket.assigns[:url_params] || %{}
 
     params = %{
-      "search_tab" => socket.assigns.search_mode
+      "search_tab" => socket.assigns.search_mode,
+      "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed)
     }
 
     # Add advanced query structure if in advanced mode
@@ -2286,10 +2472,21 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     # Add time_range from filters if present
     params =
-      if socket.assigns.filters["time_range"] not in [nil, ""] do
-        Map.put(params, "time_range", socket.assigns.filters["time_range"])
-      else
-        params
+      case socket.assigns.filters["time_range"] do
+        nil ->
+          params
+
+        "" ->
+          params
+
+        "custom" ->
+          params
+          |> Map.put("time_range", "custom")
+          |> maybe_put("date_from", socket.assigns.filters["date_from"])
+          |> maybe_put("date_to", socket.assigns.filters["date_to"])
+
+        time_range ->
+          Map.put(params, "time_range", time_range)
       end
 
     # Remove advanced_query from existing params before merging
@@ -2375,4 +2572,105 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     assign(socket, :query_modified, query_modified?(socket))
   end
+
+  # Timeline functions
+
+  defp load_timeline_data(socket, tenant_id, {from, to}) do
+    # Start async progressive loading - don't block the search results
+    # Store the request params for the async handler
+    timeline_request = %{
+      tenant_id: tenant_id,
+      from: from,
+      to: to,
+      resolution: nil,
+      filters: build_timeline_filters(socket),
+      offset: 0,
+      limit: 50
+    }
+
+    # Send message to self to start loading timeline in background
+    send(self(), {:load_timeline_batch, timeline_request, nil, true})
+
+    socket
+    |> assign(:timeline_loading, true)
+    |> assign(:timeline_request, timeline_request)
+  end
+
+  defp build_timeline_filters(socket) do
+    # Build filters based on search mode
+    case socket.assigns.search_mode do
+      "advanced" ->
+        socket.assigns.query_structure
+
+      "simple" ->
+        # Convert simple filters to timeline filter format (status code only for now)
+        filters = socket.assigns.filters
+        conditions = []
+
+        conditions =
+          case filters["status"] do
+            "" -> conditions
+            nil -> conditions
+            status_filter -> parse_status_filter(status_filter, conditions)
+          end
+
+        if length(conditions) > 0 do
+          %{"conditions" => conditions}
+        else
+          nil
+        end
+    end
+  end
+
+  defp parse_status_filter("2xx", conditions),
+    do: [%{"field" => "status_code", "operator" => "gte", "value" => 200} | conditions]
+
+  defp parse_status_filter("3xx", conditions),
+    do: [%{"field" => "status_code", "operator" => "gte", "value" => 300} | conditions]
+
+  defp parse_status_filter("4xx", conditions),
+    do: [%{"field" => "status_code", "operator" => "gte", "value" => 400} | conditions]
+
+  defp parse_status_filter("5xx", conditions),
+    do: [%{"field" => "status_code", "operator" => "gte", "value" => 500} | conditions]
+
+  defp parse_status_filter(status, conditions) when is_binary(status) do
+    case Integer.parse(status) do
+      {code, _} -> [%{"field" => "status_code", "operator" => "eq", "value" => code} | conditions]
+      :error -> conditions
+    end
+  end
+
+  defp parse_status_filter(_, conditions), do: conditions
+
+  # Format DateTime for datetime-local HTML input (YYYY-MM-DDTHH:MM:SS)
+  # Note: HTML datetime-local input only supports minutes, but we store seconds
+  # for precision when zooming on the timeline
+  # Converts UTC to local timezone before formatting
+  defp format_datetime_local(%DateTime{} = dt, timezone) do
+    local_dt = DateTime.shift_zone!(dt, timezone)
+
+    local_dt
+    |> DateTime.truncate(:second)
+    |> Calendar.strftime("%Y-%m-%dT%H:%M:%S")
+  end
+
+  # Add key to map only if value is not nil or empty
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, _key, ""), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  # Round up datetime to end of minute (59 seconds, 999999 microseconds)
+  # Only if the input had no seconds (second == 0)
+  defp round_up_to_end_of_minute(%DateTime{second: 0, microsecond: {0, _}} = dt) do
+    # User entered time without seconds (e.g., 13:45) - round to end of minute
+    %{dt | second: 59, microsecond: {999_999, 6}}
+  end
+
+  defp round_up_to_end_of_minute(%DateTime{microsecond: {0, _}} = dt) do
+    # User entered time with seconds but no microseconds (e.g., 13:45:38) - round to end of second
+    %{dt | microsecond: {999_999, 6}}
+  end
+
+  defp round_up_to_end_of_minute(dt), do: dt
 end

@@ -22,6 +22,7 @@ import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
 import Sortable from "sortablejs";
+import TimelineChart from "./hooks/timeline_chart";
 
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
@@ -1566,6 +1567,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Dropdown: Dropdown,
     SortableConditions: SortableConditions,
     PrettifyJson: PrettifyJson,
+    TimelineChart: TimelineChart,
   },
 });
 // Show progress bar on live navigation and form submits
