@@ -347,8 +347,8 @@
 
             <%!-- Request Body Size Filter --%>
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                ⬆️ Request Size
+              <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5">
+                <.icon name="hero-arrow-up" class="w-3.5 h-3.5 text-blue-500" /> Request Size
               </label>
               <input
                 type="text"
@@ -357,7 +357,7 @@
                 value={@filters["request_body_size"] || ""}
                 placeholder=">100KB, <1MB, 500KB"
                 class={[
-                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+                  "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
                   if Map.get(@filter_errors, :request_body_size) do
                     "border-red-500 dark:border-red-500 focus:ring-red-500"
                   else
@@ -376,8 +376,8 @@
 
             <%!-- Response Body Size Filter --%>
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap">
-                ⬇️ Response Size
+              <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5">
+                <.icon name="hero-arrow-down" class="w-3.5 h-3.5 text-green-500" /> Response Size
               </label>
               <input
                 type="text"
@@ -386,7 +386,7 @@
                 value={@filters["response_body_size"] || ""}
                 placeholder=">100KB, <1MB, 500KB"
                 class={[
-                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+                  "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
                   if Map.get(@filter_errors, :response_body_size) do
                     "border-red-500 dark:border-red-500 focus:ring-red-500"
                   else
@@ -407,7 +407,11 @@
             <.reactive_filter_select
               label="Time Range"
               name="time_range"
-              value={to_string(@recorded_time_range)}
+              value={
+                if @recorded_time_range == :custom,
+                  do: "custom",
+                  else: to_string(@recorded_time_range)
+              }
               options={[
                 {"Last 5 minutes", "5"},
                 {"Last 15 minutes", "15"},
@@ -417,10 +421,29 @@
                 {"Last 24 hours", "1440"},
                 {"Last 7 days", "10080"},
                 {"Last 14 days", "20160"},
-                {"Last 30 days", "43200"}
+                {"Last 30 days", "43200"},
+                {"Custom Range", "custom"}
               ]}
               id="time-range-filter"
               phx-change="change_recorded_time_range"
+            />
+
+            <%!-- Custom Date Range Inputs --%>
+            <.reactive_filter_text_input
+              :if={@recorded_time_range == :custom}
+              label="From Date"
+              name="date_from"
+              value={@date_from}
+              type="datetime-local"
+              phx-change="change_date_range"
+            />
+            <.reactive_filter_text_input
+              :if={@recorded_time_range == :custom}
+              label="To Date"
+              name="date_to"
+              value={@date_to}
+              type="datetime-local"
+              phx-change="change_date_range"
             />
           </div>
 
@@ -527,6 +550,8 @@
           hosts_data={@hosts_data}
           hosts_loading={@hosts_loading}
           time_range={@time_range}
+          date_from={@date_from}
+          date_to={@date_to}
           streams={@streams}
           passthrough_hosts_stream={@streams.passthrough_hosts}
           paused={@paused}
@@ -544,6 +569,8 @@
           timezone={@timezone}
           tenant_id={@current_tenant_id}
           time_range={Map.get(assigns, :rules_time_range, 5)}
+          date_from={@date_from}
+          date_to={@date_to}
           page={Map.get(assigns, :rules_page, 1)}
           per_page={Map.get(assigns, :rules_per_page, 20)}
           total_count={Map.get(assigns, :rules_total_count, 0)}
@@ -741,8 +768,28 @@
                   <option value="10080" selected={@ws_time_range == 10080}>Last 7 days</option>
                   <option value="20160" selected={@ws_time_range == 20160}>Last 14 days</option>
                   <option value="43200" selected={@ws_time_range == 43200}>Last 30 days</option>
+                  <option value="custom" selected={@ws_time_range == :custom}>
+                    Custom Range
+                  </option>
                 </select>
               </div>
+              <%!-- Custom Date Range Inputs for WebSocket Sessions --%>
+              <.reactive_filter_text_input
+                :if={@ws_time_range == :custom}
+                label="From Date"
+                name="ws_date_from"
+                value={@date_from}
+                type="datetime-local"
+                phx-change="change_ws_date_range"
+              />
+              <.reactive_filter_text_input
+                :if={@ws_time_range == :custom}
+                label="To Date"
+                name="ws_date_to"
+                value={@date_to}
+                type="datetime-local"
+                phx-change="change_ws_date_range"
+              />
             </div>
             <%!-- Filter Actions --%>
             <div class="flex items-center justify-end gap-2 mt-4">
@@ -779,35 +826,32 @@
 
         <%!-- WebSocket Sessions Table --%>
         <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-          <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-              WebSocket Sessions
-            </h3>
-          </div>
-
           <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-              <thead class="bg-gray-50 dark:bg-gray-900">
+            <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+              <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
                 <tr>
-                  <th class="w-32 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Connected At
+                    <span class="text-[10px] text-gray-400 normal-case">
+                      ({get_timezone_abbreviation(@timezone)})
+                    </span>
                   </th>
-                  <th class="w-[32rem] px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     URL
                   </th>
-                  <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-40 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Status
                   </th>
-                  <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Upstream Host
                   </th>
-                  <th class="w-28 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Duration
                   </th>
-                  <th class="w-36 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-40 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Messages
                   </th>
-                  <th class="w-48 px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  <th class="w-40 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Bytes
                   </th>
                 </tr>
@@ -816,32 +860,35 @@
                 id="websocket-sessions-stream"
                 phx-update="stream"
                 phx-hook="RowExpander"
-                class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
               >
                 <tr
                   :for={{id, session} <- @streams.websocket_sessions}
                   id={id}
                   data-row-id={session.id}
-                  class="group transition-all duration-150 hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                  class={[
+                    "group transition-all duration-150",
+                    "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                  ]}
                 >
                   <td colspan="7" class="p-0">
-                    <!-- Main row content -->
+                    <!-- Main row content using table layout for perfect alignment -->
                     <div class="main-row-content table table-fixed w-full cursor-pointer">
-                      <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                      <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                         <%= if session.connected_at do %>
                           {format_timestamp(session.connected_at, @timezone)}
                         <% else %>
                           -
                         <% end %>
                       </div>
-                      <div class="table-cell w-[32rem] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                      <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
                         <div class="truncate">
                           <span class="cursor-help" title={session.upstream_url}>
                             {strip_query_params(session.upstream_url)}
                           </span>
                         </div>
                       </div>
-                      <div class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle">
+                      <div class="table-cell w-40 px-6 py-4 whitespace-nowrap align-middle">
                         <div class="flex items-center gap-2">
                           <%!-- Pulsing dot indicator for active sessions --%>
                           <span
@@ -885,23 +932,27 @@
                           </span>
                         </div>
                       </div>
-                      <div class="table-cell w-28 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-300 align-middle">
-                        {session.upstream_host}:{session.upstream_port}
+                      <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                        <div
+                          class="truncate"
+                          title={"#{session.upstream_host}:#{session.upstream_port}"}
+                        >
+                          {session.upstream_host}:{session.upstream_port}
+                        </div>
                       </div>
-                      <div class="table-cell w-28 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                      <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                         {format_duration(session)}
                       </div>
-                      <div class="table-cell w-36 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
-                        ↑ {session.messages_sent} / ↓ {session.messages_received}
+                      <div class="table-cell w-40 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                        ↑ {session.messages_sent} ↓ {session.messages_received}
                       </div>
-                      <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
-                        ↑ {format_bytes(session.bytes_sent)} / ↓ {format_bytes(
+                      <div class="table-cell w-40 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                        ↑ {format_bytes(session.bytes_sent)} ↓ {format_bytes(
                           session.bytes_received
                         )}
                       </div>
                     </div>
-                    
-<!-- Expanded details section -->
+                    <!-- Expanded details section -->
                     <div
                       class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
                       style="display: none;"
@@ -1249,7 +1300,7 @@
                 </label>
                 <select
                   name="ws_message_filters[direction]"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="all" selected={@ws_message_filters["direction"] == "all"}>
                     All
@@ -1276,7 +1327,7 @@
                 </label>
                 <select
                   name="ws_message_filters[message_type]"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="all" selected={@ws_message_filters["message_type"] == "all"}>
                     All
@@ -1312,7 +1363,7 @@
                   name="ws_message_filters[session_id]"
                   value={@ws_message_filters["session_id"] || ""}
                   placeholder="Search session..."
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
 
@@ -1326,7 +1377,7 @@
                   name="ws_message_filters[url]"
                   value={@ws_message_filters["url"] || ""}
                   placeholder="Search URL..."
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
 
@@ -1340,65 +1391,35 @@
                   name="ws_message_filters[payload]"
                   value={@ws_message_filters["payload"] || ""}
                   placeholder="Search payload..."
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
 
               <%!-- Size Min Filter --%>
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  <span class="inline-flex items-center">
-                    <svg
-                      class="w-3 h-3 mr-1"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M7 11l5-5m0 0l5 5m-5-5v12"
-                      />
-                    </svg>
-                    Size
-                  </span>
+                <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 h-5">
+                  <.icon name="hero-arrow-up" class="w-3.5 h-3.5 text-blue-500" /> Size
                 </label>
                 <input
                   type="text"
                   name="ws_message_filters[size_min]"
                   value={@ws_message_filters["size_min"] || ""}
                   placeholder=">100KB, <1MB"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
 
               <%!-- Size Max Filter --%>
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  <span class="inline-flex items-center">
-                    <svg
-                      class="w-3 h-3 mr-1"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M17 13l-5 5m0 0l-5-5m5 5V6"
-                      />
-                    </svg>
-                    Size
-                  </span>
+                <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 h-5">
+                  <.icon name="hero-arrow-down" class="w-3.5 h-3.5 text-green-500" /> Size
                 </label>
                 <input
                   type="text"
                   name="ws_message_filters[size_max]"
                   value={@ws_message_filters["size_max"] || ""}
                   placeholder=">100KB, <1MB"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
 
@@ -1409,7 +1430,7 @@
                 </label>
                 <select
                   name="ws_message_filters[time_range]"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="5" selected={@ws_message_filters["time_range"] == "5"}>
                     5 min
@@ -1438,8 +1459,27 @@
                   <option value="43200" selected={@ws_message_filters["time_range"] == "43200"}>
                     30 days
                   </option>
+                  <option value="custom" selected={@ws_message_filters["time_range"] == "custom"}>
+                    Custom
+                  </option>
                 </select>
               </div>
+
+              <%!-- Custom Date Range Inputs for WebSocket Messages --%>
+              <.reactive_filter_text_input
+                :if={@ws_message_filters["time_range"] == "custom"}
+                label="From"
+                name="ws_message_filters[date_from]"
+                value={@ws_message_filters["date_from"] || @date_from}
+                type="datetime-local"
+              />
+              <.reactive_filter_text_input
+                :if={@ws_message_filters["time_range"] == "custom"}
+                label="To"
+                name="ws_message_filters[date_to]"
+                value={@ws_message_filters["date_to"] || @date_to}
+                type="datetime-local"
+              />
             </div>
 
             <%!-- Showing count and buttons --%>
@@ -1580,32 +1620,7 @@
             phx-change="update_error_filters"
             id="error-filter-form"
           >
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
-              <%!-- Time Range Filter --%>
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Time Range
-                </label>
-                <select
-                  name="time_range"
-                  id="error-time-range-filter"
-                  phx-change="change_errors_time_range"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                >
-                  <option value="5" selected={@errors_time_range == 5}>Last 5 minutes</option>
-                  <option value="15" selected={@errors_time_range == 15}>Last 15 minutes</option>
-                  <option value="30" selected={@errors_time_range == 30}>Last 30 minutes</option>
-                  <option value="60" selected={@errors_time_range == 60}>Last hour</option>
-                  <option value="360" selected={@errors_time_range == 360}>Last 6 hours</option>
-                  <option value="1440" selected={@errors_time_range == 1440}>
-                    Last 24 hours
-                  </option>
-                  <option value="10080" selected={@errors_time_range == 10080}>
-                    Last 7 days
-                  </option>
-                </select>
-              </div>
-
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-8 gap-4">
               <%!-- Direction Filter --%>
               <div>
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -1614,7 +1629,7 @@
                 <select
                   name="error_filters[direction]"
                   id="error-direction-filter"
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="" selected={@error_filters["direction"] == ""}>All</option>
                   <option value="upstream" selected={@error_filters["direction"] == "upstream"}>
@@ -1639,7 +1654,7 @@
                   name="error_filters[host]"
                   value={@error_filters["host"] || ""}
                   placeholder="Search host..."
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
 
@@ -1653,9 +1668,55 @@
                   name="error_filters[message]"
                   value={@error_filters["message"] || ""}
                   placeholder="Search error message..."
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
               </div>
+
+              <%!-- Time Range Filter --%>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Time Range
+                </label>
+                <select
+                  name="time_range"
+                  id="error-time-range-filter"
+                  phx-change="change_errors_time_range"
+                  class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="5" selected={@errors_time_range == 5}>Last 5 minutes</option>
+                  <option value="15" selected={@errors_time_range == 15}>Last 15 minutes</option>
+                  <option value="30" selected={@errors_time_range == 30}>Last 30 minutes</option>
+                  <option value="60" selected={@errors_time_range == 60}>Last hour</option>
+                  <option value="360" selected={@errors_time_range == 360}>Last 6 hours</option>
+                  <option value="1440" selected={@errors_time_range == 1440}>
+                    Last 24 hours
+                  </option>
+                  <option value="10080" selected={@errors_time_range == 10080}>
+                    Last 7 days
+                  </option>
+                  <option value="custom" selected={@errors_time_range == :custom}>
+                    Custom Range
+                  </option>
+                </select>
+              </div>
+
+              <%!-- Custom Date Range Inputs for SSL Errors --%>
+              <.reactive_filter_text_input
+                :if={@errors_time_range == :custom}
+                label="From"
+                name="errors_date_from"
+                value={@date_from}
+                type="datetime-local"
+                phx-change="change_errors_date_range"
+              />
+              <.reactive_filter_text_input
+                :if={@errors_time_range == :custom}
+                label="To"
+                name="errors_date_to"
+                value={@date_to}
+                type="datetime-local"
+                phx-change="change_errors_date_range"
+              />
             </div>
 
             <div class="mt-4 flex justify-end items-center">

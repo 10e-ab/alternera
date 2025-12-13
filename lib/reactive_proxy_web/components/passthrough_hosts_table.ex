@@ -70,7 +70,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :loading, :boolean, default: false
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
-  attr :time_range, :integer, default: 5
+  attr :time_range, :any, default: 5
+  attr :date_from, :string, default: nil
+  attr :date_to, :string, default: nil
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
@@ -117,7 +119,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       </button>
 
       <form :if={!@filters_collapsed} phx-change="filter_hosts">
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
           <%!-- Host Filter --%>
           <.reactive_filter_text_input
             label="Host"
@@ -166,10 +168,30 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               {"Last 24 hours", "1440"},
               {"Last 7 days", "10080"},
               {"Last 14 days", "20160"},
-              {"Last 30 days", "43200"}
+              {"Last 30 days", "43200"},
+              {"Custom Range", "custom"}
             ]}
             id="time-range"
             phx-change="change_time_range"
+          />
+          <%!-- Custom Date Range Inputs --%>
+          <.reactive_filter_text_input
+            :if={@time_range == :custom or @time_range == "custom"}
+            label="From"
+            name="date_from"
+            type="datetime-local"
+            value={@date_from}
+            id="passthrough-date-from"
+            phx-change="change_passthrough_date_range"
+          />
+          <.reactive_filter_text_input
+            :if={@time_range == :custom or @time_range == "custom"}
+            label="To"
+            name="date_to"
+            type="datetime-local"
+            value={@date_to}
+            id="passthrough-date-to"
+            phx-change="change_passthrough_date_range"
           />
         </div>
 
@@ -204,29 +226,22 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       </form>
     </div>
 
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
-      <%!-- Header with title --%>
-      <div class="p-6 border-b border-gray-200 dark:border-gray-700">
-        <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-          All Passthrough Hosts
-          <span :if={@hosts_data} class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
-            ({@hosts_data.total_count} total)
-          </span>
-        </h3>
-      </div>
-
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
       <%!-- Table --%>
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-50 dark:bg-gray-900">
+        <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+          <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <th scope="col" class="px-6 py-3 text-left">
+              <th class="w-56 px-6 py-3 text-left">
                 <button
                   phx-click="sort_hosts"
                   phx-value-field="last_accessed"
-                  class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
+                  class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider flex items-center hover:text-gray-900 dark:hover:text-white"
                 >
                   Last Accessed
+                  <span class="text-[10px] text-gray-400 normal-case">
+                    ({get_timezone_abbreviation(@timezone)})
+                  </span>
                   <.sort_indicator
                     field="last_accessed"
                     current_sort={@hosts_data[:sort_by]}
@@ -234,11 +249,11 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   />
                 </button>
               </th>
-              <th scope="col" class="px-6 py-3 text-left">
+              <th class="min-w-0 px-6 py-3 text-left">
                 <button
                   phx-click="sort_hosts"
                   phx-value-field="name"
-                  class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center hover:text-gray-700 dark:hover:text-gray-200"
+                  class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider flex items-center hover:text-gray-900 dark:hover:text-white"
                 >
                   Host
                   <.sort_indicator
@@ -248,37 +263,36 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   />
                 </button>
               </th>
-              <th scope="col" class="px-6 py-3 text-left">
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              <th class="w-32 px-6 py-3 text-left">
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Type
                 </span>
               </th>
-              <th scope="col" class="px-6 py-3 text-left">
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              <th class="w-32 px-6 py-3 text-left">
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Connections
                 </span>
               </th>
-              <th scope="col" class="px-6 py-3 text-left">
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              <th class="w-32 px-6 py-3 text-left">
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Requests
                 </span>
               </th>
-              <th scope="col" class="px-6 py-3 text-left">
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              <th class="w-48 px-6 py-3 text-left">
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Traffic
                 </span>
               </th>
-              <th scope="col" class="px-6 py-3 text-left">
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Fallback Rate
+              <th class="w-32 px-6 py-3 text-left">
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Fallbacks
                 </span>
               </th>
               <th
                 :if={@recording_mode == :record_selected}
-                scope="col"
-                class="px-6 py-3 text-right"
+                class="w-32 px-6 py-3 text-right"
               >
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Actions
                 </span>
               </th>
@@ -287,7 +301,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           <tbody
             id="passthrough-hosts-table"
             phx-update="stream"
-            class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+            class="bg-white dark:bg-gray-800"
           >
             <tr
               :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
@@ -317,15 +331,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               id={id}
               class="hover:bg-gray-50 dark:hover:bg-gray-700"
             >
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="text-sm text-gray-900 dark:text-white">
+              <td class="px-6 py-3 whitespace-nowrap">
+                <div class="text-sm text-gray-600 dark:text-gray-300">
                   {format_timestamp(host.last_seen, @timezone)}
                 </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400">
-                  {time_ago(host.last_seen)}
-                </div>
               </td>
-              <td class="px-6 py-4 whitespace-nowrap">
+              <td class="px-6 py-3 whitespace-nowrap">
                 <div
                   class="text-sm font-medium text-gray-900 dark:text-white max-w-xs overflow-hidden text-ellipsis"
                   title={host.host}
@@ -333,30 +344,31 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   {host.host}
                 </div>
               </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="flex gap-1">
-                  <span :for={type <- host.types} class={type_badge_class(type)}>
-                    {format_type(type)}
-                  </span>
+              <td class="px-6 py-3 whitespace-nowrap align-middle">
+                <div class="flex gap-1 items-center min-h-[20px]">
+                  <%= for type <- Enum.reject(host.types, &is_nil_or_empty?/1) do %>
+                    <span key={type} class={type_badge_class(type)}>
+                      {format_type(type)}
+                    </span>
+                  <% end %>
                 </div>
               </td>
-              <td class="px-6 py-4 whitespace-nowrap">
+              <td class="px-6 py-3 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
                   {format_count(Map.get(host, :connection_count, 0))}
                 </div>
               </td>
-              <td class="px-6 py-4 whitespace-nowrap">
+              <td class="px-6 py-3 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
                   {format_count(Map.get(host, :request_count, 0))}
                 </div>
               </td>
-              <td class="px-6 py-4 whitespace-nowrap">
+              <td class="px-6 py-3 whitespace-nowrap">
                 <div class="text-sm text-gray-900 dark:text-white">
-                  <div>↑ {format_bytes(host.bytes_sent)}</div>
-                  <div>↓ {format_bytes(host.bytes_received)}</div>
+                  ↑ {format_bytes(host.bytes_sent)} ↓ {format_bytes(host.bytes_received)}
                 </div>
               </td>
-              <td class="px-6 py-4 whitespace-nowrap">
+              <td class="px-6 py-3 whitespace-nowrap">
                 <div
                   :if={host.fallback_rate && host.fallback_rate > 0}
                   class={fallback_rate_class(host.fallback_rate)}
@@ -609,6 +621,24 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp format_type(:https_fallback), do: "Fallback"
   defp format_type(:http_passthrough), do: "HTTP"
   defp format_type(type), do: to_string(type)
+
+  defp is_nil_or_empty?(nil), do: true
+  defp is_nil_or_empty?(""), do: true
+  defp is_nil_or_empty?(_), do: false
+
+  defp get_timezone_abbreviation(timezone) do
+    case DateTime.now(timezone) do
+      {:ok, datetime} ->
+        Calendar.strftime(datetime, "%Z")
+
+      {:error, _} ->
+        # Fallback to extracting city name if timezone lookup fails
+        timezone
+        |> String.split("/")
+        |> List.last()
+        |> String.replace("_", " ")
+    end
+  end
 
   defp format_count(0), do: "-"
   defp format_count(nil), do: "-"

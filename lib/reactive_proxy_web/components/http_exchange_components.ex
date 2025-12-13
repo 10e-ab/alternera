@@ -195,7 +195,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <tr>
               <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Timestamp
-                <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
+                <span class="text-[10px] text-gray-400 normal-case">
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
               </th>
@@ -1695,22 +1695,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_file_size(_), do: "0 bytes"
 
-  defp get_timezone_abbreviation("America/New_York"), do: "EST/EDT"
-  defp get_timezone_abbreviation("America/Chicago"), do: "CST/CDT"
-  defp get_timezone_abbreviation("America/Denver"), do: "MST/MDT"
-  defp get_timezone_abbreviation("America/Los_Angeles"), do: "PST/PDT"
-  defp get_timezone_abbreviation("Europe/London"), do: "GMT/BST"
-  defp get_timezone_abbreviation("Europe/Paris"), do: "CET/CEST"
-  defp get_timezone_abbreviation("Asia/Tokyo"), do: "JST"
-  defp get_timezone_abbreviation("Australia/Sydney"), do: "AEDT/AEST"
-  defp get_timezone_abbreviation("UTC"), do: "UTC"
+  defp get_timezone_abbreviation(timezone) do
+    case DateTime.now(timezone) do
+      {:ok, datetime} ->
+        Calendar.strftime(datetime, "%Z")
 
-  defp get_timezone_abbreviation(tz) do
-    # Extract the city name as a fallback
-    tz
-    |> String.split("/")
-    |> List.last()
-    |> String.replace("_", " ")
+      {:error, _} ->
+        # Fallback to extracting city name if timezone lookup fails
+        timezone
+        |> String.split("/")
+        |> List.last()
+        |> String.replace("_", " ")
+    end
   end
 
   defp mask_sensitive_data_with_list(data, true, mask_list, :headers) when is_map(data) do
@@ -2599,7 +2595,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :tenant_id, :string, default: nil
-  attr :time_range, :integer, default: 5
+  attr :time_range, :any, default: 5
+  attr :date_from, :string, default: nil
+  attr :date_to, :string, default: nil
   attr :expanded_rules, :any, default: MapSet.new()
   attr :page, :integer, default: 1
   attr :per_page, :integer, default: 20
@@ -2818,7 +2816,41 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <option value="360" selected={@time_range == 360}>Last 6 hours</option>
                 <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
                 <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
+                <option value="custom" selected={@time_range == :custom or @time_range == "custom"}>
+                  Custom Range
+                </option>
               </select>
+            </div>
+          </div>
+
+          <%!-- Custom Date Range Inputs --%>
+          <div
+            :if={@time_range == :custom or @time_range == "custom"}
+            class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4"
+          >
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                From
+              </label>
+              <input
+                type="datetime-local"
+                name="date_from"
+                value={@date_from}
+                phx-change="change_rules_date_range"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                To
+              </label>
+              <input
+                type="datetime-local"
+                name="date_to"
+                value={@date_to}
+                phx-change="change_rules_date_range"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
             </div>
           </div>
 
@@ -2867,41 +2899,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
       <%!-- Rules Table --%>
       <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-        <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-            Applied Routing Rules
-          </h3>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            Real-time stream of routing rule applications
-          </p>
-        </div>
-
         <div class="overflow-x-auto">
-          <table class="w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-100 dark:bg-gray-700/90">
+          <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+            <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
               <tr>
-                <th class="w-48 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Timestamp
-                  <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
+                  <span class="text-[10px] text-gray-400 normal-case">
                     ({get_timezone_abbreviation(@timezone)})
                   </span>
                 </th>
-                <th class="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Rule
                 </th>
-                <th class="w-48 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Host
                 </th>
-                <th class="w-24 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Method
                 </th>
-                <th class="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Path
                 </th>
-                <th class="w-32 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Status
                 </th>
-                <th class="w-24 px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Duration
                 </th>
               </tr>
@@ -2926,33 +2949,33 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   )
                 ]}
               >
-                <td colspan="8" class="p-0">
+                <td colspan="7" class="p-0">
                   <!-- Main row content using table layout for perfect alignment -->
                   <div class="main-row-content table table-fixed w-full cursor-pointer">
-                    <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                    <div class="table-cell w-48 px-6 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
                       {format_timestamp(execution.inserted_at, @timezone)}
                     </div>
-                    <div class="table-cell px-4 py-4 text-sm text-gray-900 dark:text-white align-middle">
+                    <div class="table-cell px-6 py-3 text-sm text-gray-900 dark:text-white align-middle">
                       <div class="truncate">
                         <span class="font-medium" title={get_rule_name(execution)}>
                           {get_rule_name(execution)}
                         </span>
                       </div>
                     </div>
-                    <div class="table-cell w-48 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="table-cell w-48 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white font-mono align-middle">
                       <div class="truncate">
                         {get_host_from_url(execution.original_url)}
                       </div>
                     </div>
-                    <div class="table-cell w-24 px-4 py-4 whitespace-nowrap align-middle">
+                    <div class="table-cell w-24 px-6 py-3 whitespace-nowrap align-middle">
                       <.method_badge method={execution.method || "GET"} />
                     </div>
-                    <div class="table-cell px-4 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="table-cell px-6 py-3 text-sm text-gray-900 dark:text-white font-mono align-middle">
                       <div class="truncate" title={get_path_from_url(execution.original_url)}>
                         {get_path_from_url(execution.original_url)}
                       </div>
                     </div>
-                    <div class="table-cell w-32 px-4 py-4 whitespace-nowrap align-middle">
+                    <div class="table-cell w-32 px-6 py-3 whitespace-nowrap align-middle">
                       <span
                         :if={execution.success}
                         class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
@@ -2967,7 +2990,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
                       </span>
                     </div>
-                    <div class="table-cell w-24 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <div class="table-cell w-24 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
                       <span :if={execution.execution_time_ms}>
                         {Float.round(execution.execution_time_ms, 2)}ms
                       </span>

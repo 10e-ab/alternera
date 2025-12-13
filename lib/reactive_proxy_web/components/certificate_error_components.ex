@@ -20,7 +20,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
             <tr>
               <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Timestamp
-                <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
+                <span class="text-[10px] text-gray-400 normal-case">
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
               </th>
@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
             id="certificate-errors"
             phx-update="stream"
             phx-hook="RowExpander"
-            class="divide-y divide-gray-200 dark:divide-gray-700"
+            class="bg-white dark:bg-gray-800"
           >
             <tr
               :for={{id, error} <- @stream}
@@ -400,17 +400,16 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
   end
 
   defp get_timezone_abbreviation(timezone) do
-    case timezone do
-      "America/New_York" -> "EST/EDT"
-      "America/Chicago" -> "CST/CDT"
-      "America/Denver" -> "MST/MDT"
-      "America/Los_Angeles" -> "PST/PDT"
-      "Europe/London" -> "GMT/BST"
-      "Europe/Paris" -> "CET/CEST"
-      "Asia/Tokyo" -> "JST"
-      "Australia/Sydney" -> "AEST/AEDT"
-      "UTC" -> "UTC"
-      _ -> timezone
+    case DateTime.now(timezone) do
+      {:ok, datetime} ->
+        Calendar.strftime(datetime, "%Z")
+
+      {:error, _} ->
+        # Fallback to extracting city name if timezone lookup fails
+        timezone
+        |> String.split("/")
+        |> List.last()
+        |> String.replace("_", " ")
     end
   end
 end
