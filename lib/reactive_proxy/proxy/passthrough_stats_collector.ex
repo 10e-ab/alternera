@@ -877,19 +877,29 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host_filter = Keyword.get(opts, :host_filter, "")
     protocol_filter = Keyword.get(opts, :protocol_filter, "")
     reason_filter = Keyword.get(opts, :reason_filter, "")
-    # Default 5 minutes
-    time_range = Keyword.get(opts, :time_range, 5)
+
+    # Check if custom date range is provided
+    from_date = Keyword.get(opts, :from_date)
+    to_date = Keyword.get(opts, :to_date)
 
     # Calculate time boundaries
-    now = DateTime.utc_now()
-    start_time = DateTime.add(now, -time_range * 60, :second)
+    {start_time, end_time} =
+      if from_date && to_date do
+        # Use custom date range
+        {from_date, to_date}
+      else
+        # Use time_range in minutes (default 5 minutes)
+        time_range = Keyword.get(opts, :time_range, 5)
+        now = DateTime.utc_now()
+        {DateTime.add(now, -time_range * 60, :second), now}
+      end
 
     # Get current hosts from ETS within time range
-    current_hosts = get_current_hosts_from_ets_with_time_range(tenant_id, start_time, now)
+    current_hosts = get_current_hosts_from_ets_with_time_range(tenant_id, start_time, end_time)
 
     # Get historical hosts from database within time range
     historical_hosts =
-      get_historical_hosts_from_db_with_time_range(tenant_id, start_time, now, reason_filter)
+      get_historical_hosts_from_db_with_time_range(tenant_id, start_time, end_time, reason_filter)
 
     # Merge current and historical data
     all_hosts = merge_host_data(current_hosts, historical_hosts)

@@ -1,7 +1,8 @@
 # TODO List
 
 ## UI/Frontend
-- [ ] When we have a custom date range in the monitor page, we should filter the broadcasted messages to only show messages in that range
+- [x] When we have a custom date range in the monitor page, we should filter the broadcasted messages to only show messages in that range
+- [ ] The include/exclude buttons in Exchange details should not be visible in the monitor page or in the "simple search" mode
 
 ### High Priority
 

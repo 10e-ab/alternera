@@ -673,28 +673,95 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             per_page: socket.assigns.errors_per_page
           )
 
+        socket =
+          socket
+          |> assign(:time_range, new_time_range)
+          |> assign(:recorded_time_range, new_time_range)
+          |> assign(:date_from, new_date_from)
+          |> assign(:date_to, new_date_to)
+          |> assign(:rules_time_range, new_time_range)
+          |> assign(:ws_time_range, new_time_range)
+          |> assign(:errors_time_range, new_time_range)
+          |> assign(:ws_message_filters, updated_ws_message_filters)
+          |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
+          |> assign(:url_params, url_params)
+          |> assign(:current_uri, current_uri)
+          |> assign(:return_to, current_uri)
+          |> assign(:recorded_page, 1)
+          |> assign(:recorded_total_count, total_count)
+          |> stream(:http_exchanges, filtered_exchanges, reset: true)
+          |> assign(:displayed_count, length(filtered_exchanges))
+          |> assign(:total_count, total_count)
+          |> assign(:errors_page, 1)
+          |> assign(:errors_total_count, error_total_count)
+          |> stream(:error_exchanges, errors, reset: true)
+          |> assign(:errors_displayed_count, length(errors))
+
+        # Reload data for other tabs based on active tab
+        socket =
+          case socket.assigns.active_tab do
+            "passthrough" ->
+              # Reload passthrough stats and hosts
+              if socket.assigns.current_tenant_id do
+                time_range_minutes =
+                  if new_time_range == :custom do
+                    if from_date && to_date do
+                      DateTime.diff(to_date, from_date, :minute)
+                    else
+                      5
+                    end
+                  else
+                    new_time_range
+                  end
+
+                stats =
+                  PassthroughStatsCollector.get_stats_for_time_range(
+                    socket.assigns.current_tenant_id,
+                    time_range_minutes
+                  )
+
+                send(self(), :load_hosts_data)
+
+                socket
+                |> assign(:passthrough_stats, stats)
+                |> assign(:hosts_loading, true)
+              else
+                socket
+              end
+
+            "applied_rules" ->
+              # Reload rule executions
+              if socket.assigns.current_tenant_id do
+                load_rule_executions(socket)
+              else
+                socket
+              end
+
+            "websocket" ->
+              # Reload WebSocket sessions
+              if socket.assigns.current_tenant_id do
+                load_websocket_data(socket)
+              else
+                socket
+              end
+
+            "websocket_messages" ->
+              # Reload WebSocket messages
+              if socket.assigns.current_tenant_id do
+                load_websocket_messages(
+                  socket,
+                  socket.assigns.ws_message_filters,
+                  socket.assigns.current_user
+                )
+              else
+                socket
+              end
+
+            _ ->
+              socket
+          end
+
         socket
-        |> assign(:time_range, new_time_range)
-        |> assign(:recorded_time_range, new_time_range)
-        |> assign(:date_from, new_date_from)
-        |> assign(:date_to, new_date_to)
-        |> assign(:rules_time_range, new_time_range)
-        |> assign(:ws_time_range, new_time_range)
-        |> assign(:errors_time_range, new_time_range)
-        |> assign(:ws_message_filters, updated_ws_message_filters)
-        |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:return_to, current_uri)
-        |> assign(:recorded_page, 1)
-        |> assign(:recorded_total_count, total_count)
-        |> stream(:http_exchanges, filtered_exchanges, reset: true)
-        |> assign(:displayed_count, length(filtered_exchanges))
-        |> assign(:total_count, total_count)
-        |> assign(:errors_page, 1)
-        |> assign(:errors_total_count, error_total_count)
-        |> stream(:error_exchanges, errors, reset: true)
-        |> assign(:errors_displayed_count, length(errors))
       else
         socket
       end
@@ -1106,7 +1173,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               expanded: false
             }
 
-            passes_filter = passes_all_filters(new_exchange, socket.assigns.filters)
+            # Calculate date range for filtering
+            date_range =
+              calculate_date_range(
+                socket.assigns.recorded_time_range,
+                socket.assigns.date_from,
+                socket.assigns.date_to,
+                socket.assigns.timezone
+              )
+
+            passes_filter = passes_all_filters(new_exchange, socket.assigns.filters, date_range)
 
             require Logger
 
@@ -1172,7 +1248,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             exchange
             |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
 
-          if passes_all_filters(updated_exchange, socket.assigns.filters) do
+          # Calculate date range for filtering
+          date_range =
+            calculate_date_range(
+              socket.assigns.recorded_time_range,
+              socket.assigns.date_from,
+              socket.assigns.date_to,
+              socket.assigns.timezone
+            )
+
+          if passes_all_filters(updated_exchange, socket.assigns.filters, date_range) do
             # First, remove the temporary request if it exists
             socket =
               socket
@@ -1332,11 +1417,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
           )
 
+        # Calculate date range for filtering
+        date_range =
+          calculate_date_range(
+            socket.assigns.time_range,
+            socket.assigns.date_from,
+            socket.assigns.date_to,
+            socket.assigns.timezone
+          )
+
         # Check if host passes filters before streaming
         host_filter = Map.get(socket.assigns.hosts_data, :host_filter, "")
         protocol_filter = Map.get(socket.assigns.hosts_data, :protocol_filter, "")
 
-        if passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter) do
+        if passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter, date_range) do
           socket = stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
           {:noreply, socket}
         else
@@ -1356,36 +1450,45 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       protocol_filter = Map.get(current_hosts_data, :protocol_filter, "")
       reason_filter = Map.get(current_hosts_data, :reason_filter, "")
 
-      # Calculate time_range_minutes for custom date ranges
-      time_range_minutes =
-        if socket.assigns.time_range == :custom do
-          {from_date, to_date} =
-            calculate_date_range(
-              :custom,
-              socket.assigns[:date_from],
-              socket.assigns[:date_to],
-              socket.assigns[:timezone] || "UTC"
-            )
+      # Calculate date range for queries
+      {from_date, to_date} =
+        calculate_date_range(
+          socket.assigns.time_range,
+          socket.assigns[:date_from],
+          socket.assigns[:date_to],
+          socket.assigns[:timezone] || "UTC"
+        )
 
-          if from_date && to_date do
-            DateTime.diff(to_date, from_date, :minute)
-          else
-            5
-          end
+      # Build opts - use from_date/to_date if available, otherwise use time_range in minutes
+      opts =
+        if from_date && to_date do
+          [
+            page: socket.assigns.hosts_page,
+            per_page: socket.assigns.hosts_per_page,
+            sort_by: socket.assigns.hosts_sort_by,
+            sort_order: socket.assigns.hosts_sort_order,
+            host_filter: host_filter,
+            protocol_filter: protocol_filter,
+            reason_filter: reason_filter,
+            from_date: from_date,
+            to_date: to_date
+          ]
         else
-          socket.assigns.time_range
-        end
+          # Fallback to time_range in minutes
+          time_range_minutes =
+            if is_integer(socket.assigns.time_range), do: socket.assigns.time_range, else: 5
 
-      opts = [
-        page: socket.assigns.hosts_page,
-        per_page: socket.assigns.hosts_per_page,
-        sort_by: socket.assigns.hosts_sort_by,
-        sort_order: socket.assigns.hosts_sort_order,
-        host_filter: host_filter,
-        protocol_filter: protocol_filter,
-        reason_filter: reason_filter,
-        time_range: time_range_minutes
-      ]
+          [
+            page: socket.assigns.hosts_page,
+            per_page: socket.assigns.hosts_per_page,
+            sort_by: socket.assigns.hosts_sort_by,
+            sort_order: socket.assigns.hosts_sort_order,
+            host_filter: host_filter,
+            protocol_filter: protocol_filter,
+            reason_filter: reason_filter,
+            time_range: time_range_minutes
+          ]
+        end
 
       hosts_data = PassthroughStatsCollector.get_all_hosts(socket.assigns.current_tenant_id, opts)
 
@@ -1451,8 +1554,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 execution
             end
 
+          # Calculate date range for filtering
+          date_range =
+            calculate_date_range(
+              socket.assigns.rules_time_range,
+              socket.assigns.date_from,
+              socket.assigns.date_to,
+              socket.assigns.timezone
+            )
+
           # Check if execution passes filters before streaming
-          if rule_execution_passes_filters?(execution_with_rule, socket.assigns.rules_filters) do
+          if rule_execution_passes_filters?(
+               execution_with_rule,
+               socket.assigns.rules_filters,
+               date_range
+             ) do
             socket =
               socket
               |> stream_insert(:rule_executions, execution_with_rule, at: 0, limit: 100)
@@ -1559,12 +1675,31 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           # Check if message matches current filters
           filters = socket.assigns.ws_message_filters
 
+          # Calculate date range from ws_message_filters time_range
+          ws_time_range = parse_time_range(filters["time_range"], 5)
+
+          date_range =
+            calculate_date_range(
+              ws_time_range,
+              filters["date_from"] || socket.assigns.date_from,
+              filters["date_to"] || socket.assigns.date_to,
+              socket.assigns.timezone
+            )
+
+          # Check if we need to filter by date range
+          has_date_filter =
+            case date_range do
+              {from_date, to_date} when not is_nil(from_date) or not is_nil(to_date) -> true
+              _ -> false
+            end
+
           # Simple check - if filters are active, skip real-time updates
           # User can refresh to see new messages with filters applied
           if filters["direction"] == "all" and filters["message_type"] == "all" and
                (!filters["session_id"] or filters["session_id"] == "") and
                (!filters["url"] or filters["url"] == "") and
-               (!filters["payload"] or filters["payload"] == "") do
+               (!filters["payload"] or filters["payload"] == "") and
+               !has_date_filter do
             # IMPORTANT: Load with tenant context to verify message belongs to current tenant
             # If message belongs to different tenant, Ash.get will fail and we skip it
             case ReactiveProxy.Proxy.WebSocketMessage
@@ -1614,8 +1749,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = update(socket, :new_errors_count, &(&1 + 1))
           {:noreply, socket}
         else
+          # Calculate date range for filtering
+          date_range =
+            calculate_date_range(
+              socket.assigns.errors_time_range,
+              socket.assigns.date_from,
+              socket.assigns.date_to,
+              socket.assigns.timezone
+            )
+
           # Check if error passes filters before streaming
-          if ssl_error_passes_filters?(error, socket.assigns.error_filters) do
+          if ssl_error_passes_filters?(error, socket.assigns.error_filters, date_range) do
             socket =
               socket
               |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
@@ -6414,6 +6558,43 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  # Filter by date range (for custom time range filtering of broadcasted messages)
+  defp filter_by_date_range(exchanges, nil), do: exchanges
+  defp filter_by_date_range(exchanges, {nil, nil}), do: exchanges
+
+  defp filter_by_date_range(exchanges, {from_date, to_date}) do
+    Enum.filter(exchanges, fn exchange ->
+      # Get the timestamp from the exchange
+      timestamp =
+        Map.get(exchange, :requested_at) ||
+          Map.get(exchange, :timestamp) ||
+          Map.get(exchange, :created_at)
+
+      cond do
+        is_nil(timestamp) ->
+          # If no timestamp, allow the message through
+          true
+
+        from_date && to_date ->
+          # Both dates provided - check if timestamp is within range
+          DateTime.compare(timestamp, from_date) in [:gt, :eq] &&
+            DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+        from_date ->
+          # Only from_date provided
+          DateTime.compare(timestamp, from_date) in [:gt, :eq]
+
+        to_date ->
+          # Only to_date provided
+          DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+        true ->
+          # No valid date range
+          true
+      end
+    end)
+  end
+
   # Parse size filter input like ">100KB", "<1MB", "500KB"
   defp parse_size_filter(input) when is_binary(input) do
     input = String.trim(input)
@@ -6881,12 +7062,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Check if an SSL error passes all filters (for broadcast filtering)
-  defp ssl_error_passes_filters?(error, filters) do
+  defp ssl_error_passes_filters?(error, filters, date_range) do
     host_match = ssl_error_host_matches?(error, filters["host"])
     message_match = ssl_error_message_matches?(error, filters["message"])
     direction_match = ssl_error_direction_matches?(error, filters["direction"])
+    date_match = ssl_error_date_matches?(error, date_range)
 
-    host_match and message_match and direction_match
+    host_match and message_match and direction_match and date_match
   end
 
   defp ssl_error_host_matches?(_error, nil), do: true
@@ -6920,15 +7102,47 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp ssl_error_direction_matches?(_error, _invalid), do: true
 
+  defp ssl_error_date_matches?(_error, nil), do: true
+  defp ssl_error_date_matches?(_error, {nil, nil}), do: true
+
+  defp ssl_error_date_matches?(error, {from_date, to_date}) do
+    # Get the timestamp from the error
+    timestamp = Map.get(error, :created_at) || Map.get(error, :timestamp)
+
+    cond do
+      is_nil(timestamp) ->
+        # If no timestamp, allow the error through
+        true
+
+      from_date && to_date ->
+        # Both dates provided - check if timestamp is within range
+        DateTime.compare(timestamp, from_date) in [:gt, :eq] &&
+          DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+      from_date ->
+        # Only from_date provided
+        DateTime.compare(timestamp, from_date) in [:gt, :eq]
+
+      to_date ->
+        # Only to_date provided
+        DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+      true ->
+        # No valid date range
+        true
+    end
+  end
+
   # Check if a rule execution passes all filters (for broadcast filtering)
-  defp rule_execution_passes_filters?(execution, filters) do
+  defp rule_execution_passes_filters?(execution, filters, date_range) do
     rule_name_match = rule_execution_name_matches?(execution, filters["rule_name"])
     host_match = rule_execution_host_matches?(execution, filters["host"])
     method_match = rule_execution_method_matches?(execution, filters["method"])
     status_match = rule_execution_status_matches?(execution, filters["status"])
     path_match = rule_execution_path_matches?(execution, filters["path"])
+    date_match = rule_execution_date_matches?(execution, date_range)
 
-    rule_name_match and host_match and method_match and status_match and path_match
+    rule_name_match and host_match and method_match and status_match and path_match and date_match
   end
 
   defp rule_execution_name_matches?(_execution, nil), do: true
@@ -6986,12 +7200,44 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     String.contains?(String.downcase(original_url), String.downcase(path_filter))
   end
 
+  defp rule_execution_date_matches?(_execution, nil), do: true
+  defp rule_execution_date_matches?(_execution, {nil, nil}), do: true
+
+  defp rule_execution_date_matches?(execution, {from_date, to_date}) do
+    # Get the timestamp from the execution
+    timestamp = Map.get(execution, :created_at) || Map.get(execution, :timestamp)
+
+    cond do
+      is_nil(timestamp) ->
+        # If no timestamp, allow the execution through
+        true
+
+      from_date && to_date ->
+        # Both dates provided - check if timestamp is within range
+        DateTime.compare(timestamp, from_date) in [:gt, :eq] &&
+          DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+      from_date ->
+        # Only from_date provided
+        DateTime.compare(timestamp, from_date) in [:gt, :eq]
+
+      to_date ->
+        # Only to_date provided
+        DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+      true ->
+        # No valid date range
+        true
+    end
+  end
+
   # Check if a passthrough host passes all filters (for broadcast filtering)
-  defp passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter) do
+  defp passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter, date_range) do
     host_match = passthrough_host_matches?(host_entry, host_filter)
     protocol_match = passthrough_protocol_matches?(host_entry, protocol_filter)
+    date_match = passthrough_host_date_matches?(host_entry, date_range)
 
-    host_match and protocol_match
+    host_match and protocol_match and date_match
   end
 
   defp passthrough_host_matches?(_host_entry, nil), do: true
@@ -7017,6 +7263,37 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         :https_passthrough in types or :https_fallback in types
 
       _ ->
+        true
+    end
+  end
+
+  defp passthrough_host_date_matches?(_host_entry, nil), do: true
+  defp passthrough_host_date_matches?(_host_entry, {nil, nil}), do: true
+
+  defp passthrough_host_date_matches?(host_entry, {from_date, to_date}) do
+    # Get the timestamp from the host entry (last_seen)
+    timestamp = Map.get(host_entry, :last_seen)
+
+    cond do
+      is_nil(timestamp) ->
+        # If no timestamp, allow the host through
+        true
+
+      from_date && to_date ->
+        # Both dates provided - check if timestamp is within range
+        DateTime.compare(timestamp, from_date) in [:gt, :eq] &&
+          DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+      from_date ->
+        # Only from_date provided
+        DateTime.compare(timestamp, from_date) in [:gt, :eq]
+
+      to_date ->
+        # Only to_date provided
+        DateTime.compare(timestamp, to_date) in [:lt, :eq]
+
+      true ->
+        # No valid date range
         true
     end
   end
@@ -7618,7 +7895,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Helper to find a request by ID for response updates
 
   # Check if an exchange passes all current filters
-  defp passes_all_filters(exchange, filters) do
+  defp passes_all_filters(exchange, filters, date_range) do
     [exchange]
     |> filter_by_id(filters["id"])
     |> filter_by_all(filters["all"])
@@ -7633,6 +7910,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> filter_by_response_time(filters["response_time_min"], filters["response_time_max"])
     |> filter_by_request_body_size(filters["request_body_size"])
     |> filter_by_response_body_size(filters["response_body_size"])
+    |> filter_by_date_range(date_range)
     |> length() > 0
   end
 
@@ -7972,62 +8250,48 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             end
         end
 
-      # First, get session IDs for this tenant filtered by time range
-      # Only get sessions that have messages within the time range
-      session_ids =
-        ReactiveProxy.Proxy.WebSocketSession
-        |> Ash.Query.select([:id])
-        |> Ash.Query.filter(connected_at > ^cutoff or disconnected_at > ^cutoff)
-        |> Ash.read!(tenant: tenant_id, authorize?: false)
-        |> Enum.map(& &1.id)
+      # Get timezone for date filtering
+      timezone = socket.assigns[:timezone] || "UTC"
+
+      # Build base query using JOIN instead of IN clause with session IDs
+      # Filter messages by joining with sessions table and applying time range filter there
+      count_query =
+        ReactiveProxy.Proxy.WebSocketMessage
+        |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+
+      # Apply message filters to count query
+      count_query = apply_ws_message_filters(count_query, filters, timezone)
+
+      # Get total count
+      total_count =
+        Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
 
       Logger.info(
-        "[WS Messages] Found #{length(session_ids)} sessions for tenant #{tenant_id} within last #{time_range_desc}"
+        "[WS Messages] Found #{total_count} messages for tenant #{tenant_id} within last #{time_range_desc}"
       )
 
-      # If no sessions, return empty result
-      if Enum.empty?(session_ids) do
-        Logger.warning("[WS Messages] No sessions found for tenant, returning empty")
+      # If no messages, return empty result
+      if total_count == 0 do
+        Logger.warning("[WS Messages] No messages found for tenant, returning empty")
 
         socket
         |> assign(:ws_messages_total_count, 0)
         |> assign(:ws_messages_displayed_count, 0)
         |> stream(:ws_messages_stream, [], reset: true)
       else
-        # Build base query filtering messages by session IDs (which are tenant-scoped)
-        # Create a session query with tenant context
-        session_query =
-          ReactiveProxy.Proxy.WebSocketSession
-          |> Ash.Query.set_tenant(tenant_id)
-
-        # Build count query (without limit/offset)
-        count_query =
-          ReactiveProxy.Proxy.WebSocketMessage
-          |> Ash.Query.filter(session_id in ^session_ids)
-
-        # Get timezone for date filtering
-        timezone = socket.assigns[:timezone] || "UTC"
-
-        # Apply filters to count query
-        count_query = apply_ws_message_filters(count_query, filters, timezone)
-
-        # Get total count
-        total_count =
-          Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
-
         # Calculate offset for pagination
         offset = (page - 1) * per_page
 
-        # Build paginated query
+        # Build paginated query with JOIN
         query =
           ReactiveProxy.Proxy.WebSocketMessage
           |> Ash.Query.sort(timestamp: :desc)
           |> Ash.Query.limit(per_page)
           |> Ash.Query.offset(offset)
-          |> Ash.Query.filter(session_id in ^session_ids)
-          |> Ash.Query.load(session: session_query)
+          |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+          |> Ash.Query.load(:session)
 
-        # Apply additional filters
+        # Apply message filters
         query = apply_ws_message_filters(query, filters, timezone)
 
         Logger.info(
@@ -8480,8 +8744,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               |> Map.put(:row_id, Map.get(request_or_id, :id))
           end
 
+        # Calculate date range for filtering
+        date_range =
+          calculate_date_range(
+            socket.assigns.recorded_time_range,
+            socket.assigns.date_from,
+            socket.assigns.date_to,
+            socket.assigns.timezone
+          )
+
         # Check if request passes filters before inserting
-        if passes_all_filters(request, socket.assigns.filters) do
+        if passes_all_filters(request, socket.assigns.filters, date_range) do
           socket
           |> stream_insert(:http_exchanges, request, at: 0, limit: @page_size)
           |> update(:displayed_count, &min(&1 + 1, @page_size))
@@ -8523,8 +8796,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
         # Keep exchange.id as the REAL database ID!
 
+        # Calculate date range for filtering
+        date_range =
+          calculate_date_range(
+            socket.assigns.recorded_time_range,
+            socket.assigns.date_from,
+            socket.assigns.date_to,
+            socket.assigns.timezone
+          )
+
         # Check filters against the real database ID (exchange.id)
-        if passes_all_filters(updated_exchange, socket.assigns.filters) do
+        if passes_all_filters(updated_exchange, socket.assigns.filters, date_range) do
           Logger.debug(
             "[ProxyMonitor] Inserting exchange into stream - test_executed: #{Map.get(updated_exchange, :test_executed)}, executed_test_id: #{inspect(Map.get(updated_exchange, :executed_test_id))}"
           )
