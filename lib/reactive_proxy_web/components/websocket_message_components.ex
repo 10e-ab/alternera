@@ -34,7 +34,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
             <tr>
               <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Timestamp
-                <span :if={@timezone != "UTC"} class="text-gray-400 normal-case">
+                <span class="text-[10px] text-gray-400 normal-case">
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
               </th>
@@ -428,16 +428,16 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp get_timezone_abbreviation(timezone) do
-    case timezone do
-      "America/New_York" -> "ET"
-      "America/Chicago" -> "CT"
-      "America/Denver" -> "MT"
-      "America/Los_Angeles" -> "PT"
-      "Europe/London" -> "GMT"
-      "Europe/Paris" -> "CET"
-      "Asia/Tokyo" -> "JST"
-      "UTC" -> "UTC"
-      _ -> String.slice(timezone, 0..2)
+    case DateTime.now(timezone) do
+      {:ok, datetime} ->
+        Calendar.strftime(datetime, "%Z")
+
+      {:error, _} ->
+        # Fallback to extracting city name if timezone lookup fails
+        timezone
+        |> String.split("/")
+        |> List.last()
+        |> String.replace("_", " ")
     end
   end
 
