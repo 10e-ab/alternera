@@ -1,6 +1,7 @@
 # TODO List
 
 ## UI/Frontend
+- [ ] When we have a custom date range in the monitor page, we should filter the broadcasted messages to only show messages in that range
 
 ### High Priority
 
