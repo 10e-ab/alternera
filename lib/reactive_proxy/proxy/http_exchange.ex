@@ -345,13 +345,26 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
       if date_to do
         case parse_datetime(date_to) do
-          {:ok, to_dt} -> filter(query, requested_at <= ^to_dt)
-          _ -> query
+          {:ok, to_dt} ->
+            # Round up to end of minute if seconds are 0 (input lacked seconds)
+            to_dt = round_up_to_end_of_minute(to_dt)
+            filter(query, requested_at <= ^to_dt)
+
+          _ ->
+            query
         end
       else
         query
       end
     end
+
+    # Round up datetime to end of minute (59 seconds, 999999 microseconds)
+    # Only if the input had no seconds (second == 0)
+    defp round_up_to_end_of_minute(%DateTime{second: 0, microsecond: {0, _}} = dt) do
+      %{dt | second: 59, microsecond: {999_999, 6}}
+    end
+
+    defp round_up_to_end_of_minute(dt), do: dt
 
     defp parse_datetime(nil), do: {:error, nil}
     defp parse_datetime(""), do: {:error, :empty}

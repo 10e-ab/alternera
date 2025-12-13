@@ -11,7 +11,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :tenant_id, :string, required: true
   attr :hosts_data, :map, default: nil
   attr :hosts_loading, :boolean, default: false
-  attr :time_range, :integer, default: 5
+  attr :time_range, :any, default: 5
+  attr :date_from, :string, default: nil
+  attr :date_to, :string, default: nil
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
   attr :paused, :boolean, default: false
@@ -140,6 +142,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         streams={@streams}
         passthrough_hosts_stream={@passthrough_hosts_stream}
         time_range={@time_range}
+        date_from={@date_from}
+        date_to={@date_to}
         paused={@paused}
         pending_updates={@pending_updates}
         recording_mode={@recording_mode}

@@ -33,7 +33,10 @@ defmodule ReactiveProxyWeb.AuthOverrides do
     """
 
     set :strategy_class, "mx-auto w-full max-w-md"
-    set :authentication_error_container_class, "bg-red-100 dark:bg-red-900/50 border border-red-400 dark:border-red-500 rounded-lg p-4 mb-4 text-center"
+
+    set :authentication_error_container_class,
+        "bg-red-100 dark:bg-red-900/50 border border-red-400 dark:border-red-500 rounded-lg p-4 mb-4 text-center"
+
     set :authentication_error_text_class, "text-red-700 dark:text-red-200 text-sm"
   end
 
@@ -52,9 +55,15 @@ defmodule ReactiveProxyWeb.AuthOverrides do
 
   # Password form styling
   override Components.Password do
-    set :root_class, "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8"
-    set :interstitial_class, "flex flex-row justify-between content-between text-sm font-medium mt-4"
-    set :toggler_class, "text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+    set :root_class,
+        "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8"
+
+    set :interstitial_class,
+        "flex flex-row justify-between content-between text-sm font-medium mt-4"
+
+    set :toggler_class,
+        "text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+
     set :sign_in_toggle_text, "Already have an account?"
     set :register_toggle_text, "Need an account?"
     set :reset_toggle_text, "Forgot your password?"
@@ -111,7 +120,10 @@ defmodule ReactiveProxyWeb.AuthOverrides do
     set :error_ul, "text-red-600 dark:text-red-400 text-sm mt-2 space-y-1"
     set :error_li, "flex items-center gap-1"
     set :remember_me_class, "flex items-center gap-2 mt-4 text-gray-700 dark:text-slate-300"
-    set :checkbox_class, "w-4 h-4 rounded border-gray-300 dark:border-slate-600 bg-gray-50 dark:bg-slate-700 text-blue-600 focus:ring-blue-500 focus:ring-offset-white dark:focus:ring-offset-slate-800"
+
+    set :checkbox_class,
+        "w-4 h-4 rounded border-gray-300 dark:border-slate-600 bg-gray-50 dark:bg-slate-700 text-blue-600 focus:ring-blue-500 focus:ring-offset-white dark:focus:ring-offset-slate-800"
+
     set :checkbox_label_class, "text-sm text-gray-700 dark:text-slate-300"
   end
 
@@ -127,7 +139,9 @@ defmodule ReactiveProxyWeb.AuthOverrides do
 
   # Magic link styling
   override Components.MagicLink do
-    set :root_class, "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8 mt-4"
+    set :root_class,
+        "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8 mt-4"
+
     set :label_class, "text-2xl font-bold text-gray-900 dark:text-white mb-6"
     set :form_class, "space-y-4"
   end
@@ -154,7 +168,10 @@ defmodule ReactiveProxyWeb.AuthOverrides do
 
   override Components.Reset.Form do
     set :label_class, "text-2xl font-bold text-gray-900 dark:text-white mb-6"
-    set :form_class, "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8"
+
+    set :form_class,
+        "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8"
+
     set :spacer_class, "py-2"
     set :button_text, "Change password"
     set :disable_button_text, "Changing..."
