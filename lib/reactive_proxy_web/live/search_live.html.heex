@@ -88,207 +88,219 @@
 
             <%!-- Content --%>
             <div class="p-4">
-          <.form
-            for={@filter_form}
-            phx-change="update_filters"
-            phx-submit="search"
-            id="filter-form"
-          >
-            <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4">
-              <%!-- Method Filter --%>
-              <.reactive_filter_checkbox_group
-                label="Methods"
-                name="filters[methods][]"
-                options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
-                selected={@filters["methods"] || []}
-              />
-              <%!-- All Filter --%>
-              <.reactive_filter_text_input
-                label="All"
-                name="filters[all]"
-                value={@filters["all"] || ""}
-                placeholder="Search everything... (use | for OR)"
-              />
-              <%!-- ID Filter --%>
-              <.reactive_filter_text_input
-                label="Exchange ID"
-                name="filters[id]"
-                value={@filters["id"] || ""}
-                placeholder="Search by ID... (use | for OR)"
-              />
-              <%!-- URL Filter --%>
-              <.reactive_filter_text_input
-                label="URL"
-                name="filters[url]"
-                value={@filters["url"] || ""}
-                placeholder="Search URL..."
-              />
-              <%!-- Status Filter --%>
-              <.reactive_filter_text_input
-                label="Status"
-                name="filters[status]"
-                value={@filters["status"] || ""}
-                placeholder="e.g., 200, 404, 500"
-              />
-              <%!-- Protocol (Server) Filter --%>
-              <.reactive_filter_select
-                label="Protocol (Server)"
-                name="filters[protocol]"
-                value={@filters["protocol"] || ""}
-                options={[
-                  {"All", ""},
-                  {"HTTP/1.x", "http1"},
-                  {"HTTP/2", "http2"},
-                  {"Unknown", "none"}
-                ]}
-                id="protocol-filter"
-              />
-              <%!-- Client Protocol Filter --%>
-              <.reactive_filter_select
-                label="Client Protocol"
-                name="filters[client_protocol]"
-                value={@filters["client_protocol"] || ""}
-                options={[
-                  {"All", ""},
-                  {"HTTP/1.x", "http1"},
-                  {"HTTP/2", "http2"},
-                  {"Unknown", "none"}
-                ]}
-                id="client-protocol-filter"
-              />
-              <%!-- Query Params Filter --%>
-              <.reactive_filter_text_input
-                label="Query Params"
-                name="filters[query_params]"
-                value={@filters["query_params"] || ""}
-                placeholder="e.g., param=value"
-              />
-              <%!-- Headers Filter --%>
-              <.reactive_filter_text_input
-                label="Headers"
-                name="filters[headers]"
-                value={@filters["headers"] || ""}
-                placeholder="e.g., Content-Type"
-              />
-              <%!-- Body Filter --%>
-              <.reactive_filter_text_input
-                label="Body"
-                name="filters[body]"
-                value={@filters["body"] || ""}
-                placeholder="Search in body..."
-              />
+              <.form
+                for={@filter_form}
+                phx-change="update_filters"
+                phx-submit="search"
+                id="filter-form"
+              >
+                <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-9 gap-4">
+                  <%!-- Method Filter --%>
+                  <.reactive_filter_checkbox_group
+                    label="Methods"
+                    name="filters[methods][]"
+                    options={[
+                      "GET",
+                      "POST",
+                      "PUT",
+                      "DELETE",
+                      "PATCH",
+                      "OPTIONS",
+                      "HEAD",
+                      "CONNECT"
+                    ]}
+                    selected={@filters["methods"] || []}
+                  />
+                  <%!-- All Filter --%>
+                  <.reactive_filter_text_input
+                    label="All"
+                    name="filters[all]"
+                    value={@filters["all"] || ""}
+                    placeholder="Search everything... (use | for OR)"
+                  />
+                  <%!-- ID Filter --%>
+                  <.reactive_filter_text_input
+                    label="Exchange ID"
+                    name="filters[id]"
+                    value={@filters["id"] || ""}
+                    placeholder="Search by ID... (use | for OR)"
+                  />
+                  <%!-- URL Filter --%>
+                  <.reactive_filter_text_input
+                    label="URL"
+                    name="filters[url]"
+                    value={@filters["url"] || ""}
+                    placeholder="Search URL..."
+                  />
+                  <%!-- Status Filter --%>
+                  <.reactive_filter_text_input
+                    label="Status"
+                    name="filters[status]"
+                    value={@filters["status"] || ""}
+                    placeholder="e.g., 200, 404, 500"
+                  />
+                  <%!-- Protocol (Server) Filter --%>
+                  <.reactive_filter_select
+                    label="Protocol (Server)"
+                    name="filters[protocol]"
+                    value={@filters["protocol"] || ""}
+                    options={[
+                      {"All", ""},
+                      {"HTTP/1.x", "http1"},
+                      {"HTTP/2", "http2"},
+                      {"Unknown", "none"}
+                    ]}
+                    id="protocol-filter"
+                  />
+                  <%!-- Client Protocol Filter --%>
+                  <.reactive_filter_select
+                    label="Client Protocol"
+                    name="filters[client_protocol]"
+                    value={@filters["client_protocol"] || ""}
+                    options={[
+                      {"All", ""},
+                      {"HTTP/1.x", "http1"},
+                      {"HTTP/2", "http2"},
+                      {"Unknown", "none"}
+                    ]}
+                    id="client-protocol-filter"
+                  />
+                  <%!-- Query Params Filter --%>
+                  <.reactive_filter_text_input
+                    label="Query Params"
+                    name="filters[query_params]"
+                    value={@filters["query_params"] || ""}
+                    placeholder="e.g., param=value"
+                  />
+                  <%!-- Headers Filter --%>
+                  <.reactive_filter_text_input
+                    label="Headers"
+                    name="filters[headers]"
+                    value={@filters["headers"] || ""}
+                    placeholder="e.g., Content-Type"
+                  />
+                  <%!-- Body Filter --%>
+                  <.reactive_filter_text_input
+                    label="Body"
+                    name="filters[body]"
+                    value={@filters["body"] || ""}
+                    placeholder="Search in body..."
+                  />
 
-              <%!-- Response Time Min --%>
-              <.reactive_filter_text_input
-                label="Min Time (ms)"
-                name="filters[response_time_min]"
-                value={@filters["response_time_min"] || ""}
-                placeholder="0"
-                type="number"
-              />
-              <%!-- Response Time Max --%>
-              <.reactive_filter_text_input
-                label="Max Time (ms)"
-                name="filters[response_time_max]"
-                value={@filters["response_time_max"] || ""}
-                placeholder="10000"
-                type="number"
-              />
-              <%!-- Request Body Size --%>
-              <.reactive_filter_text_input
-                label="Req Size"
-                name="filters[request_body_size]"
-                value={@filters["request_body_size"] || ""}
-                placeholder="e.g., >1KB"
-              />
-              <%!-- Response Body Size --%>
-              <.reactive_filter_text_input
-                label="Resp Size"
-                name="filters[response_body_size]"
-                value={@filters["response_body_size"] || ""}
-                placeholder="e.g., <100KB"
-              />
-              <%!-- Page Size --%>
-              <.reactive_filter_select
-                label="Page Size"
-                name="filters[row_limit]"
-                value={@filters["row_limit"] || "100"}
-                options={[
-                  {"20", "20"},
-                  {"50", "50"},
-                  {"100", "100"},
-                  {"200", "200"},
-                  {"500", "500"}
-                ]}
-              />
-            </div>
-
-            <%!-- Date Range Filters - Second Row --%>
-            <div class="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
-              <%!-- Time Range Selector --%>
-              <.reactive_filter_select
-                label="Time Range"
-                name="filters[time_range]"
-                value={@filters["time_range"] || ""}
-                options={[
-                  {"All Time", ""},
-                  {"Last 5 minutes", "5"},
-                  {"Last 15 minutes", "15"},
-                  {"Last 30 minutes", "30"},
-                  {"Last 1 hour", "60"},
-                  {"Last 3 hours", "180"},
-                  {"Last 6 hours", "360"},
-                  {"Last 12 hours", "720"},
-                  {"Last 24 hours", "1440"},
-                  {"Last 3 days", "4320"},
-                  {"Last 7 days", "10080"},
-                  {"Custom Range", "custom"}
-                ]}
-                phx-change="time_range_changed"
-              />
-
-              <%!-- Custom Time Value (shown when relative time selected) --%>
-              <div :if={@filters["time_range"] not in ["", "custom", nil]} style="display: none;">
-                <!-- This is a placeholder for alignment when using preset ranges -->
-              </div>
-
-              <%!-- From Date --%>
-              <.reactive_filter_text_input
-                :if={@filters["time_range"] == "custom"}
-                label="From Date"
-                name="filters[date_from]"
-                value={@filters["date_from"] || ""}
-                type="datetime-local"
-              />
-              <%!-- To Date --%>
-              <.reactive_filter_text_input
-                :if={@filters["time_range"] == "custom"}
-                label="To Date"
-                name="filters[date_to]"
-                value={@filters["date_to"] || ""}
-                type="datetime-local"
-              />
-
-              <%!-- Timezone Display --%>
-              <div class="col-span-1 lg:col-span-3 flex items-end">
-                <div class="text-sm text-gray-600 dark:text-gray-400">
-                  <.icon name="hero-clock" class="w-4 h-4 inline-block mr-1" />
-                  Timezone: {@timezone}
+                  <%!-- Response Time Min --%>
+                  <.reactive_filter_text_input
+                    label="Min Time (ms)"
+                    name="filters[response_time_min]"
+                    value={@filters["response_time_min"] || ""}
+                    placeholder="0"
+                    type="number"
+                  />
+                  <%!-- Response Time Max --%>
+                  <.reactive_filter_text_input
+                    label="Max Time (ms)"
+                    name="filters[response_time_max]"
+                    value={@filters["response_time_max"] || ""}
+                    placeholder="10000"
+                    type="number"
+                  />
+                  <%!-- Request Body Size --%>
+                  <.reactive_filter_text_input
+                    label="Req Size"
+                    name="filters[request_body_size]"
+                    value={@filters["request_body_size"] || ""}
+                    placeholder="e.g., >1KB"
+                  />
+                  <%!-- Response Body Size --%>
+                  <.reactive_filter_text_input
+                    label="Resp Size"
+                    name="filters[response_body_size]"
+                    value={@filters["response_body_size"] || ""}
+                    placeholder="e.g., <100KB"
+                  />
+                  <%!-- Page Size --%>
+                  <.reactive_filter_select
+                    label="Page Size"
+                    name="filters[row_limit]"
+                    value={@filters["row_limit"] || "100"}
+                    options={[
+                      {"20", "20"},
+                      {"50", "50"},
+                      {"100", "100"},
+                      {"200", "200"},
+                      {"500", "500"}
+                    ]}
+                  />
                 </div>
-              </div>
-            </div>
 
-            <.reactive_filter_action_bar
-              active_filter_count={@active_filter_count}
-              clear_event="clear_filters"
-              submit_label="Search"
-              submit_icon="hero-magnifying-glass"
-            >
-              <:left_content>
-                Showing {@displayed_count} of {@total_count} results
-              </:left_content>
-            </.reactive_filter_action_bar>
-          </.form>
+                <%!-- Date Range Filters - Second Row --%>
+                <div class="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+                  <%!-- Time Range Selector --%>
+                  <.reactive_filter_select
+                    label="Time Range"
+                    name="filters[time_range]"
+                    value={@filters["time_range"] || ""}
+                    options={[
+                      {"All Time", ""},
+                      {"Last 5 minutes", "5"},
+                      {"Last 15 minutes", "15"},
+                      {"Last 30 minutes", "30"},
+                      {"Last 1 hour", "60"},
+                      {"Last 3 hours", "180"},
+                      {"Last 6 hours", "360"},
+                      {"Last 12 hours", "720"},
+                      {"Last 24 hours", "1440"},
+                      {"Last 3 days", "4320"},
+                      {"Last 7 days", "10080"},
+                      {"Custom Range", "custom"}
+                    ]}
+                    phx-change="time_range_changed"
+                  />
+
+                  <%!-- Custom Time Value (shown when relative time selected) --%>
+                  <div
+                    :if={@filters["time_range"] not in ["", "custom", nil]}
+                    style="display: none;"
+                  >
+                    <!-- This is a placeholder for alignment when using preset ranges -->
+                  </div>
+
+                  <%!-- From Date --%>
+                  <.reactive_filter_text_input
+                    :if={@filters["time_range"] == "custom"}
+                    label="From Date"
+                    name="filters[date_from]"
+                    value={@filters["date_from"] || ""}
+                    type="datetime-local"
+                  />
+                  <%!-- To Date --%>
+                  <.reactive_filter_text_input
+                    :if={@filters["time_range"] == "custom"}
+                    label="To Date"
+                    name="filters[date_to]"
+                    value={@filters["date_to"] || ""}
+                    type="datetime-local"
+                  />
+
+                  <%!-- Timezone Display --%>
+                  <div class="col-span-1 lg:col-span-3 flex items-end">
+                    <div class="text-sm text-gray-600 dark:text-gray-400">
+                      <.icon name="hero-clock" class="w-4 h-4 inline-block mr-1" />
+                      Timezone: {@timezone}
+                    </div>
+                  </div>
+                </div>
+
+                <.reactive_filter_action_bar
+                  active_filter_count={@active_filter_count}
+                  clear_event="clear_filters"
+                  submit_label="Search"
+                  submit_icon="hero-magnifying-glass"
+                >
+                  <:left_content>
+                    Showing {@displayed_count} of {@total_count} results
+                  </:left_content>
+                </.reactive_filter_action_bar>
+              </.form>
             </div>
           <% end %>
         </div>
@@ -349,134 +361,137 @@
 
             <%!-- Content --%>
             <div class="p-4">
-          <.advanced_search query={@query_structure} collapsed={false}>
-            <:action_buttons>
-              <%= if @current_saved_search do %>
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300 mr-2">
-                  <.icon name="hero-bookmark-solid" class="w-4 h-4 inline-block text-blue-600" />
-                  {@current_saved_search.name}
-                  <%= if @query_modified do %>
-                    <span class="ml-1 text-xs text-amber-600 dark:text-amber-400 font-normal italic">
-                      (modified)
+              <.advanced_search query={@query_structure} collapsed={false}>
+                <:action_buttons>
+                  <%= if @current_saved_search do %>
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-300 mr-2">
+                      <.icon
+                        name="hero-bookmark-solid"
+                        class="w-4 h-4 inline-block text-blue-600"
+                      />
+                      {@current_saved_search.name}
+                      <%= if @query_modified do %>
+                        <span class="ml-1 text-xs text-amber-600 dark:text-amber-400 font-normal italic">
+                          (modified)
+                        </span>
+                      <% end %>
                     </span>
                   <% end %>
-                </span>
-              <% end %>
-              <button
-                type="button"
-                phx-click="new_search"
-                class="px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors"
-              >
-                <.icon name="hero-plus" class="w-4 h-4 inline-block mr-1" /> New
-              </button>
-              <button
-                type="button"
-                phx-click="show_load_dialog"
-                class="px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors"
-              >
-                <.icon name="hero-folder-open" class="w-4 h-4 inline-block mr-1" /> Load
-              </button>
-              <button
-                type="button"
-                phx-click="show_save_dialog"
-                class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
-              >
-                <.icon name="hero-bookmark" class="w-4 h-4 inline-block mr-1" />
-                {if @current_saved_search, do: "Update", else: "Save"}
-              </button>
-            </:action_buttons>
-            <:time_range_filter>
-              <.form
-                for={@filter_form}
-                phx-change="update_filters"
-                phx-submit="advanced_search"
-                id="advanced-time-filter"
-              >
-                <div class="flex flex-col gap-4">
-                  <%!-- First Row: Time Range Selector and Buttons --%>
-                  <div class="flex items-end gap-4">
-                    <div class="flex items-end gap-4">
-                      <%!-- Time Range Selector --%>
-                      <div class="flex-shrink-0" style="min-width: 200px;">
-                        <.reactive_filter_select
-                          label="Time Range"
-                          name="filters[time_range]"
-                          value={@filters["time_range"] || ""}
-                          options={[
-                            {"All Time", ""},
-                            {"Last 5 minutes", "5"},
-                            {"Last 15 minutes", "15"},
-                            {"Last 30 minutes", "30"},
-                            {"Last 1 hour", "60"},
-                            {"Last 3 hours", "180"},
-                            {"Last 6 hours", "360"},
-                            {"Last 12 hours", "720"},
-                            {"Last 24 hours", "1440"},
-                            {"Last 3 days", "4320"},
-                            {"Last 7 days", "10080"},
-                            {"Custom Range", "custom"}
-                          ]}
-                          phx-change="time_range_changed"
+                  <button
+                    type="button"
+                    phx-click="new_search"
+                    class="px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors"
+                  >
+                    <.icon name="hero-plus" class="w-4 h-4 inline-block mr-1" /> New
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="show_load_dialog"
+                    class="px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors"
+                  >
+                    <.icon name="hero-folder-open" class="w-4 h-4 inline-block mr-1" /> Load
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="show_save_dialog"
+                    class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
+                  >
+                    <.icon name="hero-bookmark" class="w-4 h-4 inline-block mr-1" />
+                    {if @current_saved_search, do: "Update", else: "Save"}
+                  </button>
+                </:action_buttons>
+                <:time_range_filter>
+                  <.form
+                    for={@filter_form}
+                    phx-change="update_filters"
+                    phx-submit="advanced_search"
+                    id="advanced-time-filter"
+                  >
+                    <div class="flex flex-col gap-4">
+                      <%!-- First Row: Time Range Selector and Buttons --%>
+                      <div class="flex items-end gap-4">
+                        <div class="flex items-end gap-4">
+                          <%!-- Time Range Selector --%>
+                          <div class="flex-shrink-0" style="min-width: 200px;">
+                            <.reactive_filter_select
+                              label="Time Range"
+                              name="filters[time_range]"
+                              value={@filters["time_range"] || ""}
+                              options={[
+                                {"All Time", ""},
+                                {"Last 5 minutes", "5"},
+                                {"Last 15 minutes", "15"},
+                                {"Last 30 minutes", "30"},
+                                {"Last 1 hour", "60"},
+                                {"Last 3 hours", "180"},
+                                {"Last 6 hours", "360"},
+                                {"Last 12 hours", "720"},
+                                {"Last 24 hours", "1440"},
+                                {"Last 3 days", "4320"},
+                                {"Last 7 days", "10080"},
+                                {"Custom Range", "custom"}
+                              ]}
+                              phx-change="time_range_changed"
+                            />
+                          </div>
+
+                          <%!-- Timezone Display --%>
+                          <div class="text-sm text-gray-600 dark:text-gray-400 pb-2">
+                            <.icon name="hero-clock" class="w-4 h-4 inline-block mr-1" />
+                            Timezone: {@timezone}
+                          </div>
+                        </div>
+
+                        <%!-- Results Count (centered with flex-grow) --%>
+                        <div class="flex-grow flex items-end justify-center text-sm text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                          Showing {@displayed_count} of {@total_count} results
+                        </div>
+
+                        <%!-- Action Buttons on the Right --%>
+                        <div class="flex gap-2 flex-shrink-0">
+                          <button
+                            type="button"
+                            phx-click="clear_advanced_query"
+                            class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-md font-medium transition-colors"
+                          >
+                            Clear All
+                          </button>
+                          <button
+                            type="button"
+                            phx-click="advanced_search"
+                            phx-disable-with="Searching..."
+                            class="px-4 py-2 min-w-[120px] bg-blue-600 hover:bg-blue-700 text-white rounded-md font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <.icon name="hero-magnifying-glass" class="w-4 h-4 inline-block mr-1" />
+                            Search
+                          </button>
+                        </div>
+                      </div>
+
+                      <%!-- Second Row: Custom Date Range (shown when custom is selected) --%>
+                      <div
+                        :if={@filters["time_range"] == "custom"}
+                        class="grid grid-cols-1 md:grid-cols-2 gap-4"
+                      >
+                        <%!-- From Date --%>
+                        <.reactive_filter_text_input
+                          label="From Date"
+                          name="filters[date_from]"
+                          value={@filters["date_from"] || ""}
+                          type="datetime-local"
+                        />
+                        <%!-- To Date --%>
+                        <.reactive_filter_text_input
+                          label="To Date"
+                          name="filters[date_to]"
+                          value={@filters["date_to"] || ""}
+                          type="datetime-local"
                         />
                       </div>
-
-                      <%!-- Timezone Display --%>
-                      <div class="text-sm text-gray-600 dark:text-gray-400 pb-2">
-                        <.icon name="hero-clock" class="w-4 h-4 inline-block mr-1" />
-                        Timezone: {@timezone}
-                      </div>
                     </div>
-
-                    <%!-- Results Count (centered with flex-grow) --%>
-                    <div class="flex-grow flex items-end justify-center text-sm text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                      Showing {@displayed_count} of {@total_count} results
-                    </div>
-
-                    <%!-- Action Buttons on the Right --%>
-                    <div class="flex gap-2 flex-shrink-0">
-                      <button
-                        type="button"
-                        phx-click="clear_advanced_query"
-                        class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-md font-medium transition-colors"
-                      >
-                        Clear All
-                      </button>
-                      <button
-                        type="button"
-                        phx-click="advanced_search"
-                        phx-disable-with="Searching..."
-                        class="px-4 py-2 min-w-[120px] bg-blue-600 hover:bg-blue-700 text-white rounded-md font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        <.icon name="hero-magnifying-glass" class="w-4 h-4 inline-block mr-1" />
-                        Search
-                      </button>
-                    </div>
-                  </div>
-
-                  <%!-- Second Row: Custom Date Range (shown when custom is selected) --%>
-                  <div
-                    :if={@filters["time_range"] == "custom"}
-                    class="grid grid-cols-1 md:grid-cols-2 gap-4"
-                  >
-                    <%!-- From Date --%>
-                    <.reactive_filter_text_input
-                      label="From Date"
-                      name="filters[date_from]"
-                      value={@filters["date_from"] || ""}
-                      type="datetime-local"
-                    />
-                    <%!-- To Date --%>
-                    <.reactive_filter_text_input
-                      label="To Date"
-                      name="filters[date_to]"
-                      value={@filters["date_to"] || ""}
-                      type="datetime-local"
-                    />
-                  </div>
-                </div>
-              </.form>
-            </:time_range_filter>
-          </.advanced_search>
+                  </.form>
+                </:time_range_filter>
+              </.advanced_search>
             </div>
           <% end %>
         </div>
