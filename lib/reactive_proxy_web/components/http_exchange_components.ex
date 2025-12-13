@@ -184,6 +184,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
   attr :show_test_details, :boolean, default: true
+  attr :show_filter_buttons, :boolean, default: true
   attr :return_to, :string, default: nil
 
   def http_exchange_table(assigns) do
@@ -352,6 +353,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     timezone={@timezone}
                     show_ignore_buttons={@show_ignore_buttons}
                     show_ssl_skip_buttons={@show_ssl_skip_buttons}
+                    show_filter_buttons={@show_filter_buttons}
                     masking_enabled={@masking_enabled}
                     mask_headers={@mask_headers}
                     mask_query_params={@mask_query_params}
@@ -385,6 +387,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
   attr :return_to, :string, default: nil
+  attr :show_filter_buttons, :boolean, default: true
 
   def http_exchange_details(assigns) do
     # Normalize the exchange data structure
@@ -442,6 +445,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </p>
                 <div class="flex items-center gap-1 flex-shrink-0">
                   <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    :if={@show_filter_buttons}
                     field="url"
                     value={@request.url}
                     event="add_filter"
@@ -466,6 +470,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <.method_badge method={@request.method} />
                 <div class="flex items-center gap-1 flex-shrink-0">
                   <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    :if={@show_filter_buttons}
                     field="method"
                     value={@request.method}
                     event="add_filter"
@@ -491,6 +496,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </p>
                 <div class="flex items-center gap-1 flex-shrink-0">
                   <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    :if={@show_filter_buttons}
                     field="client_ip"
                     value={@request.client_ip}
                     event="add_filter"
@@ -532,6 +538,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </p>
                 <div class="flex items-center gap-1 flex-shrink-0">
                   <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    :if={@show_filter_buttons}
                     field="proxy_user_name"
                     value={@request.proxy_user_name}
                     event="add_filter"
@@ -570,6 +577,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </button>
                 <div class="flex items-center gap-1 flex-shrink-0">
                   <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                    :if={@show_filter_buttons}
                     field="id"
                     value={@request.id}
                     event="add_filter"
@@ -715,6 +723,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           </dd>
                           <div class="flex items-center gap-1 flex-shrink-0">
                             <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                              :if={@show_filter_buttons}
                               field="headers"
                               key={key}
                               value={single_value}
@@ -739,6 +748,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         </dd>
                         <div class="flex items-center gap-1 flex-shrink-0">
                           <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                            :if={@show_filter_buttons}
                             field="headers"
                             key={key}
                             value={value}
@@ -800,6 +810,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     </dd>
                     <div class="flex items-center gap-1 flex-shrink-0">
                       <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                        :if={@show_filter_buttons}
                         field="query_params"
                         key={key}
                         value={value}
@@ -858,6 +869,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   <.status_badge status_code={@response.status_code} />
                   <div class="flex items-center gap-1 flex-shrink-0">
                     <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
+                      :if={@show_filter_buttons}
                       field="status_code"
                       value={to_string(@response.status_code)}
                       event="add_filter"
