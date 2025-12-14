@@ -1131,20 +1131,6 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  defp find_test_in_stream(socket, test_id) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
-
-    case Ash.get(Test, test_id,
-           actor: current_user,
-           tenant: tenant_id,
-           load: [:match_count, :update_candidates]
-         ) do
-      {:ok, test} -> {:ok, test}
-      {:error, _} -> :not_found
-    end
-  end
-
   def handle_event("stop_propagation", _params, socket) do
     {:noreply, socket}
   end
@@ -1268,6 +1254,21 @@ defmodule ReactiveProxyWeb.TestsLive do
       end
 
     {:noreply, socket}
+  end
+
+  # Private helper for finding tests in stream
+  defp find_test_in_stream(socket, test_id) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case Ash.get(Test, test_id,
+           actor: current_user,
+           tenant: tenant_id,
+           load: [:match_count, :update_candidates]
+         ) do
+      {:ok, test} -> {:ok, test}
+      {:error, _} -> :not_found
+    end
   end
 
   # Handle info callbacks from Editor LiveComponent

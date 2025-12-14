@@ -292,7 +292,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
-  defp build_url_from_request(request, operator \\ "equals") do
+  defp build_url_from_request(request, operator) do
     # Build URL from request components
     scheme = if Map.get(request, :protocol) == "https", do: "https", else: "http"
     host = request.host || ""
@@ -1257,14 +1257,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp serialize_xml_element(_), do: nil
-
-  defp normalize_xml_value(value) when is_list(value) do
-    # Convert charlist to string
-    to_string(value)
-  end
-
-  defp normalize_xml_value(value) when is_binary(value), do: value
-  defp normalize_xml_value(value), do: to_string(value)
 
   defp match_xml_value?(actual, expected) do
     # Similar to JSON value matching

@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Search.TimelineTest do
 
   describe "bucket_duration_seconds/1" do
     test "returns correct duration for each resolution" do
-      assert Timeline.bucket_duration_seconds(:seconds) == 5
+      assert Timeline.bucket_duration_seconds(:one_second) == 1
+      assert Timeline.bucket_duration_seconds(:seconds) == 10
       assert Timeline.bucket_duration_seconds(:minutes) == 60
       assert Timeline.bucket_duration_seconds(:quarter_hours) == 900
       assert Timeline.bucket_duration_seconds(:hours) == 3600
@@ -16,14 +17,21 @@ defmodule ReactiveProxy.Search.TimelineTest do
   end
 
   describe "calculate_resolution/2" do
-    test "returns :seconds for time range < 10 minutes" do
+    test "returns :one_second for time range < 1 minute" do
       now = DateTime.utc_now()
-      from = DateTime.add(now, -5, :minute)
+      from = DateTime.add(now, -30, :second)
+
+      assert Timeline.calculate_resolution(from, now) == :one_second
+    end
+
+    test "returns :seconds for time range 1-5 minutes" do
+      now = DateTime.utc_now()
+      from = DateTime.add(now, -3, :minute)
 
       assert Timeline.calculate_resolution(from, now) == :seconds
     end
 
-    test "returns :minutes for time range 10 min - 2 hours" do
+    test "returns :minutes for time range 5 min - 2 hours" do
       now = DateTime.utc_now()
       from = DateTime.add(now, -30, :minute)
 

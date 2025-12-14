@@ -338,12 +338,12 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   end
 
   # If test doesn't have a method specified (no method condition), treat it as a wildcard match
-  defp score_method_match(test, %{method: _exchange_method}) do
+  defp score_method_match(test, %{method: exchange_method}) do
     # Try to extract method from conditions
     case get_test_method_from_conditions(test) do
       method when is_binary(method) ->
         # Recursively call with the extracted method
-        score_method_match(%{method: method}, %{method: _exchange_method})
+        score_method_match(%{method: method}, %{method: exchange_method})
 
       nil ->
         # No method condition means wildcard - matches any method

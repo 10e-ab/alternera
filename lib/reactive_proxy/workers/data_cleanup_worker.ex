@@ -28,7 +28,6 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     HttpExchange,
     WebSocketSession,
     WebSocketMessage,
-    Mock,
     CertificateError
   }
 
@@ -383,21 +382,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     {files_deleted, storage_freed_mb}
   end
 
-  defp get_mock_file_paths(tenant_id) do
-    mocks =
-      Mock
-      |> Ash.Query.filter(expr(tenant_id == ^tenant_id))
-      |> Ash.read!(authorize?: false, tenant: tenant_id)
-
-    # Collect all file paths used by mocks
-    Enum.flat_map(mocks, fn mock ->
-      [
-        mock.request_body_file_path,
-        mock.response_body_file_path
-      ]
-      |> Enum.reject(&is_nil/1)
-    end)
-    |> MapSet.new()
+  # Mock resource has been removed, so no mock file paths to protect
+  defp get_mock_file_paths(_tenant_id) do
+    MapSet.new()
   end
 
   defp delete_exchange_file_if_safe(exchange, mock_file_paths) do

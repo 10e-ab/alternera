@@ -2653,30 +2653,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     handle_rules_date_range_change(socket, socket.assigns.date_from, date_to)
   end
 
-  defp handle_rules_date_range_change(socket, date_from, date_to) do
-    # Update URL params with new dates
-    updated_params =
-      socket.assigns.url_params
-      |> Map.put("time_range", "custom")
-      |> Map.put("date_from", date_from)
-      |> Map.put("date_to", date_to)
-
-    current_uri = build_current_uri(updated_params)
-
-    socket =
-      socket
-      |> assign(:rules_time_range, :custom)
-      |> assign(:date_from, date_from)
-      |> assign(:date_to, date_to)
-      |> assign(:rules_page, 1)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> load_rule_executions()
-      |> push_patch(to: current_uri)
-
-    {:noreply, socket}
-  end
-
   def handle_event("rules_page_change", %{"page" => page_str}, socket) do
     page = String.to_integer(page_str)
 
@@ -2848,30 +2824,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_event("change_ws_date_range", %{"ws_date_to" => date_to}, socket) do
     handle_ws_date_range_change(socket, socket.assigns.date_from, date_to)
-  end
-
-  defp handle_ws_date_range_change(socket, date_from, date_to) do
-    # Update URL params with new dates
-    updated_params =
-      socket.assigns.url_params
-      |> Map.put("time_range", "custom")
-      |> Map.put("date_from", date_from)
-      |> Map.put("date_to", date_to)
-
-    current_uri = build_current_uri(updated_params)
-
-    socket =
-      socket
-      |> assign(:ws_time_range, :custom)
-      |> assign(:date_from, date_from)
-      |> assign(:date_to, date_to)
-      |> assign(:ws_page, 1)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> load_websocket_data()
-      |> push_patch(to: current_uri)
-
-    {:noreply, socket}
   end
 
   def handle_event("ws_page_change", %{"page" => page_str}, socket) do
@@ -3076,62 +3028,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_event("change_errors_date_range", %{"errors_date_to" => date_to}, socket) do
     handle_errors_date_range_change(socket, socket.assigns.date_from, date_to)
-  end
-
-  defp handle_errors_date_range_change(socket, date_from, date_to) do
-    # Calculate date range for queries
-    {from_date, to_date} =
-      calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
-
-    # Convert date range to minutes for error queries (approximate)
-    time_range_minutes =
-      if from_date && to_date do
-        DateTime.diff(to_date, from_date, :minute)
-      else
-        5
-      end
-
-    # Get total count for the custom time range
-    total_count =
-      count_error_exchanges(
-        time_range_minutes,
-        socket.assigns.error_filters,
-        socket.assigns.current_user
-      )
-
-    # Load first page of data with custom time range
-    errors =
-      load_error_exchanges(
-        time_range_minutes,
-        socket.assigns.error_filters,
-        socket.assigns.current_user,
-        page: 1,
-        per_page: socket.assigns.errors_per_page
-      )
-
-    # Update URL params with new dates
-    updated_params =
-      socket.assigns.url_params
-      |> Map.put("time_range", "custom")
-      |> Map.put("date_from", date_from)
-      |> Map.put("date_to", date_to)
-
-    current_uri = build_current_uri(updated_params)
-
-    socket =
-      socket
-      |> assign(:errors_time_range, :custom)
-      |> assign(:date_from, date_from)
-      |> assign(:date_to, date_to)
-      |> assign(:errors_page, 1)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> assign(:errors_total_count, total_count)
-      |> stream(:error_exchanges, errors, reset: true)
-      |> assign(:errors_displayed_count, length(errors))
-      |> push_patch(to: current_uri)
-
-    {:noreply, socket}
   end
 
   def handle_event("update_error_filters", %{"error_filters" => filters}, socket) do
@@ -3723,61 +3619,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     handle_date_range_change(socket, socket.assigns.date_from, date_to)
   end
 
-  defp handle_date_range_change(socket, date_from, date_to) do
-    # Calculate date range for queries
-    {from_date, to_date} =
-      calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
-
-    # Get total count for the new time range
-    total_count =
-      count_http_exchanges_with_date_range(from_date, to_date, socket.assigns.current_user)
-
-    # Load first page of data with new time range
-    exchanges =
-      load_http_exchanges_with_date_range(
-        from_date,
-        to_date,
-        socket.assigns.filters,
-        socket.assigns.current_user,
-        page: 1,
-        per_page: socket.assigns.recorded_per_page
-      )
-
-    # Apply client-side filters if any
-    filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
-
-    # Update URL params with new dates
-    updated_params =
-      socket.assigns.url_params
-      |> Map.put("date_from", date_from)
-      |> Map.put("date_to", date_to)
-
-    current_uri = build_current_uri(updated_params)
-
-    socket =
-      socket
-      |> assign(:date_from, date_from)
-      |> assign(:date_to, date_to)
-      |> assign(:recorded_page, 1)
-      |> assign(:recorded_total_count, total_count)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> stream(:http_exchanges, filtered_exchanges, reset: true)
-      |> assign(:displayed_count, length(filtered_exchanges))
-      |> push_patch(to: current_uri)
-
-    {:noreply, socket}
-  end
-
-  # Format DateTime for datetime-local input (YYYY-MM-DDTHH:MM format)
-  defp format_datetime_local(datetime) do
-    datetime
-    |> DateTime.to_naive()
-    |> NaiveDateTime.truncate(:second)
-    |> NaiveDateTime.to_iso8601()
-    |> String.slice(0, 16)
-  end
-
   # Handle passthrough custom date range changes
   def handle_event("change_passthrough_date_range", %{"date_from" => date_from}, socket) do
     handle_passthrough_date_range_change(socket, date_from, socket.assigns.date_to)
@@ -3785,57 +3626,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_event("change_passthrough_date_range", %{"date_to" => date_to}, socket) do
     handle_passthrough_date_range_change(socket, socket.assigns.date_from, date_to)
-  end
-
-  defp handle_passthrough_date_range_change(socket, date_from, date_to) do
-    # Calculate date range for queries
-    {from_date, to_date} =
-      calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
-
-    # Convert date range to minutes for passthrough stats (approximate)
-    time_range_minutes =
-      if from_date && to_date do
-        DateTime.diff(to_date, from_date, :minute)
-      else
-        5
-      end
-
-    # Get stats for the custom time range
-    stats =
-      if socket.assigns.current_tenant_id do
-        PassthroughStatsCollector.get_stats_for_time_range(
-          socket.assigns.current_tenant_id,
-          time_range_minutes
-        )
-      else
-        socket.assigns.passthrough_stats
-      end
-
-    # Update URL params with new dates
-    updated_params =
-      socket.assigns.url_params
-      |> Map.put("time_range", "custom")
-      |> Map.put("date_from", date_from)
-      |> Map.put("date_to", date_to)
-
-    current_uri = build_current_uri(updated_params)
-
-    socket =
-      socket
-      |> assign(:time_range, :custom)
-      |> assign(:date_from, date_from)
-      |> assign(:date_to, date_to)
-      |> assign(:passthrough_stats, stats)
-      |> assign(:hosts_page, 1)
-      |> assign(:hosts_loading, true)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> push_patch(to: current_uri)
-
-    # Trigger hosts data reload
-    send(self(), :load_hosts_data)
-
-    {:noreply, socket}
   end
 
   def handle_event("clear_passthrough_filters", _params, socket) do
@@ -4701,6 +4491,219 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
          |> put_flash(:error, "Could not find exchange")
          |> push_event("notification", %{type: "error", message: "Could not find exchange"})}
     end
+  end
+
+  # Private helper functions for date range handling
+  # (moved here to keep all handle_event/3 clauses grouped together)
+
+  defp handle_errors_date_range_change(socket, date_from, date_to) do
+    # Calculate date range for queries
+    {from_date, to_date} =
+      calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
+
+    # Convert date range to minutes for error queries (approximate)
+    time_range_minutes =
+      if from_date && to_date do
+        DateTime.diff(to_date, from_date, :minute)
+      else
+        5
+      end
+
+    # Get total count for the custom time range
+    total_count =
+      count_error_exchanges(
+        time_range_minutes,
+        socket.assigns.error_filters,
+        socket.assigns.current_user
+      )
+
+    # Load first page of data with custom time range
+    errors =
+      load_error_exchanges(
+        time_range_minutes,
+        socket.assigns.error_filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    # Update URL params with new dates
+    updated_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", "custom")
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    current_uri = build_current_uri(updated_params)
+
+    socket =
+      socket
+      |> assign(:errors_time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:errors_page, 1)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+      |> push_patch(to: current_uri)
+
+    {:noreply, socket}
+  end
+
+  defp handle_date_range_change(socket, date_from, date_to) do
+    # Calculate date range for queries
+    {from_date, to_date} =
+      calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
+
+    # Get total count for the new time range
+    total_count =
+      count_http_exchanges_with_date_range(from_date, to_date, socket.assigns.current_user)
+
+    # Load first page of data with new time range
+    exchanges =
+      load_http_exchanges_with_date_range(
+        from_date,
+        to_date,
+        socket.assigns.filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.recorded_per_page
+      )
+
+    # Apply client-side filters if any
+    filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
+
+    # Update URL params with new dates
+    updated_params =
+      socket.assigns.url_params
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    current_uri = build_current_uri(updated_params)
+
+    socket =
+      socket
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:recorded_page, 1)
+      |> assign(:recorded_total_count, total_count)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      |> stream(:http_exchanges, filtered_exchanges, reset: true)
+      |> assign(:displayed_count, length(filtered_exchanges))
+      |> push_patch(to: current_uri)
+
+    {:noreply, socket}
+  end
+
+  # Format DateTime for datetime-local input (YYYY-MM-DDTHH:MM format)
+  defp format_datetime_local(datetime) do
+    datetime
+    |> DateTime.to_naive()
+    |> NaiveDateTime.truncate(:second)
+    |> NaiveDateTime.to_iso8601()
+    |> String.slice(0, 16)
+  end
+
+  defp handle_passthrough_date_range_change(socket, date_from, date_to) do
+    # Calculate date range for queries
+    {from_date, to_date} =
+      calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
+
+    # Convert date range to minutes for passthrough stats (approximate)
+    time_range_minutes =
+      if from_date && to_date do
+        DateTime.diff(to_date, from_date, :minute)
+      else
+        5
+      end
+
+    # Get stats for the custom time range
+    stats =
+      if socket.assigns.current_tenant_id do
+        PassthroughStatsCollector.get_stats_for_time_range(
+          socket.assigns.current_tenant_id,
+          time_range_minutes
+        )
+      else
+        socket.assigns.passthrough_stats
+      end
+
+    # Update URL params with new dates
+    updated_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", "custom")
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    current_uri = build_current_uri(updated_params)
+
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:passthrough_stats, stats)
+      |> assign(:hosts_page, 1)
+      |> assign(:hosts_loading, true)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      |> push_patch(to: current_uri)
+
+    # Trigger hosts data reload
+    send(self(), :load_hosts_data)
+
+    {:noreply, socket}
+  end
+
+  defp handle_rules_date_range_change(socket, date_from, date_to) do
+    # Update URL params with new dates
+    updated_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", "custom")
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    current_uri = build_current_uri(updated_params)
+
+    socket =
+      socket
+      |> assign(:rules_time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:rules_page, 1)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      |> load_rule_executions()
+      |> push_patch(to: current_uri)
+
+    {:noreply, socket}
+  end
+
+  defp handle_ws_date_range_change(socket, date_from, date_to) do
+    # Update URL params with new dates
+    updated_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", "custom")
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    current_uri = build_current_uri(updated_params)
+
+    socket =
+      socket
+      |> assign(:ws_time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:ws_page, 1)
+      |> assign(:url_params, updated_params)
+      |> assign(:current_uri, current_uri)
+      |> load_websocket_data()
+      |> push_patch(to: current_uri)
+
+    {:noreply, socket}
   end
 
   # Convert headers map to structured list with auto_managed flags
@@ -8307,7 +8310,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Apply filters to WebSocket message query
-  defp apply_ws_message_filters(query, filters, timezone \\ "UTC") do
+  defp apply_ws_message_filters(query, filters, timezone) do
     query
     |> filter_ws_by_session_id(filters["session_id"])
     |> filter_ws_by_url(filters["url"])

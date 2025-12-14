@@ -946,6 +946,41 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
   end
 
+  # Handle timeline visibility toggle from JS hook (receives boolean values)
+  def handle_event("timeline_toggle_visibility", %{"visible" => visible}, socket) do
+    # Convert boolean or string to boolean
+    collapsed =
+      case visible do
+        true -> false
+        false -> true
+        "true" -> false
+        "false" -> true
+        _ -> socket.assigns.timeline_collapsed
+      end
+
+    socket = assign(socket, :timeline_collapsed, collapsed)
+
+    # Load timeline data when expanding (if we have valid filters)
+    socket =
+      if !collapsed do
+        tenant_id = socket.assigns.current_tenant_id
+
+        if tenant_id do
+          date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
+          load_timeline_data(socket, tenant_id, date_range)
+        else
+          socket
+        end
+      else
+        # Clear timeline data when collapsing
+        socket
+        |> assign(:timeline_has_data, false)
+        |> assign(:timeline_loading, false)
+      end
+
+    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+  end
+
   def handle_event("timeline_zoom", %{"from" => from_str, "to" => to_str}, socket) do
     Logger.info("[Timeline] Zoom event: from=#{from_str}, to=#{to_str}")
 

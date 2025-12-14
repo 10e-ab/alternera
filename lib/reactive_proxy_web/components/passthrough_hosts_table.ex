@@ -588,19 +588,6 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     end
   end
 
-  defp time_ago(nil), do: ""
-
-  defp time_ago(datetime) do
-    seconds = DateTime.diff(DateTime.utc_now(), datetime)
-
-    cond do
-      seconds < 60 -> "#{seconds}s ago"
-      seconds < 3600 -> "#{div(seconds, 60)}m ago"
-      seconds < 86400 -> "#{div(seconds, 3600)}h ago"
-      true -> "#{div(seconds, 86400)}d ago"
-    end
-  end
-
   defp type_badge_class(:https_passthrough),
     do:
       "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"

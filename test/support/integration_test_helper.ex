@@ -11,7 +11,6 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Accounts.{Tenant, User, ProxyUser, ProxyIpAddress}
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Proxy.Mock
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -22,7 +21,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
     use Agent
 
     def start_link(_opts \\ []) do
-      Agent.start_link(fn -> %{tenants: [], proxy_users: [], api_keys: [], mocks: []} end,
+      Agent.start_link(fn -> %{tenants: [], proxy_users: [], api_keys: []} end,
         name: __MODULE__
       )
     end
@@ -45,19 +44,13 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
       end)
     end
 
-    def track_mock(mock_id) do
-      Agent.update(__MODULE__, fn state ->
-        Map.update(state, :mocks, [mock_id], &[mock_id | &1])
-      end)
-    end
-
     def get_all() do
       Agent.get(__MODULE__, & &1)
     end
 
     def clear() do
       Agent.update(__MODULE__, fn _ ->
-        %{tenants: [], proxy_users: [], api_keys: [], mocks: []}
+        %{tenants: [], proxy_users: [], api_keys: []}
       end)
     end
   end
@@ -365,17 +358,6 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
     Logger.info("Cleaning up all tracked test resources...")
 
     # Clean up in reverse order of dependencies
-    for mock_id <- resources.mocks do
-      try do
-        case Mock |> Ash.get(mock_id, authorize?: false) do
-          {:ok, mock} -> Mock.destroy(mock, authorize?: false)
-          _ -> :ok
-        end
-      rescue
-        _ -> :ok
-      end
-    end
-
     for proxy_user_id <- resources.proxy_users do
       try do
         case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do

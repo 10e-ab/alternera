@@ -337,48 +337,6 @@ defmodule ReactiveProxy.Search.Timeline do
   defp normalize_timestamp(%DateTime{} = dt), do: dt
   defp normalize_timestamp(other), do: other
 
-  defp build_filter_sql(nil, start_idx), do: {"", [], start_idx}
-  defp build_filter_sql(filters, start_idx) when map_size(filters) == 0, do: {"", [], start_idx}
-
-  defp build_filter_sql(filters, start_idx) do
-    conditions = Map.get(filters, "conditions", [])
-
-    {sql_parts, params, next_idx} =
-      Enum.reduce(conditions, {[], [], start_idx}, fn condition, {sqls, params, idx} ->
-        case build_condition_sql(condition, idx) do
-          {nil, _, _} -> {sqls, params, idx}
-          {sql, param, new_idx} -> {[sql | sqls], [param | params], new_idx}
-        end
-      end)
-
-    sql = Enum.reverse(sql_parts) |> Enum.join(" ")
-    params = Enum.reverse(params)
-    {sql, params, next_idx}
-  end
-
-  defp build_condition_sql(%{"field" => "status_code", "operator" => op, "value" => value}, idx) do
-    status = parse_integer(value)
-
-    case op do
-      "eq" -> {"AND status_code = $#{idx}", status, idx + 1}
-      "gte" -> {"AND status_code >= $#{idx}", status, idx + 1}
-      "lte" -> {"AND status_code <= $#{idx}", status, idx + 1}
-      "gt" -> {"AND status_code > $#{idx}", status, idx + 1}
-      "lt" -> {"AND status_code < $#{idx}", status, idx + 1}
-      _ -> {nil, nil, idx}
-    end
-  end
-
-  defp build_condition_sql(%{"field" => "method", "operator" => "eq", "value" => value}, idx) do
-    {"AND method = $#{idx}", value, idx + 1}
-  end
-
-  defp build_condition_sql(%{"field" => "url", "operator" => "contains", "value" => value}, idx) do
-    {"AND url LIKE $#{idx}", "%#{value}%", idx + 1}
-  end
-
-  defp build_condition_sql(_, idx), do: {nil, nil, idx}
-
   defp build_base_query(request) do
     # If a pre-filtered query is provided, use it (this ensures timeline matches search results)
     if request[:base_query] do

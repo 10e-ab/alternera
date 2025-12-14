@@ -109,18 +109,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp extract_xpath_value(_, _), do: {:error, "No request body"}
 
-  defp extract_text_from_element(text_nodes) do
-    text_nodes
-    |> Enum.filter(fn
-      {:xmlText, _, _, _, _, _} -> true
-      _ -> false
-    end)
-    |> Enum.map(fn {:xmlText, _, _, _, value, _} ->
-      if is_list(value), do: List.to_string(value), else: ""
-    end)
-    |> Enum.join("")
-  end
-
   # Serialize an XML element to a string
   defp serialize_xml_element(xml_element) do
     try do
@@ -155,11 +143,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     # Use TestMatcher to evaluate with details
     TestMatcher.evaluate_condition_with_details(condition, request)
-  end
-
-  defp get_host_from_headers(exchange_data) do
-    headers = Map.get(exchange_data, :request_headers, %{})
-    headers["host"] || headers["Host"] || ""
   end
 
   # Get request and response data from the linked exchange
@@ -2144,6 +2127,51 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
+  @impl true
+  def handle_event("toggle_ignore_rules", _params, socket) do
+    {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}
+  end
+
+  @impl true
+  def handle_event(
+        "remove_ignore_rule",
+        %{"rule-type" => rule_type, "identifier" => identifier},
+        socket
+      ) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    alias ReactiveProxy.Testing.Test
+
+    test = socket.assigns.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      # Remove the ignore rule
+      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, rule_type, identifier)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          # Update local test state
+          Process.put({__MODULE__, :local_test}, updated_test)
+          socket = assign(socket, :test, updated_test)
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("[TestEditor] Failed to remove ignore rule: #{inspect(error)}")
+          socket = assign(socket, :form_error, "Failed to remove ignore rule")
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("[TestEditor] Exception removing ignore rule: #{inspect(e)}")
+        socket = assign(socket, :form_error, "An error occurred while removing the ignore rule")
+        {:noreply, socket}
+    end
+  end
+
   # Helper functions for assertion path navigation
 
   # Normalize request assertion from form data
@@ -2303,38 +2331,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  # Future use: parse assertion value from params
-  # defp parse_assertion_value(assertion, params) do
-  #   type = Map.get(assertion, "type")
-  #   operator = Map.get(assertion, "operator")
-  #
-  #   cond do
-  #     # Status code with range operator
-  #     type == "status_code" && operator == "in_range" ->
-  #       min = params["min"] || "200"
-  #       max = params["max"] || "299"
-  #       [String.to_integer(min), String.to_integer(max)]
-  #
-  #     # Status code with one_of operator (comma-separated list)
-  #     type == "status_code" && operator == "one_of" ->
-  #       value_str = params["value"] || ""
-  #
-  #       value_str
-  #       |> String.split(",")
-  #       |> Enum.map(&String.trim/1)
-  #       |> Enum.reject(&(&1 == ""))
-  #       |> Enum.map(&String.to_integer/1)
-  #
-  #     # Numeric types
-  #     type in ["response_time", "status_code"] ->
-  #       String.to_integer(params["value"] || "0")
-  #
-  #     # String types
-  #     true ->
-  #       params["value"] || ""
-  #   end
-  # end
-
   defp perform_save(test, final_params, _test_params, tenant_id, current_user, socket) do
     # Filter params to only accepted fields for the Test resource
     accepted_fields = [
@@ -2405,51 +2401,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {:error, changeset} ->
         Logger.error("[TestEditor] Failed to save test: #{inspect(changeset)}")
         socket = assign(socket, :form_error, "Failed to save test")
-        {:noreply, socket}
-    end
-  end
-
-  @impl true
-  def handle_event("toggle_ignore_rules", _params, socket) do
-    {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}
-  end
-
-  @impl true
-  def handle_event(
-        "remove_ignore_rule",
-        %{"rule-type" => rule_type, "identifier" => identifier},
-        socket
-      ) do
-    alias ReactiveProxy.Testing.IgnoreRuleMatcher
-    alias ReactiveProxy.Testing.Test
-
-    test = socket.assigns.test
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
-    try do
-      # Remove the ignore rule
-      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, rule_type, identifier)
-
-      case Test.update(test, %{ignored_diff_patterns: updated_rules},
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-        {:ok, updated_test} ->
-          # Update local test state
-          Process.put({__MODULE__, :local_test}, updated_test)
-          socket = assign(socket, :test, updated_test)
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("[TestEditor] Failed to remove ignore rule: #{inspect(error)}")
-          socket = assign(socket, :form_error, "Failed to remove ignore rule")
-          {:noreply, socket}
-      end
-    rescue
-      e ->
-        Logger.error("[TestEditor] Exception removing ignore rule: #{inspect(e)}")
-        socket = assign(socket, :form_error, "An error occurred while removing the ignore rule")
         {:noreply, socket}
     end
   end
