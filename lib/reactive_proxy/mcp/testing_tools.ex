@@ -7,8 +7,24 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Proxy.HttpExchange
   require Ash.Query
   require Logger
+
+  # List of illegal/reserved headers that should never be set in tests
+  @illegal_headers [
+    "content-length",
+    "transfer-encoding",
+    "date",
+    "connection",
+    "keep-alive",
+    "host",
+    "te",
+    "trailer",
+    "upgrade",
+    "proxy-authenticate",
+    "proxy-authorization"
+  ]
 
   actions do
     action :list_tests, :map do
@@ -433,6 +449,179 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         end
       end
     end
+
+    action :create_test_from_exchange, :map do
+      description """
+      Create a test from an existing HTTP exchange.
+
+      This copies the request and response data from a captured HTTP exchange
+      to create a new mock or assert test. The test will be linked to the
+      original exchange via created_from_request_id.
+      """
+
+      argument :exchange_id, :string do
+        description "UUID of the HTTP exchange to create test from"
+        allow_nil? false
+      end
+
+      argument :type, :string do
+        description "Type of test to create: 'mock' or 'assert'"
+        allow_nil? false
+      end
+
+      argument :name, :string do
+        description "Optional custom name for the test (auto-generated if not provided)"
+      end
+
+      argument :enabled, :boolean do
+        description "Whether this test is active (default: true)"
+        default true
+      end
+
+      argument :priority, :integer do
+        description "Priority for test ordering (default: 100)"
+        default 100
+      end
+
+      run fn input, context ->
+        try do
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          # Convert type string to atom
+          type_atom =
+            case input.arguments[:type] do
+              "mock" -> :mock
+              "assert" -> :assert
+              other -> throw({:error, "Invalid test type: #{other}"})
+            end
+
+          read_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+
+          # Fetch the exchange
+          case Ash.get(HttpExchange, input.arguments[:exchange_id], read_opts) do
+            {:ok, nil} ->
+              {:error, "Exchange not found"}
+
+            {:ok, exchange} ->
+              # Check if exchange has a response
+              unless exchange.status_code do
+                throw({:error, "Exchange has no response yet"})
+              end
+
+              # Generate test name if not provided
+              url_string = exchange.url || "/"
+              uri = URI.parse(url_string)
+
+              url_without_query =
+                if uri.query do
+                  String.replace(url_string, "?#{uri.query}", "")
+                else
+                  url_string
+                end
+
+              test_name =
+                input.arguments[:name] ||
+                  case type_atom do
+                    :mock -> "Mock #{exchange.method} #{url_without_query}"
+                    :assert -> "Assertion #{exchange.method} #{url_without_query}"
+                  end
+
+              # Filter out illegal response headers
+              filtered_response_headers = filter_response_headers(exchange.response_headers)
+
+              # Build conditions based on exchange
+              base_conditions = %{
+                "0" => %{
+                  "type" => "method",
+                  "operator" => "equals",
+                  "value" => exchange.method || "GET"
+                },
+                "1" => %{
+                  "type" => "url",
+                  "operator" => "equals_without_query",
+                  "pattern" => exchange.url || "/"
+                }
+              }
+
+              # For mocks, add a REACTIVE-PROXY-MOCK-ID header condition
+              conditions =
+                if type_atom == :mock do
+                  mock_id = Ash.UUID.generate()
+
+                  Map.put(base_conditions, "2", %{
+                    "type" => "header",
+                    "field" => "REACTIVE-PROXY-MOCK-ID",
+                    "operator" => "equals",
+                    "value" => mock_id
+                  })
+                else
+                  base_conditions
+                end
+
+              # Build test params from exchange
+              test_params = %{
+                tenant_id: tenant_id,
+                name: test_name,
+                description: "Created from exchange #{exchange.id}",
+                enabled: input.arguments[:enabled],
+                type: type_atom,
+                priority: input.arguments[:priority],
+                conditions: conditions,
+                request_headers: exchange.request_headers,
+                query_params: exchange.query_params,
+                request_text_body: exchange.request_text_body,
+                request_binary_body: exchange.request_binary_body,
+                request_body_file_path: exchange.request_body_file_path,
+                request_content_type: exchange.request_content_type,
+                request_body_size: exchange.request_body_size,
+                request_storage_type: exchange.request_storage_type,
+                request_is_truncated: exchange.request_is_truncated,
+                status_code: exchange.status_code,
+                response_headers: filtered_response_headers,
+                response_text_body: exchange.response_text_body,
+                response_binary_body: exchange.response_binary_body,
+                response_body_file_path: exchange.response_body_file_path,
+                response_content_type: exchange.response_content_type,
+                response_body_size: exchange.response_body_size,
+                response_storage_type: exchange.response_storage_type,
+                response_is_truncated: exchange.response_is_truncated,
+                response_time_ms: exchange.response_time_ms,
+                response_delay_ms: 0,
+                assertions: %{},
+                client_ip: exchange.client_ip,
+                user_agent: exchange.user_agent,
+                created_from_request_id: exchange.id
+              }
+
+              create_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+
+              case Ash.create(Test, test_params, create_opts) do
+                {:ok, test} ->
+                  {:ok, format_test_with_exchange_info(test, exchange)}
+
+                {:error, error} ->
+                  Logger.error("Failed to create test from exchange: #{inspect(error)}")
+                  {:error, "Failed to create test: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get exchange: #{inspect(error)}")
+              {:error, "Failed to get exchange: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_test_from_exchange: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
   end
 
   # Private helper functions
@@ -555,5 +744,32 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       other ->
         raise "Invalid test type: #{other}"
     end
+  end
+
+  # Filter out illegal headers from flat header map
+  defp filter_response_headers(headers) when is_map(headers) do
+    headers
+    |> Enum.reject(fn {name, _value} ->
+      downcased = String.downcase(to_string(name))
+      # Filter out illegal headers and any reactive-proxy-* headers
+      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
+    end)
+    |> Map.new()
+  end
+
+  defp filter_response_headers(_), do: %{}
+
+  # Format test with additional exchange info for create_test_from_exchange
+  defp format_test_with_exchange_info(test, exchange) do
+    format_test(test)
+    |> Map.merge(%{
+      created_from_exchange: %{
+        exchange_id: exchange.id,
+        method: exchange.method,
+        url: exchange.url,
+        status_code: exchange.status_code,
+        captured_at: exchange.created_at
+      }
+    })
   end
 end

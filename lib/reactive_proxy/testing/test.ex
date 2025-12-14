@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Testing.Test do
       patch :update
       delete :destroy
       index :by_tenant
+      post :create_from_exchange, route: "/from-exchange"
     end
   end
 
@@ -40,6 +41,7 @@ defmodule ReactiveProxy.Testing.Test do
     define :destroy
     define :list_by_priority
     define :list_enabled
+    define :create_from_exchange, args: [:exchange_id, :type]
   end
 
   actions do
@@ -146,7 +148,210 @@ defmodule ReactiveProxy.Testing.Test do
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [priority: :asc, inserted_at: :asc])
     end
+
+    create :create_from_exchange do
+      description "Create a test from an existing HTTP exchange"
+
+      argument :exchange_id, :uuid do
+        allow_nil? false
+        description "UUID of the HTTP exchange to create test from"
+      end
+
+      argument :type, :atom do
+        allow_nil? false
+        constraints one_of: [:mock, :assert]
+        description "Type of test to create: mock or assert"
+      end
+
+      argument :name, :string do
+        description "Optional custom name for the test"
+      end
+
+      argument :enabled, :boolean do
+        default true
+        description "Whether this test is active"
+      end
+
+      argument :priority, :integer do
+        default 100
+        description "Priority for test ordering"
+      end
+
+      change fn changeset, context ->
+        exchange_id = Ash.Changeset.get_argument(changeset, :exchange_id)
+        type = Ash.Changeset.get_argument(changeset, :type)
+        custom_name = Ash.Changeset.get_argument(changeset, :name)
+        enabled = Ash.Changeset.get_argument(changeset, :enabled)
+        priority = Ash.Changeset.get_argument(changeset, :priority)
+
+        actor = context.actor
+        tenant_id = context.tenant
+
+        # Fetch the exchange
+        case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+               actor: actor,
+               tenant: tenant_id,
+               authorize?: false
+             ) do
+          {:ok, nil} ->
+            Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
+
+          {:ok, exchange} ->
+            unless exchange.status_code do
+              Ash.Changeset.add_error(changeset,
+                field: :exchange_id,
+                message: "Exchange has no response yet"
+              )
+            else
+              # Generate test name if not provided
+              url_string = exchange.url || "/"
+              uri = URI.parse(url_string)
+
+              url_without_query =
+                if uri.query do
+                  String.replace(url_string, "?#{uri.query}", "")
+                else
+                  url_string
+                end
+
+              test_name =
+                custom_name ||
+                  case type do
+                    :mock -> "Mock #{exchange.method} #{url_without_query}"
+                    :assert -> "Assertion #{exchange.method} #{url_without_query}"
+                  end
+
+              # Filter out illegal response headers
+              filtered_headers = filter_illegal_headers(exchange.response_headers)
+
+              # Build conditions based on exchange
+              base_conditions = %{
+                "0" => %{
+                  "type" => "method",
+                  "operator" => "equals",
+                  "value" => exchange.method || "GET"
+                },
+                "1" => %{
+                  "type" => "url",
+                  "operator" => "equals_without_query",
+                  "pattern" => exchange.url || "/"
+                }
+              }
+
+              # For mocks, add a REACTIVE-PROXY-MOCK-ID header condition
+              conditions =
+                if type == :mock do
+                  mock_id = Ash.UUID.generate()
+
+                  Map.put(base_conditions, "2", %{
+                    "type" => "header",
+                    "field" => "REACTIVE-PROXY-MOCK-ID",
+                    "operator" => "equals",
+                    "value" => mock_id
+                  })
+                else
+                  base_conditions
+                end
+
+              changeset
+              |> Ash.Changeset.change_attribute(:tenant_id, tenant_id)
+              |> Ash.Changeset.change_attribute(:name, test_name)
+              |> Ash.Changeset.change_attribute(
+                :description,
+                "Created from exchange #{exchange.id}"
+              )
+              |> Ash.Changeset.change_attribute(:type, type)
+              |> Ash.Changeset.change_attribute(:enabled, enabled)
+              |> Ash.Changeset.change_attribute(:priority, priority)
+              |> Ash.Changeset.change_attribute(:conditions, conditions)
+              |> Ash.Changeset.change_attribute(:request_headers, exchange.request_headers)
+              |> Ash.Changeset.change_attribute(:query_params, exchange.query_params)
+              |> Ash.Changeset.change_attribute(:request_text_body, exchange.request_text_body)
+              |> Ash.Changeset.change_attribute(
+                :request_binary_body,
+                exchange.request_binary_body
+              )
+              |> Ash.Changeset.change_attribute(
+                :request_body_file_path,
+                exchange.request_body_file_path
+              )
+              |> Ash.Changeset.change_attribute(
+                :request_content_type,
+                exchange.request_content_type
+              )
+              |> Ash.Changeset.change_attribute(:request_body_size, exchange.request_body_size)
+              |> Ash.Changeset.change_attribute(
+                :request_storage_type,
+                exchange.request_storage_type
+              )
+              |> Ash.Changeset.change_attribute(
+                :request_is_truncated,
+                exchange.request_is_truncated
+              )
+              |> Ash.Changeset.change_attribute(:status_code, exchange.status_code)
+              |> Ash.Changeset.change_attribute(:response_headers, filtered_headers)
+              |> Ash.Changeset.change_attribute(:response_text_body, exchange.response_text_body)
+              |> Ash.Changeset.change_attribute(
+                :response_binary_body,
+                exchange.response_binary_body
+              )
+              |> Ash.Changeset.change_attribute(
+                :response_body_file_path,
+                exchange.response_body_file_path
+              )
+              |> Ash.Changeset.change_attribute(
+                :response_content_type,
+                exchange.response_content_type
+              )
+              |> Ash.Changeset.change_attribute(:response_body_size, exchange.response_body_size)
+              |> Ash.Changeset.change_attribute(
+                :response_storage_type,
+                exchange.response_storage_type
+              )
+              |> Ash.Changeset.change_attribute(
+                :response_is_truncated,
+                exchange.response_is_truncated
+              )
+              |> Ash.Changeset.change_attribute(:response_time_ms, exchange.response_time_ms)
+              |> Ash.Changeset.change_attribute(:response_delay_ms, 0)
+              |> Ash.Changeset.change_attribute(:assertions, %{})
+              |> Ash.Changeset.change_attribute(:client_ip, exchange.client_ip)
+              |> Ash.Changeset.change_attribute(:user_agent, exchange.user_agent)
+              |> Ash.Changeset.change_attribute(:created_from_request_id, exchange.id)
+            end
+
+          {:error, _} ->
+            Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
+        end
+      end
+    end
   end
+
+  # List of illegal/reserved headers that should never be set in tests
+  @illegal_headers [
+    "content-length",
+    "transfer-encoding",
+    "date",
+    "connection",
+    "keep-alive",
+    "host",
+    "te",
+    "trailer",
+    "upgrade",
+    "proxy-authenticate",
+    "proxy-authorization"
+  ]
+
+  defp filter_illegal_headers(headers) when is_map(headers) do
+    headers
+    |> Enum.reject(fn {name, _value} ->
+      downcased = String.downcase(to_string(name))
+      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
+    end)
+    |> Map.new()
+  end
+
+  defp filter_illegal_headers(_), do: %{}
 
   policies do
     bypass AshAuthentication.Checks.AshAuthenticationInteraction do
@@ -260,8 +465,8 @@ defmodule ReactiveProxy.Testing.Test do
     end
 
     attribute :request_binary_body, :binary do
-      public? true
-      description "Binary request body content (for small binary bodies)"
+      public? false
+      description "Binary request body content (for small binary bodies). Not exposed via API."
     end
 
     attribute :request_body_file_path, :string do
@@ -312,8 +517,8 @@ defmodule ReactiveProxy.Testing.Test do
     end
 
     attribute :response_binary_body, :binary do
-      public? true
-      description "Binary response body content (for small binary bodies)"
+      public? false
+      description "Binary response body content (for small binary bodies). Not exposed via API."
     end
 
     attribute :response_body_file_path, :string do

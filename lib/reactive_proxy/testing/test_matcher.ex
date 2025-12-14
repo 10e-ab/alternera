@@ -99,15 +99,24 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   expected and actual values.
   """
   def evaluate_condition_with_details(condition, request) do
-    case evaluate_condition(condition, request) do
-      {:match, details} ->
-        {:match, details}
+    # Guard against invalid condition structures
+    unless is_map(condition) and Map.has_key?(condition, "type") do
+      {:no_match, %{type: "invalid", error: "Condition missing required 'type' field"}}
+    else
+      case evaluate_condition(condition, request) do
+        {:match, details} ->
+          {:match, details}
 
-      :no_match ->
-        # Re-evaluate to get the actual value for mismatch details
-        details = extract_condition_details(condition, request)
-        {:no_match, details}
+        :no_match ->
+          # Re-evaluate to get the actual value for mismatch details
+          details = extract_condition_details(condition, request)
+          {:no_match, details}
+      end
     end
+  end
+
+  defp extract_condition_details(condition, _request) when not is_map(condition) do
+    %{type: "invalid", error: "Condition is not a map", raw: inspect(condition)}
   end
 
   defp extract_condition_details(condition, request) do

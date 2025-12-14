@@ -627,8 +627,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         conditions = Map.get(socket.assigns.test, :conditions, %{})
 
         Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
-          match_result = evaluate_condition_against_request(condition, exchange_data)
-          Map.put(acc, key, match_result)
+          # Only evaluate conditions that have the expected structure (map with "type" key)
+          if is_map(condition) and Map.has_key?(condition, "type") do
+            match_result = evaluate_condition_against_request(condition, exchange_data)
+            Map.put(acc, key, match_result)
+          else
+            # Skip conditions that don't have the expected structure
+            acc
+          end
         end)
       else
         # Keep existing match status

@@ -104,7 +104,8 @@ defmodule ReactiveProxyWeb.Router do
         :create_test,
         :update_test,
         :delete_test,
-        :list_test_executions
+        :list_test_executions,
+        :create_test_from_exchange
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy

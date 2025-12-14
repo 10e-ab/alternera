@@ -104,6 +104,23 @@ defmodule ReactiveProxy.Mcp do
       Supports filtering by test_id, execution_result (success/failure/error), and execution_type (mock/assert).
       """
     end
+
+    tool :create_test_from_exchange, ReactiveProxy.Mcp.TestingTools, :create_test_from_exchange do
+      description """
+      Create a test from an existing HTTP exchange.
+
+      This copies the request and response data from a captured HTTP exchange
+      to create a new mock or assert test. Useful for quickly creating tests
+      based on real traffic.
+
+      Parameters:
+      - exchange_id: UUID of the HTTP exchange to create test from
+      - type: "mock" or "assert"
+      - name: Optional custom name (auto-generated if not provided)
+      - enabled: Whether test is active (default: true)
+      - priority: Test ordering priority (default: 100)
+      """
+    end
   end
 
   resources do
