@@ -44,7 +44,7 @@ const TimelineChart = {
         height: 100,
         sparkline: { enabled: false },
         toolbar: {
-          show: true,
+          show: false,
           tools: {
             download: false,
             selection: true,

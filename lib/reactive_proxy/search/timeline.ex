@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Search.Timeline do
           to: DateTime.t(),
           resolution: resolution() | nil,
           filters: map() | nil,
+          base_query: Ecto.Query.t() | nil,
           offset: non_neg_integer(),
           limit: pos_integer()
         }
@@ -184,81 +185,100 @@ defmodule ReactiveProxy.Search.Timeline do
   end
 
   defp count_total_buckets(request, resolution) do
-    tenant_id_binary = ensure_uuid_binary(request.tenant_id)
+    # Use the pre-filtered base_query if available, otherwise build from filters
+    base_query = build_base_query(request)
 
-    # Use raw SQL to avoid Ecto's fragment binding issues
-    {bucket_expr, params} =
+    # Remove the select clause from base_query before adding count
+    base_query = exclude(base_query, :select)
+
+    # Count distinct buckets based on resolution - use count(DISTINCT bucket_expr)
+    query =
       case resolution do
         r when r in [:seconds, :quarter_hours, :four_hours] ->
           bucket_seconds = bucket_duration_seconds(resolution)
 
-          {"to_timestamp(floor(extract(epoch from requested_at) / $4) * $4)",
-           [tenant_id_binary, request.from, request.to, bucket_seconds]}
+          base_query
+          |> select(
+            [e],
+            count(
+              fragment(
+                "to_timestamp(floor(extract(epoch from ?) / ?) * ?)",
+                e.requested_at,
+                ^bucket_seconds,
+                ^bucket_seconds
+              ),
+              :distinct
+            )
+          )
 
         _ ->
           interval = resolution_to_trunc_interval(resolution)
-          {"date_trunc($4, requested_at)", [tenant_id_binary, request.from, request.to, interval]}
+
+          base_query
+          |> select(
+            [e],
+            count(fragment("date_trunc(?, ?)", ^interval, e.requested_at), :distinct)
+          )
       end
 
-    sql = """
-    SELECT COUNT(*) FROM (
-      SELECT #{bucket_expr} as bucket
-      FROM http_exchanges
-      WHERE tenant_id = $1
-        AND requested_at >= $2
-        AND requested_at <= $3
-      GROUP BY #{bucket_expr}
-    ) buckets
-    """
-
-    case Ecto.Adapters.SQL.query(Repo, sql, params) do
-      {:ok, %{rows: [[count]]}} -> count || 0
-      _ -> 0
-    end
+    Repo.one(query) || 0
   end
 
   defp query_timeline_buckets(request, resolution, limit, offset) do
-    tenant_id_binary = ensure_uuid_binary(request.tenant_id)
+    # Use the pre-filtered base_query if available, otherwise build from filters
+    base_query = build_base_query(request)
 
-    # Build WHERE clause and params for filters
-    {filter_sql, filter_params, next_param_idx} =
-      build_filter_sql(request.filters, 5)
+    # Select only id and requested_at columns needed for aggregation
+    filtered_query =
+      base_query
+      |> exclude(:select)
+      |> select([e], %{id: e.id, requested_at: e.requested_at})
 
-    # Use raw SQL for complex aggregation
-    {bucket_expr, base_params} =
+    # Build aggregation query based on resolution using subquery
+    query =
       case resolution do
         r when r in [:seconds, :quarter_hours, :four_hours] ->
           bucket_seconds = bucket_duration_seconds(resolution)
 
-          {"to_timestamp(floor(extract(epoch from requested_at) / $4) * $4)",
-           [tenant_id_binary, request.from, request.to, bucket_seconds]}
+          from(e in subquery(filtered_query),
+            select: %{
+              bucket_start:
+                fragment(
+                  "to_timestamp(floor(extract(epoch from ?) / ?) * ?)",
+                  e.requested_at,
+                  ^bucket_seconds,
+                  ^bucket_seconds
+                ),
+              count: count(e.id)
+            },
+            group_by: 1,
+            order_by: [desc: 1],
+            limit: ^limit,
+            offset: ^offset
+          )
 
         _ ->
           interval = resolution_to_trunc_interval(resolution)
-          {"date_trunc($4, requested_at)", [tenant_id_binary, request.from, request.to, interval]}
+
+          from(e in subquery(filtered_query),
+            select: %{
+              bucket_start: fragment("date_trunc(?, ?)", ^interval, e.requested_at),
+              count: count(e.id)
+            },
+            group_by: 1,
+            order_by: [desc: 1],
+            limit: ^limit,
+            offset: ^offset
+          )
       end
 
-    # Build LIMIT/OFFSET params
-    limit_offset_params = [limit, offset]
-
-    sql = """
-    SELECT #{bucket_expr} as bucket_start, COUNT(*) as count
-    FROM http_exchanges
-    WHERE tenant_id = $1
-      AND requested_at >= $2
-      AND requested_at <= $3
-      #{filter_sql}
-    GROUP BY #{bucket_expr}
-    ORDER BY bucket_start DESC
-    LIMIT $#{next_param_idx} OFFSET $#{next_param_idx + 1}
-    """
-
-    params = base_params ++ filter_params ++ limit_offset_params
-
-    case Ecto.Adapters.SQL.query(Repo, sql, params) do
-      {:ok, %{rows: rows}} ->
-        Enum.map(rows, fn [bucket_start, count] ->
-          %{bucket_start: normalize_timestamp(bucket_start), count: count}
+    case Repo.all(query) do
+      results when is_list(results) ->
+        Enum.map(results, fn result ->
+          %{
+            bucket_start: normalize_timestamp(result.bucket_start),
+            count: result.count
+          }
         end)
 
       {:error, error} ->
@@ -318,19 +338,25 @@ defmodule ReactiveProxy.Search.Timeline do
   defp build_condition_sql(_, idx), do: {nil, nil, idx}
 
   defp build_base_query(request) do
-    # Convert tenant_id to raw binary UUID if it's a string
-    tenant_id_binary = ensure_uuid_binary(request.tenant_id)
+    # If a pre-filtered query is provided, use it (this ensures timeline matches search results)
+    if request[:base_query] do
+      request.base_query
+    else
+      # Fallback to building query from filters (for backward compatibility)
+      # Convert tenant_id to raw binary UUID if it's a string
+      tenant_id_binary = ensure_uuid_binary(request.tenant_id)
 
-    # Start with base query for http_exchanges table
-    query =
-      from(e in "http_exchanges",
-        where: e.tenant_id == ^tenant_id_binary,
-        where: e.requested_at >= ^request.from,
-        where: e.requested_at <= ^request.to
-      )
+      # Start with base query for http_exchanges table
+      query =
+        from(e in "http_exchanges",
+          where: e.tenant_id == ^tenant_id_binary,
+          where: e.requested_at >= ^request.from,
+          where: e.requested_at <= ^request.to
+        )
 
-    # Apply additional filters if present
-    apply_filters(query, request.filters)
+      # Apply additional filters if present
+      apply_filters(query, request.filters)
+    end
   end
 
   defp ensure_uuid_binary(uuid) when is_binary(uuid) do
