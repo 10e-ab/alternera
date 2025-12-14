@@ -49,9 +49,65 @@ defmodule ReactiveProxy.Mcp do
       only a truncated version will be returned with a clear truncation indicator.
       """
     end
+
+    # Testing tools
+    tool :list_tests, ReactiveProxy.Mcp.TestingTools, :list_tests do
+      description """
+      List tests (mocks and assertions) with optional filtering.
+
+      Supports filtering by:
+      - type: "mock" or "assert"
+      - enabled: true or false
+      - limit: maximum number of results (default 100)
+      """
+    end
+
+    tool :get_test, ReactiveProxy.Mcp.TestingTools, :get_test do
+      description """
+      Get a specific test by ID.
+
+      Returns the full test details including conditions, assertions, and response configuration.
+      """
+    end
+
+    tool :create_test, ReactiveProxy.Mcp.TestingTools, :create_test do
+      description """
+      Create a new test (mock or assertion).
+
+      For mock tests, specify status_code and optionally response_headers, response_text_body.
+      For assertion tests, specify assertions configuration.
+      Both types can use conditions for matching requests.
+      """
+    end
+
+    tool :update_test, ReactiveProxy.Mcp.TestingTools, :update_test do
+      description """
+      Update an existing test.
+
+      Only provided fields will be updated.
+      """
+    end
+
+    tool :delete_test, ReactiveProxy.Mcp.TestingTools, :delete_test do
+      description """
+      Delete a test by ID.
+
+      Returns confirmation of deletion.
+      """
+    end
+
+    tool :list_test_executions, ReactiveProxy.Mcp.TestingTools, :list_test_executions do
+      description """
+      List test execution history with optional filtering.
+
+      Shows when tests matched requests and their results.
+      Supports filtering by test_id, execution_result (success/failure/error), and execution_type (mock/assert).
+      """
+    end
   end
 
   resources do
     resource ReactiveProxy.Mcp.ProxyTools
+    resource ReactiveProxy.Mcp.TestingTools
   end
 end

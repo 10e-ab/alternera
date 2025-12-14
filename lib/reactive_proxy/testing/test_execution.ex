@@ -8,11 +8,22 @@ defmodule ReactiveProxy.Testing.TestExecution do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "test_executions"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "test_execution"
+
+    routes do
+      base "/tenants/:tenant_id/test-executions"
+      get :read
+      index :by_tenant
+    end
   end
 
   code_interface do
@@ -81,6 +92,12 @@ defmodule ReactiveProxy.Testing.TestExecution do
       argument :limit, :integer, default: 100
 
       prepare build(sort: [inserted_at: :desc], limit: arg(:limit))
+    end
+
+    read :by_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [inserted_at: :desc], limit: 100)
     end
   end
 

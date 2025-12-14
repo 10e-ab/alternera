@@ -3,7 +3,8 @@ defmodule ReactiveProxy.Testing do
   Domain for testing functionality including mocks and assertions.
   """
 
-  use Ash.Domain
+  use Ash.Domain,
+    extensions: [AshJsonApi.Domain]
 
   resources do
     resource ReactiveProxy.Testing.Test

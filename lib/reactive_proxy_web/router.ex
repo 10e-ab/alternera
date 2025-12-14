@@ -97,7 +97,14 @@ defmodule ReactiveProxyWeb.Router do
       tools: [
         # Proxy monitoring tools
         :search_http_proxy_logs,
-        :get_http_exchange_body
+        :get_http_exchange_body,
+        # Testing tools
+        :list_tests,
+        :get_test,
+        :create_test,
+        :update_test,
+        :delete_test,
+        :list_test_executions
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy

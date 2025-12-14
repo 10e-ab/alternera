@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.AshJsonApiRouter do
   use AshJsonApi.Router,
-    domains: [ReactiveProxy.RoutingRules, ReactiveProxy.Proxy],
+    domains: [ReactiveProxy.RoutingRules, ReactiveProxy.Proxy, ReactiveProxy.Testing],
     open_api: "/open_api"
 
   require Logger
