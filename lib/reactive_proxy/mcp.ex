@@ -121,10 +121,68 @@ defmodule ReactiveProxy.Mcp do
       - priority: Test ordering priority (default: 100)
       """
     end
+
+    # Routing Rules tools
+    tool :list_rules, ReactiveProxy.Mcp.RulesTools, :list_rules do
+      description """
+      List routing rules with optional filtering.
+
+      Supports filtering by:
+      - enabled: true or false
+      - limit: maximum number of results (default 100)
+      """
+    end
+
+    tool :get_rule, ReactiveProxy.Mcp.RulesTools, :get_rule do
+      description """
+      Get a specific routing rule by ID.
+
+      Returns the full rule details including conditions and transformations.
+      """
+    end
+
+    tool :create_rule, ReactiveProxy.Mcp.RulesTools, :create_rule do
+      description """
+      Create a new routing rule.
+
+      Host pattern: Use "^.*example\\.com.*$" (regex) or "*example.com*" (glob)
+
+      Conditions: [{"type": "path", "operator": "equals", "pattern": "/test"}]
+      Transformations: [{"type": "headers", "add": {"X-Custom": "value"}}]
+
+      See create_rule action for full format documentation.
+      """
+    end
+
+    tool :update_rule, ReactiveProxy.Mcp.RulesTools, :update_rule do
+      description """
+      Update an existing routing rule.
+
+      Only provided fields will be updated.
+      """
+    end
+
+    tool :delete_rule, ReactiveProxy.Mcp.RulesTools, :delete_rule do
+      description """
+      Delete a routing rule by ID.
+
+      Returns confirmation of deletion. Associated rule executions will also be deleted.
+      """
+    end
+
+    tool :list_rule_executions, ReactiveProxy.Mcp.RulesTools, :list_rule_executions do
+      description """
+      List rule execution history with optional filtering.
+
+      Shows when rules matched requests and their results.
+      Supports filtering by rule_id, success status, and limit.
+      """
+    end
   end
 
   resources do
     resource ReactiveProxy.Mcp.ProxyTools
     resource ReactiveProxy.Mcp.TestingTools
+    resource ReactiveProxy.Mcp.RulesTools
   end
 end
