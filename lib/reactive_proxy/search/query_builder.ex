@@ -1237,4 +1237,520 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       _ -> operator
     end
   end
+
+  # ============================================================================
+  # Simple Filter Functions
+  # ============================================================================
+  #
+  # These functions provide a simpler API for common filtering patterns,
+  # used by SearchLive (simple mode) and MCP ProxyTools.
+  # They accept a query and filter value, returning the modified query.
+
+  @doc """
+  Filter by HTTP methods.
+
+  ## Examples
+
+      apply_method_filter(query, ["GET", "POST"])
+      apply_method_filter(query, nil)  # no-op
+  """
+  def apply_method_filter(query, nil), do: query
+  def apply_method_filter(query, []), do: query
+
+  def apply_method_filter(query, methods) when is_list(methods) do
+    filter(query, method in ^methods)
+  end
+
+  @doc """
+  Filter by URL content (case-insensitive partial match).
+
+  ## Examples
+
+      apply_url_filter(query, "api.example.com")
+      apply_url_filter(query, nil)  # no-op
+  """
+  def apply_url_filter(query, nil), do: query
+  def apply_url_filter(query, ""), do: query
+
+  def apply_url_filter(query, url_filter) do
+    filter(query, ilike(url, ^"%#{url_filter}%"))
+  end
+
+  @doc """
+  Filter by status code or range.
+
+  Supports:
+  - Exact codes: "200", "404"
+  - Ranges: "2xx", "4xx", "5xx"
+  - Comma-separated: "200,404,500"
+
+  ## Examples
+
+      apply_status_filter(query, "200")
+      apply_status_filter(query, "2xx")
+      apply_status_filter(query, "200,404")
+  """
+  def apply_status_filter(query, nil), do: query
+  def apply_status_filter(query, ""), do: query
+
+  def apply_status_filter(query, status_filter) do
+    case status_filter do
+      "2xx" ->
+        filter(query, status_code >= 200 and status_code < 300)
+
+      "3xx" ->
+        filter(query, status_code >= 300 and status_code < 400)
+
+      "4xx" ->
+        filter(query, status_code >= 400 and status_code < 500)
+
+      "5xx" ->
+        filter(query, status_code >= 500 and status_code < 600)
+
+      _ ->
+        # Try comma-separated exact codes
+        status_codes =
+          status_filter
+          |> String.split(",")
+          |> Enum.map(&String.trim/1)
+          |> Enum.reject(&(&1 == ""))
+          |> Enum.map(fn s ->
+            case Integer.parse(s) do
+              {code, ""} -> code
+              _ -> nil
+            end
+          end)
+          |> Enum.reject(&is_nil/1)
+
+        if Enum.empty?(status_codes) do
+          query
+        else
+          if length(status_codes) == 1 do
+            [code] = status_codes
+            filter(query, status_code == ^code)
+          else
+            filter(query, status_code in ^status_codes)
+          end
+        end
+    end
+  end
+
+  @doc """
+  Filter by header content (searches both request and response headers).
+
+  Supports OR operator with `|` separator.
+
+  ## Examples
+
+      apply_headers_filter(query, "content-type")
+      apply_headers_filter(query, "json|xml")
+  """
+  def apply_headers_filter(query, nil), do: query
+  def apply_headers_filter(query, ""), do: query
+
+  def apply_headers_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{String.downcase(term)}%"
+
+      filter(
+        acc_query,
+        fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    end)
+  end
+
+  @doc """
+  Filter by query parameter content.
+
+  Supports OR operator with `|` separator.
+
+  ## Examples
+
+      apply_query_params_filter(query, "user_id")
+      apply_query_params_filter(query, "token|key")
+  """
+  def apply_query_params_filter(query, nil), do: query
+  def apply_query_params_filter(query, ""), do: query
+
+  def apply_query_params_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{String.downcase(term)}%"
+      filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    end)
+  end
+
+  @doc """
+  Filter by body content (searches both request and response bodies).
+
+  Supports OR operator with `|` separator.
+
+  ## Examples
+
+      apply_body_filter(query, "error")
+      apply_body_filter(query, "success|created")
+  """
+  def apply_body_filter(query, nil), do: query
+  def apply_body_filter(query, ""), do: query
+
+  def apply_body_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    Enum.reduce(search_terms, query, fn term, acc_query ->
+      pattern = "%#{term}%"
+
+      filter(
+        acc_query,
+        fragment(
+          "(? ILIKE ? OR ? ILIKE ?)",
+          request_text_body,
+          ^pattern,
+          response_text_body,
+          ^pattern
+        )
+      )
+    end)
+  end
+
+  @doc """
+  Filter across all searchable fields (URL, method, headers, bodies).
+
+  Supports OR operator with `|` separator.
+
+  ## Examples
+
+      apply_all_filter(query, "error")
+      apply_all_filter(query, "api|graphql")
+  """
+  def apply_all_filter(query, nil), do: query
+  def apply_all_filter(query, ""), do: query
+
+  def apply_all_filter(query, search_str) do
+    search_terms = parse_or_terms(search_str)
+
+    if search_terms != [] do
+      Enum.reduce(search_terms, query, fn term, acc_query ->
+        pattern = "%#{term}%"
+
+        filter(
+          acc_query,
+          fragment(
+            "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
+            method,
+            ^pattern,
+            url,
+            ^pattern,
+            request_headers,
+            ^pattern,
+            response_headers,
+            ^pattern,
+            request_text_body,
+            ^pattern,
+            response_text_body,
+            ^pattern
+          )
+        )
+      end)
+    else
+      query
+    end
+  end
+
+  @doc """
+  Filter by response time range in milliseconds.
+
+  ## Examples
+
+      apply_response_time_filter(query, 100, 500)  # 100-500ms
+      apply_response_time_filter(query, 100, nil)  # >= 100ms
+      apply_response_time_filter(query, nil, 500)  # <= 500ms
+  """
+  def apply_response_time_filter(query, nil, nil), do: query
+  def apply_response_time_filter(query, "", ""), do: query
+
+  def apply_response_time_filter(query, min, max) do
+    min_ms = parse_integer_value(min)
+    max_ms = parse_integer_value(max)
+
+    query =
+      if min_ms do
+        filter(query, response_time_ms >= ^min_ms)
+      else
+        query
+      end
+
+    if max_ms do
+      filter(query, response_time_ms <= ^max_ms)
+    else
+      query
+    end
+  end
+
+  @doc """
+  Filter by body size for a specific field.
+
+  ## Examples
+
+      apply_body_size_filter(query, :request_body_size, ">100KB")
+      apply_body_size_filter(query, :response_body_size, "<1MB")
+  """
+  def apply_body_size_filter(query, _field, nil), do: query
+  def apply_body_size_filter(query, _field, ""), do: query
+
+  def apply_body_size_filter(query, field, size_filter) do
+    case parse_body_size(size_filter) do
+      {:ok, operator, size} ->
+        case {field, operator} do
+          {:request_body_size, :gt} -> filter(query, request_body_size > ^size)
+          {:request_body_size, :lt} -> filter(query, request_body_size < ^size)
+          {:request_body_size, :eq} -> filter(query, request_body_size == ^size)
+          {:response_body_size, :gt} -> filter(query, response_body_size > ^size)
+          {:response_body_size, :lt} -> filter(query, response_body_size < ^size)
+          {:response_body_size, :eq} -> filter(query, response_body_size == ^size)
+          _ -> query
+        end
+
+      _ ->
+        query
+    end
+  end
+
+  @doc """
+  Filter by date range.
+
+  ## Examples
+
+      apply_date_range_filter(query, ~U[2024-01-01 00:00:00Z], ~U[2024-01-31 23:59:59Z])
+      apply_date_range_filter(query, from_datetime, nil)  # from date onwards
+  """
+  def apply_date_range_filter(query, nil, nil), do: query
+
+  def apply_date_range_filter(query, from_date, to_date) do
+    query =
+      if from_date do
+        filter(query, requested_at >= ^from_date)
+      else
+        query
+      end
+
+    if to_date do
+      to_date = round_up_to_end_of_minute(to_date)
+      filter(query, requested_at <= ^to_date)
+    else
+      query
+    end
+  end
+
+  @doc """
+  Filter by client protocol version.
+
+  ## Examples
+
+      apply_client_protocol_filter(query, "http1")   # HTTP/1.0 or HTTP/1.1
+      apply_client_protocol_filter(query, "http2")   # HTTP/2
+      apply_client_protocol_filter(query, "HTTP/2")  # exact match
+  """
+  def apply_client_protocol_filter(query, nil), do: query
+  def apply_client_protocol_filter(query, ""), do: query
+
+  def apply_client_protocol_filter(query, protocol) do
+    case protocol do
+      "http1" ->
+        filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
+
+      "http2" ->
+        filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
+
+      "none" ->
+        filter(query, is_nil(client_protocol) or client_protocol == "")
+
+      _ ->
+        filter(query, client_protocol == ^protocol)
+    end
+  end
+
+  @doc """
+  Filter by server protocol version.
+
+  ## Examples
+
+      apply_protocol_filter(query, "http1")   # HTTP/1.0 or HTTP/1.1
+      apply_protocol_filter(query, "http2")   # HTTP/2
+  """
+  def apply_protocol_filter(query, nil), do: query
+  def apply_protocol_filter(query, ""), do: query
+
+  def apply_protocol_filter(query, protocol) do
+    case protocol do
+      "http1" ->
+        filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
+
+      "http2" ->
+        filter(query, protocol_version == "HTTP/2")
+
+      "none" ->
+        filter(query, is_nil(protocol_version) or protocol_version == "")
+
+      _ ->
+        query
+    end
+  end
+
+  @doc """
+  Filter by request ID (supports partial matching with OR).
+
+  ## Examples
+
+      apply_id_filter(query, "abc123")
+      apply_id_filter(query, "abc|def")  # match either
+  """
+  def apply_id_filter(query, nil), do: query
+  def apply_id_filter(query, ""), do: query
+
+  def apply_id_filter(query, id_filter) do
+    id_terms =
+      id_filter
+      |> String.split("|")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    if Enum.empty?(id_terms) do
+      query
+    else
+      Enum.reduce(id_terms, query, fn term, acc_query ->
+        filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
+      end)
+    end
+  end
+
+  # ============================================================================
+  # Parsing Utilities (Public)
+  # ============================================================================
+
+  @doc """
+  Parse a body size filter string.
+
+  Returns `{:ok, operator, size_in_bytes}` or `:error`.
+
+  ## Examples
+
+      parse_body_size(">100KB")  # {:ok, :gt, 102400}
+      parse_body_size("<1MB")    # {:ok, :lt, 1048576}
+      parse_body_size("500B")    # {:ok, :eq, 500}
+  """
+  def parse_body_size(nil), do: :error
+  def parse_body_size(""), do: :error
+
+  def parse_body_size(size_str) do
+    case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
+      [_, op, num_str, unit] ->
+        case Float.parse(num_str) do
+          {num, _} ->
+            multiplier =
+              case String.upcase(unit || "B") do
+                "B" -> 1
+                "KB" -> 1024
+                "MB" -> 1024 * 1024
+                "GB" -> 1024 * 1024 * 1024
+                _ -> 1
+              end
+
+            size_bytes = round(num * multiplier)
+
+            operator =
+              case op do
+                ">" -> :gt
+                "<" -> :lt
+                _ -> :eq
+              end
+
+            {:ok, operator, size_bytes}
+
+          _ ->
+            :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  @doc """
+  Parse OR-separated search terms.
+
+  ## Examples
+
+      parse_or_terms("foo|bar|baz")  # ["foo", "bar", "baz"]
+      parse_or_terms("single")       # ["single"]
+  """
+  def parse_or_terms(nil), do: []
+  def parse_or_terms(""), do: []
+
+  def parse_or_terms(search_string) do
+    search_string
+    |> String.split("|")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc """
+  Parse an ISO 8601 datetime string.
+
+  Returns `{:ok, datetime}` or `{:error, reason}`.
+
+  ## Examples
+
+      parse_datetime("2024-01-15T10:30:00Z")
+      parse_datetime("2024-01-15T10:30:00")  # assumes UTC
+  """
+  def parse_datetime(nil), do: {:error, nil}
+  def parse_datetime(""), do: {:error, :empty}
+
+  def parse_datetime(datetime_str) do
+    case DateTime.from_iso8601(datetime_str) do
+      {:ok, dt, _offset} ->
+        {:ok, dt}
+
+      {:error, _} ->
+        case NaiveDateTime.from_iso8601(datetime_str) do
+          {:ok, naive_dt} ->
+            {:ok, DateTime.from_naive!(naive_dt, "Etc/UTC")}
+
+          {:error, _} ->
+            {:error, :invalid_format}
+        end
+    end
+  end
+
+  # ============================================================================
+  # Private Helpers for Simple Filters
+  # ============================================================================
+
+  defp parse_integer_value(nil), do: nil
+  defp parse_integer_value(""), do: nil
+  defp parse_integer_value(value) when is_integer(value), do: value
+
+  defp parse_integer_value(str) when is_binary(str) do
+    case Integer.parse(str) do
+      {ms, _} -> ms
+      _ -> nil
+    end
+  end
+
+  # Round up datetime to end of minute (59 seconds, 999999 microseconds)
+  # Only if the input had no seconds (second == 0)
+  defp round_up_to_end_of_minute(%DateTime{second: 0, microsecond: {0, _}} = dt) do
+    %{dt | second: 59, microsecond: {999_999, 6}}
+  end
+
+  defp round_up_to_end_of_minute(dt), do: dt
 end

@@ -615,122 +615,62 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
-    # Extract host from URL
-    host =
-      case URI.parse(url) do
-        %URI{host: nil} -> nil
-        %URI{host: host} -> host
-      end
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
 
-    if host do
-      current_user = socket.assigns[:current_user]
-      current_tenant = socket.assigns[:current_tenant]
-
-      if current_tenant do
-        # Get tenant
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_tenant.id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hosts = tenant.ignored_hosts || []
-
-            # Check if host is already in the list
-            if host in current_hosts do
-              socket = notify_info(socket, "Host #{host} is already in the ignore list")
-              {:noreply, socket}
-            else
-              # Add the new host to the ignore list
-              updated_hosts = [host | current_hosts]
-
-              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
-                     actor: current_user
-                   ) do
-                {:ok, updated_tenant} ->
-                  # Update the cache with the new tenant settings
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket = notify_success(socket, "Added #{host} to ignore list")
-                  {:noreply, socket}
-
-                {:error, error} ->
-                  Logger.error("Failed to update ignore list: #{inspect(error)}")
-                  socket = notify_error(socket, "Failed to update ignore list")
-                  {:noreply, socket}
-              end
+    if current_tenant do
+      case Settings.add_host_to_ignore_list(current_tenant.id, url, current_user) do
+        {:ok, _tenant} ->
+          # Extract host for notification message
+          host =
+            case URI.parse(url) do
+              %URI{host: host} when is_binary(host) -> host
+              _ -> url
             end
 
-          {:error, error} ->
-            Logger.error("Failed to load tenant: #{inspect(error)}")
-            socket = notify_error(socket, "Failed to load tenant settings")
-            {:noreply, socket}
-        end
-      else
-        socket = notify_error(socket, "No tenant associated with current user")
-        {:noreply, socket}
+          {:noreply, notify_success(socket, "Added #{host} to ignore list")}
+
+        {:error, :already_ignored} ->
+          {:noreply, notify_info(socket, "Host is already in the ignore list")}
+
+        {:error, :invalid_host} ->
+          {:noreply, notify_error(socket, "Unable to extract host from URL")}
+
+        {:error, _reason} ->
+          {:noreply, notify_error(socket, "Failed to update ignore list")}
       end
     else
-      socket = notify_error(socket, "Unable to extract host from URL")
-      {:noreply, socket}
+      {:noreply, notify_error(socket, "No tenant associated with current user")}
     end
   end
 
   def handle_event("ignore_domain", %{"url" => url}, socket) do
-    # Extract the top-level domain from the URL
-    domain =
-      case URI.parse(url) do
-        %URI{host: nil} -> nil
-        %URI{host: host} -> extract_top_domain(host)
-      end
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
 
-    if domain do
-      current_user = socket.assigns[:current_user]
-      current_tenant = socket.assigns[:current_tenant]
-
-      if current_tenant do
-        # Get tenant
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_tenant.id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hosts = tenant.ignored_hosts || []
-
-            # Check if domain is already in the list
-            if domain in current_hosts do
-              socket = notify_info(socket, "Domain #{domain} is already in the ignore list")
-              {:noreply, socket}
-            else
-              # Add the new domain to the ignore list
-              updated_hosts = [domain | current_hosts]
-
-              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
-                     actor: current_user
-                   ) do
-                {:ok, updated_tenant} ->
-                  # Update the cache with the new tenant settings
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket = notify_success(socket, "Added domain #{domain} to ignore list")
-                  {:noreply, socket}
-
-                {:error, error} ->
-                  Logger.error("Failed to update ignore list: #{inspect(error)}")
-                  socket = notify_error(socket, "Failed to update ignore list")
-                  {:noreply, socket}
-              end
+    if current_tenant do
+      case Settings.add_domain_to_ignore_list(current_tenant.id, url, current_user) do
+        {:ok, _tenant} ->
+          # Extract domain for notification message
+          domain =
+            case URI.parse(url) do
+              %URI{host: host} when is_binary(host) -> Settings.extract_top_domain(host)
+              _ -> url
             end
 
-          {:error, error} ->
-            Logger.error("Failed to load tenant: #{inspect(error)}")
-            socket = notify_error(socket, "Failed to load tenant settings")
-            {:noreply, socket}
-        end
-      else
-        socket = notify_error(socket, "No tenant associated with current user")
-        {:noreply, socket}
+          {:noreply, notify_success(socket, "Added domain #{domain} to ignore list")}
+
+        {:error, :already_ignored} ->
+          {:noreply, notify_info(socket, "Domain is already in the ignore list")}
+
+        {:error, :invalid_domain} ->
+          {:noreply, notify_error(socket, "Unable to extract domain from URL")}
+
+        {:error, _reason} ->
+          {:noreply, notify_error(socket, "Failed to update ignore list")}
       end
     else
-      socket = notify_error(socket, "Unable to extract domain from URL")
-      {:noreply, socket}
+      {:noreply, notify_error(socket, "No tenant associated with current user")}
     end
   end
 
@@ -1707,6 +1647,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Build a filtered query with all search filters applied at the database level
   defp build_filtered_query(filters, date_range) do
     import Ash.Query
+    alias ReactiveProxy.Search.QueryBuilder
 
     # Base fields always needed for display
     base_fields = [
@@ -1753,370 +1694,26 @@ defmodule ReactiveProxyWeb.SearchLive do
         base_fields
       end
 
-    query =
-      ReactiveProxy.Proxy.HttpExchange
-      |> apply_date_filter(date_range)
-      |> sort(requested_at: :desc)
-      |> select(fields)
-
-    # Apply database-level filters where possible
-    # Apply ID filter - supports partial UUID matching with OR (|) separator
-    query =
-      case filters["id"] do
-        id_filter when is_binary(id_filter) and id_filter != "" ->
-          # Split by | for OR search
-          id_terms =
-            id_filter
-            |> String.split("|")
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-
-          if Enum.empty?(id_terms) do
-            query
-          else
-            # Use Ash's or_where to search for any of the ID terms
-            Enum.reduce(id_terms, query, fn term, acc_query ->
-              # Use fragment to cast UUID to text for partial matching
-              filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
-            end)
-          end
-
-        _ ->
-          query
-      end
-
-    query =
-      case filters["methods"] do
-        methods when is_list(methods) and methods != [] ->
-          filter(query, method in ^methods)
-
-        _ ->
-          query
-      end
-
-    # Apply URL filter
-    query =
-      case filters["url"] do
-        url when is_binary(url) and url != "" ->
-          # Use ilike for case-insensitive partial matching
-          filter(query, ilike(url, ^"%#{url}%"))
-
-        _ ->
-          query
-      end
-
-    # Apply status filter - supports comma-separated exact status codes (e.g., "200,404,500")
-    query =
-      case filters["status"] do
-        status when is_binary(status) and status != "" ->
-          # Split by comma, trim, and parse as integers
-          status_codes =
-            status
-            |> String.split(",")
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-            |> Enum.map(fn s ->
-              case Integer.parse(s) do
-                {code, ""} -> code
-                _ -> nil
-              end
-            end)
-            |> Enum.reject(&is_nil/1)
-
-          if Enum.empty?(status_codes) do
-            query
-          else
-            # Filter for status codes in the list
-            filter(query, status_code in ^status_codes)
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply protocol (server) filter
-    query =
-      case filters["protocol"] do
-        protocol when is_binary(protocol) and protocol != "" ->
-          case protocol do
-            "http1" ->
-              filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
-
-            "http2" ->
-              filter(query, protocol_version == "HTTP/2")
-
-            "none" ->
-              filter(query, is_nil(protocol_version) or protocol_version == "")
-
-            _ ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply client protocol filter
-    query =
-      case filters["client_protocol"] do
-        client_protocol when is_binary(client_protocol) and client_protocol != "" ->
-          case client_protocol do
-            "http1" ->
-              filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
-
-            "http2" ->
-              filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
-
-            "none" ->
-              filter(query, is_nil(client_protocol) or client_protocol == "")
-
-            _ ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply response time filters
-    query =
-      query
-      |> apply_response_time_filter(filters["response_time_min"], filters["response_time_max"])
-
-    # Apply request body size filter
-    query =
-      case parse_body_size(filters["request_body_size"]) do
-        {:ok, operator, size} ->
-          # Filter directly on request_body_size field
-          case operator do
-            :gt -> filter(query, request_body_size > ^size)
-            :lt -> filter(query, request_body_size < ^size)
-            :eq -> filter(query, request_body_size == ^size)
-            _ -> query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply response body size filter
-    query =
-      case parse_body_size(filters["response_body_size"]) do
-        {:ok, operator, size} ->
-          # Filter directly on response_body_size field
-          case operator do
-            :gt -> filter(query, response_body_size > ^size)
-            :lt -> filter(query, response_body_size < ^size)
-            :eq -> filter(query, response_body_size == ^size)
-            _ -> query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply text search filters using PostgreSQL features
-    query =
-      query
-      |> apply_headers_filter(filters["headers"])
-      |> apply_query_params_filter(filters["query_params"])
-      |> apply_body_filter(filters["body"])
-      |> apply_all_filter(filters["all"])
-
-    query
-  end
-
-  # Apply response time filtering at database level
-  defp apply_response_time_filter(query, nil, nil), do: query
-  defp apply_response_time_filter(query, "", ""), do: query
-
-  defp apply_response_time_filter(query, min_str, max_str) do
-    import Ash.Query
-
-    min_ms =
-      case min_str do
-        nil ->
-          nil
-
-        "" ->
-          nil
-
-        str ->
-          case Integer.parse(str) do
-            {ms, _} -> ms
-            _ -> nil
-          end
-      end
-
-    max_ms =
-      case max_str do
-        nil ->
-          nil
-
-        "" ->
-          nil
-
-        str ->
-          case Integer.parse(str) do
-            {ms, _} -> ms
-            _ -> nil
-          end
-      end
-
-    query =
-      if min_ms do
-        filter(query, response_time_ms >= ^min_ms)
-      else
-        query
-      end
-
-    if max_ms do
-      filter(query, response_time_ms <= ^max_ms)
-    else
-      query
-    end
-  end
-
-  # Parse body size filter string (e.g., ">100KB", "<1MB", "500B")
-  defp parse_body_size(nil), do: :error
-  defp parse_body_size(""), do: :error
-
-  defp parse_body_size(size_str) do
-    import Ash.Query
-
-    case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
-      [_, op, num_str, unit] ->
-        case Float.parse(num_str) do
-          {num, _} ->
-            multiplier =
-              case String.upcase(unit || "B") do
-                "B" -> 1
-                "KB" -> 1024
-                "MB" -> 1024 * 1024
-                "GB" -> 1024 * 1024 * 1024
-                _ -> 1
-              end
-
-            size_bytes = round(num * multiplier)
-
-            operator =
-              case op do
-                ">" -> :gt
-                "<" -> :lt
-                _ -> :eq
-              end
-
-            {:ok, operator, size_bytes}
-
-          _ ->
-            :error
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  # Database-level filter for headers (JSON search)
-  defp apply_headers_filter(query, nil), do: query
-  defp apply_headers_filter(query, ""), do: query
-
-  defp apply_headers_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
-
-    # Search both request and response headers
-    Enum.reduce(search_terms, query, fn term, acc_query ->
-      pattern = "%#{String.downcase(term)}%"
-      import Ash.Query
-      # Search in both request_headers and response_headers fields
-      filter(
-        acc_query,
-        fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
-          ^pattern,
-          response_headers,
-          ^pattern
-        )
-      )
-    end)
-  end
-
-  # Database-level filter for query params (JSON search)
-  defp apply_query_params_filter(query, nil), do: query
-  defp apply_query_params_filter(query, ""), do: query
-
-  defp apply_query_params_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
-
-    Enum.reduce(search_terms, query, fn term, acc_query ->
-      pattern = "%#{String.downcase(term)}%"
-      import Ash.Query
-      # Similar issue - JSONB text casting doesn't use GIN index well
-      filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-    end)
-  end
-
-  # Database-level filter for body content
-  defp apply_body_filter(query, nil), do: query
-  defp apply_body_filter(query, ""), do: query
-
-  defp apply_body_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
-
-    Enum.reduce(search_terms, query, fn term, acc_query ->
-      pattern = "%#{term}%"
-      import Ash.Query
-      # Search in both request and response bodies
-      filter(
-        acc_query,
-        fragment(
-          "(? ILIKE ? OR ? ILIKE ?)",
-          request_text_body,
-          ^pattern,
-          response_text_body,
-          ^pattern
-        )
-      )
-    end)
-  end
-
-  # Database-level "all" filter using full-text search
-  defp apply_all_filter(query, nil), do: query
-  defp apply_all_filter(query, ""), do: query
-
-  defp apply_all_filter(query, search_str) do
-    # Parse search terms for OR logic
-    search_terms = parse_or_terms(search_str)
-
-    if search_terms != [] do
-      import Ash.Query
-      # Build a combined OR filter for all search terms
-      Enum.reduce(search_terms, query, fn term, acc_query ->
-        pattern = "%#{term}%"
-        # Search across multiple fields
-        filter(
-          acc_query,
-          fragment(
-            "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
-            method,
-            ^pattern,
-            url,
-            ^pattern,
-            request_headers,
-            ^pattern,
-            response_headers,
-            ^pattern,
-            request_text_body,
-            ^pattern,
-            response_text_body,
-            ^pattern
-          )
-        )
-      end)
-    else
-      query
-    end
+    ReactiveProxy.Proxy.HttpExchange
+    |> apply_date_filter(date_range)
+    |> sort(requested_at: :desc)
+    |> select(fields)
+    |> QueryBuilder.apply_id_filter(filters["id"])
+    |> QueryBuilder.apply_method_filter(filters["methods"])
+    |> QueryBuilder.apply_url_filter(filters["url"])
+    |> QueryBuilder.apply_status_filter(filters["status"])
+    |> QueryBuilder.apply_protocol_filter(filters["protocol"])
+    |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
+    |> QueryBuilder.apply_response_time_filter(
+      filters["response_time_min"],
+      filters["response_time_max"]
+    )
+    |> QueryBuilder.apply_body_size_filter(:request_body_size, filters["request_body_size"])
+    |> QueryBuilder.apply_body_size_filter(:response_body_size, filters["response_body_size"])
+    |> QueryBuilder.apply_headers_filter(filters["headers"])
+    |> QueryBuilder.apply_query_params_filter(filters["query_params"])
+    |> QueryBuilder.apply_body_filter(filters["body"])
+    |> QueryBuilder.apply_all_filter(filters["all"])
   end
 
   # Now we only need minimal in-memory filtering for edge cases
@@ -2240,14 +1837,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       {"row_limit", _} -> false
       {_, value} -> value != nil and value != ""
     end)
-  end
-
-  # Helper functions for filters
-  defp parse_or_terms(query) do
-    query
-    |> String.split("|")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
   end
 
   # Helper function to find record by ID and type
@@ -2497,33 +2086,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     combined_params = Map.merge(existing_params, params)
 
     build_uri_with_all_params("/search", combined_params, %{})
-  end
-
-  # Extract top-level domain from host
-  defp extract_top_domain(host) when is_binary(host) do
-    parts = String.split(host, ".")
-
-    case length(parts) do
-      # Single part (e.g., "localhost")
-      1 ->
-        host
-
-      # Two parts (e.g., "example.com")
-      2 ->
-        host
-
-      # Three or more parts - take last two for most cases
-      _ ->
-        # Handle special cases like co.uk, com.au, etc.
-        if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
-             Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
-          # Special second-level domain (e.g., "example.co.uk")
-          Enum.slice(parts, -3, 3) |> Enum.join(".")
-        else
-          # Standard domain (e.g., "subdomain.example.com" -> "example.com")
-          Enum.slice(parts, -2, 2) |> Enum.join(".")
-        end
-    end
   end
 
   # Load saved searches for a tenant and user

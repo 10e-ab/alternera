@@ -221,4 +221,163 @@ defmodule ReactiveProxy.Settings do
       value -> {:ok, value}
     end
   end
+
+  # ============================================================================
+  # Ignore List Management
+  # ============================================================================
+
+  require Logger
+
+  @doc """
+  Extract the top-level domain from a host.
+
+  Handles special cases like co.uk, com.au, etc.
+
+  ## Examples
+
+      iex> Settings.extract_top_domain("api.example.com")
+      "example.com"
+
+      iex> Settings.extract_top_domain("www.example.co.uk")
+      "example.co.uk"
+
+      iex> Settings.extract_top_domain("localhost")
+      "localhost"
+  """
+  def extract_top_domain(host) when is_binary(host) do
+    parts = String.split(host, ".")
+
+    case length(parts) do
+      # Single part (e.g., "localhost")
+      1 ->
+        host
+
+      # Two parts (e.g., "example.com")
+      2 ->
+        host
+
+      # Three or more parts - take last two for most cases
+      _ ->
+        # Handle special cases like co.uk, com.au, etc.
+        if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
+             Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
+          # Special second-level domain (e.g., "example.co.uk")
+          Enum.slice(parts, -3, 3) |> Enum.join(".")
+        else
+          # Standard domain (e.g., "subdomain.example.com" -> "example.com")
+          Enum.slice(parts, -2, 2) |> Enum.join(".")
+        end
+    end
+  end
+
+  def extract_top_domain(_), do: nil
+
+  @doc """
+  Add a host to a tenant's ignore list.
+
+  Extracts the host from a URL if a full URL is provided.
+
+  ## Returns
+
+    - `{:ok, tenant}` - Host was added successfully
+    - `{:error, :already_ignored}` - Host is already in the ignore list
+    - `{:error, :invalid_host}` - Could not extract host from input
+    - `{:error, :tenant_not_found}` - Tenant could not be loaded
+    - `{:error, reason}` - Update failed
+
+  ## Examples
+
+      Settings.add_host_to_ignore_list(tenant_id, "https://api.example.com/path", actor)
+      Settings.add_host_to_ignore_list(tenant_id, "api.example.com", actor)
+  """
+  def add_host_to_ignore_list(tenant_id, url_or_host, actor) do
+    host = extract_host_from_input(url_or_host)
+
+    if host do
+      add_to_ignore_list(tenant_id, host, actor)
+    else
+      {:error, :invalid_host}
+    end
+  end
+
+  @doc """
+  Add a domain (top-level) to a tenant's ignore list.
+
+  Extracts the top-level domain from a URL or host. For example,
+  "api.example.com" becomes "example.com".
+
+  ## Returns
+
+    - `{:ok, tenant}` - Domain was added successfully
+    - `{:error, :already_ignored}` - Domain is already in the ignore list
+    - `{:error, :invalid_domain}` - Could not extract domain from input
+    - `{:error, :tenant_not_found}` - Tenant could not be loaded
+    - `{:error, reason}` - Update failed
+
+  ## Examples
+
+      Settings.add_domain_to_ignore_list(tenant_id, "https://api.example.com/path", actor)
+      # Adds "example.com" to ignore list
+  """
+  def add_domain_to_ignore_list(tenant_id, url_or_host, actor) do
+    host = extract_host_from_input(url_or_host)
+    domain = if host, do: extract_top_domain(host), else: nil
+
+    if domain do
+      add_to_ignore_list(tenant_id, domain, actor)
+    else
+      {:error, :invalid_domain}
+    end
+  end
+
+  # Private helpers for ignore list management
+
+  defp extract_host_from_input(input) when is_binary(input) do
+    case URI.parse(input) do
+      %URI{host: nil} ->
+        # Not a URL, treat as hostname directly
+        if String.contains?(input, ".") or input == "localhost" do
+          input
+        else
+          nil
+        end
+
+      %URI{host: host} ->
+        host
+    end
+  end
+
+  defp extract_host_from_input(_), do: nil
+
+  defp add_to_ignore_list(tenant_id, host_or_domain, actor) do
+    case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
+      {:ok, tenant} ->
+        current_hosts = tenant.ignored_hosts || []
+
+        if host_or_domain in current_hosts do
+          {:error, :already_ignored}
+        else
+          updated_hosts = [host_or_domain | current_hosts]
+
+          case ReactiveProxy.Accounts.Tenant.update(
+                 tenant,
+                 %{ignored_hosts: updated_hosts},
+                 actor: actor
+               ) do
+            {:ok, updated_tenant} ->
+              # Update the cache with the new tenant settings
+              update_tenant_settings(tenant_id, updated_tenant)
+              {:ok, updated_tenant}
+
+            {:error, error} ->
+              Logger.error("Failed to update ignore list: #{inspect(error)}")
+              {:error, error}
+          end
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
+        {:error, :tenant_not_found}
+    end
+  end
 end

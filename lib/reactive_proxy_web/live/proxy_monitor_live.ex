@@ -3867,101 +3867,69 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
-    # Extract host from URL
-    host =
-      case URI.parse(url) do
-        %URI{host: nil} -> nil
-        %URI{host: host} -> host
-      end
+    current_user = socket.assigns[:current_user]
 
-    if host do
-      current_user = socket.assigns[:current_user]
-
-      if current_user && current_user.current_tenant_id do
-        # Get tenant settings
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hosts = tenant.ignored_hosts || []
-
-            # Check if host is already in the list
-            if host in current_hosts do
-              socket =
-                socket
-                |> notify_info("Host #{host} is already in the ignore list")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Host #{host} is already in the ignore list"
-                })
-
-              {:noreply, socket}
-            else
-              # Add the new host to the ignore list
-              updated_hosts = [host | current_hosts]
-
-              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
-                     actor: current_user
-                   ) do
-                {:ok, updated_tenant} ->
-                  # Update the cache with the new tenant settings
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket =
-                    socket
-                    |> notify_success("Added #{host} to ignore list")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, _error} ->
-                  socket =
-                    socket
-                    |> notify_error("Failed to update ignore list")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update ignore list. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
+    if current_user && current_user.current_tenant_id do
+      case Settings.add_host_to_ignore_list(current_user.current_tenant_id, url, current_user) do
+        {:ok, _tenant} ->
+          host =
+            case URI.parse(url) do
+              %URI{host: host} when is_binary(host) -> host
+              _ -> url
             end
 
-          {:error, _} ->
-            socket =
-              socket
-              |> notify_error("Failed to load tenant settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load tenant settings. Please try again."
-              })
+          socket =
+            socket
+            |> notify_success("Added #{host} to ignore list")
+            |> push_event("notification", %{
+              type: "success",
+              message:
+                "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
+            })
 
-            {:noreply, socket}
-        end
-      else
-        # All users must be assigned to a tenant
-        socket =
-          socket
-          |> notify_error("No tenant assigned")
-          |> push_event("notification", %{
-            type: "error",
-            message:
-              "You must be assigned to a tenant to use this feature. Please contact your administrator."
-          })
+          {:noreply, socket}
 
-        {:noreply, socket}
+        {:error, :already_ignored} ->
+          socket =
+            socket
+            |> notify_info("Host is already in the ignore list")
+            |> push_event("notification", %{
+              type: "info",
+              message: "Host is already in the ignore list"
+            })
+
+          {:noreply, socket}
+
+        {:error, :invalid_host} ->
+          socket =
+            socket
+            |> notify_error("Could not extract host from URL")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Could not extract host from URL"
+            })
+
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          socket =
+            socket
+            |> notify_error("Failed to update ignore list")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Failed to update ignore list. Please try again."
+            })
+
+          {:noreply, socket}
       end
     else
       socket =
         socket
-        |> notify_error("Could not extract host from URL")
+        |> notify_error("No tenant assigned")
         |> push_event("notification", %{
           type: "error",
-          message: "Could not extract host from URL"
+          message:
+            "You must be assigned to a tenant to use this feature. Please contact your administrator."
         })
 
       {:noreply, socket}
@@ -3969,101 +3937,69 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("ignore_domain", %{"url" => url}, socket) do
-    # Extract the top-level domain from the URL
-    domain =
-      case URI.parse(url) do
-        %URI{host: nil} -> nil
-        %URI{host: host} -> extract_top_domain(host)
-      end
+    current_user = socket.assigns[:current_user]
 
-    if domain do
-      current_user = socket.assigns[:current_user]
-
-      if current_user && current_user.current_tenant_id do
-        # Get tenant settings
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hosts = tenant.ignored_hosts || []
-
-            # Check if domain is already in the list
-            if domain in current_hosts do
-              socket =
-                socket
-                |> notify_info("Domain #{domain} is already in the ignore list")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Domain #{domain} is already in the ignore list"
-                })
-
-              {:noreply, socket}
-            else
-              # Add the new domain to the ignore list
-              updated_hosts = [domain | current_hosts]
-
-              case ReactiveProxy.Accounts.Tenant.update(tenant, %{ignored_hosts: updated_hosts},
-                     actor: current_user
-                   ) do
-                {:ok, updated_tenant} ->
-                  # Update the cache with the new tenant settings
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket =
-                    socket
-                    |> notify_success("Added domain #{domain} to ignore list")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, _error} ->
-                  socket =
-                    socket
-                    |> notify_error("Failed to update ignore list")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update ignore list. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
+    if current_user && current_user.current_tenant_id do
+      case Settings.add_domain_to_ignore_list(current_user.current_tenant_id, url, current_user) do
+        {:ok, _tenant} ->
+          domain =
+            case URI.parse(url) do
+              %URI{host: host} when is_binary(host) -> Settings.extract_top_domain(host)
+              _ -> url
             end
 
-          {:error, _} ->
-            socket =
-              socket
-              |> notify_error("Failed to load tenant settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load tenant settings. Please try again."
-              })
+          socket =
+            socket
+            |> notify_success("Added domain #{domain} to ignore list")
+            |> push_event("notification", %{
+              type: "success",
+              message:
+                "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
+            })
 
-            {:noreply, socket}
-        end
-      else
-        # All users must be assigned to a tenant
-        socket =
-          socket
-          |> notify_error("No tenant assigned")
-          |> push_event("notification", %{
-            type: "error",
-            message:
-              "You must be assigned to a tenant to use this feature. Please contact your administrator."
-          })
+          {:noreply, socket}
 
-        {:noreply, socket}
+        {:error, :already_ignored} ->
+          socket =
+            socket
+            |> notify_info("Domain is already in the ignore list")
+            |> push_event("notification", %{
+              type: "info",
+              message: "Domain is already in the ignore list"
+            })
+
+          {:noreply, socket}
+
+        {:error, :invalid_domain} ->
+          socket =
+            socket
+            |> notify_error("Could not extract domain from URL")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Could not extract domain from URL"
+            })
+
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          socket =
+            socket
+            |> notify_error("Failed to update ignore list")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Failed to update ignore list. Please try again."
+            })
+
+          {:noreply, socket}
       end
     else
       socket =
         socket
-        |> notify_error("Could not extract domain from URL")
+        |> notify_error("No tenant assigned")
         |> push_event("notification", %{
           type: "error",
-          message: "Could not extract domain from URL"
+          message:
+            "You must be assigned to a tenant to use this feature. Please contact your administrator."
         })
 
       {:noreply, socket}
@@ -4182,7 +4118,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     domain =
       case URI.parse(url) do
         %URI{host: nil} -> nil
-        %URI{host: host} -> extract_top_domain(host)
+        %URI{host: host} -> Settings.extract_top_domain(host)
       end
 
     if domain do
@@ -4377,7 +4313,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("record_passthrough_domain", %{"host" => host}, socket) do
-    domain = if host, do: extract_top_domain(host), else: nil
+    domain = if host, do: Settings.extract_top_domain(host), else: nil
 
     if domain do
       current_user = socket.assigns[:current_user]
@@ -6635,33 +6571,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         case parse_size_with_unit(input) do
           {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
           :error -> :error
-        end
-    end
-  end
-
-  # Extract top-level domain from a host
-  defp extract_top_domain(host) when is_binary(host) do
-    parts = String.split(host, ".")
-
-    case length(parts) do
-      # Single part (e.g., "localhost")
-      1 ->
-        host
-
-      # Two parts (e.g., "example.com")
-      2 ->
-        host
-
-      # Three or more parts - take last two for most cases
-      _ ->
-        # Handle special cases like co.uk, com.au, etc.
-        if Enum.at(parts, -2) in ["co", "com", "net", "org", "edu", "gov"] and
-             Enum.at(parts, -1) in ["uk", "au", "jp", "nz", "za", "in", "br"] do
-          # Special second-level domain (e.g., "example.co.uk")
-          Enum.slice(parts, -3, 3) |> Enum.join(".")
-        else
-          # Standard domain (e.g., "subdomain.example.com" -> "example.com")
-          Enum.slice(parts, -2, 2) |> Enum.join(".")
         end
     end
   end
