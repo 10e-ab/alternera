@@ -2648,8 +2648,39 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Apply filters based on search mode
     case socket.assigns.search_mode do
       "advanced" ->
-        # For advanced mode, build query from query_structure
-        apply_advanced_filters_to_ecto(base_query, socket.assigns.query_structure)
+        # For advanced mode, rebuild Ash query from query_structure and convert to Ecto
+        case QueryBuilder.build_query(
+               ReactiveProxy.Proxy.HttpExchange,
+               socket.assigns.query_structure
+             ) do
+          {:ok, ash_query} ->
+            # Apply date range filter to Ash query
+            ash_query_with_dates =
+              if from && to do
+                import Ash.Query
+                filter(ash_query, requested_at >= ^from and requested_at <= ^to)
+              else
+                ash_query
+              end
+
+            # Convert Ash query to Ecto query
+            case Ash.Query.data_layer_query(ash_query_with_dates) do
+              {:ok, ecto_query} ->
+                # Timeline will strip select clause and use subquery
+                ecto_query
+
+              {:error, error} ->
+                Logger.warning(
+                  "[Timeline] Failed to convert Ash query to Ecto: #{inspect(error)}"
+                )
+
+                base_query
+            end
+
+          {:error, error} ->
+            Logger.warning("[Timeline] Failed to build Ash query: #{inspect(error)}")
+            base_query
+        end
 
       "simple" ->
         # For simple mode, apply all simple filters
@@ -2792,14 +2823,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       "none" -> where(query, [e], is_nil(e.client_protocol))
       _ -> query
     end
-  end
-
-  defp apply_advanced_filters_to_ecto(query, _query_structure) do
-    # For advanced mode, we'd need to translate the query_structure to Ecto
-    # This is complex, so for now just return the base query
-    # The advanced search will use QueryBuilder which already handles this
-    # TODO: Implement advanced filter translation if needed
-    query
   end
 
   # Format DateTime for datetime-local HTML input (YYYY-MM-DDTHH:MM:SS)
