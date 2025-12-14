@@ -1,8 +1,6 @@
 # TODO List
 
 ## UI/Frontend
-- [x] When we have a custom date range in the monitor page, we should filter the broadcasted messages to only show messages in that range
-- [x] The include/exclude buttons in Exchange details should not be visible in the monitor page or in the "simple search" mode
 
 ### High Priority
 
@@ -24,7 +22,7 @@
 
 
 ## Proxy/Backend
-- [ ] Drop deprecated mocks table from database (replaced by tests table)
+- [x] Drop deprecated mocks table from database (replaced by tests table)
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
 
@@ -63,6 +61,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] The include/exclude buttons in Exchange details should not be visible in the monitor page or in the "simple search" mode
+- [x] When we have a custom date range in the monitor page, we should filter the broadcasted messages to only show messages in that range
 - [x] Fix styling login page
 - [x] Unify statistics UI element and add collapse feature, save the state as a query param and apply it to all pages, create a component for it
 - [x] Add default values for mask parameters in settings page with "Load Defaults" button

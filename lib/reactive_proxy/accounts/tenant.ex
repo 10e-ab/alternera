@@ -545,7 +545,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :memberships, ReactiveProxy.Accounts.UserTenantMembership
     has_many :proxy_users, ReactiveProxy.Accounts.ProxyUser
     has_many :http_exchanges, ReactiveProxy.Proxy.HttpExchange
-    has_many :mocks, ReactiveProxy.Proxy.Mock
     has_many :api_keys, ReactiveProxy.Accounts.ApiKey
     has_many :certificates, ReactiveProxy.SSL.TenantCertificate
 
