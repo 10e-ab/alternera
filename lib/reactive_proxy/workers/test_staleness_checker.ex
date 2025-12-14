@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.Workers.MockStalenessChecker do
+defmodule ReactiveProxy.Workers.TestStalenessChecker do
   @moduledoc """
-  Oban worker for detecting stale mocks and creating update candidates.
+  Oban worker for detecting stale tests and creating update candidates.
 
   Runs 4 times per day (03:00, 09:00, 15:00, 21:00 UTC) to check if existing
-  tests (mocks) have become outdated by comparing them with newer HTTP exchanges
+  tests have become outdated by comparing them with newer HTTP exchanges
   that have similar request patterns but different responses.
 
   ## Process

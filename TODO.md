@@ -5,12 +5,13 @@
 ### High Priority
 
 ### Search & Monitoring
-- [ ] The logic for searching should be shared between the Search and the MCP tool
 - [ ] Add more stats to the monitor page
 - [ ] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
 - [ ] Investigate search performance and possibly redesign the table structure
 ### Components & Code Quality
-- [ ] We have a lot of similar code in search and monitor, can we reuse it somehow
+- [ ] Clean up test scripts
+- [ ] Clean up README 
+- [ ] Verify installation steps in README
 
 ### Settings & Configuration
 
@@ -22,7 +23,6 @@
 
 
 ## Proxy/Backend
-- [x] Drop deprecated mocks table from database (replaced by tests table)
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
 
@@ -61,6 +61,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] We have a lot of similar code in search and monitor, can we reuse it somehow
+- [x] Drop deprecated mocks table from database (replaced by tests table)
+- [x] The logic for searching should be shared between the Search and the MCP tool
 - [x] The include/exclude buttons in Exchange details should not be visible in the monitor page or in the "simple search" mode
 - [x] When we have a custom date range in the monitor page, we should filter the broadcasted messages to only show messages in that range
 - [x] Fix styling login page

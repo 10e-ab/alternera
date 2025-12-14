@@ -1345,23 +1345,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    # Check for mock header in CONNECT request
-    case ReactiveProxy.Proxy.MockReplay.check_mock_header(request_data.headers) do
-      {:mock, mock_id} ->
-        Logger.info("[CONNECT] 🎭 MOCK CONNECT detected for mock ID: #{mock_id}")
+    # Check for test header in CONNECT request
+    case ReactiveProxy.Testing.TestMatcher.check_test_header(request_data.headers) do
+      {:test_id, test_id} ->
+        Logger.info("[CONNECT] 🎭 TEST CONNECT detected for test ID: #{test_id}")
 
         handle_mocked_connect(
           socket,
           request_data,
           host,
           port,
-          mock_id,
+          test_id,
           request_start_time,
           user_id,
           auth_info
         )
 
-      :no_mock ->
+      :no_header ->
         # Conditional interception based on routing rules and recording mode
         # Only intercept (SSL termination) if:
         # 1. Host is NOT in ignore list (should be recorded), OR
@@ -2301,56 +2301,70 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_mocked_ssl_request_with_id(ssl_socket, mock_id, host, port, client_ip) do
-    Logger.info("🎭 Retrieving mocked response for ID: #{mock_id}")
+  defp handle_mocked_ssl_request_with_id(ssl_socket, test_id, host, port, client_ip) do
+    Logger.info("🎭 Retrieving test response for ID: #{test_id}")
 
-    case ReactiveProxy.Proxy.MockReplay.get_mocked_response(mock_id) do
-      {:ok, mock_response} ->
-        # Create a Req.Response from the mocked data
-        response = ReactiveProxy.Proxy.MockReplay.create_req_response(mock_response)
+    # Get tenant_id from process dictionary (set during connection handling)
+    tenant_id = Process.get(:tenant_id)
+
+    case ReactiveProxy.Testing.TestExecutor.get_test_response(test_id, tenant_id) do
+      {:ok, test_response} ->
+        # Create a Req.Response from the test data
+        response = ReactiveProxy.Testing.TestExecutor.create_response(test_response)
 
         Logger.info(
-          "✅ Returning mocked HTTPS response: #{response.status} (no upstream connection)"
+          "✅ Returning test HTTPS response: #{response.status} (no upstream connection)"
         )
 
-        # Send the mocked response through SSL socket
+        # Send the test response through SSL socket
         send_ssl_response_to_client(ssl_socket, response)
 
         # Continue handling more requests on this SSL connection
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
 
       {:error, :not_found, message} ->
-        Logger.warning("❌ Mock failed - request not found: #{mock_id}")
+        Logger.warning("❌ Test failed - request not found: #{test_id}")
 
         error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
+          ReactiveProxy.Testing.TestExecutor.create_error_response(404, message, test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
 
       {:error, :test_disabled, message} ->
-        Logger.warning("❌ Mock failed - response not found: #{mock_id}")
+        Logger.warning("❌ Test failed - test disabled: #{test_id}")
 
         error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(404, message, mock_id)
+          ReactiveProxy.Testing.TestExecutor.create_error_response(404, message, test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
+
+      {:error, :test_not_found} ->
+        Logger.warning("❌ Test not found: #{test_id}")
+
+        error_response =
+          ReactiveProxy.Testing.TestExecutor.create_error_response(404, "Test not found", test_id)
+
+        send_ssl_response_to_client(ssl_socket, error_response)
+
+        # Continue handling more requests
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
 
       {:error, _reason, message} ->
-        Logger.error("❌ Mock failed with error: #{message}")
+        Logger.error("❌ Test failed with error: #{message}")
 
         error_response =
-          ReactiveProxy.Proxy.MockReplay.create_error_response(500, message, mock_id)
+          ReactiveProxy.Testing.TestExecutor.create_error_response(500, message, test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
     end
   end
 

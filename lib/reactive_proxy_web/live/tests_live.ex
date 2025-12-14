@@ -335,11 +335,11 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Simulate the worker job
       fake_job = %Oban.Job{
         args: %{"tenant_id" => tenant_id, "test_id" => test_id},
-        worker: "ReactiveProxy.Workers.MockStalenessChecker"
+        worker: "ReactiveProxy.Workers.TestStalenessChecker"
       }
 
       # Run the worker's perform function
-      case ReactiveProxy.Workers.MockStalenessChecker.perform(fake_job) do
+      case ReactiveProxy.Workers.TestStalenessChecker.perform(fake_job) do
         {:ok, result} ->
           Logger.info("[Tests] Staleness check completed: #{inspect(result)}")
           # Send message back to LiveView to update the UI
