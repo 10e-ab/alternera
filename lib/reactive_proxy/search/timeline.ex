@@ -11,6 +11,11 @@ defmodule ReactiveProxy.Search.Timeline do
 
   alias ReactiveProxy.Repo
 
+  # Query timeout in milliseconds (15 seconds)
+  @query_timeout 15_000
+  # Warning threshold for slow queries (500ms)
+  @slow_query_threshold_ms 500
+
   @type resolution ::
           :one_second | :seconds | :minutes | :quarter_hours | :hours | :four_hours | :days
 
@@ -179,9 +184,22 @@ defmodule ReactiveProxy.Search.Timeline do
   defp get_total_count(request) do
     base_query = build_base_query(request)
 
-    base_query
-    |> select([e], count(e.id))
-    |> Repo.one()
+    query =
+      base_query
+      |> select([e], count(e.id))
+
+    {time_us, result} =
+      :timer.tc(fn ->
+        Repo.one(query, timeout: @query_timeout)
+      end)
+
+    time_ms = div(time_us, 1000)
+
+    if time_ms > @slow_query_threshold_ms do
+      Logger.warning("[Timeline] Slow total count query: #{time_ms}ms")
+    end
+
+    result
   end
 
   defp count_total_buckets(request, resolution) do
@@ -221,7 +239,18 @@ defmodule ReactiveProxy.Search.Timeline do
           )
       end
 
-    Repo.one(query) || 0
+    {time_us, result} =
+      :timer.tc(fn ->
+        Repo.one(query, timeout: @query_timeout)
+      end)
+
+    time_ms = div(time_us, 1000)
+
+    if time_ms > @slow_query_threshold_ms do
+      Logger.warning("[Timeline] Slow bucket count query: #{time_ms}ms")
+    end
+
+    result || 0
   end
 
   defp query_timeline_buckets(request, resolution, limit, offset) do
@@ -272,7 +301,20 @@ defmodule ReactiveProxy.Search.Timeline do
           )
       end
 
-    case Repo.all(query) do
+    {time_us, query_result} =
+      :timer.tc(fn ->
+        Repo.all(query, timeout: @query_timeout)
+      end)
+
+    time_ms = div(time_us, 1000)
+
+    if time_ms > @slow_query_threshold_ms do
+      Logger.warning(
+        "[Timeline] Slow buckets query: #{time_ms}ms (limit=#{limit}, offset=#{offset})"
+      )
+    end
+
+    case query_result do
       results when is_list(results) ->
         Enum.map(results, fn result ->
           %{
@@ -282,7 +324,7 @@ defmodule ReactiveProxy.Search.Timeline do
         end)
 
       {:error, error} ->
-        Logger.error("Timeline query failed: #{inspect(error)}")
+        Logger.error("[Timeline] Query failed: #{inspect(error)}")
         []
     end
   end
