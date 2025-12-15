@@ -76,170 +76,96 @@ defmodule ReactiveProxyWeb.Layouts do
 
     ~H"""
     <header class="navbar px-4 sm:px-6 lg:px-8 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-      <div class="flex-1">
-        <.link navigate="/" class="flex-1 flex w-fit items-center gap-2">
+      <div class="flex-shrink-0">
+        <.link navigate="/" class="flex items-center gap-2">
           <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
-          <span class="text-lg font-bold text-gray-900 dark:text-white">Reactive Proxy</span>
+          <span class="hidden md:inline text-lg font-bold text-gray-900 dark:text-white">
+            Reactive Proxy
+          </span>
         </.link>
       </div>
       
     <!-- Navigation -->
-      <div class="flex-none">
-        <ul class="flex flex-column px-1 space-x-4 items-center">
-          <%= if @current_user && @current_user.current_tenant_id do %>
-            <li>
-              <.tenant_switcher current_user={@current_user} />
-            </li>
+      <nav class="flex-1 flex items-center justify-end gap-1 flex-wrap">
+        <%= if @current_user && @current_user.current_tenant_id do %>
+          <.tenant_switcher current_user={@current_user} />
+        <% end %>
+
+        <.nav_link
+          navigate={"/monitor" <> @monitor_query}
+          active={String.starts_with?(@current_path, "/monitor")}
+          icon="hero-chart-bar"
+          label="Monitor"
+          shortcut="l"
+        />
+        <.nav_link
+          navigate={"/search" <> @search_query}
+          active={String.starts_with?(@current_path, "/search")}
+          icon="hero-magnifying-glass"
+          label="Search"
+          shortcut="s"
+        />
+        <.nav_link
+          navigate={"/tests" <> @tests_query}
+          active={String.starts_with?(@current_path, "/tests")}
+          icon="hero-clipboard-document-check"
+          label="Tests"
+          shortcut="m"
+        />
+        <.nav_link
+          navigate={"/routing-rules" <> @rules_query}
+          active={String.starts_with?(@current_path, "/routing-rules")}
+          icon="hero-arrow-path"
+          label="Rules"
+          shortcut="r"
+        />
+        <.nav_link
+          navigate={"/settings" <> @settings_query}
+          active={String.starts_with?(@current_path, "/settings")}
+          icon="hero-cog-6-tooth"
+          label="Settings"
+          shortcut="p"
+        />
+        <%= if @current_user do %>
+          <%= cond do %>
+            <% @current_user.is_super_admin -> %>
+              <.nav_link
+                navigate={"/admin" <> @admin_query}
+                active={
+                  String.starts_with?(@current_path, "/admin") ||
+                    String.starts_with?(@current_path, "/tenants")
+                }
+                icon="hero-shield-check"
+                label="Admin"
+                shortcut="a"
+              />
+            <% @current_user.current_tenant_id -> %>
+              <.nav_link
+                navigate={"/tenants/#{@current_user.current_tenant_id}" <> @tenant_query}
+                active={
+                  String.starts_with?(@current_path, "/admin") ||
+                    String.starts_with?(@current_path, "/tenants")
+                }
+                icon="hero-shield-check"
+                label="Admin"
+                shortcut="a"
+              />
+            <% true -> %>
           <% end %>
-          <li>
-            <.link
-              navigate={"/monitor" <> @monitor_query}
-              class={[
-                "px-3 py-2 rounded-md text-sm font-medium",
-                String.starts_with?(@current_path, "/monitor") &&
-                  "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                !String.starts_with?(@current_path, "/monitor") &&
-                  "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              ]}
-            >
-              <.icon name="hero-chart-bar" class="w-4 h-4 inline-block mr-1" /> Live monitor
-              <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                l
-              </kbd>
-            </.link>
-          </li>
-          <li>
-            <.link
-              navigate={"/search" <> @search_query}
-              class={[
-                "px-3 py-2 rounded-md text-sm font-medium",
-                String.starts_with?(@current_path, "/search") &&
-                  "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                !String.starts_with?(@current_path, "/search") &&
-                  "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              ]}
-            >
-              <.icon name="hero-magnifying-glass" class="w-4 h-4 inline-block mr-1" /> Search
-              <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                s
-              </kbd>
-            </.link>
-          </li>
-          <li>
-            <.link
-              navigate={"/tests" <> @tests_query}
-              class={[
-                "px-3 py-2 rounded-md text-sm font-medium",
-                String.starts_with?(@current_path, "/tests") &&
-                  "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                !String.starts_with?(@current_path, "/tests") &&
-                  "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              ]}
-            >
-              <.icon name="hero-clipboard-document-check" class="w-4 h-4 inline-block mr-1" /> Tests
-              <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                m
-              </kbd>
-            </.link>
-          </li>
-          <li>
-            <.link
-              navigate={"/routing-rules" <> @rules_query}
-              class={[
-                "px-3 py-2 rounded-md text-sm font-medium",
-                String.starts_with?(@current_path, "/routing-rules") &&
-                  "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                !String.starts_with?(@current_path, "/routing-rules") &&
-                  "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              ]}
-            >
-              <.icon name="hero-arrow-path" class="w-4 h-4 inline-block mr-1" /> Rules
-              <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                r
-              </kbd>
-            </.link>
-          </li>
-          <li>
-            <.link
-              navigate={"/settings" <> @settings_query}
-              class={[
-                "px-3 py-2 rounded-md text-sm font-medium",
-                String.starts_with?(@current_path, "/settings") &&
-                  "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                !String.starts_with?(@current_path, "/settings") &&
-                  "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-              ]}
-            >
-              <.icon name="hero-cog-6-tooth" class="w-4 h-4 inline-block mr-1" /> Settings
-              <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                p
-              </kbd>
-            </.link>
-          </li>
-          <%= if @current_user do %>
-            <%= cond do %>
-              <% @current_user.is_super_admin -> %>
-                <%!-- Super admins always see the Admin link to the main admin panel --%>
-                <li>
-                  <.link
-                    navigate={"/admin" <> @admin_query}
-                    class={[
-                      "px-3 py-2 rounded-md text-sm font-medium",
-                      (String.starts_with?(@current_path, "/admin") ||
-                         String.starts_with?(@current_path, "/tenants")) &&
-                        "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                      !(String.starts_with?(@current_path, "/admin") ||
-                          String.starts_with?(@current_path, "/tenants")) &&
-                        "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-                    ]}
-                  >
-                    <.icon name="hero-shield-check" class="w-4 h-4 inline-block mr-1" /> Admin
-                    <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                      a
-                    </kbd>
-                  </.link>
-                </li>
-              <% @current_user.current_tenant_id -> %>
-                <%!-- Users with a current tenant see Admin link to their tenant page --%>
-                <%!-- The tenant page itself will check if they have proper permissions --%>
-                <li>
-                  <.link
-                    navigate={"/tenants/#{@current_user.current_tenant_id}" <> @tenant_query}
-                    class={[
-                      "px-3 py-2 rounded-md text-sm font-medium",
-                      (String.starts_with?(@current_path, "/admin") ||
-                         String.starts_with?(@current_path, "/tenants")) &&
-                        "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-                      !(String.starts_with?(@current_path, "/admin") ||
-                          String.starts_with?(@current_path, "/tenants")) &&
-                        "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-                    ]}
-                  >
-                    <.icon name="hero-shield-check" class="w-4 h-4 inline-block mr-1" /> Admin
-                    <kbd class="ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800">
-                      a
-                    </kbd>
-                  </.link>
-                </li>
-              <% true -> %>
-                <%!-- No admin link for users without any tenant selected --%>
-                <%!-- They need to select a tenant first from the tenant switcher --%>
-            <% end %>
-          <% end %>
-          <%= if @current_scope do %>
-            <li>
-              <.link
-                navigate="/sign-out"
-                method="delete"
-                class="px-3 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20"
-              >
-                <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4 inline-block mr-1" />
-                Sign Out
-              </.link>
-            </li>
-          <% end %>
-        </ul>
-      </div>
+        <% end %>
+
+        <%= if @current_scope do %>
+          <.link
+            navigate="/sign-out"
+            method="delete"
+            class="px-2 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20"
+            title="Sign Out"
+          >
+            <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
+            <span class="hidden lg:inline ml-1">Sign Out</span>
+          </.link>
+        <% end %>
+      </nav>
     </header>
 
     <main class="px-4 py-6 sm:px-6 lg:px-8">
@@ -346,9 +272,9 @@ defmodule ReactiveProxyWeb.Layouts do
       end)
 
     ~H"""
-    <div class="relative" x-data="{ open: false }" x-init="open = false">
+    <div class="relative" x-data="{ open: false }">
       <button
-        @click="open = !open"
+        x-on:click="open = !open"
         type="button"
         class="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
       >
@@ -361,7 +287,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
       <div
         x-show="open"
-        @click.away="open = false"
+        x-on:click.away="open = false"
         x-transition:enter="transition ease-out duration-100"
         x-transition:enter-start="transform opacity-0 scale-95"
         x-transition:enter-end="transform opacity-100 scale-100"
@@ -411,4 +337,69 @@ defmodule ReactiveProxyWeb.Layouts do
   defp format_role(:log_viewer), do: "Log Viewer"
   defp format_role(:proxy_user), do: "Proxy User"
   defp format_role(role), do: Phoenix.Naming.humanize(to_string(role))
+
+  @doc """
+  Renders a navigation link for the main navbar.
+  """
+  attr :navigate, :string, required: true
+  attr :active, :boolean, default: false
+  attr :icon, :string, required: true
+  attr :label, :string, required: true
+  attr :shortcut, :string, default: nil
+
+  def nav_link(assigns) do
+    ~H"""
+    <.link
+      navigate={@navigate}
+      class={[
+        "px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
+        @active && "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
+        !@active &&
+          "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+      ]}
+      title={@label}
+    >
+      <.icon name={@icon} class="w-4 h-4" />
+      <span class="hidden lg:inline ml-1">{@label}</span>
+      <kbd
+        :if={@shortcut}
+        class="hidden xl:inline ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800"
+      >
+        {@shortcut}
+      </kbd>
+    </.link>
+    """
+  end
+
+  @doc """
+  Renders a navigation link for the dropdown menu.
+  """
+  attr :navigate, :string, required: true
+  attr :active, :boolean, default: false
+  attr :icon, :string, required: true
+  attr :label, :string, required: true
+  attr :shortcut, :string, default: nil
+
+  def nav_dropdown_link(assigns) do
+    ~H"""
+    <.link
+      navigate={@navigate}
+      data-nav-menu-item
+      class={[
+        "w-full text-left px-4 py-2 text-sm flex items-center gap-2",
+        @active && "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20",
+        !@active && "text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+      ]}
+    >
+      <.icon name={@icon} class="w-4 h-4" />
+      {@label}
+      <kbd
+        :if={@shortcut}
+        class="ml-auto px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800"
+      >
+        {@shortcut}
+      </kbd>
+    </.link>
+    """
+  end
 end

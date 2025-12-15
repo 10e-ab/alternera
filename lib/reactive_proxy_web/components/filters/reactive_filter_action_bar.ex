@@ -91,27 +91,31 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
 
   def reactive_filter_action_bar(assigns) do
     ~H"""
-    <div class={["mt-4 flex items-center", justify_class(@justify), @class]}>
+    <div class={["mt-4 flex items-center flex-wrap gap-2", justify_class(@justify), @class]}>
       <%= if @left_content != [] do %>
-        <div class="text-sm text-gray-600 dark:text-gray-400">
-          {render_slot(@left_content)}
+        <div class="flex items-center flex-wrap gap-2 text-sm text-gray-600 dark:text-gray-400">
+          <span class="whitespace-nowrap">{render_slot(@left_content)}</span>
           <%= if @active_filter_count > 0 do %>
-            <span class="ml-2 px-2 py-1 text-xs bg-blue-600 text-white rounded-full">
-              {@active_filter_count} {if @active_filter_count == 1,
-                do: "active filter",
-                else: "active filters"}
+            <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
+              {@active_filter_count}
+              <span class="hidden sm:inline">
+                {if @active_filter_count == 1, do: "active filter", else: "active filters"}
+              </span>
+              <span class="sm:hidden">active</span>
             </span>
           <% end %>
         </div>
       <% end %>
 
-      <div class="flex items-center space-x-2">
+      <div class="flex items-center gap-2">
         <%!-- Active filter count badge (when no left content) --%>
         <%= if @left_content == [] && @active_filter_count > 0 do %>
           <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
-            {@active_filter_count} {if @active_filter_count == 1,
-              do: "active filter",
-              else: "active filters"}
+            {@active_filter_count}
+            <span class="hidden sm:inline">
+              {if @active_filter_count == 1, do: "active filter", else: "active filters"}
+            </span>
+            <span class="sm:hidden">active</span>
           </span>
         <% end %>
         <%!-- Pending updates badge --%>
@@ -126,9 +130,11 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
             <button
               type="button"
               phx-click={@clear_event}
-              class="px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap"
+              class="px-3 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap"
+              title={@clear_label}
             >
-              {@clear_label}
+              <span class="sm:hidden">Clear</span>
+              <span class="hidden sm:inline">{@clear_label}</span>
             </button>
           <% end %>
           <%= if @submit_label do %>

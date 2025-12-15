@@ -49,15 +49,21 @@
       rows={@users}
       empty_message="No users found"
     >
-      <:col :let={user} label="User">
+      <:col :let={user} label="User" class="w-1/4 min-w-0">
         <.link
           navigate={"/users/#{user.id}#{@query_string}"}
           class="block hover:text-indigo-600 dark:hover:text-indigo-400"
         >
-          <div class="text-sm font-medium text-gray-900 dark:text-white">
+          <div
+            class="text-sm font-medium text-gray-900 dark:text-white truncate"
+            title={user.email}
+          >
             {user.email}
           </div>
-          <div class="text-sm text-gray-500 dark:text-gray-400">
+          <div
+            class="text-sm text-gray-500 dark:text-gray-400 truncate"
+            title={user.name || "No name"}
+          >
             {user.name || "No name"}
           </div>
         </.link>

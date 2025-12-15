@@ -583,6 +583,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
   attr :active, :string, required: true, doc: "the currently active tab id"
   attr :on_change, :string, required: true, doc: "phx-click event name for tab changes"
   attr :class, :string, default: nil, doc: "additional CSS classes for the container"
+  attr :id, :string, default: "tabs", doc: "unique id for the tabs container"
 
   slot :tab, required: true do
     attr :id, :string, required: true
@@ -591,10 +592,16 @@ defmodule ReactiveProxyWeb.CoreComponents do
 
   def reactive_tabs(assigns) do
     ~H"""
-    <div class={["border-b border-gray-200 dark:border-gray-700 mb-6", @class]}>
-      <nav class="-mb-px flex space-x-8">
+    <div
+      id={@id}
+      phx-hook="OverflowTabs"
+      class={["border-b border-gray-200 dark:border-gray-700 mb-6", @class]}
+    >
+      <nav data-tabs-nav class="-mb-px flex items-center gap-x-6">
+        <%!-- All tabs (JS will hide overflow ones) --%>
         <button
           :for={tab <- @tab}
+          data-tab-item
           phx-click={@on_change}
           phx-value-tab={tab.id}
           class={[
@@ -607,6 +614,42 @@ defmodule ReactiveProxyWeb.CoreComponents do
         >
           {tab.label}
         </button>
+
+        <%!-- More dropdown (hidden by default, JS shows when needed) --%>
+        <div class="relative hidden" data-more-button>
+          <button
+            type="button"
+            phx-click={JS.toggle_class("hidden", to: "##{@id}-dropdown")}
+            class="whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm inline-flex items-center gap-1 border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+          >
+            <span data-more-label>More</span>
+            <.icon name="hero-chevron-down" class="w-4 h-4" />
+          </button>
+          <div
+            id={"#{@id}-dropdown"}
+            data-more-menu
+            phx-click-away={JS.add_class("hidden", to: "##{@id}-dropdown")}
+            class="hidden absolute right-0 top-full mt-1 z-50 min-w-[200px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
+          >
+            <button
+              :for={tab <- @tab}
+              data-menu-tab-item
+              phx-click={
+                JS.add_class("hidden", to: "##{@id}-dropdown")
+                |> JS.push(@on_change, value: %{tab: tab.id})
+              }
+              class={[
+                "hidden w-full text-left px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700",
+                @active == tab.id &&
+                  "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20",
+                @active != tab.id &&
+                  "text-gray-700 dark:text-gray-300"
+              ]}
+            >
+              {tab.label}
+            </button>
+          </div>
+        </div>
       </nav>
     </div>
     """
@@ -636,6 +679,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
 
   slot :col, required: true do
     attr :label, :string, required: true
+    attr :class, :string, doc: "additional CSS classes for the column (th and td)"
   end
 
   def reactive_simple_table(assigns) do
@@ -649,7 +693,10 @@ defmodule ReactiveProxyWeb.CoreComponents do
                 <th
                   :for={col <- @col}
                   scope="col"
-                  class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+                  class={[
+                    "px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
+                    col[:class]
+                  ]}
                 >
                   {col.label}
                 </th>
@@ -672,7 +719,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
                 <tr :for={row <- @rows}>
                   <td
                     :for={col <- @col}
-                    class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100"
+                    class={["px-6 py-4 text-sm text-gray-900 dark:text-gray-100", col[:class]]}
                   >
                     {render_slot(col, row)}
                   </td>

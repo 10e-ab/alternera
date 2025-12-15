@@ -203,10 +203,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Method
               </th>
-              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider truncate overflow-hidden">
                 URL
               </th>
-              <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+              <th class="w-20 px-2 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Status
               </th>
               <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
@@ -262,7 +262,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       </span>
                     </div>
                   </div>
-                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap align-middle">
+                  <div class="table-cell w-20 px-2 py-4 whitespace-nowrap align-middle">
                     <.status_badge
                       :if={exchange.status_code}
                       status_code={exchange.status_code}

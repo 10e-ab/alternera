@@ -1287,6 +1287,117 @@ const SortableConditions = {
   }
 };
 
+// Overflow Tabs Hook - dynamically shows tabs that fit and puts rest in dropdown
+const OverflowTabs = {
+  mounted() {
+    this.resizeObserver = null;
+    this.setupTabs();
+
+    // Re-calculate on resize
+    this.resizeObserver = new ResizeObserver(() => {
+      this.calculateOverflow();
+    });
+    this.resizeObserver.observe(this.el);
+
+    // Initial calculation after a small delay to ensure rendering is complete
+    setTimeout(() => this.calculateOverflow(), 50);
+  },
+
+  updated() {
+    // Re-setup tabs since DOM changed
+    this.setupTabs();
+    // Recalculate when DOM updates
+    setTimeout(() => this.calculateOverflow(), 50);
+  },
+
+  destroyed() {
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+    }
+  },
+
+  setupTabs() {
+    this.nav = this.el.querySelector('[data-tabs-nav]');
+    this.moreButton = this.el.querySelector('[data-more-button]');
+    this.moreMenu = this.el.querySelector('[data-more-menu]');
+    this.tabs = Array.from(this.el.querySelectorAll('[data-tab-item]'));
+    this.menuTabs = Array.from(this.el.querySelectorAll('[data-menu-tab-item]'));
+  },
+
+  calculateOverflow() {
+    if (!this.nav || !this.moreButton || this.tabs.length === 0) {
+      this.setupTabs();
+      if (!this.nav || !this.moreButton || this.tabs.length === 0) return;
+    }
+
+    // Show all tabs first to measure them
+    this.tabs.forEach(tab => tab.classList.remove('hidden'));
+    this.moreButton.classList.add('hidden');
+    this.menuTabs.forEach(tab => tab.classList.add('hidden'));
+
+    const navWidth = this.nav.offsetWidth;
+    const moreButtonWidth = 70; // Reserve space for "More" button
+    let usedWidth = 0;
+    let overflowStartIndex = -1;
+
+    // Calculate which tabs fit
+    for (let i = 0; i < this.tabs.length; i++) {
+      const tabWidth = this.tabs[i].offsetWidth + 24; // 24px for gap (gap-x-6)
+
+      if (usedWidth + tabWidth + moreButtonWidth > navWidth && i > 0) {
+        overflowStartIndex = i;
+        break;
+      }
+      usedWidth += tabWidth;
+    }
+
+    // If we need overflow
+    if (overflowStartIndex > 0) {
+      // Hide tabs that don't fit
+      for (let i = overflowStartIndex; i < this.tabs.length; i++) {
+        this.tabs[i].classList.add('hidden');
+      }
+
+      // Show corresponding menu items
+      for (let i = overflowStartIndex; i < this.menuTabs.length; i++) {
+        this.menuTabs[i].classList.remove('hidden');
+      }
+
+      // Show the "More" button
+      this.moreButton.classList.remove('hidden');
+
+      // Check if active tab is in overflow by checking the hidden tabs for active state
+      let activeOverflowTab = null;
+      for (let i = overflowStartIndex; i < this.tabs.length; i++) {
+        if (this.tabs[i].classList.contains('border-blue-500') ||
+            this.tabs[i].classList.contains('text-blue-600')) {
+          activeOverflowTab = this.tabs[i];
+          break;
+        }
+      }
+
+      const buttonLabel = this.moreButton.querySelector('[data-more-label]');
+      const moreButtonInner = this.moreButton.querySelector('button');
+
+      if (buttonLabel) {
+        if (activeOverflowTab) {
+          buttonLabel.textContent = activeOverflowTab.textContent.trim();
+          if (moreButtonInner) {
+            moreButtonInner.classList.add('border-blue-500', 'text-blue-600', 'dark:text-blue-400');
+            moreButtonInner.classList.remove('border-transparent', 'text-gray-500');
+          }
+        } else {
+          buttonLabel.textContent = 'More';
+          if (moreButtonInner) {
+            moreButtonInner.classList.remove('border-blue-500', 'text-blue-600', 'dark:text-blue-400');
+            moreButtonInner.classList.add('border-transparent', 'text-gray-500');
+          }
+        }
+      }
+    }
+  }
+};
+
 // Dropdown Hook to handle toggle menus
 const Dropdown = {
   mounted() {
@@ -1568,6 +1679,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     SortableConditions: SortableConditions,
     PrettifyJson: PrettifyJson,
     TimelineChart: TimelineChart,
+    OverflowTabs: OverflowTabs,
   },
 });
 // Show progress bar on live navigation and form submits
