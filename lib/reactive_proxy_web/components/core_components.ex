@@ -640,48 +640,46 @@ defmodule ReactiveProxyWeb.CoreComponents do
 
   def reactive_simple_table(assigns) do
     ~H"""
-    <div class={["mt-8 flex flex-col", @class]}>
-      <div class="-my-2 -mx-4 overflow-x-auto sm:-mx-6 lg:-mx-8">
-        <div class="inline-block min-w-full py-2 align-middle md:px-6 lg:px-8">
-          <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
-            <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
-              <thead class="bg-gray-50 dark:bg-gray-900">
+    <div class={@class}>
+      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+            <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
+              <tr>
+                <th
+                  :for={col <- @col}
+                  scope="col"
+                  class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+                >
+                  {col.label}
+                </th>
+              </tr>
+            </thead>
+            <tbody
+              id={@id}
+              class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
+            >
+              <%= if @rows == [] do %>
                 <tr>
-                  <th
-                    :for={col <- @col}
-                    scope="col"
-                    class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                  <td
+                    colspan={length(@col)}
+                    class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
                   >
-                    {col.label}
-                  </th>
+                    {@empty_message}
+                  </td>
                 </tr>
-              </thead>
-              <tbody
-                id={@id}
-                class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
-              >
-                <%= if @rows == [] do %>
-                  <tr>
-                    <td
-                      colspan={length(@col)}
-                      class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >
-                      {@empty_message}
-                    </td>
-                  </tr>
-                <% else %>
-                  <tr :for={row <- @rows}>
-                    <td
-                      :for={col <- @col}
-                      class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100"
-                    >
-                      {render_slot(col, row)}
-                    </td>
-                  </tr>
-                <% end %>
-              </tbody>
-            </table>
-          </div>
+              <% else %>
+                <tr :for={row <- @rows}>
+                  <td
+                    :for={col <- @col}
+                    class="whitespace-nowrap px-6 py-4 text-sm text-gray-900 dark:text-gray-100"
+                  >
+                    {render_slot(col, row)}
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

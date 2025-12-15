@@ -3,6 +3,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
 
+  @page_size 20
+
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.RoutingRules
@@ -21,6 +23,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
     # Build current_uri from params to preserve query params from other pages
     current_uri = build_rules_uri(params)
+
+    # Initialize filters
+    initial_filters = %{
+      "enabled" => "all",
+      "name" => ""
+    }
 
     socket =
       socket
@@ -43,6 +51,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       })
       |> assign(:compilation_task, nil)
       |> assign(:enabled_rules_count, 0)
+      # Filter and pagination assigns
+      |> assign(:filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:active_filter_count, 0)
+      |> assign(:current_page, 1)
+      |> assign(:per_page, @page_size)
+      |> assign(:total_pages, 0)
+      |> assign(:total_count, 0)
+      |> assign(:displayed_count, 0)
+      |> stream(:rules, [], reset: true)
+      |> assign(:all_rules, [])
       |> then(fn s ->
         if tenant_id do
           s
@@ -50,7 +69,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           |> load_compilation_status()
         else
           s
-          |> assign(:rules, [])
         end
       end)
 
@@ -284,6 +302,94 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     key = String.to_existing_atom(option)
     updated_options = Map.put(options, key, !Map.get(options, key))
     {:noreply, assign(socket, :compile_options, updated_options)}
+  end
+
+  # Filter event handlers
+  def handle_event("search", _params, socket) do
+    Logger.info(
+      "[RoutingRules] Performing search with filters: #{inspect(socket.assigns.filters)}"
+    )
+
+    socket =
+      socket
+      |> assign(:current_page, 1)
+      |> load_rules()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_filters", %{"filters" => filters}, socket) do
+    Logger.info("[RoutingRules] Updating filters: #{inspect(filters)}")
+
+    # Update filter count
+    active_count = count_active_filters(filters)
+
+    socket =
+      socket
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:active_filter_count, active_count)
+      |> assign(:current_page, 1)
+      |> load_rules()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_filters", _params, socket) do
+    initial_filters = %{
+      "enabled" => "all",
+      "name" => ""
+    }
+
+    socket =
+      socket
+      |> assign(:filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:active_filter_count, 0)
+      |> assign(:current_page, 1)
+      |> load_rules()
+
+    {:noreply, socket}
+  end
+
+  # Pagination event handlers
+  def handle_event("next_page", _params, socket) do
+    new_page = min(socket.assigns.current_page + 1, socket.assigns.total_pages)
+
+    socket =
+      socket
+      |> assign(:current_page, new_page)
+      |> load_rules()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("prev_page", _params, socket) do
+    new_page = max(socket.assigns.current_page - 1, 1)
+
+    socket =
+      socket
+      |> assign(:current_page, new_page)
+      |> load_rules()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("goto_page", %{"page" => page_str}, socket) do
+    case Integer.parse(page_str) do
+      {page, _} ->
+        new_page = page |> max(1) |> min(socket.assigns.total_pages)
+
+        socket =
+          socket
+          |> assign(:current_page, new_page)
+          |> load_rules()
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("compile_rules", _params, socket) do
@@ -657,7 +763,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp load_rules(socket) do
-    rules =
+    filters = socket.assigns.filters
+    page = socket.assigns.current_page
+    per_page = socket.assigns.per_page
+
+    all_rules =
       if socket.assigns.tenant_id do
         case RoutingRules.list_rules_by_tenant(socket.assigns.tenant_id,
                actor: socket.assigns.current_user,
@@ -678,11 +788,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         []
       end
 
-    enabled_count = Enum.count(rules, & &1.enabled)
+    # Apply filters
+    filtered_rules = apply_filters(all_rules, filters)
+
+    # Get total count for pagination
+    total_count = length(filtered_rules)
+
+    # Calculate pagination
+    offset = (page - 1) * per_page
+    paginated_rules = Enum.slice(filtered_rules, offset, per_page)
+
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+    enabled_count = Enum.count(all_rules, & &1.enabled)
 
     socket
-    |> assign(:rules, rules)
+    |> stream(:rules, paginated_rules, reset: true)
+    |> assign(:total_count, total_count)
+    |> assign(:displayed_count, length(paginated_rules))
+    |> assign(:total_pages, total_pages)
     |> assign(:enabled_rules_count, enabled_count)
+    # Keep all_rules for compilation change detection
+    |> assign(:all_rules, all_rules)
   end
 
   defp get_tenant_id(session, current_user) do
@@ -803,9 +929,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         </div>
 
         <div :if={@tenant_id != nil}>
-          <div class="mb-6">
-            <h1 class="text-3xl font-bold">Routing Rules</h1>
-            <p class="text-gray-600 mt-1">Configure request routing and transformation rules</p>
+          <div class="mb-4">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              Configure request routing and transformation rules
+            </p>
           </div>
           
     <!-- Compilation Status Bar -->
@@ -964,7 +1092,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                         </span>
                       <% true -> %>
                         <!-- Show warning if rules changed -->
-                        <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@rules, @compilation_status.compiled_at) do %>
+                        <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@all_rules, @compilation_status.compiled_at) do %>
                           <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
                             <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" />
                             Rules changed
@@ -1038,42 +1166,103 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             </div>
           </div>
 
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow">
-            <div class="p-6 border-b border-gray-200 dark:border-gray-700">
-              <div class="flex justify-between items-center">
-                <h2 class="text-lg font-medium">Rules for Tenant</h2>
-                <.link
-                  patch={~p"/routing-rules/new"}
-                  class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700"
-                >
-                  <.icon name="hero-plus" class="h-4 w-4 mr-2" /> Add Rule
-                </.link>
-              </div>
-            </div>
+          <%!-- Filter Panel --%>
+          <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+            <.form for={@filter_form} phx-change="update_filters" id="rules-filter-form">
+              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <%!-- Name Filter --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Name
+                  </label>
+                  <input
+                    type="text"
+                    name="filters[name]"
+                    value={@filters["name"] || ""}
+                    placeholder="Filter by name..."
+                    phx-debounce="300"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
 
+                <%!-- Status Filter --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Status
+                  </label>
+                  <select
+                    name="filters[enabled]"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="all" selected={@filters["enabled"] == "all"}>All</option>
+                    <option value="enabled" selected={@filters["enabled"] == "enabled"}>
+                      Enabled
+                    </option>
+                    <option value="disabled" selected={@filters["enabled"] == "disabled"}>
+                      Disabled
+                    </option>
+                  </select>
+                </div>
+
+                <%!-- Add New Rule Button --%>
+                <div class="flex items-end">
+                  <.link
+                    patch={~p"/routing-rules/new"}
+                    class="w-full px-4 py-2 bg-green-600 text-white text-center rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500"
+                  >
+                    New Rule
+                  </.link>
+                </div>
+              </div>
+
+              <div class="mt-4 flex justify-between items-center">
+                <div class="text-sm text-gray-600 dark:text-gray-400">
+                  Showing {@displayed_count} of {@total_count} rules
+                </div>
+                <button
+                  :if={@active_filter_count > 0}
+                  type="button"
+                  phx-click="clear_filters"
+                  class="px-4 py-2 text-sm bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
+                >
+                  Clear Filters
+                </button>
+              </div>
+            </.form>
+          </div>
+
+          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
             <div class="overflow-x-auto">
-              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                <thead class="bg-gray-50 dark:bg-gray-900">
+              <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+                <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
                   <tr>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                       Priority
                     </th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                       Name / Pattern
                     </th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    <th class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                       Status
                     </th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    <th class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                       Continue
                     </th>
-                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    <th class="w-32 px-6 py-4 text-right text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                       Actions
                     </th>
                   </tr>
                 </thead>
-                <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                  <tr :for={rule <- @rules} class="hover:bg-gray-50 dark:hover:bg-gray-700">
+                <tbody
+                  id="rules"
+                  phx-update="stream"
+                  class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                >
+                  <tr
+                    :for={{dom_id, rule} <- @streams.rules}
+                    id={dom_id}
+                    class="hover:bg-gray-50 dark:hover:bg-gray-700"
+                  >
                     <td class="px-6 py-4 whitespace-nowrap text-sm">
                       <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
                         {rule.priority}
@@ -1200,13 +1389,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 </tbody>
               </table>
 
-              <div :if={@rules == []} class="text-center py-12">
+              <div :if={@displayed_count == 0} class="text-center py-12">
                 <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
                 <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">
-                  No routing rules
+                  <%= if @active_filter_count > 0 do %>
+                    No matching rules
+                  <% else %>
+                    No routing rules
+                  <% end %>
                 </h3>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                  Get started by creating a new routing rule.
+                  <%= if @active_filter_count > 0 do %>
+                    Try adjusting your filters or create a new rule.
+                  <% else %>
+                    Get started by creating a new routing rule.
+                  <% end %>
                 </p>
                 <div class="mt-6">
                   <.link
@@ -1219,6 +1416,18 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               </div>
             </div>
           </div>
+
+          <%!-- Pagination Controls --%>
+          <.reactive_pagination
+            :if={@displayed_count > 0}
+            current_page={@current_page}
+            total_pages={@total_pages}
+            total_count={@total_count}
+            per_page={@per_page}
+            prev_event="prev_page"
+            next_event="next_page"
+            goto_event="goto_page"
+          />
           
     <!-- Editor Modal -->
           <%= if @show_editor do %>
@@ -1417,11 +1626,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp build_rules_uri(params) do
     # Filter out params that are used for routing (like "id" for edit action)
     # and keep other params like filters from other pages
-    # Note: Exclude lists as URI.encode_query doesn't support them
+    # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
       |> Map.drop(["id"])
       |> Enum.filter(fn
+        {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false
         {_key, ""} -> false
         {_key, nil} -> false
@@ -1443,5 +1653,56 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       return_to when is_binary(return_to) -> return_to
       _ -> ~p"/routing-rules"
     end
+  end
+
+  # Filter helper functions
+  defp apply_filters(rules, filters) do
+    rules
+    |> filter_by_search(filters["all"])
+    |> filter_by_name(filters["name"])
+    |> filter_by_enabled(filters["enabled"])
+  end
+
+  defp filter_by_search(rules, nil), do: rules
+  defp filter_by_search(rules, ""), do: rules
+
+  defp filter_by_search(rules, search) do
+    search_term = String.downcase(search)
+
+    Enum.filter(rules, fn rule ->
+      String.contains?(String.downcase(rule.name || ""), search_term) ||
+        String.contains?(String.downcase(rule.description || ""), search_term) ||
+        String.contains?(String.downcase(rule.host_pattern || ""), search_term)
+    end)
+  end
+
+  defp filter_by_name(rules, nil), do: rules
+  defp filter_by_name(rules, ""), do: rules
+
+  defp filter_by_name(rules, name) do
+    name_term = String.downcase(name)
+
+    Enum.filter(rules, fn rule ->
+      String.contains?(String.downcase(rule.name || ""), name_term)
+    end)
+  end
+
+  defp filter_by_enabled(rules, "all"), do: rules
+
+  defp filter_by_enabled(rules, "enabled") do
+    Enum.filter(rules, fn rule -> rule.enabled == true end)
+  end
+
+  defp filter_by_enabled(rules, "disabled") do
+    Enum.filter(rules, fn rule -> rule.enabled == false end)
+  end
+
+  defp filter_by_enabled(rules, _), do: rules
+
+  defp count_active_filters(filters) do
+    Enum.count(filters, fn {key, value} ->
+      key not in ["row_limit"] and
+        value not in [nil, "", "all", []]
+    end)
   end
 end

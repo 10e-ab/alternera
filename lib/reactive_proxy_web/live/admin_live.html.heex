@@ -4,146 +4,146 @@
   current_user={@current_user}
   current_uri={@current_uri}
 >
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-    <div class="mb-8">
-      <h1 class="text-3xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
-      <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-        Manage users and tenants across the system
-      </p>
-    </div>
-    
-<!-- Tab Navigation -->
-    <.reactive_tabs active={@active_tab} on_change="switch_tab">
-      <:tab id="users" label="Users" />
-      <:tab id="tenants" label="Tenants" />
-    </.reactive_tabs>
-    
-<!-- Users Tab -->
-    <%= if @active_tab == "users" do %>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div class="mb-4 flex items-center gap-4">
-          <div class="flex-1">
-            <.reactive_filter_text_input
-              label="Search Users"
-              name="user_search"
-              value={@user_search}
-              placeholder="Search users by email or name..."
-              phx-keyup="search_users"
-              phx-debounce="300"
-            />
-          </div>
-          <.reactive_button
-            type="button"
-            variant="primary"
-            phx-click="show_create_user_modal"
-            class="self-end"
-          >
-            <.icon name="hero-plus" class="w-4 h-4" /> Create User
-          </.reactive_button>
-        </div>
-
-        <.reactive_simple_table
-          id="admin-users-table"
-          rows={@users}
-          empty_message="No users found"
-          class="mt-0"
-        >
-          <:col :let={user} label="User">
-            <.link
-              navigate={"/users/#{user.id}#{@query_string}"}
-              class="block hover:text-indigo-600 dark:hover:text-indigo-400"
-            >
-              <div class="text-sm font-medium text-gray-900 dark:text-white">
-                {user.email}
-              </div>
-              <div class="text-sm text-gray-500 dark:text-gray-400">
-                {user.name || "No name"}
-              </div>
-            </.link>
-          </:col>
-          <:col :let={user} label="Status">
-            <div class="flex items-center gap-2">
-              <.reactive_badge color={if user.disabled, do: "red", else: "green"}>
-                {if user.disabled, do: "Disabled", else: "Active"}
-              </.reactive_badge>
-              <%= if user.is_super_admin do %>
-                <.reactive_badge color="purple">
-                  Super Admin
-                </.reactive_badge>
-              <% end %>
-            </div>
-          </:col>
-          <:col :let={user} label="Email Confirmed">
-            <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
-              {if user.confirmed_at, do: "Confirmed", else: "Pending"}
-            </.reactive_badge>
-          </:col>
-          <:col :let={user} label="Tenants">
-            {length(user.tenant_memberships || [])} tenant(s)
-          </:col>
-          <:col :let={_user} label="Created">
-            -
-          </:col>
-          <:col :let={_user} label="Last Sign In">
-            -
-          </:col>
-        </.reactive_simple_table>
-      </div>
-    <% end %>
-    
-<!-- Tenants Tab -->
-    <%= if @active_tab == "tenants" do %>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div class="mb-4 flex items-center gap-4">
-          <div class="flex-1">
-            <.reactive_filter_text_input
-              label="Search Tenants"
-              name="tenant_search"
-              value={@tenant_search}
-              placeholder="Search tenants by name..."
-              phx-keyup="search_tenants"
-              phx-debounce="300"
-            />
-          </div>
-          <.reactive_button
-            type="button"
-            variant="success"
-            phx-click="show_create_tenant_modal"
-            class="self-end"
-          >
-            <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
-          </.reactive_button>
-        </div>
-
-        <.reactive_simple_table
-          id="admin-tenants-table"
-          rows={@tenants}
-          empty_message="No tenants found"
-          class="mt-0"
-        >
-          <:col :let={tenant} label="Tenant">
-            <.link
-              navigate={"/tenants/#{tenant.id}#{@query_string}"}
-              class="text-sm font-medium text-gray-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400"
-            >
-              {tenant.name}
-            </.link>
-          </:col>
-          <:col :let={tenant} label="Status">
-            <.reactive_badge color={if tenant.disabled, do: "red", else: "green"}>
-              {if tenant.disabled, do: "Disabled", else: "Active"}
-            </.reactive_badge>
-          </:col>
-          <:col :let={tenant} label="Members">
-            {tenant.member_count} member(s)
-          </:col>
-          <:col :let={_tenant} label="Created">
-            -
-          </:col>
-        </.reactive_simple_table>
-      </div>
-    <% end %>
+  <div class="mb-4">
+    <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      Manage users and tenants across the system
+    </p>
   </div>
+
+  <%!-- Tab Navigation --%>
+  <.reactive_tabs active={@active_tab} on_change="switch_tab">
+    <:tab id="users" label="Users" />
+    <:tab id="tenants" label="Tenants" />
+  </.reactive_tabs>
+
+  <%!-- Users Tab --%>
+  <%= if @active_tab == "users" do %>
+    <%!-- Search Box --%>
+    <div class="mb-2 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+      <div class="flex items-center gap-4">
+        <div class="flex-1">
+          <.reactive_filter_text_input
+            label="Search Users"
+            name="user_search"
+            value={@user_search}
+            placeholder="Search users by email or name..."
+            phx-keyup="search_users"
+            phx-debounce="300"
+          />
+        </div>
+        <.reactive_button
+          type="button"
+          variant="success"
+          phx-click="show_create_user_modal"
+          class="self-end"
+        >
+          Create User
+        </.reactive_button>
+      </div>
+    </div>
+
+    <%!-- Users Table --%>
+    <.reactive_simple_table
+      id="admin-users-table"
+      rows={@users}
+      empty_message="No users found"
+    >
+      <:col :let={user} label="User">
+        <.link
+          navigate={"/users/#{user.id}#{@query_string}"}
+          class="block hover:text-indigo-600 dark:hover:text-indigo-400"
+        >
+          <div class="text-sm font-medium text-gray-900 dark:text-white">
+            {user.email}
+          </div>
+          <div class="text-sm text-gray-500 dark:text-gray-400">
+            {user.name || "No name"}
+          </div>
+        </.link>
+      </:col>
+      <:col :let={user} label="Status">
+        <div class="flex items-center gap-2">
+          <.reactive_badge color={if user.disabled, do: "red", else: "green"}>
+            {if user.disabled, do: "Disabled", else: "Active"}
+          </.reactive_badge>
+          <%= if user.is_super_admin do %>
+            <.reactive_badge color="purple">
+              Super Admin
+            </.reactive_badge>
+          <% end %>
+        </div>
+      </:col>
+      <:col :let={user} label="Email Confirmed">
+        <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
+          {if user.confirmed_at, do: "Confirmed", else: "Pending"}
+        </.reactive_badge>
+      </:col>
+      <:col :let={user} label="Tenants">
+        {length(user.tenant_memberships || [])} tenant(s)
+      </:col>
+      <:col :let={_user} label="Created">
+        -
+      </:col>
+      <:col :let={_user} label="Last Sign In">
+        -
+      </:col>
+    </.reactive_simple_table>
+  <% end %>
+
+  <%!-- Tenants Tab --%>
+  <%= if @active_tab == "tenants" do %>
+    <%!-- Search Box --%>
+    <div class="mb-2 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+      <div class="flex items-center gap-4">
+        <div class="flex-1">
+          <.reactive_filter_text_input
+            label="Search Tenants"
+            name="tenant_search"
+            value={@tenant_search}
+            placeholder="Search tenants by name..."
+            phx-keyup="search_tenants"
+            phx-debounce="300"
+          />
+        </div>
+        <.reactive_button
+          type="button"
+          variant="success"
+          phx-click="show_create_tenant_modal"
+          class="self-end"
+        >
+          Create Tenant
+        </.reactive_button>
+      </div>
+    </div>
+
+    <%!-- Tenants Table --%>
+    <.reactive_simple_table
+      id="admin-tenants-table"
+      rows={@tenants}
+      empty_message="No tenants found"
+    >
+      <:col :let={tenant} label="Tenant">
+        <.link
+          navigate={"/tenants/#{tenant.id}#{@query_string}"}
+          class="text-sm font-medium text-gray-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400"
+        >
+          {tenant.name}
+        </.link>
+      </:col>
+      <:col :let={tenant} label="Status">
+        <.reactive_badge color={if tenant.disabled, do: "red", else: "green"}>
+          {if tenant.disabled, do: "Disabled", else: "Active"}
+        </.reactive_badge>
+      </:col>
+      <:col :let={tenant} label="Members">
+        {tenant.member_count} member(s)
+      </:col>
+      <:col :let={_tenant} label="Created">
+        -
+      </:col>
+    </.reactive_simple_table>
+  <% end %>
 
   <%!-- Create Tenant Modal --%>
   <.reactive_modal
@@ -168,7 +168,7 @@
     </:body>
     <:actions>
       <.reactive_button type="submit" variant="success" form="create-tenant-form">
-        <.icon name="hero-plus" class="w-4 h-4" /> Create Tenant
+        Create Tenant
       </.reactive_button>
       <.reactive_button type="button" variant="secondary" phx-click="hide_create_tenant_modal">
         Cancel
@@ -226,8 +226,8 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button type="submit" variant="primary" form="create-user-form">
-        <.icon name="hero-plus" class="w-4 h-4" /> Create User
+      <.reactive_button type="submit" variant="success" form="create-user-form">
+        Create User
       </.reactive_button>
       <.reactive_button type="button" variant="secondary" phx-click="hide_create_user_modal">
         Cancel

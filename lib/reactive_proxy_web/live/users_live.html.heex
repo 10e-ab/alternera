@@ -1,226 +1,208 @@
 <Layouts.app current_scope={@current_scope} flash={@flash} current_uri={@current_uri}>
-  <div class="px-4 sm:px-6 lg:px-8">
-    <div class="sm:flex sm:items-center">
-      <div class="sm:flex-auto">
-        <h1 class="text-2xl font-semibold text-gray-900 dark:text-gray-100">
-          User Management
-        </h1>
-        <p class="mt-2 text-sm text-gray-700 dark:text-gray-300">
-          Manage users and their roles within your tenant
-        </p>
-      </div>
-      <div class="mt-4 sm:mt-0 sm:ml-16 sm:flex-none">
-        <button
-          type="button"
-          phx-click="show_add_modal"
-          class="inline-flex items-center justify-center rounded-md border border-transparent bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 sm:w-auto"
-        >
-          <svg class="-ml-1 mr-2 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-            />
-          </svg>
-          Add User
-        </button>
-      </div>
+  <div class="mb-4 flex items-center justify-between">
+    <div>
+      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">User Management</h1>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        Manage users and their roles within your tenant
+      </p>
     </div>
+    <button
+      type="button"
+      phx-click="show_add_modal"
+      class="inline-flex items-center px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500"
+    >
+      Add User
+    </button>
+  </div>
 
-    <div class="mt-8 flex flex-col">
-      <div class="-my-2 -mx-4 overflow-x-auto sm:-mx-6 lg:-mx-8">
-        <div class="inline-block min-w-full py-2 align-middle md:px-6 lg:px-8">
-          <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
-            <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
-              <thead class="bg-gray-50 dark:bg-gray-900">
-                <tr>
-                  <th
-                    scope="col"
-                    class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+        <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
+          <tr>
+            <th
+              scope="col"
+              class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+            >
+              User
+            </th>
+            <th
+              scope="col"
+              class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+            >
+              Email
+            </th>
+            <th
+              scope="col"
+              class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+            >
+              Role
+            </th>
+            <th
+              scope="col"
+              class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+            >
+              Joined
+            </th>
+            <th scope="col" class="relative px-6 py-4">
+              <span class="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800">
+          <%= for membership <- @memberships do %>
+            <tr>
+              <%= if membership.user && @editing_user == membership.user.id do %>
+                <td colspan="2" class="px-6 py-4">
+                  <form
+                    phx-submit="save_user"
+                    phx-change="update_edit_form"
+                    class="flex items-center gap-2"
                   >
-                    User
-                  </th>
-                  <th
-                    scope="col"
-                    class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
-                  >
-                    Email
-                  </th>
-                  <th
-                    scope="col"
-                    class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
-                  >
-                    Role
-                  </th>
-                  <th
-                    scope="col"
-                    class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
-                  >
-                    Joined
-                  </th>
-                  <th scope="col" class="relative px-6 py-3">
-                    <span class="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800">
-                <%= for membership <- @memberships do %>
-                  <tr>
-                    <%= if membership.user && @editing_user == membership.user.id do %>
-                      <td colspan="2" class="px-6 py-4">
-                        <form
-                          phx-submit="save_user"
-                          phx-change="update_edit_form"
-                          class="flex items-center gap-2"
-                        >
-                          <div>
-                            <label class="block text-xs text-gray-500 dark:text-gray-400">
-                              Name
-                            </label>
-                            <input
-                              type="text"
-                              name="edit_form[name]"
-                              value={@edit_form["name"]}
-                              placeholder="Name"
-                              class="rounded-md border-gray-300 text-sm dark:border-gray-600 dark:bg-gray-700"
-                            />
-                          </div>
-                          <div>
-                            <label class="block text-xs text-gray-500 dark:text-gray-400">
-                              Email
-                            </label>
-                            <input
-                              type="email"
-                              name="edit_form[email]"
-                              value={@edit_form["email"]}
-                              placeholder="Email"
-                              class="rounded-md border-gray-300 text-sm dark:border-gray-600 dark:bg-gray-700"
-                            />
-                          </div>
-                          <div class="flex items-end gap-2">
-                            <button
-                              type="submit"
-                              class="px-3 py-1 text-sm bg-green-600 text-white rounded hover:bg-green-700"
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              phx-click="cancel_edit_user"
-                              class="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
-                      </td>
-                    <% else %>
-                      <td class="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900 dark:text-gray-100">
-                        <%= if membership.user do %>
-                          {membership.user.name || membership.user.email}
-                        <% else %>
-                          Unknown User
-                        <% end %>
-                      </td>
-                      <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
-                        <%= if membership.user do %>
-                          {membership.user.email}
-                        <% else %>
-                          -
-                        <% end %>
-                      </td>
-                    <% end %>
-                    <td class="whitespace-nowrap px-6 py-4 text-sm">
-                      <%= if @editing_membership == membership.id do %>
-                        <form phx-change="update_role" phx-value-membership-id={membership.id}>
-                          <select
-                            name="role"
-                            id={"role-select-#{membership.id}"}
-                            class="rounded-md border-gray-300 text-sm dark:border-gray-600 dark:bg-gray-700"
-                          >
-                            <option
-                              value="tenant_admin"
-                              selected={membership.role == :tenant_admin}
-                            >
-                              Tenant Admin
-                            </option>
-                            <option value="test_admin" selected={membership.role == :test_admin}>
-                              Test Admin
-                            </option>
-                            <option value="log_viewer" selected={membership.role == :log_viewer}>
-                              Log Viewer
-                            </option>
-                            <option value="proxy_user" selected={membership.role == :proxy_user}>
-                              Proxy User
-                            </option>
-                          </select>
-                          <button
-                            type="button"
-                            phx-click="cancel_edit"
-                            class="ml-2 text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
-                          >
-                            Cancel
-                          </button>
-                        </form>
-                      <% else %>
-                        <.reactive_status_badge
-                          variant="role"
-                          role={membership.role}
-                          label={role_display(membership.role)}
-                        />
-                      <% end %>
-                    </td>
-                    <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
-                      {Calendar.strftime(membership.joined_at, "%b %d, %Y")}
-                    </td>
-                    <td class="relative whitespace-nowrap py-4 pl-3 pr-6 text-right text-sm font-medium">
-                      <%= if membership.user && @editing_user != membership.user.id do %>
-                        <.reactive_action_link
-                          variant="edit"
-                          phx-click="edit_user"
-                          phx-value-user-id={membership.user.id}
-                          class="mr-3"
-                        >
-                          Edit User
-                        </.reactive_action_link>
-                      <% end %>
-                      <%= if @editing_membership != membership.id do %>
-                        <.reactive_action_link
-                          variant="edit"
-                          phx-click="edit_role"
-                          phx-value-membership-id={membership.id}
-                          class="mr-3"
-                        >
-                          Edit Role
-                        </.reactive_action_link>
-                      <% end %>
-                      <.reactive_action_link
-                        variant="delete"
-                        phx-click="remove_user"
-                        phx-value-membership-id={membership.id}
-                        onclick="return confirm('Are you sure you want to remove this user?')"
+                    <div>
+                      <label class="block text-xs text-gray-500 dark:text-gray-400">
+                        Name
+                      </label>
+                      <input
+                        type="text"
+                        name="edit_form[name]"
+                        value={@edit_form["name"]}
+                        placeholder="Name"
+                        class="rounded-md border-gray-300 text-sm dark:border-gray-600 dark:bg-gray-700"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-xs text-gray-500 dark:text-gray-400">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        name="edit_form[email]"
+                        value={@edit_form["email"]}
+                        placeholder="Email"
+                        class="rounded-md border-gray-300 text-sm dark:border-gray-600 dark:bg-gray-700"
+                      />
+                    </div>
+                    <div class="flex items-end gap-2">
+                      <button
+                        type="submit"
+                        class="px-3 py-1 text-sm bg-green-600 text-white rounded hover:bg-green-700"
                       >
-                        Remove
-                      </.reactive_action_link>
-                    </td>
-                  </tr>
-                <% end %>
-                <%= if @memberships == [] do %>
-                  <tr>
-                    <td
-                      colspan="5"
-                      class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        phx-click="cancel_edit_user"
+                        class="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </td>
+              <% else %>
+                <td class="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900 dark:text-gray-100">
+                  <%= if membership.user do %>
+                    {membership.user.name || membership.user.email}
+                  <% else %>
+                    Unknown User
+                  <% end %>
+                </td>
+                <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                  <%= if membership.user do %>
+                    {membership.user.email}
+                  <% else %>
+                    -
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="whitespace-nowrap px-6 py-4 text-sm">
+                <%= if @editing_membership == membership.id do %>
+                  <form phx-change="update_role" phx-value-membership-id={membership.id}>
+                    <select
+                      name="role"
+                      id={"role-select-#{membership.id}"}
+                      class="rounded-md border-gray-300 text-sm dark:border-gray-600 dark:bg-gray-700"
                     >
-                      No users found
-                    </td>
-                  </tr>
+                      <option
+                        value="tenant_admin"
+                        selected={membership.role == :tenant_admin}
+                      >
+                        Tenant Admin
+                      </option>
+                      <option value="test_admin" selected={membership.role == :test_admin}>
+                        Test Admin
+                      </option>
+                      <option value="log_viewer" selected={membership.role == :log_viewer}>
+                        Log Viewer
+                      </option>
+                      <option value="proxy_user" selected={membership.role == :proxy_user}>
+                        Proxy User
+                      </option>
+                    </select>
+                    <button
+                      type="button"
+                      phx-click="cancel_edit"
+                      class="ml-2 text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                <% else %>
+                  <.reactive_status_badge
+                    variant="role"
+                    role={membership.role}
+                    label={role_display(membership.role)}
+                  />
                 <% end %>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+              </td>
+              <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                {Calendar.strftime(membership.joined_at, "%b %d, %Y")}
+              </td>
+              <td class="relative whitespace-nowrap py-4 pl-3 pr-6 text-right text-sm font-medium">
+                <%= if membership.user && @editing_user != membership.user.id do %>
+                  <.reactive_action_link
+                    variant="edit"
+                    phx-click="edit_user"
+                    phx-value-user-id={membership.user.id}
+                    class="mr-3"
+                  >
+                    Edit User
+                  </.reactive_action_link>
+                <% end %>
+                <%= if @editing_membership != membership.id do %>
+                  <.reactive_action_link
+                    variant="edit"
+                    phx-click="edit_role"
+                    phx-value-membership-id={membership.id}
+                    class="mr-3"
+                  >
+                    Edit Role
+                  </.reactive_action_link>
+                <% end %>
+                <.reactive_action_link
+                  variant="delete"
+                  phx-click="remove_user"
+                  phx-value-membership-id={membership.id}
+                  onclick="return confirm('Are you sure you want to remove this user?')"
+                >
+                  Remove
+                </.reactive_action_link>
+              </td>
+            </tr>
+          <% end %>
+          <%= if @memberships == [] do %>
+            <tr>
+              <td
+                colspan="5"
+                class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
+              >
+                No users found
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
     </div>
   </div>
 

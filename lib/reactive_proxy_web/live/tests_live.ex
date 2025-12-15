@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
 
+  @page_size 20
+
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
@@ -27,11 +29,9 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Initialize filters
     initial_filters = %{
-      "all" => "",
       "type" => "all",
       "enabled" => "all",
-      "name" => "",
-      "row_limit" => "100"
+      "name" => ""
     }
 
     socket =
@@ -49,7 +49,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:expanded_sections, %{})
       |> assign(:test_executions, %{})
       |> assign(:current_page, 1)
-      |> assign(:per_page, get_row_limit(initial_filters))
+      |> assign(:per_page, @page_size)
       |> assign(:total_pages, 0)
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
@@ -157,27 +157,18 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_event("update_filters", %{"filters" => filters}, socket) do
-    Logger.info("[Tests] Updating filters")
+    Logger.info("[Tests] Updating filters: #{inspect(filters)}")
 
     # Update filter count
     active_count = count_active_filters(filters)
-
-    # Check if page size changed
-    old_page_size = get_row_limit(socket.assigns.filters)
-    new_page_size = get_row_limit(filters)
 
     socket =
       socket
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
-      |> then(fn s ->
-        if old_page_size != new_page_size do
-          s |> assign(:per_page, new_page_size)
-        else
-          s
-        end
-      end)
+      |> assign(:current_page, 1)
+      |> load_tests()
 
     {:noreply, socket}
   end
@@ -1583,14 +1574,6 @@ defmodule ReactiveProxyWeb.TestsLive do
     end)
   end
 
-  defp get_row_limit(filters) do
-    case filters["row_limit"] do
-      nil -> 100
-      "" -> 100
-      limit -> String.to_integer(limit)
-    end
-  end
-
   defp prepare_test_params(params) do
     params
     |> Map.update("enabled", true, fn v -> v == "true" end)
@@ -1760,10 +1743,21 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp build_current_uri(params) when is_map(params) do
     # Remove the "id" param if present (used for edit route)
-    params = Map.delete(params, "id")
+    # Also exclude nested maps (like "filters") since URI.encode_query doesn't support them
+    query_params =
+      params
+      |> Map.drop(["id"])
+      |> Enum.filter(fn
+        {_key, value} when is_map(value) -> false
+        {_key, list} when is_list(list) -> false
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
 
-    if map_size(params) > 0 do
-      "/tests?" <> URI.encode_query(params)
+    if map_size(query_params) > 0 do
+      "/tests?" <> URI.encode_query(query_params)
     else
       "/tests"
     end
