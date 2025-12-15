@@ -1,13 +1,17 @@
 # TODO List
 
 ## UI/Frontend
+- [ ] The Created and Last Logged in columns in the Users page does not work
+- [ ] The Created column in the Tenants page does not work
+- [ ] The Exchange tables does not flex well on smaller screens. The same goes for the details view
+- [ ] In Rules there is an error indicator next to the Compile button even if there is no error
+- [ ] Unify button colors, make all blue for "save" and confirm actions, red for delete and destructive actions, gray for neutral actions
+- [ ] Different colors on the Mock and Assert labels in the Tests page
 
 ### High Priority
 
 ### Search & Monitoring
-- [ ] Add more stats to the monitor page
-- [ ] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
-- [ ] Investigate search performance and possibly redesign the table structure
+
 ### Components & Code Quality
 - [ ] Clean up test scripts
 - [ ] Clean up README 
@@ -23,13 +27,13 @@
 
 
 ## Proxy/Backend
-- [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
 
 ### Performance & Scalability
 - [ ] Investigate live view memory usage, it seems too high
 
 ### Features
+- [ ] Add support for Compiling Mocks and Tests, similar to what we have for Rules
 
 ## Code Quality & Refactoring
 
@@ -55,12 +59,17 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Add an admin dashboard with stats and graphs
 - [ ] Add support running request again in the UI
 - [ ] Remove app level certificate and use per tenant certificates only
+- [ ] Create rule form exchange, similar to create test from exchange
+- [ ] Add more stats to the monitor page
+- [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 
 ## Known Issues
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
 
+- [x] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
+- [x] Investigate search performance and possibly redesign the table structure
 - [x] We have a lot of similar code in search and monitor, can we reuse it somehow
 - [x] Drop deprecated mocks table from database (replaced by tests table)
 - [x] The logic for searching should be shared between the Search and the MCP tool
