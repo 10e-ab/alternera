@@ -13,32 +13,22 @@ defmodule ReactiveProxyWeb.AdminLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(params, _session, socket) do
+  def mount(_params, _session, socket) do
     current_user = socket.assigns.current_user
 
     if current_user.is_super_admin do
-      # Build current_uri from params to preserve query params from other pages
-      current_uri = build_admin_uri(params)
-
-      # Read active tab from URL params, default to "users"
-      active_tab = Map.get(params, "admin_tab", "users")
-
-      # Read filter params from URL
-      user_search = Map.get(params, "user", "")
-      tenant_search = Map.get(params, "tenant", "")
-
       socket =
         socket
         |> assign(:page_title, "Admin")
-        |> assign(:active_tab, active_tab)
+        |> assign(:active_tab, "users")
         |> assign(:current_scope, :admin)
-        |> assign(:current_uri, current_uri)
-        |> assign(:query_string, get_query_string(current_uri))
+        |> assign(:current_uri, "/admin")
+        |> assign(:query_string, "")
         |> assign(:show_add_user_modal, false)
         |> assign(:show_add_tenant_modal, false)
         |> assign(:editing_tenant, nil)
-        |> assign(:user_search, user_search)
-        |> assign(:tenant_search, tenant_search)
+        |> assign(:user_search, "")
+        |> assign(:tenant_search, "")
         |> assign(:tenant_form, %{"name" => ""})
         |> assign(:tenant_error, nil)
         |> assign(:user_form, %{
@@ -48,8 +38,15 @@ defmodule ReactiveProxyWeb.AdminLive do
           "password_confirmation" => ""
         })
         |> assign(:user_error, nil)
-        |> load_users()
-        |> load_tenants()
+        |> assign(:timezone, current_user.timezone || "UTC")
+        # User sorting
+        |> assign(:user_sort_field, :inserted_at)
+        |> assign(:user_sort_direction, :desc)
+        # Tenant sorting
+        |> assign(:tenant_sort_field, :inserted_at)
+        |> assign(:tenant_sort_direction, :desc)
+        |> assign(:users, [])
+        |> assign(:tenants, [])
 
       {:ok, socket}
     else
@@ -63,40 +60,42 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   @impl true
-  def handle_params(%{"admin_tab" => tab} = params, _uri, socket)
-      when tab in ["users", "tenants"] do
-    # Update current_uri to preserve query params
-    current_uri = build_admin_uri(params)
-    query_string = get_query_string(current_uri)
-
-    # Read filter params from URL if present
-    user_search = Map.get(params, "user", socket.assigns.user_search)
-    tenant_search = Map.get(params, "tenant", socket.assigns.tenant_search)
-
-    {:noreply,
-     socket
-     |> assign(:active_tab, tab)
-     |> assign(:current_uri, current_uri)
-     |> assign(:query_string, query_string)
-     |> assign(:user_search, user_search)
-     |> assign(:tenant_search, tenant_search)}
-  end
-
   def handle_params(params, _uri, socket) do
-    # Update current_uri to preserve query params
-    current_uri = build_admin_uri(params)
-    query_string = get_query_string(current_uri)
+    # Only process params if user is authorized (has page_title assigned)
+    if socket.assigns[:page_title] do
+      # Update current_uri to preserve query params
+      current_uri = build_admin_uri(params)
+      query_string = get_query_string(current_uri)
 
-    # Read filter params from URL if present
-    user_search = Map.get(params, "user", socket.assigns.user_search)
-    tenant_search = Map.get(params, "tenant", socket.assigns.tenant_search)
+      # Read tab and filter params from URL
+      tab = Map.get(params, "admin_tab", socket.assigns.active_tab)
+      user_search = Map.get(params, "user", socket.assigns.user_search)
+      tenant_search = Map.get(params, "tenant", socket.assigns.tenant_search)
 
-    {:noreply,
-     socket
-     |> assign(:current_uri, current_uri)
-     |> assign(:query_string, query_string)
-     |> assign(:user_search, user_search)
-     |> assign(:tenant_search, tenant_search)}
+      # Read sort params from URL
+      user_sort_field = parse_user_sort_field(params["user_sort_by"])
+      user_sort_direction = parse_sort_direction(params["user_sort_dir"])
+      tenant_sort_field = parse_tenant_sort_field(params["tenant_sort_by"])
+      tenant_sort_direction = parse_sort_direction(params["tenant_sort_dir"])
+
+      socket =
+        socket
+        |> assign(:active_tab, tab)
+        |> assign(:current_uri, current_uri)
+        |> assign(:query_string, query_string)
+        |> assign(:user_search, user_search)
+        |> assign(:tenant_search, tenant_search)
+        |> assign(:user_sort_field, user_sort_field)
+        |> assign(:user_sort_direction, user_sort_direction)
+        |> assign(:tenant_sort_field, tenant_sort_field)
+        |> assign(:tenant_sort_direction, tenant_sort_direction)
+        |> load_users()
+        |> load_tenants()
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
   end
 
   @impl true
@@ -377,15 +376,58 @@ defmodule ReactiveProxyWeb.AdminLive do
     end
   end
 
+  def handle_event("sort_users", %{"field" => field, "direction" => direction}, socket) do
+    # Build URL with current params plus new sort params
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    updated_params =
+      existing_params
+      |> Map.put("user_sort_by", field)
+      |> Map.put("user_sort_dir", direction)
+
+    url = "/admin?" <> URI.encode_query(updated_params)
+
+    {:noreply, push_patch(socket, to: url)}
+  end
+
+  def handle_event("sort_tenants", %{"field" => field, "direction" => direction}, socket) do
+    # Build URL with current params plus new sort params
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    updated_params =
+      existing_params
+      |> Map.put("tenant_sort_by", field)
+      |> Map.put("tenant_sort_dir", direction)
+
+    url = "/admin?" <> URI.encode_query(updated_params)
+
+    {:noreply, push_patch(socket, to: url)}
+  end
+
   # Private functions
 
   defp load_users(socket) do
+    sort_field = socket.assigns.user_sort_field
+    sort_direction = socket.assigns.user_sort_direction
+
     query =
       User
       |> Ash.Query.new()
       |> maybe_filter_users(socket.assigns.user_search)
       |> Ash.Query.load([:tenant_memberships])
-      |> Ash.Query.sort(id: :desc)
+      |> Ash.Query.sort([{sort_field, sort_direction}])
 
     users =
       case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
@@ -402,11 +444,14 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   defp load_tenants(socket) do
+    sort_field = socket.assigns.tenant_sort_field
+    sort_direction = socket.assigns.tenant_sort_direction
+
     query =
       Tenant
       |> Ash.Query.new()
       |> maybe_filter_tenants(socket.assigns.tenant_search)
-      |> Ash.Query.sort(id: :desc)
+      |> Ash.Query.sort([{sort_field, sort_direction}])
 
     tenants =
       case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
@@ -468,7 +513,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp build_admin_uri(params) do
     # Keep ALL params including "tab" - other pages like monitor also use "tab"
     # Admin only uses tab when it's "users" or "tenants", otherwise it's preserved for other pages
-    query_params =
+    query_parts =
       params
       |> Enum.filter(fn
         {_key, list} when is_list(list) -> length(list) > 0
@@ -476,10 +521,18 @@ defmodule ReactiveProxyWeb.AdminLive do
         {_key, nil} -> false
         {_key, _value} -> true
       end)
-      |> Enum.into(%{})
+      |> Enum.flat_map(fn
+        # Convert list values to multiple key-value pairs (e.g., methods[]=GET&methods[]=POST)
+        {key, list} when is_list(list) ->
+          Enum.map(list, fn value -> {key <> "[]", value} end)
 
-    if map_size(query_params) > 0 do
-      "/admin?" <> URI.encode_query(query_params)
+        # Keep regular key-value pairs as-is
+        {key, value} ->
+          [{key, value}]
+      end)
+
+    if length(query_parts) > 0 do
+      "/admin?" <> URI.encode_query(query_parts)
     else
       "/admin"
     end
@@ -492,4 +545,45 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   defp get_query_string(_), do: ""
+
+  # Allowed sort fields for users
+  @user_sort_fields ~w(email name inserted_at last_signed_in_at)a
+
+  defp parse_user_sort_field(nil), do: :inserted_at
+  defp parse_user_sort_field(""), do: :inserted_at
+
+  defp parse_user_sort_field(field) when is_binary(field) do
+    field_atom = String.to_existing_atom(field)
+
+    if field_atom in @user_sort_fields do
+      field_atom
+    else
+      :inserted_at
+    end
+  rescue
+    ArgumentError -> :inserted_at
+  end
+
+  # Allowed sort fields for tenants
+  @tenant_sort_fields ~w(name inserted_at)a
+
+  defp parse_tenant_sort_field(nil), do: :inserted_at
+  defp parse_tenant_sort_field(""), do: :inserted_at
+
+  defp parse_tenant_sort_field(field) when is_binary(field) do
+    field_atom = String.to_existing_atom(field)
+
+    if field_atom in @tenant_sort_fields do
+      field_atom
+    else
+      :inserted_at
+    end
+  rescue
+    ArgumentError -> :inserted_at
+  end
+
+  defp parse_sort_direction(nil), do: :desc
+  defp parse_sort_direction("asc"), do: :asc
+  defp parse_sort_direction("desc"), do: :desc
+  defp parse_sort_direction(_), do: :desc
 end

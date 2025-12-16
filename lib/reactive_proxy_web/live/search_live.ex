@@ -123,6 +123,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:save_form, to_form(%{"name" => "", "description" => "", "shared" => "false"}))
       |> assign(:search_shared, false)
       |> assign(:show_test_details, false)
+      # Sorting
+      |> assign(:sort_field, :requested_at)
+      |> assign(:sort_direction, :desc)
       # Timeline assigns
       |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
       |> assign(:timeline_loading, false)
@@ -411,6 +414,44 @@ defmodule ReactiveProxyWeb.SearchLive do
         {:noreply, socket}
     end
   end
+
+  # Allowed sort fields for search results
+  @sort_fields ~w(requested_at method url status_code response_time_ms)a
+
+  def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
+    Logger.info("[Search] Sort event received: field=#{field}, direction=#{direction}")
+    sort_field = parse_sort_field(field)
+    sort_direction = parse_sort_direction(direction)
+    Logger.info("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
+
+    socket =
+      socket
+      |> assign(:sort_field, sort_field)
+      |> assign(:sort_direction, sort_direction)
+      |> assign(:current_page, 1)
+      |> load_and_filter_data(skip_timeline: true)
+
+    {:noreply, socket}
+  end
+
+  defp parse_sort_field(nil), do: :requested_at
+  defp parse_sort_field(""), do: :requested_at
+
+  defp parse_sort_field(field) when is_binary(field) do
+    field_atom = String.to_existing_atom(field)
+
+    if field_atom in @sort_fields do
+      field_atom
+    else
+      :requested_at
+    end
+  rescue
+    ArgumentError -> :requested_at
+  end
+
+  defp parse_sort_direction("asc"), do: :asc
+  defp parse_sort_direction("desc"), do: :desc
+  defp parse_sort_direction(_), do: :desc
 
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
@@ -1505,7 +1546,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp load_and_filter_data(socket) do
+  defp load_and_filter_data(socket, opts \\ []) do
+    skip_timeline = Keyword.get(opts, :skip_timeline, false)
+
     # Get page size from row_limit filter
     per_page = @page_size
 
@@ -1589,9 +1632,13 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
 
     # Get paginated results - need to load proxy_user relationship and test fields
+    sort_field = socket.assigns.sort_field
+    sort_direction = socket.assigns.sort_direction
+    Logger.info("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
+
     paginated_query =
       query
-      |> Ash.Query.sort(requested_at: :desc)
+      |> Ash.Query.sort([{sort_field, sort_direction}])
       |> Ash.Query.limit(per_page)
       |> Ash.Query.offset(offset)
       |> Ash.Query.load([
@@ -1630,8 +1677,12 @@ defmodule ReactiveProxyWeb.SearchLive do
           {[], error}
       end
 
+    # Log first 3 results to verify sort order
+    first_results = Enum.take(exchanges, 3) |> Enum.map(fn e ->
+      %{id: String.slice(e.id, 0, 8), requested_at: e.requested_at, method: e.method, status: e.status_code}
+    end)
     Logger.info(
-      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count})"
+      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count}), sort: #{sort_field}/#{sort_direction}, first 3: #{inspect(first_results)}"
     )
 
     # Calculate pagination
@@ -1666,14 +1717,20 @@ defmodule ReactiveProxyWeb.SearchLive do
           socket
       end
 
-    # Load timeline data if we have a tenant and valid date range
+    # Load timeline data if we have a tenant and valid date range (skip for sort-only changes)
     socket =
-      if tenant_id && date_range != {nil, nil} && !socket.assigns.timeline_collapsed do
+      if !skip_timeline && tenant_id && date_range != {nil, nil} &&
+           !socket.assigns.timeline_collapsed do
         load_timeline_data(socket, tenant_id, date_range)
       else
-        socket
-        |> assign(:timeline_has_data, false)
-        |> assign(:timeline_buckets, [])
+        if skip_timeline do
+          # Keep existing timeline data when just sorting
+          socket
+        else
+          socket
+          |> assign(:timeline_has_data, false)
+          |> assign(:timeline_buckets, [])
+        end
       end
 
     socket
@@ -1731,7 +1788,6 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     ReactiveProxy.Proxy.HttpExchange
     |> apply_date_filter(date_range)
-    |> sort(requested_at: :desc)
     |> select(fields)
     |> QueryBuilder.apply_id_filter(filters["id"])
     |> QueryBuilder.apply_method_filter(filters["methods"])

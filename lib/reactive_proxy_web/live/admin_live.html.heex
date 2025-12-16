@@ -48,8 +48,12 @@
       id="admin-users-table"
       rows={@users}
       empty_message="No users found"
+      timezone={@timezone}
+      sort_field={@user_sort_field}
+      sort_direction={@user_sort_direction}
+      sort_event="sort_users"
     >
-      <:col :let={user} label="User" class="w-1/4 min-w-0">
+      <:col :let={user} label="User" field={:email} sortable={true} class="w-1/4 min-w-0">
         <.link
           navigate={"/users/#{user.id}#{@query_string}"}
           class="block hover:text-indigo-600 dark:hover:text-indigo-400"
@@ -88,12 +92,8 @@
       <:col :let={user} label="Tenants">
         {length(user.tenant_memberships || [])} tenant(s)
       </:col>
-      <:col :let={_user} label="Created">
-        -
-      </:col>
-      <:col :let={_user} label="Last Sign In">
-        -
-      </:col>
+      <:col label="Created" type="datetime" field={:inserted_at} sortable={true} />
+      <:col label="Last Sign In" type="datetime" field={:last_signed_in_at} sortable={true} />
     </.reactive_simple_table>
   <% end %>
 
@@ -128,8 +128,12 @@
       id="admin-tenants-table"
       rows={@tenants}
       empty_message="No tenants found"
+      timezone={@timezone}
+      sort_field={@tenant_sort_field}
+      sort_direction={@tenant_sort_direction}
+      sort_event="sort_tenants"
     >
-      <:col :let={tenant} label="Tenant">
+      <:col :let={tenant} label="Tenant" field={:name} sortable={true}>
         <.link
           navigate={"/tenants/#{tenant.id}#{@query_string}"}
           class="text-sm font-medium text-gray-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400"
@@ -145,9 +149,7 @@
       <:col :let={tenant} label="Members">
         {tenant.member_count} member(s)
       </:col>
-      <:col :let={_tenant} label="Created">
-        -
-      </:col>
+      <:col label="Created" type="datetime" field={:inserted_at} sortable={true} />
     </.reactive_simple_table>
   <% end %>
 

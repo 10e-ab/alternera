@@ -24,6 +24,70 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp is_loaded?(nil), do: false
   defp is_loaded?(_), do: true
 
+  # Sortable table header component for HTTP exchange tables.
+  attr :field, :atom, required: true
+  attr :label, :string, required: true
+  attr :sort_field, :atom, required: true
+  attr :sort_direction, :atom, required: true
+  attr :sort_event, :string, default: nil
+  attr :class, :string, default: ""
+  slot :inner_block
+
+  defp sortable_header(assigns) do
+    # Determine if this column is sortable (sort_event provided)
+    sortable = assigns.sort_event != nil
+    # Determine if this column is currently sorted
+    is_sorted = assigns.field == assigns.sort_field
+    # Calculate next direction
+    next_direction = if is_sorted && assigns.sort_direction == :asc, do: "desc", else: "asc"
+
+    assigns =
+      assigns
+      |> assign(:sortable, sortable)
+      |> assign(:is_sorted, is_sorted)
+      |> assign(:next_direction, next_direction)
+
+    ~H"""
+    <th
+      class={[
+        @class,
+        "text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
+        @sortable && "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+      ]}
+      phx-click={@sortable && @sort_event}
+      phx-value-field={@sortable && to_string(@field)}
+      phx-value-direction={@sortable && @next_direction}
+    >
+      <span class="inline-flex items-center gap-1 whitespace-nowrap">
+        {@label}
+        <%= if @sortable do %>
+          <span class="inline-flex items-center ml-1">
+            <%= if @is_sorted do %>
+              <%= if @sort_direction == :asc do %>
+                <.icon
+                  name="hero-chevron-up-solid"
+                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                />
+              <% else %>
+                <.icon
+                  name="hero-chevron-down-solid"
+                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                />
+              <% end %>
+            <% else %>
+              <.icon
+                name="hero-chevron-up-down"
+                class="w-4 h-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+              />
+            <% end %>
+          </span>
+        <% end %>
+        {render_slot(@inner_block)}
+      </span>
+    </th>
+    """
+  end
+
   @doc """
   Actions dropdown menu for HTTP exchanges.
   Shows available actions based on context (recording mode, response availability).
@@ -186,6 +250,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :show_test_details, :boolean, default: true
   attr :show_filter_buttons, :boolean, default: true
   attr :return_to, :string, default: nil
+  attr :sort_field, :atom, default: :requested_at
+  attr :sort_direction, :atom, default: :desc
+  attr :sort_event, :string, default: nil
 
   def http_exchange_table(assigns) do
     ~H"""
@@ -194,27 +261,53 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Timestamp
-                <span class="text-[10px] text-gray-400 normal-case">
+              <.sortable_header
+                field={:requested_at}
+                label="Timestamp"
+                sort_field={@sort_field}
+                sort_direction={@sort_direction}
+                sort_event={@sort_event}
+                class="w-48 px-6 py-4"
+              >
+                <span class="text-[10px] text-gray-400 normal-case ml-1">
                   ({get_timezone_abbreviation(@timezone)})
                 </span>
-              </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Method
-              </th>
-              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider truncate overflow-hidden">
-                URL
-              </th>
-              <th class="w-20 px-2 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Status
-              </th>
+              </.sortable_header>
+              <.sortable_header
+                field={:method}
+                label="Method"
+                sort_field={@sort_field}
+                sort_direction={@sort_direction}
+                sort_event={@sort_event}
+                class="w-[104px] px-6 py-4"
+              />
+              <.sortable_header
+                field={:url}
+                label="URL"
+                sort_field={@sort_field}
+                sort_direction={@sort_direction}
+                sort_event={@sort_event}
+                class="min-w-0 px-6 py-4"
+              />
+              <.sortable_header
+                field={:status_code}
+                label="Status"
+                sort_field={@sort_field}
+                sort_direction={@sort_direction}
+                sort_event={@sort_event}
+                class="w-20 px-2 py-4"
+              />
               <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Protocol
               </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Time
-              </th>
+              <.sortable_header
+                field={:response_time_ms}
+                label="Time"
+                sort_field={@sort_field}
+                sort_direction={@sort_direction}
+                sort_event={@sort_event}
+                class="w-24 px-6 py-4"
+              />
               <th class="w-52 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                 Size
               </th>

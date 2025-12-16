@@ -60,8 +60,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:total_pages, 0)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
-      |> stream(:rules, [], reset: true)
+      |> assign(:rules, [])
       |> assign(:all_rules, [])
+      # Sorting
+      |> assign(:sort_field, :priority)
+      |> assign(:sort_direction, :asc)
       |> then(fn s ->
         if tenant_id do
           s
@@ -79,7 +82,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def handle_params(params, _url, socket) do
     # Update current_uri to preserve query params
     current_uri = build_rules_uri(params)
-    socket = assign(socket, :current_uri, current_uri)
+
+    # Parse sort params from URL
+    sort_field = parse_sort_field(params["sort_by"])
+    sort_direction = parse_sort_direction(params["sort_dir"])
+
+    socket =
+      socket
+      |> assign(:current_uri, current_uri)
+      |> assign(:sort_field, sort_field)
+      |> assign(:sort_direction, sort_direction)
+
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
@@ -126,6 +139,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:selected_rule, nil)
     |> assign(:show_editor, false)
     |> assign(:return_to, nil)
+    |> load_rules()
   end
 
   @impl true
@@ -219,6 +233,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         socket = notify_error(socket, "An error occurred while toggling the rule")
         {:noreply, socket}
     end
+  end
+
+  def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
+    # Build URL with current params plus new sort params
+    uri = URI.parse(socket.assigns[:current_uri] || "/routing-rules")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    updated_params =
+      existing_params
+      |> Map.put("sort_by", field)
+      |> Map.put("sort_dir", direction)
+
+    url = "/routing-rules?" <> URI.encode_query(updated_params)
+
+    {:noreply, push_patch(socket, to: url)}
   end
 
   @impl true
@@ -766,6 +800,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     filters = socket.assigns.filters
     page = socket.assigns.current_page
     per_page = socket.assigns.per_page
+    sort_field = socket.assigns.sort_field
+    sort_direction = socket.assigns.sort_direction
 
     all_rules =
       if socket.assigns.tenant_id do
@@ -791,18 +827,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Apply filters
     filtered_rules = apply_filters(all_rules, filters)
 
+    # Apply sorting
+    sorted_rules = sort_rules(filtered_rules, sort_field, sort_direction)
+
     # Get total count for pagination
-    total_count = length(filtered_rules)
+    total_count = length(sorted_rules)
 
     # Calculate pagination
     offset = (page - 1) * per_page
-    paginated_rules = Enum.slice(filtered_rules, offset, per_page)
+    paginated_rules = Enum.slice(sorted_rules, offset, per_page)
 
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
     enabled_count = Enum.count(all_rules, & &1.enabled)
 
     socket
-    |> stream(:rules, paginated_rules, reset: true)
+    |> assign(:rules, paginated_rules)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
@@ -810,6 +849,56 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Keep all_rules for compilation change detection
     |> assign(:all_rules, all_rules)
   end
+
+  defp sort_rules(rules, field, direction) do
+    Enum.sort_by(
+      rules,
+      fn rule -> Map.get(rule, field) end,
+      fn a, b ->
+        case {a, b} do
+          {nil, nil} -> true
+          {nil, _} -> direction == :desc
+          {_, nil} -> direction == :asc
+          {a, b} ->
+            if direction == :asc do
+              compare_values(a, b) != :gt
+            else
+              compare_values(a, b) != :lt
+            end
+        end
+      end
+    )
+  end
+
+  defp compare_values(a, b) when is_binary(a) and is_binary(b) do
+    a_lower = String.downcase(a)
+    b_lower = String.downcase(b)
+
+    cond do
+      a_lower < b_lower -> :lt
+      a_lower > b_lower -> :gt
+      true -> :eq
+    end
+  end
+
+  defp compare_values(a, b) when is_integer(a) and is_integer(b) do
+    cond do
+      a < b -> :lt
+      a > b -> :gt
+      true -> :eq
+    end
+  end
+
+  defp compare_values(a, b) when is_boolean(a) and is_boolean(b) do
+    cond do
+      a == b -> :eq
+      a -> :gt
+      true -> :lt
+    end
+  end
+
+  defp compare_values(%DateTime{} = a, %DateTime{} = b), do: DateTime.compare(a, b)
+  defp compare_values(_, _), do: :eq
 
   defp get_tenant_id(session, current_user) do
     # Try to get tenant_id from various sources
@@ -909,6 +998,29 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         %{}
     end
   end
+
+  # Allowed sort fields for routing rules
+  @sort_fields ~w(priority name enabled continue inserted_at)a
+
+  defp parse_sort_field(nil), do: :priority
+  defp parse_sort_field(""), do: :priority
+
+  defp parse_sort_field(field) when is_binary(field) do
+    field_atom = String.to_existing_atom(field)
+
+    if field_atom in @sort_fields do
+      field_atom
+    else
+      :priority
+    end
+  rescue
+    ArgumentError -> :priority
+  end
+
+  defp parse_sort_direction(nil), do: :asc
+  defp parse_sort_direction("asc"), do: :asc
+  defp parse_sort_direction("desc"), do: :desc
+  defp parse_sort_direction(_), do: :asc
 
   @impl true
   def render(assigns) do
@@ -1231,191 +1343,125 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             </.form>
           </div>
 
-          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-            <div class="overflow-x-auto">
-              <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-                <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
-                  <tr>
-                    <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                      Priority
-                    </th>
-                    <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                      Name / Pattern
-                    </th>
-                    <th class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                      Status
-                    </th>
-                    <th class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                      Continue
-                    </th>
-                    <th class="w-32 px-6 py-4 text-right text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody
-                  id="rules"
-                  phx-update="stream"
-                  class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
-                >
-                  <tr
-                    :for={{dom_id, rule} <- @streams.rules}
-                    id={dom_id}
-                    class="hover:bg-gray-50 dark:hover:bg-gray-700"
-                  >
-                    <td class="px-6 py-4 whitespace-nowrap text-sm">
-                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                        {rule.priority}
-                      </span>
-                    </td>
-                    <td class="px-6 py-4">
-                      <div class="text-sm font-medium text-gray-900 dark:text-white">
-                        {rule.name}
-                      </div>
-                      <div class="text-sm text-gray-500 dark:text-gray-400">
-                        <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
-                          {rule.host_pattern}
-                        </code>
-                      </div>
-                      <div
-                        :if={rule.description}
-                        class="text-xs text-gray-500 dark:text-gray-400 mt-1"
-                      >
-                        {rule.description}
-                      </div>
-                      <%!-- Configuration Override Badges --%>
-                      <div
-                        :if={rule.metadata && map_size(rule.metadata) > 0}
-                        class="flex flex-wrap gap-1 mt-2"
-                      >
-                        <%= if rule.metadata["retry_policy"] do %>
-                          <span
-                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
-                            title={"Retry: #{rule.metadata["retry_policy"]}"}
-                          >
-                            <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata[
-                              "retry_policy"
-                            ]}
-                          </span>
-                        <% end %>
-                        <%= if rule.metadata["timeout_ms"] do %>
-                          <span
-                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
-                            title={"Timeout: #{rule.metadata["timeout_ms"]}ms"}
-                          >
-                            <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {rule.metadata[
-                              "timeout_ms"
-                            ]}ms
-                          </span>
-                        <% end %>
-                        <%= if rule.metadata["protocol_preference"] do %>
-                          <span
-                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
-                            title={"Protocol: #{rule.metadata["protocol_preference"]}"}
-                          >
-                            <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata[
-                              "protocol_preference"
-                            ]}
-                          </span>
-                        <% end %>
-                        <%= if rule.metadata["websocket_enabled"] do %>
-                          <span
-                            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
-                            title={"WebSocket: #{rule.metadata["websocket_enabled"]}"}
-                          >
-                            <.icon name="hero-bolt" class="h-3 w-3 mr-1" />
-                            WS: {rule.metadata[
-                              "websocket_enabled"
-                            ]}
-                          </span>
-                        <% end %>
-                      </div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                      <.link
-                        phx-click="toggle_enabled"
-                        phx-value-rule_id={rule.id}
-                        class={[
-                          "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
-                          if(rule.enabled,
-                            do:
-                              "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
-                            else:
-                              "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                          )
-                        ]}
-                      >
-                        {if rule.enabled, do: "Enabled", else: "Disabled"}
-                      </.link>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                      <%= if Map.get(rule, :continue, false) do %>
-                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                          <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
-                        </span>
-                      <% else %>
-                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
-                          <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
-                        </span>
-                      <% end %>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <div class="flex items-center justify-end space-x-2">
-                        <button
-                          phx-click="test_rule"
-                          phx-value-id={rule.id}
-                          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-                          title="Test Rule"
-                        >
-                          <.icon name="hero-beaker" class="h-4 w-4" />
-                        </button>
-                        <.link
-                          patch={~p"/routing-rules/#{rule}/edit"}
-                          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
-                        >
-                          <.icon name="hero-pencil" class="h-4 w-4" />
-                        </.link>
-                        <button
-                          phx-click="delete"
-                          phx-value-id={rule.id}
-                          data-confirm="Are you sure you want to delete this rule?"
-                          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                        >
-                          <.icon name="hero-trash" class="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div :if={@displayed_count == 0} class="text-center py-12">
-                <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
-                <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">
-                  <%= if @active_filter_count > 0 do %>
-                    No matching rules
-                  <% else %>
-                    No routing rules
-                  <% end %>
-                </h3>
-                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                  <%= if @active_filter_count > 0 do %>
-                    Try adjusting your filters or create a new rule.
-                  <% else %>
-                    Get started by creating a new routing rule.
-                  <% end %>
-                </p>
-                <div class="mt-6">
-                  <.link
-                    patch={~p"/routing-rules/new"}
-                    class="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
-                  >
-                    <.icon name="hero-plus" class="h-4 w-4 mr-2" /> New Rule
-                  </.link>
-                </div>
+          <.reactive_simple_table
+            id="rules-table"
+            rows={@rules}
+            empty_message="No routing rules found. Create a new rule to get started."
+            sort_field={@sort_field}
+            sort_direction={@sort_direction}
+            sort_event="sort"
+          >
+            <:col :let={rule} label="Priority" field={:priority} sortable={true} class="w-28">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                {rule.priority}
+              </span>
+            </:col>
+            <:col :let={rule} label="Name / Pattern" field={:name} sortable={true}>
+              <div class="text-sm font-medium text-gray-900 dark:text-white">
+                {rule.name}
               </div>
-            </div>
-          </div>
+              <div class="text-sm text-gray-500 dark:text-gray-400">
+                <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                  {rule.host_pattern}
+                </code>
+              </div>
+              <div :if={rule.description} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                {rule.description}
+              </div>
+              <%!-- Configuration Override Badges --%>
+              <div
+                :if={rule.metadata && map_size(rule.metadata) > 0}
+                class="flex flex-wrap gap-1 mt-2"
+              >
+                <%= if rule.metadata["retry_policy"] do %>
+                  <span
+                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
+                    title={"Retry: #{rule.metadata["retry_policy"]}"}
+                  >
+                    <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata["retry_policy"]}
+                  </span>
+                <% end %>
+                <%= if rule.metadata["timeout_ms"] do %>
+                  <span
+                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+                    title={"Timeout: #{rule.metadata["timeout_ms"]}ms"}
+                  >
+                    <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {rule.metadata["timeout_ms"]}ms
+                  </span>
+                <% end %>
+                <%= if rule.metadata["protocol_preference"] do %>
+                  <span
+                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                    title={"Protocol: #{rule.metadata["protocol_preference"]}"}
+                  >
+                    <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata["protocol_preference"]}
+                  </span>
+                <% end %>
+                <%= if rule.metadata["websocket_enabled"] do %>
+                  <span
+                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+                    title={"WebSocket: #{rule.metadata["websocket_enabled"]}"}
+                  >
+                    <.icon name="hero-bolt" class="h-3 w-3 mr-1" /> WS: {rule.metadata["websocket_enabled"]}
+                  </span>
+                <% end %>
+              </div>
+            </:col>
+            <:col :let={rule} label="Status" field={:enabled} sortable={true} class="w-28">
+              <.link
+                phx-click="toggle_enabled"
+                phx-value-rule_id={rule.id}
+                class={[
+                  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
+                  if(rule.enabled,
+                    do:
+                      "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
+                    else:
+                      "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                  )
+                ]}
+              >
+                {if rule.enabled, do: "Enabled", else: "Disabled"}
+              </.link>
+            </:col>
+            <:col :let={rule} label="Continue" field={:continue} sortable={true} class="w-28">
+              <%= if Map.get(rule, :continue, false) do %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                  <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
+                </span>
+              <% else %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+                  <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
+                </span>
+              <% end %>
+            </:col>
+            <:col :let={rule} label="Actions" class="w-32 text-right">
+              <div class="flex items-center justify-end space-x-2">
+                <button
+                  phx-click="test_rule"
+                  phx-value-id={rule.id}
+                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+                  title="Test Rule"
+                >
+                  <.icon name="hero-beaker" class="h-4 w-4" />
+                </button>
+                <.link
+                  patch={~p"/routing-rules/#{rule}/edit"}
+                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                >
+                  <.icon name="hero-pencil" class="h-4 w-4" />
+                </.link>
+                <button
+                  phx-click="delete"
+                  phx-value-id={rule.id}
+                  data-confirm="Are you sure you want to delete this rule?"
+                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-trash" class="h-4 w-4" />
+                </button>
+              </div>
+            </:col>
+          </.reactive_simple_table>
 
           <%!-- Pagination Controls --%>
           <.reactive_pagination

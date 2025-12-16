@@ -1,12 +1,13 @@
 # TODO List
 
 ## UI/Frontend
-- [ ] The Created and Last Logged in columns in the Users page does not work
-- [ ] The Created column in the Tenants page does not work
+- [x] The Created and Last Logged in columns in the Users page does not work
+- [x] The Created column in the Tenants page does not work
 - [ ] The Exchange tables does not flex well on smaller screens. The same goes for the details view
 - [ ] In Rules there is an error indicator next to the Compile button even if there is no error
 - [ ] Unify button colors, make all blue for "save" and confirm actions, red for delete and destructive actions, gray for neutral actions
 - [ ] Different colors on the Mock and Assert labels in the Tests page
+- [x] Add sort to the none live tables
 
 ### High Priority
 

@@ -233,21 +233,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
               <th class="w-56 px-6 py-3 text-left">
-                <button
-                  phx-click="sort_hosts"
-                  phx-value-field="last_accessed"
-                  class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider flex items-center hover:text-gray-900 dark:hover:text-white"
-                >
+                <span class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Last Accessed
                   <span class="text-[10px] text-gray-400 normal-case">
                     ({get_timezone_abbreviation(@timezone)})
                   </span>
-                  <.sort_indicator
-                    field="last_accessed"
-                    current_sort={@hosts_data[:sort_by]}
-                    sort_order={@hosts_data[:sort_order]}
-                  />
-                </button>
+                </span>
               </th>
               <th class="min-w-0 px-6 py-3 text-left">
                 <button

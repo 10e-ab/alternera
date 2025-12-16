@@ -58,6 +58,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:diff_candidate, nil)
       |> assign(:diff_test, nil)
       |> assign(:skipped_headers, MapSet.new())
+      |> assign(:sort_field, :priority)
+      |> assign(:sort_direction, :asc)
       |> stream(:tests, [], reset: true)
       |> load_tests()
 
@@ -187,6 +189,19 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
+    sort_field = parse_sort_field(field)
+    sort_direction = parse_sort_direction(direction)
+
+    socket =
+      socket
+      |> assign(:sort_field, sort_field)
+      |> assign(:sort_direction, sort_direction)
+      |> load_tests()
 
     {:noreply, socket}
   end
@@ -1447,6 +1462,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     filters = socket.assigns.filters
     page = socket.assigns.current_page
     per_page = socket.assigns.per_page
+    sort_field = socket.assigns.sort_field
+    sort_direction = socket.assigns.sort_direction
 
     # Apply filters
     _query = build_query(filters, tenant_id, current_user)
@@ -1458,7 +1475,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     tests =
       try do
         Test
-        |> Ash.Query.sort([:priority, :inserted_at])
+        |> Ash.Query.sort([{sort_field, sort_direction}])
         |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
         |> Ash.Query.select([
           :id,
@@ -1762,4 +1779,27 @@ defmodule ReactiveProxyWeb.TestsLive do
       "/tests"
     end
   end
+
+  # Allowed sort fields for tests
+  @sort_fields ~w(name priority type enabled inserted_at)a
+
+  defp parse_sort_field(nil), do: :priority
+  defp parse_sort_field(""), do: :priority
+
+  defp parse_sort_field(field) when is_binary(field) do
+    field_atom = String.to_existing_atom(field)
+
+    if field_atom in @sort_fields do
+      field_atom
+    else
+      :priority
+    end
+  rescue
+    ArgumentError -> :priority
+  end
+
+  defp parse_sort_direction(nil), do: :asc
+  defp parse_sort_direction("asc"), do: :asc
+  defp parse_sort_direction("desc"), do: :desc
+  defp parse_sort_direction(_), do: :asc
 end

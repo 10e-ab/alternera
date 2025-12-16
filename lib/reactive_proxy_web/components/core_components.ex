@@ -671,15 +671,57 @@ defmodule ReactiveProxyWeb.CoreComponents do
           <button phx-click="edit" phx-value-id={user.id}>Edit</button>
         </:col>
       </.reactive_simple_table>
+
+  For datetime columns with timezone support:
+
+      <.reactive_simple_table id="users-table" rows={@users} timezone={@timezone}>
+        <:col :let={user} label="Name">{user.name}</:col>
+        <:col :let={user} label="Created" type="datetime" field={:inserted_at} />
+        <:col :let={user} label="Last Sign In" type="datetime" field={:last_signed_in_at} />
+      </.reactive_simple_table>
+
+  ## Sorting
+
+  To enable sorting, provide `sort_field`, `sort_direction`, and `sort_event` attributes.
+  Mark columns as sortable with `sortable={true}` and specify the field with `field={:field_name}`.
+
+      <.reactive_simple_table
+        id="users-table"
+        rows={@users}
+        sort_field={@sort_field}
+        sort_direction={@sort_direction}
+        sort_event="sort"
+      >
+        <:col :let={user} label="Name" field={:name} sortable={true}>{user.name}</:col>
+        <:col :let={user} label="Email" field={:email} sortable={true}>{user.email}</:col>
+        <:col :let={user} label="Actions">Actions here</:col>
+      </.reactive_simple_table>
   """
   attr :id, :string, required: true, doc: "unique identifier for the table"
   attr :rows, :list, required: true, doc: "list of data rows to display"
   attr :empty_message, :string, default: "No items found", doc: "message when rows is empty"
   attr :class, :string, default: nil, doc: "additional CSS classes for the table container"
+  attr :timezone, :string, default: "UTC", doc: "timezone for datetime columns"
+
+  attr :sort_field, :atom,
+    default: nil,
+    doc: "currently sorted field (atom, e.g. :name or :inserted_at)"
+
+  attr :sort_direction, :atom,
+    default: :asc,
+    values: [:asc, :desc],
+    doc: "current sort direction"
+
+  attr :sort_event, :string,
+    default: nil,
+    doc: "event name for sorting (receives phx-value-field and phx-value-direction)"
 
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
+    attr :type, :string, doc: "column type: nil (default) or 'datetime'"
+    attr :field, :atom, doc: "field name for sorting and datetime columns"
+    attr :sortable, :boolean, doc: "whether this column is sortable"
   end
 
   def reactive_simple_table(assigns) do
@@ -695,10 +737,32 @@ defmodule ReactiveProxyWeb.CoreComponents do
                   scope="col"
                   class={[
                     "px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
+                    col[:sortable] && @sort_event &&
+                      "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
                     col[:class]
                   ]}
+                  phx-click={col[:sortable] && @sort_event && @sort_event}
+                  phx-value-field={col[:sortable] && @sort_event && col[:field]}
+                  phx-value-direction={
+                    col[:sortable] && @sort_event &&
+                      toggle_sort_direction(@sort_field, @sort_direction, col[:field])
+                  }
                 >
-                  {col.label}
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    {col.label}
+                    <%= if col[:type] == "datetime" do %>
+                      <span class="text-[10px] text-gray-400 normal-case">
+                        ({get_timezone_abbreviation(@timezone)})
+                      </span>
+                    <% end %>
+                    <%= if col[:sortable] && @sort_event do %>
+                      <.sort_indicator
+                        field={col[:field]}
+                        sort_field={@sort_field}
+                        sort_direction={@sort_direction}
+                      />
+                    <% end %>
+                  </span>
                 </th>
               </tr>
             </thead>
@@ -721,7 +785,11 @@ defmodule ReactiveProxyWeb.CoreComponents do
                     :for={col <- @col}
                     class={["px-6 py-4 text-sm text-gray-900 dark:text-gray-100", col[:class]]}
                   >
-                    {render_slot(col, row)}
+                    <%= if col[:type] == "datetime" && col[:field] do %>
+                      {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                    <% else %>
+                      {render_slot(col, row)}
+                    <% end %>
                   </td>
                 </tr>
               <% end %>
@@ -731,6 +799,66 @@ defmodule ReactiveProxyWeb.CoreComponents do
       </div>
     </div>
     """
+  end
+
+  # Sort indicator component for table headers
+  defp sort_indicator(assigns) do
+    ~H"""
+    <span class="inline-flex items-center">
+      <%= if @field == @sort_field do %>
+        <%= if @sort_direction == :asc do %>
+          <.icon
+            name="hero-chevron-up"
+            class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+          />
+        <% else %>
+          <.icon
+            name="hero-chevron-down"
+            class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+          />
+        <% end %>
+      <% else %>
+        <.icon
+          name="hero-chevron-up-down"
+          class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+        />
+      <% end %>
+    </span>
+    """
+  end
+
+  # Helper to toggle sort direction
+  defp toggle_sort_direction(current_field, current_direction, clicked_field) do
+    if current_field == clicked_field do
+      if current_direction == :asc, do: "desc", else: "asc"
+    else
+      "asc"
+    end
+  end
+
+  defp get_timezone_abbreviation(timezone) do
+    case DateTime.now(timezone) do
+      {:ok, datetime} ->
+        Calendar.strftime(datetime, "%Z")
+
+      {:error, _} ->
+        timezone
+        |> String.split("/")
+        |> List.last()
+        |> String.replace("_", " ")
+    end
+  end
+
+  defp format_table_datetime(nil, _timezone), do: "-"
+
+  defp format_table_datetime(datetime, timezone) do
+    case DateTime.shift_zone(datetime, timezone) do
+      {:ok, local_time} ->
+        Calendar.strftime(local_time, "%b %d, %Y %H:%M:%S")
+
+      {:error, _} ->
+        Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
+    end
   end
 
   @doc """
