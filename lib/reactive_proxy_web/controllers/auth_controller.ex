@@ -1,9 +1,27 @@
 defmodule ReactiveProxyWeb.AuthController do
   use ReactiveProxyWeb, :controller
   use AshAuthentication.Phoenix.Controller
+  require Logger
 
   def success(conn, activity, user, _token) do
     return_to = get_session(conn, :return_to) || ~p"/monitor"
+
+    # Record sign-in timestamp for password-based sign-ins
+    user =
+      case activity do
+        {:password, :sign_in} ->
+          case Ash.update(user, %{}, action: :record_sign_in, authorize?: false) do
+            {:ok, updated_user} ->
+              updated_user
+
+            {:error, error} ->
+              Logger.warning("Failed to record sign-in timestamp: #{inspect(error)}")
+              user
+          end
+
+        _ ->
+          user
+      end
 
     message =
       case activity do

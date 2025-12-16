@@ -109,6 +109,16 @@ defmodule ReactiveProxy.Accounts.User do
       require_atomic? false
     end
 
+    update :record_sign_in do
+      description "Record the timestamp of a successful sign-in"
+      accept []
+      require_atomic? false
+
+      change fn changeset, _context ->
+        Ash.Changeset.change_attribute(changeset, :last_signed_in_at, DateTime.utc_now())
+      end
+    end
+
     update :set_current_tenant do
       accept [:current_tenant_id]
       require_atomic? false
@@ -304,6 +314,11 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if actor_attribute_equals(:is_super_admin, true)
     end
 
+    # Allow recording sign-in for the user themselves (called during auth flow)
+    policy action(:record_sign_in) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
     # Default deny for everything else
     policy always() do
       forbid_if always()
@@ -360,6 +375,15 @@ defmodule ReactiveProxy.Accounts.User do
       description "The currently active tenant for this user's session"
       public? true
     end
+
+    attribute :last_signed_in_at, :utc_datetime_usec do
+      description "Timestamp of the user's last successful sign-in"
+      allow_nil? true
+      public? true
+    end
+
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do
