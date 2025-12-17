@@ -24,31 +24,8 @@ defmodule ReactiveProxy.Application do
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
 
-    # Add logger file backends (Elixir 1.19/OTP 28 approach)
-    LoggerBackends.add({LoggerFileBackend, :debug_log})
-    LoggerBackends.add({LoggerFileBackend, :info_log})
-    LoggerBackends.add({LoggerFileBackend, :error_log})
-
-    LoggerBackends.configure({LoggerFileBackend, :debug_log},
-      path: "logs/debug.log",
-      level: :debug,
-      format: "$date $time [$level] $message\n",
-      metadata: [:request_id]
-    )
-
-    LoggerBackends.configure({LoggerFileBackend, :info_log},
-      path: "logs/reactive_proxy.log",
-      level: :info,
-      format: "$date $time [$level] $message\n",
-      metadata: [:request_id]
-    )
-
-    LoggerBackends.configure({LoggerFileBackend, :error_log},
-      path: "logs/error.log",
-      level: :error,
-      format: "$date $time [$level] $message\n",
-      metadata: [:request_id]
-    )
+    # Setup file logging with rotation using Erlang's built-in :logger_std_h
+    setup_file_logging()
 
     children = [
       # Core infrastructure (independent services)
@@ -103,5 +80,88 @@ defmodule ReactiveProxy.Application do
   def config_change(changed, _new, removed) do
     ReactiveProxyWeb.Endpoint.config_change(changed, removed)
     :ok
+  end
+
+  # Setup file logging with Erlang's built-in :logger_std_h handlers
+  # These support automatic log rotation based on file size
+  defp setup_file_logging do
+    config = Application.get_env(:reactive_proxy, :log_rotation, [])
+
+    if Keyword.get(config, :enabled, true) do
+      log_dir = Keyword.get(config, :log_dir, "logs")
+      File.mkdir_p!(log_dir)
+
+      # Debug log handler (captures all levels)
+      debug_config = Keyword.get(config, :debug, [])
+
+      add_rotating_file_handler(
+        :debug_file,
+        Path.join(log_dir, Keyword.get(debug_config, :filename, "debug.log")),
+        :debug,
+        debug_config
+      )
+
+      # Info log handler (info level and above)
+      info_config = Keyword.get(config, :info, [])
+
+      add_rotating_file_handler(
+        :info_file,
+        Path.join(log_dir, Keyword.get(info_config, :filename, "reactive_proxy.log")),
+        :info,
+        info_config
+      )
+
+      # Error log handler (error level and above)
+      error_config = Keyword.get(config, :error, [])
+
+      add_rotating_file_handler(
+        :error_file,
+        Path.join(log_dir, Keyword.get(error_config, :filename, "error.log")),
+        :error,
+        error_config
+      )
+
+      Logger.info("File logging with rotation enabled in #{log_dir}")
+    else
+      Logger.info("File logging disabled")
+    end
+  end
+
+  defp add_rotating_file_handler(handler_id, file_path, level, config) do
+    # Remove handler if it already exists (for hot code reload)
+    :logger.remove_handler(handler_id)
+
+    # Build the handler config with rotation settings
+    handler_config = %{
+      config: %{
+        file: String.to_charlist(file_path),
+        # Default to 50MB if not specified
+        max_no_bytes: Keyword.get(config, :max_no_bytes, 50 * 1024 * 1024),
+        # Default to 5 rotated files
+        max_no_files: Keyword.get(config, :max_no_files, 5),
+        # Compress rotated files by default
+        compress_on_rotate: Keyword.get(config, :compress_on_rotate, true)
+      },
+      level: level,
+      formatter: {
+        :logger_formatter,
+        %{
+          template: [:time, ~c" ", :level, ~c" ", :msg, ~c"\n"],
+          single_line: true
+        }
+      }
+    }
+
+    case :logger.add_handler(handler_id, :logger_std_h, handler_config) do
+      :ok ->
+        Logger.debug("Added rotating file handler #{handler_id} -> #{file_path}")
+
+      {:error, {:already_exist, _}} ->
+        # Handler already exists, which is fine
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Failed to add file handler #{handler_id}: #{inspect(reason)}")
+    end
   end
 end

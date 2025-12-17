@@ -288,14 +288,59 @@ config :tailwind,
     cd: Path.expand("..", __DIR__)
   ]
 
-# Configures Elixir's Logger
+# Configures Elixir's Logger with Erlang :logger_std_h handlers for file rotation
+# Log rotation is built into OTP's logger handlers (since OTP 21)
 config :logger,
   # Use local timezone instead of UTC
-  utc_log: false
+  utc_log: false,
+  # Add file handlers with rotation support (configured below)
+  backends: [:console],
+  # Compile-time purge level - messages below this are removed at compile time
+  compile_time_purge_matching: [
+    [level_lower_than: :debug]
+  ]
 
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
   metadata: [:request_id]
+
+# Log rotation configuration
+# These values can be overridden via environment variables in runtime.exs
+config :reactive_proxy, :log_rotation,
+  # Enable/disable log rotation (if false, logs grow indefinitely)
+  enabled: true,
+  # Log directory (relative or absolute path)
+  log_dir: "logs",
+  # Debug log configuration
+  debug: [
+    filename: "debug.log",
+    # 50 MB max file size before rotation
+    max_no_bytes: 50 * 1024 * 1024,
+    # Keep 3 rotated files (debug.log.0, debug.log.1, debug.log.2)
+    max_no_files: 3,
+    # Compress rotated files
+    compress_on_rotate: true
+  ],
+  # Info log configuration
+  info: [
+    filename: "reactive_proxy.log",
+    # 50 MB max file size before rotation
+    max_no_bytes: 50 * 1024 * 1024,
+    # Keep 5 rotated files
+    max_no_files: 5,
+    # Compress rotated files
+    compress_on_rotate: true
+  ],
+  # Error log configuration
+  error: [
+    filename: "error.log",
+    # 10 MB max file size before rotation
+    max_no_bytes: 10 * 1024 * 1024,
+    # Keep 10 rotated files (errors are important to keep longer)
+    max_no_files: 10,
+    # Compress rotated files
+    compress_on_rotate: true
+  ]
 
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason

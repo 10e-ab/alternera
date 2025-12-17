@@ -75,7 +75,8 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
 
-# Configure logger (file backends are configured in application.ex)
+# Configure logger
+# File handlers with rotation are configured in application.ex using Erlang's :logger_std_h
 config :logger,
   level: :debug
 

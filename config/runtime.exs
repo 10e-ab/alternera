@@ -48,6 +48,43 @@ config :reactive_proxy, storage_paths: storage_paths
 config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
+# Log rotation configuration from environment variables
+# These override the defaults set in config.exs
+log_rotation_enabled = System.get_env("LOG_ROTATION_ENABLED", "true") == "true"
+log_dir = System.get_env("LOG_DIR") || "logs"
+
+if log_rotation_enabled do
+  config :reactive_proxy, :log_rotation,
+    enabled: true,
+    log_dir: log_dir,
+    debug: [
+      filename: "debug.log",
+      # Default 50MB, override with LOG_DEBUG_MAX_BYTES (in bytes)
+      max_no_bytes: String.to_integer(System.get_env("LOG_DEBUG_MAX_BYTES") || "52428800"),
+      # Default 3 files, override with LOG_DEBUG_MAX_FILES
+      max_no_files: String.to_integer(System.get_env("LOG_DEBUG_MAX_FILES") || "3"),
+      compress_on_rotate: true
+    ],
+    info: [
+      filename: "reactive_proxy.log",
+      # Default 50MB, override with LOG_INFO_MAX_BYTES (in bytes)
+      max_no_bytes: String.to_integer(System.get_env("LOG_INFO_MAX_BYTES") || "52428800"),
+      # Default 5 files, override with LOG_INFO_MAX_FILES
+      max_no_files: String.to_integer(System.get_env("LOG_INFO_MAX_FILES") || "5"),
+      compress_on_rotate: true
+    ],
+    error: [
+      filename: "error.log",
+      # Default 10MB, override with LOG_ERROR_MAX_BYTES (in bytes)
+      max_no_bytes: String.to_integer(System.get_env("LOG_ERROR_MAX_BYTES") || "10485760"),
+      # Default 10 files, override with LOG_ERROR_MAX_FILES
+      max_no_files: String.to_integer(System.get_env("LOG_ERROR_MAX_FILES") || "10"),
+      compress_on_rotate: true
+    ]
+else
+  config :reactive_proxy, :log_rotation, enabled: false
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||
