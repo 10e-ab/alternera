@@ -553,7 +553,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
             </div>
             <div
               :if={@actions != []}
-              class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6"
+              class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 gap-3"
             >
               {render_slot(@actions)}
             </div>

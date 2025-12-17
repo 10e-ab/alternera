@@ -2946,7 +2946,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         <% end %>
                       </span>
                       <%!-- Match indicator --%>
-                      <%= if @test.created_from_request_id do %>
+                      <%= if Map.get(@test, :created_from_request_id) do %>
                         <%= case Map.get(@condition_match_status, key) do %>
                           <% {:match, _details} -> %>
                             <span

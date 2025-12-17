@@ -1,13 +1,11 @@
 # TODO List
+-  [x] Log rotation, we can have too large log files
 
 ## UI/Frontend
-- [x] The Created and Last Logged in columns in the Users page does not work
-- [x] The Created column in the Tenants page does not work
 - [ ] The Exchange tables does not flex well on smaller screens. The same goes for the details view
 - [ ] In Rules there is an error indicator next to the Compile button even if there is no error
-- [ ] Unify button colors, make all blue for "save" and confirm actions, red for delete and destructive actions, gray for neutral actions
-- [ ] Different colors on the Mock and Assert labels in the Tests page
-- [x] Add sort to the none live tables
+- [x] Unify button colors, make all blue for "save" and confirm actions, red icon for inline delete actions, red background for major destructive buttons, gray for neutral actions
+- [x] Different colors on the Mock and Assert labels in the Tests page (Mock=purple, Assert=yellow)
 
 ### High Priority
 
@@ -69,6 +67,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] The Created and Last Logged in columns in the Users page does not work
+- [x] The Created column in the Tenants page does not work
+- [x] Add sort to the none live tables
 - [x] Add a unified search input and use that all over the place. Then have a "Show advanced search" link that shows you to the advanced search page
 - [x] Investigate search performance and possibly redesign the table structure
 - [x] We have a lot of similar code in search and monitor, can we reuse it somehow

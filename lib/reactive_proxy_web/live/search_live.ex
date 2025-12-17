@@ -1678,9 +1678,17 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
 
     # Log first 3 results to verify sort order
-    first_results = Enum.take(exchanges, 3) |> Enum.map(fn e ->
-      %{id: String.slice(e.id, 0, 8), requested_at: e.requested_at, method: e.method, status: e.status_code}
-    end)
+    first_results =
+      Enum.take(exchanges, 3)
+      |> Enum.map(fn e ->
+        %{
+          id: String.slice(e.id, 0, 8),
+          requested_at: e.requested_at,
+          method: e.method,
+          status: e.status_code
+        }
+      end)
+
     Logger.info(
       "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count}), sort: #{sort_field}/#{sort_direction}, first 3: #{inspect(first_results)}"
     )
@@ -2319,8 +2327,9 @@ defmodule ReactiveProxyWeb.SearchLive do
             # Convert Ash query to Ecto query
             case Ash.Query.data_layer_query(ash_query_with_dates) do
               {:ok, ecto_query} ->
-                # Timeline will strip select clause and use subquery
-                ecto_query
+                # CRITICAL: Add tenant_id filter to ensure tenant isolation
+                # The Ash query doesn't include tenant filtering, so we must add it here
+                from(e in ecto_query, where: e.tenant_id == ^tenant_id_binary)
 
               {:error, error} ->
                 Logger.warning(
