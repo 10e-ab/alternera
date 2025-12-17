@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     initial_filters = %{
       "type" => "all",
       "enabled" => "all",
+      "priority" => "all",
       "name" => ""
     }
 
@@ -180,6 +181,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       "all" => "",
       "type" => "all",
       "enabled" => "all",
+      "priority" => "all",
       "name" => "",
       "row_limit" => "100"
     }
@@ -1464,60 +1466,58 @@ defmodule ReactiveProxyWeb.TestsLive do
     per_page = socket.assigns.per_page
     sort_field = socket.assigns.sort_field
     sort_direction = socket.assigns.sort_direction
-
-    # Apply filters
-    _query = build_query(filters, tenant_id, current_user)
-
-    # Get paginated results
     offset = (page - 1) * per_page
 
-    # Use Ash.read directly to avoid caching issues
+    # Build base query with filters at database level
+    base_query =
+      Test
+      |> apply_query_filters(filters)
+
+    # Get total count of filtered results
+    total_count =
+      case Ash.count(base_query, actor: current_user, tenant: tenant_id) do
+        {:ok, count} -> count
+        _ -> 0
+      end
+
+    # Apply sorting and pagination
+    paginated_query =
+      base_query
+      |> Ash.Query.sort([{sort_field, sort_direction}])
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.limit(per_page)
+      |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
+      |> Ash.Query.select([
+        :id,
+        :name,
+        :description,
+        :type,
+        :enabled,
+        :priority,
+        :update_available,
+        :last_staleness_check_at,
+        :inserted_at,
+        :updated_at,
+        :conditions,
+        :assertions,
+        :status_code,
+        :response_delay_ms,
+        :ignored_diff_patterns,
+        :query_params
+      ])
+
+    # Fetch paginated results
     tests =
-      try do
-        Test
-        |> Ash.Query.sort([{sort_field, sort_direction}])
-        |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-        |> Ash.Query.select([
-          :id,
-          :name,
-          :description,
-          :type,
-          :enabled,
-          :priority,
-          :update_available,
-          :last_staleness_check_at,
-          :inserted_at,
-          :updated_at,
-          :conditions,
-          :assertions,
-          :status_code,
-          :response_delay_ms,
-          :ignored_diff_patterns,
-          :query_params
-        ])
-        |> Ash.read!(actor: current_user, tenant: tenant_id)
-        |> apply_filters(filters)
-        |> Enum.slice(offset, per_page)
-      rescue
-        error ->
-          require Logger
+      case Ash.read(paginated_query, actor: current_user, tenant: tenant_id) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
           Logger.error("Failed to load tests: #{inspect(error)}")
           []
       end
 
-    # Get total count
-    total_count =
-      try do
-        Test
-        |> Ash.Query.sort([:priority, :inserted_at])
-        |> Ash.read!(actor: current_user, tenant: tenant_id)
-        |> apply_filters(filters)
-        |> length()
-      rescue
-        _ -> 0
-      end
-
-    total_pages = ceil(total_count / per_page)
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     socket
     |> stream(:tests, tests, reset: true)
@@ -1526,63 +1526,77 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:total_pages, total_pages)
   end
 
-  defp build_query(_filters, _tenant_id, _current_user) do
-    # For now, return nil - filters will be applied in memory
-    nil
+  # Build Ash query filters from filter params
+  defp apply_query_filters(query, filters) do
+    query
+    |> maybe_filter_by_search(filters["all"])
+    |> maybe_filter_by_name(filters["name"])
+    |> maybe_filter_by_type(filters["type"])
+    |> maybe_filter_by_enabled(filters["enabled"])
+    |> maybe_filter_by_priority(filters["priority"])
   end
 
-  defp apply_filters(tests, filters) do
-    tests
-    |> filter_by_search(filters["all"])
-    |> filter_by_name(filters["name"])
-    |> filter_by_type(filters["type"])
-    |> filter_by_enabled(filters["enabled"])
+  defp maybe_filter_by_search(query, nil), do: query
+  defp maybe_filter_by_search(query, ""), do: query
+
+  defp maybe_filter_by_search(query, search) do
+    search_term = "%#{search}%"
+    Ash.Query.filter(query, ilike(name, ^search_term) or ilike(description, ^search_term))
   end
 
-  defp filter_by_search(tests, nil), do: tests
-  defp filter_by_search(tests, ""), do: tests
+  defp maybe_filter_by_name(query, nil), do: query
+  defp maybe_filter_by_name(query, ""), do: query
 
-  defp filter_by_search(tests, search) do
-    search_term = String.downcase(search)
-
-    Enum.filter(tests, fn test ->
-      String.contains?(String.downcase(test.name || ""), search_term) ||
-        String.contains?(String.downcase(test.description || ""), search_term)
-    end)
+  defp maybe_filter_by_name(query, name) do
+    search_term = "%#{name}%"
+    Ash.Query.filter(query, ilike(name, ^search_term) or ilike(description, ^search_term))
   end
 
-  defp filter_by_name(tests, nil), do: tests
-  defp filter_by_name(tests, ""), do: tests
+  defp maybe_filter_by_type(query, "all"), do: query
+  defp maybe_filter_by_type(query, nil), do: query
 
-  defp filter_by_name(tests, name) do
-    name_term = String.downcase(name)
-
-    Enum.filter(tests, fn test ->
-      String.contains?(String.downcase(test.name || ""), name_term) ||
-        String.contains?(String.downcase(test.description || ""), name_term)
-    end)
+  defp maybe_filter_by_type(query, "mock") do
+    Ash.Query.filter(query, type == :mock)
   end
 
-  defp filter_by_type(tests, "all"), do: tests
-
-  defp filter_by_type(tests, type) when type in ["mock", "assert"] do
-    type_atom = String.to_existing_atom(type)
-    Enum.filter(tests, fn test -> test.type == type_atom end)
+  defp maybe_filter_by_type(query, "assert") do
+    Ash.Query.filter(query, type == :assert)
   end
 
-  defp filter_by_type(tests, _), do: tests
+  defp maybe_filter_by_type(query, _), do: query
 
-  defp filter_by_enabled(tests, "all"), do: tests
+  defp maybe_filter_by_enabled(query, "all"), do: query
+  defp maybe_filter_by_enabled(query, nil), do: query
 
-  defp filter_by_enabled(tests, "enabled") do
-    Enum.filter(tests, fn test -> test.enabled == true end)
+  defp maybe_filter_by_enabled(query, "enabled") do
+    Ash.Query.filter(query, enabled == true)
   end
 
-  defp filter_by_enabled(tests, "disabled") do
-    Enum.filter(tests, fn test -> test.enabled == false end)
+  defp maybe_filter_by_enabled(query, "disabled") do
+    Ash.Query.filter(query, enabled == false)
   end
 
-  defp filter_by_enabled(tests, _), do: tests
+  defp maybe_filter_by_enabled(query, _), do: query
+
+  defp maybe_filter_by_priority(query, "all"), do: query
+  defp maybe_filter_by_priority(query, nil), do: query
+
+  defp maybe_filter_by_priority(query, "high") do
+    # High priority: 1-50
+    Ash.Query.filter(query, priority <= 50)
+  end
+
+  defp maybe_filter_by_priority(query, "normal") do
+    # Normal priority: 51-150
+    Ash.Query.filter(query, priority > 50 and priority <= 150)
+  end
+
+  defp maybe_filter_by_priority(query, "low") do
+    # Low priority: > 150
+    Ash.Query.filter(query, priority > 150)
+  end
+
+  defp maybe_filter_by_priority(query, _), do: query
 
   defp count_active_filters(filters) do
     Enum.count(filters, fn {key, value} ->
@@ -1781,7 +1795,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   # Allowed sort fields for tests
-  @sort_fields ~w(name priority type enabled inserted_at)a
+  @sort_fields ~w(name priority type enabled match_count inserted_at)a
 
   defp parse_sort_field(nil), do: :priority
   defp parse_sort_field(""), do: :priority

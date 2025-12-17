@@ -2,6 +2,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
+  require Ash.Query
 
   @page_size 20
 
@@ -27,7 +28,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Initialize filters
     initial_filters = %{
       "enabled" => "all",
-      "name" => ""
+      "continue" => "all",
+      "name" => "",
+      "pattern" => ""
     }
 
     socket =
@@ -372,7 +375,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
       "enabled" => "all",
-      "name" => ""
+      "continue" => "all",
+      "name" => "",
+      "pattern" => ""
     }
 
     socket =
@@ -797,108 +802,135 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp load_rules(socket) do
-    filters = socket.assigns.filters
-    page = socket.assigns.current_page
-    per_page = socket.assigns.per_page
-    sort_field = socket.assigns.sort_field
-    sort_direction = socket.assigns.sort_direction
+    tenant_id = socket.assigns.tenant_id
 
-    all_rules =
-      if socket.assigns.tenant_id do
-        case RoutingRules.list_rules_by_tenant(socket.assigns.tenant_id,
-               actor: socket.assigns.current_user,
-               authorize?: false,
-               tenant: socket.assigns.tenant_id
-             ) do
+    if tenant_id do
+      filters = socket.assigns.filters
+      page = socket.assigns.current_page
+      per_page = socket.assigns.per_page
+      sort_field = socket.assigns.sort_field
+      sort_direction = socket.assigns.sort_direction
+      current_user = socket.assigns.current_user
+      offset = (page - 1) * per_page
+
+      # Build base query with tenant filter
+      base_query =
+        RoutingRule
+        |> Ash.Query.filter(tenant_id == ^tenant_id)
+
+      # Apply filters at the database level
+      filtered_query = apply_query_filters(base_query, filters)
+
+      # Get total count of filtered results
+      total_count =
+        case Ash.count(filtered_query, actor: current_user, authorize?: false) do
+          {:ok, count} -> count
+          _ -> 0
+        end
+
+      # Apply sorting and pagination
+      paginated_query =
+        filtered_query
+        |> Ash.Query.sort([{sort_field, sort_direction}])
+        |> Ash.Query.offset(offset)
+        |> Ash.Query.limit(per_page)
+
+      # Fetch paginated results
+      paginated_rules =
+        case Ash.read(paginated_query, actor: current_user, authorize?: false) do
           {:ok, rules} ->
             rules
 
           {:error, error} ->
             Logger.error("Failed to load routing rules: #{inspect(error)}")
             []
-
-          rules when is_list(rules) ->
-            rules
         end
-      else
-        []
-      end
 
-    # Apply filters
-    filtered_rules = apply_filters(all_rules, filters)
-
-    # Apply sorting
-    sorted_rules = sort_rules(filtered_rules, sort_field, sort_direction)
-
-    # Get total count for pagination
-    total_count = length(sorted_rules)
-
-    # Calculate pagination
-    offset = (page - 1) * per_page
-    paginated_rules = Enum.slice(sorted_rules, offset, per_page)
-
-    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
-    enabled_count = Enum.count(all_rules, & &1.enabled)
-
-    socket
-    |> assign(:rules, paginated_rules)
-    |> assign(:total_count, total_count)
-    |> assign(:displayed_count, length(paginated_rules))
-    |> assign(:total_pages, total_pages)
-    |> assign(:enabled_rules_count, enabled_count)
-    # Keep all_rules for compilation change detection
-    |> assign(:all_rules, all_rules)
-  end
-
-  defp sort_rules(rules, field, direction) do
-    Enum.sort_by(
-      rules,
-      fn rule -> Map.get(rule, field) end,
-      fn a, b ->
-        case {a, b} do
-          {nil, nil} -> true
-          {nil, _} -> direction == :desc
-          {_, nil} -> direction == :asc
-          {a, b} ->
-            if direction == :asc do
-              compare_values(a, b) != :gt
-            else
-              compare_values(a, b) != :lt
-            end
+      # Get enabled count (separate query for all enabled rules)
+      enabled_count =
+        case Ash.count(
+               RoutingRule
+               |> Ash.Query.filter(tenant_id == ^tenant_id and enabled == true),
+               actor: current_user,
+               authorize?: false
+             ) do
+          {:ok, count} -> count
+          _ -> 0
         end
-      end
-    )
-  end
 
-  defp compare_values(a, b) when is_binary(a) and is_binary(b) do
-    a_lower = String.downcase(a)
-    b_lower = String.downcase(b)
+      # Load all rules for compilation change detection (unfiltered, but we only need updated_at)
+      all_rules =
+        case Ash.read(base_query, actor: current_user, authorize?: false) do
+          {:ok, rules} -> rules
+          _ -> []
+        end
 
-    cond do
-      a_lower < b_lower -> :lt
-      a_lower > b_lower -> :gt
-      true -> :eq
+      total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+
+      socket
+      |> assign(:rules, paginated_rules)
+      |> assign(:total_count, total_count)
+      |> assign(:displayed_count, length(paginated_rules))
+      |> assign(:total_pages, total_pages)
+      |> assign(:enabled_rules_count, enabled_count)
+      |> assign(:all_rules, all_rules)
+    else
+      socket
+      |> assign(:rules, [])
+      |> assign(:total_count, 0)
+      |> assign(:displayed_count, 0)
+      |> assign(:total_pages, 1)
+      |> assign(:enabled_rules_count, 0)
+      |> assign(:all_rules, [])
     end
   end
 
-  defp compare_values(a, b) when is_integer(a) and is_integer(b) do
-    cond do
-      a < b -> :lt
-      a > b -> :gt
-      true -> :eq
-    end
+  # Build Ash query filters from filter params
+  defp apply_query_filters(query, filters) do
+    query
+    |> maybe_filter_by_name(filters["name"])
+    |> maybe_filter_by_pattern(filters["pattern"])
+    |> maybe_filter_by_enabled(filters["enabled"])
+    |> maybe_filter_by_continue(filters["continue"])
   end
 
-  defp compare_values(a, b) when is_boolean(a) and is_boolean(b) do
-    cond do
-      a == b -> :eq
-      a -> :gt
-      true -> :lt
-    end
+  defp maybe_filter_by_name(query, nil), do: query
+  defp maybe_filter_by_name(query, ""), do: query
+
+  defp maybe_filter_by_name(query, name) do
+    search_term = "%#{name}%"
+    Ash.Query.filter(query, ilike(name, ^search_term) or ilike(description, ^search_term))
   end
 
-  defp compare_values(%DateTime{} = a, %DateTime{} = b), do: DateTime.compare(a, b)
-  defp compare_values(_, _), do: :eq
+  defp maybe_filter_by_pattern(query, nil), do: query
+  defp maybe_filter_by_pattern(query, ""), do: query
+
+  defp maybe_filter_by_pattern(query, pattern) do
+    search_term = "%#{pattern}%"
+    Ash.Query.filter(query, ilike(host_pattern, ^search_term))
+  end
+
+  defp maybe_filter_by_enabled(query, "all"), do: query
+  defp maybe_filter_by_enabled(query, nil), do: query
+
+  defp maybe_filter_by_enabled(query, "enabled") do
+    Ash.Query.filter(query, enabled == true)
+  end
+
+  defp maybe_filter_by_enabled(query, "disabled") do
+    Ash.Query.filter(query, enabled == false)
+  end
+
+  defp maybe_filter_by_continue(query, "all"), do: query
+  defp maybe_filter_by_continue(query, nil), do: query
+
+  defp maybe_filter_by_continue(query, "yes") do
+    Ash.Query.filter(query, continue == true)
+  end
+
+  defp maybe_filter_by_continue(query, "no") do
+    Ash.Query.filter(query, continue == false)
+  end
 
   defp get_tenant_id(session, current_user) do
     # Try to get tenant_id from various sources
@@ -1000,7 +1032,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   # Allowed sort fields for routing rules
-  @sort_fields ~w(priority name enabled continue inserted_at)a
+  @sort_fields ~w(priority name host_pattern enabled continue inserted_at)a
 
   defp parse_sort_field(nil), do: :priority
   defp parse_sort_field(""), do: :priority
@@ -1281,30 +1313,45 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           <%!-- Filter Panel --%>
           <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
             <.form for={@filter_form} phx-change="update_filters" id="rules-filter-form">
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div class="flex flex-wrap items-end gap-4">
                 <%!-- Name Filter --%>
-                <div>
+                <div class="flex-1 min-w-[150px]">
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Name
+                    Search by name/description
                   </label>
                   <input
                     type="text"
                     name="filters[name]"
                     value={@filters["name"] || ""}
-                    placeholder="Filter by name..."
+                    placeholder="Search by name/description..."
                     phx-debounce="300"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+
+                <%!-- Pattern Filter --%>
+                <div class="flex-1 min-w-[150px]">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Search by pattern
+                  </label>
+                  <input
+                    type="text"
+                    name="filters[pattern]"
+                    value={@filters["pattern"] || ""}
+                    placeholder="Search by pattern..."
+                    phx-debounce="300"
+                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
 
                 <%!-- Status Filter --%>
-                <div>
+                <div class="w-[120px]">
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     Status
                   </label>
                   <select
                     name="filters[enabled]"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   >
                     <option value="all" selected={@filters["enabled"] == "all"}>All</option>
                     <option value="enabled" selected={@filters["enabled"] == "enabled"}>
@@ -1316,11 +1363,45 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   </select>
                 </div>
 
-                <%!-- Add New Rule Button --%>
-                <div class="flex items-end">
+                <%!-- Continue Filter --%>
+                <div class="w-[120px]">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Continue
+                  </label>
+                  <select
+                    name="filters[continue]"
+                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="all" selected={@filters["continue"] == "all"}>All</option>
+                    <option value="yes" selected={@filters["continue"] == "yes"}>
+                      Yes
+                    </option>
+                    <option value="no" selected={@filters["continue"] == "no"}>
+                      No
+                    </option>
+                  </select>
+                </div>
+
+                <%!-- Clear Filters and Add New Rule Buttons --%>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    phx-click="clear_filters"
+                    disabled={@active_filter_count == 0}
+                    class={[
+                      "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+                      if(@active_filter_count > 0,
+                        do: "bg-gray-600 text-white hover:bg-gray-700",
+                        else:
+                          "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                      )
+                    ]}
+                  >
+                    Clear Filters
+                  </button>
                   <.link
                     patch={~p"/routing-rules/new"}
-                    class="w-full px-4 py-2 bg-green-600 text-white text-center rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500"
+                    class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     New Rule
                   </.link>
@@ -1331,14 +1412,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 <div class="text-sm text-gray-600 dark:text-gray-400">
                   Showing {@displayed_count} of {@total_count} rules
                 </div>
-                <button
-                  :if={@active_filter_count > 0}
-                  type="button"
-                  phx-click="clear_filters"
-                  class="px-4 py-2 text-sm bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
-                >
-                  Clear Filters
-                </button>
               </div>
             </.form>
           </div>
@@ -1351,19 +1424,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             sort_direction={@sort_direction}
             sort_event="sort"
           >
-            <:col :let={rule} label="Priority" field={:priority} sortable={true} class="w-28">
-              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                {rule.priority}
-              </span>
-            </:col>
-            <:col :let={rule} label="Name / Pattern" field={:name} sortable={true}>
+            <:col :let={rule} label="Name / Description" field={:name} sortable={true}>
               <div class="text-sm font-medium text-gray-900 dark:text-white">
                 {rule.name}
-              </div>
-              <div class="text-sm text-gray-500 dark:text-gray-400">
-                <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
-                  {rule.host_pattern}
-                </code>
               </div>
               <div :if={rule.description} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 {rule.description}
@@ -1378,7 +1441,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
                     title={"Retry: #{rule.metadata["retry_policy"]}"}
                   >
-                    <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata["retry_policy"]}
+                    <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata[
+                      "retry_policy"
+                    ]}
                   </span>
                 <% end %>
                 <%= if rule.metadata["timeout_ms"] do %>
@@ -1394,7 +1459,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
                     title={"Protocol: #{rule.metadata["protocol_preference"]}"}
                   >
-                    <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata["protocol_preference"]}
+                    <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata[
+                      "protocol_preference"
+                    ]}
                   </span>
                 <% end %>
                 <%= if rule.metadata["websocket_enabled"] do %>
@@ -1402,12 +1469,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
                     title={"WebSocket: #{rule.metadata["websocket_enabled"]}"}
                   >
-                    <.icon name="hero-bolt" class="h-3 w-3 mr-1" /> WS: {rule.metadata["websocket_enabled"]}
+                    <.icon name="hero-bolt" class="h-3 w-3 mr-1" />
+                    WS: {rule.metadata["websocket_enabled"]}
                   </span>
                 <% end %>
               </div>
             </:col>
-            <:col :let={rule} label="Status" field={:enabled} sortable={true} class="w-28">
+            <:col :let={rule} label="Pattern" field={:host_pattern} sortable={true}>
+              <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+                {rule.host_pattern}
+              </code>
+            </:col>
+            <:col :let={rule} label="Priority" field={:priority} sortable={true} class="w-32">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                {rule.priority}
+              </span>
+            </:col>
+            <:col :let={rule} label="Status" field={:enabled} sortable={true} class="w-32">
               <.link
                 phx-click="toggle_enabled"
                 phx-value-rule_id={rule.id}
@@ -1424,7 +1502,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 {if rule.enabled, do: "Enabled", else: "Disabled"}
               </.link>
             </:col>
-            <:col :let={rule} label="Continue" field={:continue} sortable={true} class="w-28">
+            <:col :let={rule} label="Continue" field={:continue} sortable={true} class="w-32">
               <%= if Map.get(rule, :continue, false) do %>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
                   <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
@@ -1647,7 +1725,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   <button
                     type="button"
                     phx-click="compile_rules"
-                    class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:ml-3 sm:w-auto sm:text-sm"
+                    class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm"
                   >
                     Compile Rules
                   </button>
@@ -1700,50 +1778,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       _ -> ~p"/routing-rules"
     end
   end
-
-  # Filter helper functions
-  defp apply_filters(rules, filters) do
-    rules
-    |> filter_by_search(filters["all"])
-    |> filter_by_name(filters["name"])
-    |> filter_by_enabled(filters["enabled"])
-  end
-
-  defp filter_by_search(rules, nil), do: rules
-  defp filter_by_search(rules, ""), do: rules
-
-  defp filter_by_search(rules, search) do
-    search_term = String.downcase(search)
-
-    Enum.filter(rules, fn rule ->
-      String.contains?(String.downcase(rule.name || ""), search_term) ||
-        String.contains?(String.downcase(rule.description || ""), search_term) ||
-        String.contains?(String.downcase(rule.host_pattern || ""), search_term)
-    end)
-  end
-
-  defp filter_by_name(rules, nil), do: rules
-  defp filter_by_name(rules, ""), do: rules
-
-  defp filter_by_name(rules, name) do
-    name_term = String.downcase(name)
-
-    Enum.filter(rules, fn rule ->
-      String.contains?(String.downcase(rule.name || ""), name_term)
-    end)
-  end
-
-  defp filter_by_enabled(rules, "all"), do: rules
-
-  defp filter_by_enabled(rules, "enabled") do
-    Enum.filter(rules, fn rule -> rule.enabled == true end)
-  end
-
-  defp filter_by_enabled(rules, "disabled") do
-    Enum.filter(rules, fn rule -> rule.enabled == false end)
-  end
-
-  defp filter_by_enabled(rules, _), do: rules
 
   defp count_active_filters(filters) do
     Enum.count(filters, fn {key, value} ->
