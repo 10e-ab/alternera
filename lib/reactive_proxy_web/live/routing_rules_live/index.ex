@@ -45,9 +45,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
       |> assign(:active_version, nil)
+      |> assign(:selected_version, nil)
       |> assign(:compiling, false)
       |> assign(:show_compile_modal, false)
       |> assign(:compile_options, %{
+        version_name: "",
         record_execution: true,
         record_exchanges: true,
         debug_mode: false
@@ -341,6 +343,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, assign(socket, :compile_options, updated_options)}
   end
 
+  def handle_event("update_version_name", %{"value" => name}, socket) do
+    # phx-keyup sends %{"key" => ..., "value" => ...}
+    options = socket.assigns.compile_options
+    updated_options = Map.put(options, :version_name, name)
+    {:noreply, assign(socket, :compile_options, updated_options)}
+  end
+
   # Filter event handlers
   def handle_event("search", _params, socket) do
     Logger.info(
@@ -524,6 +533,52 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       end
     else
       socket = put_flash(socket, :error, "You don't have permission to download source code")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("select_version", %{"version" => version_str}, socket) do
+    # Just update UI state - doesn't activate the version
+    selected_version =
+      case version_str do
+        "" -> nil
+        nil -> nil
+        v when is_binary(v) and v != "" -> String.to_integer(v)
+      end
+
+    {:noreply, assign(socket, :selected_version, selected_version)}
+  end
+
+  def handle_event("delete_version", %{"version" => version_str}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    if has_compile_permission?(current_user, tenant_id) do
+      version = String.to_integer(version_str)
+
+      # If we're deleting the active version, switch to interpreted mode first
+      if socket.assigns.active_version == version do
+        Storage.set_active_version(tenant_id, nil)
+      end
+
+      case Storage.delete_version(tenant_id, version) do
+        :ok ->
+          # Reload compilation status to refresh available versions
+          # Also reset selected_version if we deleted the selected one
+          socket =
+            socket
+            |> load_compilation_status()
+            |> put_flash(:info, "Version #{version} deleted successfully")
+
+          {:noreply, socket}
+
+        {:error, reason} ->
+          Logger.error("Failed to delete version #{version}: #{inspect(reason)}")
+          socket = put_flash(socket, :error, "Failed to delete version #{version}")
+          {:noreply, socket}
+      end
+    else
+      socket = put_flash(socket, :error, "You don't have permission to delete versions")
       {:noreply, socket}
     end
   end
@@ -971,6 +1026,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         |> assign(:compilation_status, status)
         |> assign(:available_versions, status.available_versions || [])
         |> assign(:active_version, status.active_version)
+        |> assign(:selected_version, status.active_version)
 
       {:ok, []} ->
         # No compilation status yet
@@ -978,6 +1034,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         |> assign(:compilation_status, nil)
         |> assign(:available_versions, [])
         |> assign(:active_version, nil)
+        |> assign(:selected_version, nil)
 
       _ ->
         # Error case
@@ -985,6 +1042,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         |> assign(:compilation_status, nil)
         |> assign(:available_versions, [])
         |> assign(:active_version, nil)
+        |> assign(:selected_version, nil)
     end
   end
 
@@ -1029,6 +1087,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       _ ->
         %{}
     end
+  end
+
+  defp get_version_name(tenant_id, version) do
+    options = get_version_compiler_options(tenant_id, version)
+
+    # Try both atom and string keys
+    name =
+      Map.get(options, :version_name) ||
+        Map.get(options, "version_name", "")
+
+    if name && name != "", do: name, else: nil
   end
 
   # Allowed sort fields for routing rules
@@ -1130,35 +1199,73 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     <% end %>
                   </button>
                   
-    <!-- Version Selector and Download -->
+    <!-- Version Selector and Actions -->
                   <div class="flex items-center space-x-2">
                     <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Active Version:
+                      Version:
                     </label>
-                    <form phx-change="set_active_version" id="version-selector-form">
+                    <form
+                      phx-change="select_version"
+                      id="version-selector-form"
+                      class="flex items-center space-x-2"
+                    >
                       <select
                         name="version"
-                        id={"version-select-#{System.unique_integer([:positive])}"}
+                        id="version-select"
                         disabled={@compiling}
                         class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
                       >
-                        <option value="" selected={@active_version == nil}>
+                        <option value="" selected={@selected_version == nil}>
                           None (Use Interpreted)
                         </option>
                         <%= for version <- @available_versions do %>
-                          <option value={to_string(version)} selected={@active_version == version}>
-                            Version {version}
+                          <% version_name = get_version_name(@tenant_id, version) %>
+                          <option value={to_string(version)} selected={@selected_version == version}>
+                            Version {version}{if version_name, do: " - #{version_name}"}{if @active_version ==
+                                                                                              version,
+                                                                                            do: " ✓"}
                           </option>
                         <% end %>
                       </select>
+                      <!-- Activate button - only show if selected differs from active -->
+                      <%= if @selected_version != @active_version do %>
+                        <button
+                          type="button"
+                          phx-click="set_active_version"
+                          phx-value-version={
+                            if @selected_version, do: to_string(@selected_version), else: ""
+                          }
+                          class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                          title={
+                            if @selected_version,
+                              do: "Activate Version #{@selected_version}",
+                              else: "Switch to Interpreted Mode"
+                          }
+                        >
+                          <.icon name="hero-check" class="h-4 w-4 mr-1" /> Activate
+                        </button>
+                      <% end %>
+                      <!-- Delete button - show if a version is selected -->
+                      <%= if @selected_version do %>
+                        <button
+                          type="button"
+                          phx-click="delete_version"
+                          phx-value-version={@selected_version}
+                          data-confirm={"Are you sure you want to delete Version #{@selected_version}? This cannot be undone."}
+                          class="inline-flex items-center p-2 border border-red-300 dark:border-red-600 text-sm leading-4 font-medium rounded-md text-red-700 dark:text-red-300 bg-white dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                          title={"Delete Version #{@selected_version}"}
+                        >
+                          <.icon name="hero-trash" class="h-4 w-4" />
+                        </button>
+                      <% end %>
                     </form>
 
-                    <%= if @active_version && @active_version != nil do %>
+                    <%= if @selected_version do %>
                       <button
                         phx-click="download_source"
-                        phx-value-version={@active_version}
+                        phx-value-version={@selected_version}
                         class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-                        title="Download source code for active version"
+                        title={"Download source code for Version #{@selected_version}"}
                       >
                         <.icon name="hero-arrow-down-tray" class="h-4 w-4" />
                         <span class="ml-1">Source</span>
@@ -1166,7 +1273,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     <% end %>
                   </div>
                   
-    <!-- Status Indicator and Compiler Options -->
+    <!-- Status Indicator and Compiler Options for Selected Version -->
                   <div class="flex items-center space-x-2">
                     <%= cond do %>
                       <% @compiling -> %>
@@ -1180,21 +1287,31 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                           </svg>
                           Compiling
                         </span>
-                      <% @compilation_status && @compilation_status.status == "compiled" && @active_version -> %>
-                        <!-- Only show compiler option badges when compiled -->
-                        <% active_options = get_version_compiler_options(@tenant_id, @active_version) %>
+                      <% @selected_version -> %>
+                        <!-- Show compiler option badges for selected version -->
+                        <% selected_options =
+                          get_version_compiler_options(@tenant_id, @selected_version) %>
                         <% # Handle both string and atom keys in options
                         record_execution =
-                          Map.get(active_options, :record_execution) ||
-                            Map.get(active_options, "record_execution", false)
+                          Map.get(selected_options, :record_execution) ||
+                            Map.get(selected_options, "record_execution", false)
 
                         record_exchanges =
-                          Map.get(active_options, :record_exchanges) ||
-                            Map.get(active_options, "record_exchanges", false)
+                          Map.get(selected_options, :record_exchanges) ||
+                            Map.get(selected_options, "record_exchanges", false)
 
                         debug_mode =
-                          Map.get(active_options, :debug_mode) ||
-                            Map.get(active_options, "debug_mode", false) %>
+                          Map.get(selected_options, :debug_mode) ||
+                            Map.get(selected_options, "debug_mode", false) %>
+                        <!-- Show if this is the active version -->
+                        <%= if @selected_version == @active_version do %>
+                          <span
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+                            title="This version is currently active"
+                          >
+                            <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
+                          </span>
+                        <% end %>
                         <%= if record_execution do %>
                           <span
                             class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
@@ -1232,10 +1349,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                           <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
                             <circle cx="4" cy="4" r="3" />
                           </svg>
-                          Failed
+                          Last compile failed
                         </span>
                       <% true -> %>
-                        <!-- Show warning if rules changed -->
+                        <!-- Show warning if rules changed after last successful compilation -->
                         <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@all_rules, @compilation_status.compiled_at) do %>
                           <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
                             <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" />
@@ -1643,7 +1760,30 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                         Compilation Options
                       </h3>
                       <div class="mt-4 space-y-4">
-                        <!-- Record Rule Execution Metrics -->
+                        <!-- Version Name -->
+                        <div>
+                          <label
+                            for="version-name"
+                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            Version Name <span class="text-gray-400 font-normal">(optional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            id="version-name"
+                            name="version_name"
+                            value={@compile_options.version_name}
+                            phx-keyup="update_version_name"
+                            phx-debounce="200"
+                            placeholder="e.g., Production v1, Testing headers..."
+                            class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
+                          />
+                          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                            Give this version a descriptive name to identify it later
+                          </p>
+                        </div>
+                        
+    <!-- Record Rule Execution Metrics -->
                         <div class="flex items-start">
                           <div class="flex items-center h-5">
                             <input

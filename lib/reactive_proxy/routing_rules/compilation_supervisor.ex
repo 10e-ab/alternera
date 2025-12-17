@@ -302,7 +302,10 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   end
 
   defp fetch_tenant_rules(tenant_id) do
-    case ReactiveProxy.RoutingRules.list_enabled_rules_by_tenant(tenant_id, authorize?: false) do
+    case ReactiveProxy.RoutingRules.list_enabled_rules_by_tenant(tenant_id,
+           authorize?: false,
+           tenant: tenant_id
+         ) do
       {:ok, rules} ->
         # Convert to maps for compilation
         rule_maps = Enum.map(rules, &rule_to_map/1)

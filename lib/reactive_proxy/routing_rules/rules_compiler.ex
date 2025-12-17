@@ -99,7 +99,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
       require Logger
 
-      @rules_metadata #{inspect(extract_rules_metadata(rules))}
+      @rules_metadata #{inspect(extract_rules_metadata(rules), limit: :infinity)}
 
       def rules_metadata, do: @rules_metadata
 
@@ -322,15 +322,16 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   end
 
   defp extract_rules_metadata(rules) do
+    # Use string keys to avoid keyword list syntax ambiguity in inspect output
     Enum.map(rules, fn rule ->
       %{
-        id: rule["id"],
-        name: rule["name"],
-        host_pattern: rule["host_pattern"],
-        priority: rule["priority"] || 100,
-        enabled: rule["enabled"] != false,
-        continue: rule["continue"] == true,
-        metadata: rule["metadata"] || %{}
+        "id" => rule["id"],
+        "name" => rule["name"],
+        "host_pattern" => rule["host_pattern"],
+        "priority" => rule["priority"] || 100,
+        "enabled" => rule["enabled"] != false,
+        "continue" => rule["continue"] == true,
+        "metadata" => rule["metadata"] || %{}
       }
     end)
   end

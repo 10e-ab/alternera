@@ -181,6 +181,8 @@ defmodule ReactiveProxy.RoutingRules.Storage do
         case ReactiveProxy.RoutingRules.delete_compiled_module(module, authorize?: false) do
           :ok ->
             Logger.info("Successfully deleted version #{version} for tenant #{tenant_id}")
+            # Update available_versions in compilation status
+            update_available_versions_after_delete(tenant_id, version)
             :ok
 
           {:error, error} ->
@@ -201,6 +203,29 @@ defmodule ReactiveProxy.RoutingRules.Storage do
         )
 
         {:error, error}
+    end
+  end
+
+  defp update_available_versions_after_delete(tenant_id, deleted_version) do
+    case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+      {:ok, [status]} ->
+        # Remove the deleted version from available_versions
+        updated_versions = Enum.reject(status.available_versions || [], &(&1 == deleted_version))
+
+        case ReactiveProxy.RoutingRules.update_compilation_status(
+               status,
+               %{available_versions: updated_versions},
+               authorize?: false
+             ) do
+          {:ok, _} ->
+            Logger.debug("Updated available_versions after deleting version #{deleted_version}")
+
+          {:error, error} ->
+            Logger.error("Failed to update available_versions: #{inspect(error)}")
+        end
+
+      _ ->
+        :ok
     end
   end
 

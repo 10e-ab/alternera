@@ -3,7 +3,7 @@
 
 ## UI/Frontend
 - [ ] The Exchange tables does not flex well on smaller screens. The same goes for the details view
-- [ ] In Rules there is an error indicator next to the Compile button even if there is no error
+- [x] In Rules there is an error indicator next to the Compile button even if there is no error - Changed to "Last compile failed" for clarity
 - [x] Unify button colors, make all blue for "save" and confirm actions, red icon for inline delete actions, red background for major destructive buttons, gray for neutral actions
 - [x] Different colors on the Mock and Assert labels in the Tests page (Mock=purple, Assert=yellow)
 
@@ -67,6 +67,11 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Completed Items
 
+- [x] Add version naming for compiled rules - Users can name versions during compilation
+- [x] Add version deletion support - Delete compiled rule versions from UI
+- [x] Separate version select/activate in Rules - Browse versions without affecting rule evaluation
+- [x] Fix TenantRequired compilation error - Added tenant option to Ash queries
+- [x] Fix rules_metadata inspect truncation - Added limit: :infinity to prevent `...` in generated code
 - [x] The Created and Last Logged in columns in the Users page does not work
 - [x] The Created column in the Tenants page does not work
 - [x] Add sort to the none live tables

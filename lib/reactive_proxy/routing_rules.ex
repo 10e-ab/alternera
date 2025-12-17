@@ -213,7 +213,7 @@ defmodule ReactiveProxy.RoutingRules do
 
   defp fetch_and_cache_rules(tenant_id) do
     rules =
-      case list_enabled_rules_by_tenant(tenant_id) do
+      case list_enabled_rules_by_tenant(tenant_id, tenant: tenant_id) do
         {:ok, rules} -> rules
         {:error, _} -> []
         rules when is_list(rules) -> rules

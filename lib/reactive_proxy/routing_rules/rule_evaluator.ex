@@ -212,7 +212,10 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
   # Get tenant rules from database
   defp get_tenant_rules(tenant_id) do
-    case RoutingRules.list_enabled_rules_by_tenant(tenant_id, authorize?: false) do
+    case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
+           authorize?: false,
+           tenant: tenant_id
+         ) do
       {:ok, rules} -> rules
       _ -> []
     end
