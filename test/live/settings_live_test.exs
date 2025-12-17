@@ -681,9 +681,9 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
       html = render(view)
       assert html =~ "Personal Settings"
 
-      # Switch to certificates tab
+      # Switch to certificates tab (use data-tab-item to target main tab, not mobile dropdown)
       view
-      |> element("button", "SSL Certificates")
+      |> element("button[data-tab-item]", "SSL Certificates")
       |> render_click()
 
       html = render(view)

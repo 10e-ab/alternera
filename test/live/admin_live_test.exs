@@ -91,7 +91,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       |> render_click()
 
       # Tab should be switched to users
-      assert render(view) =~ "Create User"
+      assert render(view) =~ "New User"
     end
 
     test "opens add user modal", %{conn: conn, admin_user: admin_user} do
@@ -292,7 +292,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       |> render_click()
 
       # Tab should be switched to tenants
-      assert render(view) =~ "Create Tenant"
+      assert render(view) =~ "New Tenant"
     end
 
     test "displays existing tenants", %{conn: conn, admin_user: admin_user, tenant: tenant} do

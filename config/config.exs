@@ -293,8 +293,6 @@ config :tailwind,
 config :logger,
   # Use local timezone instead of UTC
   utc_log: false,
-  # Add file handlers with rotation support (configured below)
-  backends: [:console],
   # Compile-time purge level - messages below this are removed at compile time
   compile_time_purge_matching: [
     [level_lower_than: :debug]

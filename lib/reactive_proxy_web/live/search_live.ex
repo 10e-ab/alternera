@@ -415,9 +415,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Allowed sort fields for search results
-  @sort_fields ~w(requested_at method url status_code response_time_ms)a
-
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
     Logger.info("[Search] Sort event received: field=#{field}, direction=#{direction}")
     sort_field = parse_sort_field(field)
@@ -433,25 +430,6 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     {:noreply, socket}
   end
-
-  defp parse_sort_field(nil), do: :requested_at
-  defp parse_sort_field(""), do: :requested_at
-
-  defp parse_sort_field(field) when is_binary(field) do
-    field_atom = String.to_existing_atom(field)
-
-    if field_atom in @sort_fields do
-      field_atom
-    else
-      :requested_at
-    end
-  rescue
-    ArgumentError -> :requested_at
-  end
-
-  defp parse_sort_direction("asc"), do: :asc
-  defp parse_sort_direction("desc"), do: :desc
-  defp parse_sort_direction(_), do: :desc
 
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
@@ -1294,6 +1272,28 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     {:noreply, socket}
   end
+
+  # Allowed sort fields for search results
+  @sort_fields ~w(requested_at method url status_code response_time_ms)a
+
+  defp parse_sort_field(nil), do: :requested_at
+  defp parse_sort_field(""), do: :requested_at
+
+  defp parse_sort_field(field) when is_binary(field) do
+    field_atom = String.to_existing_atom(field)
+
+    if field_atom in @sort_fields do
+      field_atom
+    else
+      :requested_at
+    end
+  rescue
+    ArgumentError -> :requested_at
+  end
+
+  defp parse_sort_direction("asc"), do: :asc
+  defp parse_sort_direction("desc"), do: :desc
+  defp parse_sort_direction(_), do: :desc
 
   @impl true
   def handle_info(:load_data, socket) do
