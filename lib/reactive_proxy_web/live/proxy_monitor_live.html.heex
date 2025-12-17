@@ -460,27 +460,27 @@
           justify="end"
         >
           <:action>
-            <.button
+            <button
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
               <% end %>
-            </.button>
+            </button>
           </:action>
           <:action>
-            <.button
+            <button
               type="button"
               phx-click="refresh"
-              class="bg-blue-600 hover:bg-blue-700 whitespace-nowrap"
+              class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap"
             >
-              <.icon name="hero-arrow-path" class="w-4 h-4 mr-1" /> Refresh
-            </.button>
+              <.icon name="hero-arrow-path" class="w-4 h-4 mr-1 inline" /> Refresh
+            </button>
           </:action>
         </.reactive_filter_action_bar>
       </.form>
@@ -802,27 +802,39 @@
             >
               {Map.get(assigns, :ws_session_active_filter_count, 0)} active filter(s)
             </span>
-            <.button type="button" phx-click="clear_ws_session_filters">
+            <button
+              type="button"
+              phx-click="clear_ws_session_filters"
+              disabled={Map.get(assigns, :ws_session_active_filter_count, 0) == 0}
+              class={[
+                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+                if(Map.get(assigns, :ws_session_active_filter_count, 0) > 0,
+                  do: "bg-gray-600 text-white hover:bg-gray-700",
+                  else:
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                )
+              ]}
+            >
               Clear Filters
-            </.button>
+            </button>
             <span
               :if={@paused && @pending_updates > 0}
               class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
             >
               {@pending_updates} pending
             </span>
-            <.button
+            <button
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
               <% end %>
-            </.button>
+            </button>
           </div>
         </.form>
       </div>
@@ -1502,25 +1514,25 @@
             >
               {@pending_updates} pending
             </span>
-            <.button
+            <button
               type="button"
               phx-click="clear_ws_message_filters"
-              class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap"
+              class="px-3 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap"
             >
               Clear All Filters
-            </.button>
-            <.button
+            </button>
+            <button
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
               <% end %>
-            </.button>
+            </button>
           </div>
         </.form>
       </div>
@@ -1728,13 +1740,39 @@
               >
                 {@errors_active_filter_count} active filters
               </span>
-              <.button
+              <button
                 type="button"
                 phx-click="clear_error_filters"
-                class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap"
+                disabled={@errors_active_filter_count == 0}
+                class={[
+                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap",
+                  if(@errors_active_filter_count > 0,
+                    do: "bg-gray-600 text-white hover:bg-gray-700",
+                    else:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                  )
+                ]}
               >
                 Clear Filters
-              </.button>
+              </button>
+              <span
+                :if={@errors_paused && @errors_pending_updates > 0}
+                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+              >
+                {@errors_pending_updates} pending
+              </span>
+              <button
+                type="button"
+                phx-click="toggle_errors_pause"
+                phx-disable-with="Processing..."
+                class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@errors_paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              >
+                <%= if @errors_paused do %>
+                  <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
+                <% else %>
+                  <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
+                <% end %>
+              </button>
             </div>
           </div>
         </.form>

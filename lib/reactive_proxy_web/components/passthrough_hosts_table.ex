@@ -204,23 +204,38 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           class="mt-4"
         >
           <:action>
-            <.button type="button" phx-click="clear_passthrough_filters">
+            <% has_filters =
+              Map.get(@hosts_data || %{}, :host_filter, "") != "" ||
+                Map.get(@hosts_data || %{}, :protocol_filter, "") != "" %>
+            <button
+              type="button"
+              phx-click="clear_passthrough_filters"
+              disabled={!has_filters}
+              class={[
+                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+                if(has_filters,
+                  do: "bg-gray-600 text-white hover:bg-gray-700",
+                  else:
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                )
+              ]}
+            >
               Clear Filters
-            </.button>
+            </button>
           </:action>
           <:action>
-            <.button
+            <button
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"whitespace-nowrap " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
               <% end %>
-            </.button>
+            </button>
           </:action>
         </.reactive_filter_action_bar>
       </form>

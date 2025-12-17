@@ -32,14 +32,30 @@
             phx-debounce="300"
           />
         </div>
-        <.reactive_button
-          type="button"
-          variant="success"
-          phx-click="show_create_user_modal"
-          class="self-end"
-        >
-          Create User
-        </.reactive_button>
+        <div class="flex items-center gap-2 self-end">
+          <button
+            type="button"
+            phx-click="clear_user_filters"
+            disabled={@user_search == ""}
+            class={[
+              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+              if(@user_search != "",
+                do: "bg-gray-600 text-white hover:bg-gray-700",
+                else:
+                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+              )
+            ]}
+          >
+            Clear Filters
+          </button>
+          <.reactive_button
+            type="button"
+            variant="primary"
+            phx-click="show_create_user_modal"
+          >
+            New User
+          </.reactive_button>
+        </div>
       </div>
     </div>
 
@@ -112,14 +128,30 @@
             phx-debounce="300"
           />
         </div>
-        <.reactive_button
-          type="button"
-          variant="success"
-          phx-click="show_create_tenant_modal"
-          class="self-end"
-        >
-          Create Tenant
-        </.reactive_button>
+        <div class="flex items-center gap-2 self-end">
+          <button
+            type="button"
+            phx-click="clear_tenant_filters"
+            disabled={@tenant_search == ""}
+            class={[
+              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+              if(@tenant_search != "",
+                do: "bg-gray-600 text-white hover:bg-gray-700",
+                else:
+                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+              )
+            ]}
+          >
+            Clear Filters
+          </button>
+          <.reactive_button
+            type="button"
+            variant="primary"
+            phx-click="show_create_tenant_modal"
+          >
+            New Tenant
+          </.reactive_button>
+        </div>
       </div>
     </div>
 
@@ -157,7 +189,7 @@
   <.reactive_modal
     :if={@show_add_tenant_modal}
     id="create-tenant-modal"
-    title="Create New Tenant"
+    title="New Tenant"
     on_cancel="hide_create_tenant_modal"
   >
     <:body>
@@ -175,7 +207,7 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button type="submit" variant="success" form="create-tenant-form">
+      <.reactive_button type="submit" variant="primary" form="create-tenant-form">
         Create Tenant
       </.reactive_button>
       <.reactive_button type="button" variant="secondary" phx-click="hide_create_tenant_modal">
@@ -188,7 +220,7 @@
   <.reactive_modal
     :if={@show_add_user_modal}
     id="create-user-modal"
-    title="Create New User"
+    title="New User"
     on_cancel="hide_create_user_modal"
   >
     <:body>
@@ -234,7 +266,7 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button type="submit" variant="success" form="create-user-form">
+      <.reactive_button type="submit" variant="primary" form="create-user-form">
         Create User
       </.reactive_button>
       <.reactive_button type="button" variant="secondary" phx-click="hide_create_user_modal">

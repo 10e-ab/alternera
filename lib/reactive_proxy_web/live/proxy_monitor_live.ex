@@ -353,6 +353,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         })
       )
       |> assign(:errors_active_filter_count, 0)
+      |> assign(:errors_paused, false)
+      |> assign(:errors_pending_updates, 0)
       |> stream(:error_exchanges, [], reset: true)
       # Initialize stream for rule executions
       |> stream(:rule_executions, [], reset: true)
@@ -1761,10 +1763,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           # Check if error passes filters before streaming
           if ssl_error_passes_filters?(error, socket.assigns.error_filters, date_range) do
             socket =
-              socket
-              |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
-              |> update(:errors_displayed_count, &(&1 + 1))
-              |> update(:errors_total_count, &(&1 + 1))
+              if socket.assigns.errors_paused do
+                # When paused, just increment pending counter
+                socket
+                |> update(:errors_pending_updates, &(&1 + 1))
+                |> update(:errors_total_count, &(&1 + 1))
+              else
+                socket
+                |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
+                |> update(:errors_displayed_count, &(&1 + 1))
+                |> update(:errors_total_count, &(&1 + 1))
+              end
 
             {:noreply, socket}
           else
@@ -2008,6 +2017,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     path = build_current_uri(url_params)
 
     {:noreply, push_patch(socket, to: path)}
+  end
+
+  def handle_event("toggle_errors_pause", _params, socket) do
+    new_paused_state = !socket.assigns.errors_paused
+
+    socket =
+      if new_paused_state do
+        # Pausing - just update the state
+        socket
+        |> assign(:errors_paused, true)
+      else
+        # Resuming - reload errors to get pending updates
+        socket
+        |> assign(:errors_paused, false)
+        |> assign(:errors_pending_updates, 0)
+        |> load_tab_data("ssl_errors")
+      end
+
+    {:noreply, socket}
   end
 
   def handle_event("toggle_stats_panel", _params, socket) do

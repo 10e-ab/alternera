@@ -2973,31 +2973,39 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                                                            do: "filter",
                                                                            else: "filters"}
             </span>
-            <.button
+            <button
               type="button"
               phx-click="clear_rules_filters"
-              class="bg-gray-600 hover:bg-gray-700 whitespace-nowrap text-sm"
+              disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
+              class={[
+                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm",
+                if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
+                  do: "bg-gray-600 text-white hover:bg-gray-700",
+                  else:
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                )
+              ]}
             >
               Clear Filters
-            </.button>
+            </button>
             <span
               :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
               class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
             >
               {Map.get(assigns, :pending_updates, 0)} pending
             </span>
-            <.button
+            <button
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"whitespace-nowrap text-sm " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700", else: "bg-gray-600 hover:bg-gray-700")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if Map.get(assigns, :paused, false) do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1" /> Resume
+                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
               <% end %>
-            </.button>
+            </button>
           </div>
         </.form>
       </div>

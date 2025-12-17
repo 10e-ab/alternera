@@ -14,30 +14,30 @@
   <%!-- Filter Panel --%>
   <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
     <.form for={@filter_form} phx-change="update_filters" id="filter-form">
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="flex flex-wrap items-end gap-4">
         <%!-- Name Filter --%>
-        <div>
+        <div class="flex-1 min-w-[200px]">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Name/Description
+            Search by name/description
           </label>
           <input
             type="text"
             name="filters[name]"
             value={@filters["name"] || ""}
-            placeholder="Search name..."
+            placeholder="Search by name/description..."
             phx-debounce="300"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
         </div>
 
         <%!-- Type Filter --%>
-        <div>
+        <div class="w-[120px]">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
             Type
           </label>
           <select
             name="filters[type]"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
             <option value="all" selected={@filters["type"] == "all"}>All</option>
             <option value="mock" selected={@filters["type"] == "mock"}>Test</option>
@@ -46,13 +46,13 @@
         </div>
 
         <%!-- Enabled Filter --%>
-        <div>
+        <div class="w-[120px]">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
             Status
           </label>
           <select
             name="filters[enabled]"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
             <option value="all" selected={@filters["enabled"] == "all"}>All</option>
             <option value="enabled" selected={@filters["enabled"] == "enabled"}>
@@ -64,11 +64,48 @@
           </select>
         </div>
 
-        <%!-- Add New Test Button --%>
-        <div class="flex items-end">
+        <%!-- Priority Filter --%>
+        <div class="w-[120px]">
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Priority
+          </label>
+          <select
+            name="filters[priority]"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option value="all" selected={@filters["priority"] == "all"}>All</option>
+            <option value="high" selected={@filters["priority"] == "high"}>
+              High (1-50)
+            </option>
+            <option value="normal" selected={@filters["priority"] == "normal"}>
+              Normal (51-150)
+            </option>
+            <option value="low" selected={@filters["priority"] == "low"}>
+              Low (>150)
+            </option>
+          </select>
+        </div>
+
+        <%!-- Clear Filters and Add New Test Buttons --%>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="clear_filters"
+            disabled={@active_filter_count == 0}
+            class={[
+              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+              if(@active_filter_count > 0,
+                do: "bg-gray-600 text-white hover:bg-gray-700",
+                else:
+                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+              )
+            ]}
+          >
+            Clear Filters
+          </button>
           <.link
             navigate={~p"/tests/new"}
-            class="w-full px-4 py-2 bg-green-600 text-white text-center rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500"
+            class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             New Test
           </.link>
@@ -79,14 +116,6 @@
         <div class="text-sm text-gray-600 dark:text-gray-400">
           Showing {@displayed_count} of {@total_count} tests
         </div>
-        <button
-          :if={@active_filter_count > 0}
-          type="button"
-          phx-click="clear_filters"
-          class="px-4 py-2 text-sm bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
-        >
-          Clear Filters
-        </button>
       </div>
     </.form>
   </div>
@@ -101,19 +130,30 @@
               class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
               phx-click="sort"
               phx-value-field="name"
-              phx-value-direction={if @sort_field == :name && @sort_direction == :asc, do: "desc", else: "asc"}
+              phx-value-direction={
+                if @sort_field == :name && @sort_direction == :asc, do: "desc", else: "asc"
+              }
             >
               <span class="inline-flex items-center gap-1 whitespace-nowrap">
                 Name / Description
                 <span class="inline-flex items-center">
                   <%= if @sort_field == :name do %>
                     <%= if @sort_direction == :asc do %>
-                      <.icon name="hero-chevron-up" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-up"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% else %>
-                      <.icon name="hero-chevron-down" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-down"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% end %>
                   <% else %>
-                    <.icon name="hero-chevron-up-down" class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300" />
+                    <.icon
+                      name="hero-chevron-up-down"
+                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+                    />
                   <% end %>
                 </span>
               </span>
@@ -122,69 +162,131 @@
               class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
               phx-click="sort"
               phx-value-field="type"
-              phx-value-direction={if @sort_field == :type && @sort_direction == :asc, do: "desc", else: "asc"}
+              phx-value-direction={
+                if @sort_field == :type && @sort_direction == :asc, do: "desc", else: "asc"
+              }
             >
               <span class="inline-flex items-center gap-1 whitespace-nowrap">
                 Type
                 <span class="inline-flex items-center">
                   <%= if @sort_field == :type do %>
                     <%= if @sort_direction == :asc do %>
-                      <.icon name="hero-chevron-up" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-up"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% else %>
-                      <.icon name="hero-chevron-down" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-down"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% end %>
                   <% else %>
-                    <.icon name="hero-chevron-up-down" class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300" />
+                    <.icon
+                      name="hero-chevron-up-down"
+                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+                    />
                   <% end %>
                 </span>
               </span>
             </th>
             <th
-              class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+              class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
               phx-click="sort"
               phx-value-field="priority"
-              phx-value-direction={if @sort_field == :priority && @sort_direction == :asc, do: "desc", else: "asc"}
+              phx-value-direction={
+                if @sort_field == :priority && @sort_direction == :asc, do: "desc", else: "asc"
+              }
             >
               <span class="inline-flex items-center gap-1 whitespace-nowrap">
                 Priority
                 <span class="inline-flex items-center">
                   <%= if @sort_field == :priority do %>
                     <%= if @sort_direction == :asc do %>
-                      <.icon name="hero-chevron-up" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-up"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% else %>
-                      <.icon name="hero-chevron-down" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-down"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% end %>
                   <% else %>
-                    <.icon name="hero-chevron-up-down" class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300" />
+                    <.icon
+                      name="hero-chevron-up-down"
+                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+                    />
                   <% end %>
                 </span>
               </span>
             </th>
-            <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-              Matches
+            <th
+              class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+              phx-click="sort"
+              phx-value-field="match_count"
+              phx-value-direction={
+                if @sort_field == :match_count && @sort_direction == :asc, do: "desc", else: "asc"
+              }
+            >
+              <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                Matches
+                <span class="inline-flex items-center">
+                  <%= if @sort_field == :match_count do %>
+                    <%= if @sort_direction == :asc do %>
+                      <.icon
+                        name="hero-chevron-up"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
+                    <% else %>
+                      <.icon
+                        name="hero-chevron-down"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
+                    <% end %>
+                  <% else %>
+                    <.icon
+                      name="hero-chevron-up-down"
+                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+                    />
+                  <% end %>
+                </span>
+              </span>
             </th>
             <th
-              class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+              class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
               phx-click="sort"
               phx-value-field="enabled"
-              phx-value-direction={if @sort_field == :enabled && @sort_direction == :asc, do: "desc", else: "asc"}
+              phx-value-direction={
+                if @sort_field == :enabled && @sort_direction == :asc, do: "desc", else: "asc"
+              }
             >
               <span class="inline-flex items-center gap-1 whitespace-nowrap">
                 Status
                 <span class="inline-flex items-center">
                   <%= if @sort_field == :enabled do %>
                     <%= if @sort_direction == :asc do %>
-                      <.icon name="hero-chevron-up" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-up"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% else %>
-                      <.icon name="hero-chevron-down" class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300" />
+                      <.icon
+                        name="hero-chevron-down"
+                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                      />
                     <% end %>
                   <% else %>
-                    <.icon name="hero-chevron-up-down" class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300" />
+                    <.icon
+                      name="hero-chevron-up-down"
+                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+                    />
                   <% end %>
                 </span>
               </span>
             </th>
-            <th class="w-40 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+            <th class="w-28 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
               Actions
             </th>
           </tr>
@@ -262,21 +364,21 @@
                   <span class={[
                     "inline-flex justify-center px-2 py-1 text-xs font-semibold rounded-full w-16",
                     test.type == :mock &&
-                      "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200",
                     test.type == :assert &&
-                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                      "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
                   ]}>
                     {String.capitalize(to_string(test.type))}
                   </span>
                 </div>
-                <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                   {test.priority}
                 </div>
-                <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
                   {test.match_count || 0}
                 </div>
                 <div
-                  class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle"
+                  class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle"
                   data-no-expand
                 >
                   <button
@@ -294,14 +396,14 @@
                   </button>
                 </div>
                 <div
-                  class="table-cell w-40 px-6 py-4 whitespace-nowrap text-center text-sm font-medium align-middle"
+                  class="table-cell w-28 px-6 py-4 whitespace-nowrap text-center text-sm font-medium align-middle"
                   data-no-expand
                 >
                   <.link
                     navigate={~p"/tests/#{test.id}/edit?#{Map.delete(@url_params || %{}, "id")}"}
-                    class="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300 mr-3"
+                    class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
                   >
-                    Edit
+                    <.icon name="hero-pencil" class="h-4 w-4" />
                   </.link>
                   <button
                     phx-click="delete_test"
@@ -309,7 +411,7 @@
                     data-confirm="Are you sure you want to delete this test?"
                     class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                   >
-                    Delete
+                    <.icon name="hero-trash" class="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -701,7 +803,7 @@
                                 phx-value-candidate-id={candidate.id}
                                 phx-value-test-id={test.id}
                                 data-confirm="Are you sure you want to apply this update? This will replace the current test response."
-                                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-600 rounded-md transition-colors"
+                                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-600 rounded-md transition-colors"
                               >
                                 <.icon name="hero-check" class="w-3.5 h-3.5 mr-1" /> Apply Update
                               </button>
