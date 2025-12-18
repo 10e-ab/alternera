@@ -4072,10 +4072,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-click="close_editor"
             class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
           >
-            <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
-            <span class="hidden sm:inline">
-              Cancel
-            </span>
+            Cancel
           </button>
 
           <button

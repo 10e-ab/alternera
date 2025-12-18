@@ -1457,10 +1457,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             phx-click={JS.push("close_editor")}
             class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
           >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-            <span class="hidden sm:inline ml-1">
-              Cancel
-            </span>
+            Cancel
           </button>
           <button
             type="submit"
