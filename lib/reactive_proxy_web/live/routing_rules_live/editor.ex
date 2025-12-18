@@ -714,8 +714,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       <% end %>
 
       <form phx-target={@myself} phx-change="validate" phx-submit="save" class="space-y-4">
-        <%!-- Two-column layout --%>
-        <div class="grid grid-cols-2 gap-6">
+        <%!-- Two-column layout on large screens, single column on mobile --%>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <%!-- Left Column: Basic Fields + Conditions --%>
           <div class="space-y-4">
             <div>
@@ -1455,9 +1455,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           <button
             type="button"
             phx-click={JS.push("close_editor")}
-            class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+            class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
           >
-            Cancel
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">
+              Cancel
+            </span>
           </button>
           <button
             type="submit"

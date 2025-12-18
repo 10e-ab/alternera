@@ -32,26 +32,36 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Timestamp
-                <span class="text-[10px] text-gray-400 normal-case">
-                  ({get_timezone_abbreviation(@timezone)})
-                </span>
-              </th>
-              <th class="w-[36rem] px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                URL
-              </th>
-              <th class="w-36 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Direction
-              </th>
-              <th class="w-20 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Size
-              </th>
-              <th class="w-16 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Seq
-              </th>
-              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Payload Preview
+              <th colspan="6" class="p-0">
+                <div class="flex items-center w-full">
+                  <%!-- Timestamp: show on sm+ --%>
+                  <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Timestamp
+                    <span class="text-[10px] text-gray-400 normal-case">
+                      ({get_timezone_abbreviation(@timezone)})
+                    </span>
+                  </div>
+                  <%!-- URL: always visible, flexible --%>
+                  <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    URL
+                  </div>
+                  <%!-- Direction: always visible --%>
+                  <div class="w-36 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Direction
+                  </div>
+                  <%!-- Size: show on md+ --%>
+                  <div class="hidden md:block w-20 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Size
+                  </div>
+                  <%!-- Seq: show on lg+ --%>
+                  <div class="hidden lg:block w-16 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Seq
+                  </div>
+                  <%!-- Payload Preview: always visible, flexible --%>
+                  <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Payload Preview
+                  </div>
+                </div>
               </th>
             </tr>
           </thead>
@@ -76,28 +86,34 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
               ]}
             >
               <td colspan="6" class="p-0">
-                <!-- Main row content using table layout for perfect alignment -->
-                <div class="main-row-content table table-fixed w-full cursor-pointer">
-                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                <!-- Main row content using flexbox for proper alignment -->
+                <div class="main-row-content flex items-center w-full cursor-pointer">
+                  <%!-- Timestamp: show on sm+ --%>
+                  <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                     {format_timestamp(message.timestamp, @timezone)}
                   </div>
-                  <div class="table-cell w-[36rem] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                  <%!-- URL: always visible, flexible --%>
+                  <div class="flex-1 min-w-0 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono">
                     <div class="truncate">
                       <span class="cursor-help" title={get_session_url(message)}>
                         {get_session_url(message)}
                       </span>
                     </div>
                   </div>
-                  <div class="table-cell w-36 px-6 py-4 whitespace-nowrap text-sm align-middle">
+                  <%!-- Direction: always visible --%>
+                  <div class="w-36 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm">
                     {render_direction_badge(assigns, message.direction)}
                   </div>
-                  <div class="table-cell w-20 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                  <%!-- Size: show on md+ --%>
+                  <div class="hidden md:block w-20 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                     {format_bytes(message.payload_size)}
                   </div>
-                  <div class="table-cell w-16 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                  <%!-- Seq: show on lg+ --%>
+                  <div class="hidden lg:block w-16 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                     #{message.sequence_number}
                   </div>
-                  <div class="table-cell min-w-0 px-6 py-4 text-sm text-gray-600 dark:text-gray-300 truncate align-middle">
+                  <%!-- Payload Preview: always visible, flexible --%>
+                  <div class="flex-1 min-w-0 px-6 py-4 text-sm text-gray-600 dark:text-gray-300 truncate">
                     {format_payload_preview(message.payload_preview)}
                   </div>
                 </div>

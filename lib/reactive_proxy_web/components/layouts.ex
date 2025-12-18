@@ -79,7 +79,7 @@ defmodule ReactiveProxyWeb.Layouts do
       <div class="flex-shrink-0">
         <.link navigate="/" class="flex items-center gap-2">
           <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
-          <span class="hidden md:inline text-lg font-bold text-gray-900 dark:text-white">
+          <span class="hidden min-[600px]:inline text-lg font-bold text-gray-900 dark:text-white">
             Reactive Proxy
           </span>
         </.link>
@@ -94,7 +94,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <.nav_link
           navigate={"/monitor" <> @monitor_query}
           active={String.starts_with?(@current_path, "/monitor")}
-          icon="hero-chart-bar"
+          icon="hero-eye"
           label="Monitor"
           shortcut="l"
         />
@@ -108,14 +108,14 @@ defmodule ReactiveProxyWeb.Layouts do
         <.nav_link
           navigate={"/tests" <> @tests_query}
           active={String.starts_with?(@current_path, "/tests")}
-          icon="hero-clipboard-document-check"
+          icon="hero-beaker"
           label="Tests"
           shortcut="m"
         />
         <.nav_link
           navigate={"/routing-rules" <> @rules_query}
           active={String.starts_with?(@current_path, "/routing-rules")}
-          icon="hero-arrow-path"
+          icon="hero-share"
           label="Rules"
           shortcut="r"
         />
@@ -295,7 +295,7 @@ defmodule ReactiveProxyWeb.Layouts do
         x-transition:leave-start="transform opacity-100 scale-100"
         x-transition:leave-end="transform opacity-0 scale-95"
         style="display: none;"
-        class="absolute right-0 z-50 mt-2 w-56 origin-top-right rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
+        class="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1 w-56 min-w-[200px] rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
       >
         <div class="py-1">
           <%= if @user_tenants == [] do %>

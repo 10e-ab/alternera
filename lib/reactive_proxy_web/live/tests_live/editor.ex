@@ -2612,8 +2612,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       <form phx-target={@myself} phx-change="validate" phx-submit="save">
         <%!-- Page title with column headers on same line --%>
-        <div class="flex flex-wrap xl:flex-nowrap gap-6 mb-4">
-          <div class="flex-1 min-w-[300px]">
+        <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">
+          <div class="w-full xl:flex-1 xl:min-w-[300px]">
             <h2 class="text-lg font-bold text-gray-900 dark:text-white">
               <%= if Map.get(@test, :id) do %>
                 {if to_string(Map.get(@test, :type)) == "assert", do: "Edit Assert", else: "Edit Mock"}
@@ -2624,7 +2624,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <% end %>
             </h2>
           </div>
-          <div class="flex-1 min-w-[300px]">
+          <div class="hidden xl:block xl:flex-1 xl:min-w-[300px]">
             <div class="flex items-center justify-between">
               <h3 class="text-lg font-bold text-gray-900 dark:text-white">
                 {if to_string(Map.get(@test, :type)) == "assert",
@@ -2648,7 +2648,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
           <div
             :if={to_string(Map.get(@test, :type)) != "assert"}
-            class="flex-1 min-w-[300px]"
+            class="hidden xl:block xl:flex-1 xl:min-w-[300px]"
           >
             <h3 class="text-lg font-bold text-gray-900 dark:text-white">
               Request Assertions
@@ -2657,9 +2657,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
 
         <%!-- Three column flex layout --%>
-        <div class="flex flex-wrap xl:flex-nowrap gap-6">
+        <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
           <%!-- LEFT COLUMN: Basic fields and conditions --%>
-          <div class="flex-1 min-w-[300px] space-y-4 self-start">
+          <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
             <%!-- Test ID (non-editable, only shown for existing tests) --%>
             <%= if Map.get(@test, :id) do %>
               <div>
@@ -2710,7 +2710,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   No exchange linked
                 </p>
               <% end %>
-              <div class="flex gap-2">
+              <div class="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   id="exchange_id_input"
@@ -2721,25 +2721,27 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   name="exchange_id"
                   class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
-                <button
-                  type="button"
-                  phx-click="update_exchange_link"
-                  phx-target={@myself}
-                  class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
-                >
-                  Update
-                </button>
-                <%= if Map.get(@test, :created_from_request_id) do %>
+                <div class="flex gap-2">
                   <button
                     type="button"
-                    phx-click="clear_exchange_link"
+                    phx-click="update_exchange_link"
                     phx-target={@myself}
-                    data-confirm="Clear the link to this exchange? Autocomplete suggestions will no longer be available."
-                    class="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+                    class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
                   >
-                    Clear
+                    Update
                   </button>
-                <% end %>
+                  <%= if Map.get(@test, :created_from_request_id) do %>
+                    <button
+                      type="button"
+                      phx-click="clear_exchange_link"
+                      phx-target={@myself}
+                      data-confirm="Clear the link to this exchange? Autocomplete suggestions will no longer be available."
+                      class="flex-1 sm:flex-none px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+                    >
+                      Clear
+                    </button>
+                  <% end %>
+                </div>
               </div>
             </div>
 
@@ -2781,7 +2783,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               ><%= Map.get(@test, :description, "") %></textarea>
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label
                   for="test_priority"
@@ -3156,7 +3158,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />
                     <% "header" -> %>
-                      <div class="grid grid-cols-3 gap-2">
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           type="text"
                           value={Map.get(condition, "field", "")}
@@ -3166,7 +3168,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           phx-target={@myself}
                           placeholder="Header name"
                           list={"condition-header-list-#{key}"}
-                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
                         <datalist id={"condition-header-list-#{key}"}>
                           <option
@@ -3180,7 +3182,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           phx-value-key={key}
                           phx-value-field="operator"
                           phx-target={@myself}
-                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         >
                           <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
                             equals
@@ -3207,11 +3209,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           phx-value-field="value"
                           phx-target={@myself}
                           placeholder="Value"
-                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
                       </div>
                     <% "query" -> %>
-                      <div class="grid grid-cols-3 gap-2">
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           type="text"
                           value={Map.get(condition, "field", "")}
@@ -3221,7 +3223,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           phx-target={@myself}
                           placeholder="Parameter name"
                           list={"condition-query-list-#{key}"}
-                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
                         <datalist id={"condition-query-list-#{key}"}>
                           <option
@@ -3235,7 +3237,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           phx-value-key={key}
                           phx-value-field="operator"
                           phx-target={@myself}
-                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         >
                           <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
                             equals
@@ -3262,7 +3264,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           phx-value-field="value"
                           phx-target={@myself}
                           placeholder="Value"
-                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
                       </div>
                     <% "port" -> %>
@@ -3403,13 +3405,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <%!-- End LEFT COLUMN --%>
 
           <%!-- MIDDLE COLUMN: Mock Response or Response Assertions --%>
-          <div class="flex-1 min-w-[300px] space-y-4 self-start">
+          <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
+            <%!-- Section header for mobile (hidden on xl) --%>
+            <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
+              {if to_string(Map.get(@test, :type)) == "assert",
+                do: "Response Assertions",
+                else: "Mock Response"}
+            </h3>
             <%!-- Mock-specific fields --%>
             <div
               :if={to_string(Map.get(@test, :type)) != "assert"}
               class="space-y-4"
             >
-              <div class="grid grid-cols-2 gap-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label
                     for="test_status_code"
@@ -3617,8 +3625,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <%!-- THIRD COLUMN: Request Assertions (Mocks only) --%>
           <div
             :if={to_string(Map.get(@test, :type)) != "assert"}
-            class="flex-1 min-w-[300px] space-y-4 self-start"
+            class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
           >
+            <%!-- Section header for mobile (hidden on xl) --%>
+            <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
+              Request Assertions
+            </h3>
             <%!-- Description text aligned with Status Code / Response Delay grid --%>
             <div>
               <p class="text-xs text-gray-500 dark:text-gray-400">
@@ -4058,16 +4070,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <button
             type="button"
             phx-click="close_editor"
-            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+            class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
           >
-            Cancel
+            <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+            <span class="hidden sm:inline">
+              Cancel
+            </span>
           </button>
 
           <button
             type="submit"
-            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+            class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
           >
-            {if Map.get(@test, :id), do: "Update Test", else: "Create Test"}
+            <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
+            <span class="hidden sm:inline">
+              {if Map.get(@test, :id), do: "Update Test", else: "Create Test"}
+            </span>
           </button>
         </div>
       </form>

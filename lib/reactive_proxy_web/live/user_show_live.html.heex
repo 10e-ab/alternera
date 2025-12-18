@@ -16,9 +16,9 @@
         </.link>
       </nav>
 
-      <div class="flex items-center justify-between">
-        <div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div class="min-w-0">
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
             {@user.email}
           </h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -26,7 +26,7 @@
           </p>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
           <%= if @user.id != @current_user.id do %>
             <.reactive_button
               type="button"
@@ -38,7 +38,10 @@
                 name={if @user.disabled, do: "hero-play", else: "hero-pause"}
                 class="w-4 h-4"
               />
-              {if @user.disabled, do: "Enable User", else: "Disable User"}
+              <span class="hidden sm:inline">
+                {if @user.disabled, do: "Enable User", else: "Disable User"}
+              </span>
+              <span class="sm:hidden">{if @user.disabled, do: "Enable", else: "Disable"}</span>
             </.reactive_button>
 
             <.reactive_button
@@ -55,7 +58,12 @@
                 }
                 class="w-4 h-4"
               />
-              {if @user.is_super_admin, do: "Remove Admin", else: "Make Admin"}
+              <span class="hidden sm:inline">
+                {if @user.is_super_admin, do: "Remove Admin", else: "Make Admin"}
+              </span>
+              <span class="sm:hidden">
+                {if @user.is_super_admin, do: "Remove", else: "Admin"}
+              </span>
             </.reactive_button>
 
             <.reactive_button
@@ -64,7 +72,9 @@
               phx-click="delete_user"
               data-confirm="Are you sure you want to delete this user?"
             >
-              <.icon name="hero-trash" class="w-4 h-4" /> Delete User
+              <.icon name="hero-trash" class="w-4 h-4" />
+              <span class="hidden sm:inline">Delete User</span>
+              <span class="sm:hidden">Delete</span>
             </.reactive_button>
           <% else %>
             <span class="px-3 py-2 text-sm text-gray-500 bg-gray-100 rounded-md dark:bg-gray-700 dark:text-gray-400">

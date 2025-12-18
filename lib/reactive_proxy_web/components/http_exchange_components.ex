@@ -88,6 +88,68 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
+  # Flex-based sortable header for use in flexbox layouts.
+  # Uses <div> instead of <th> for proper flex alignment with body rows.
+  attr :field, :atom, required: true
+  attr :label, :string, required: true
+  attr :sort_field, :atom, required: true
+  attr :sort_direction, :atom, required: true
+  attr :sort_event, :string, default: nil
+  attr :class, :string, default: ""
+  slot :inner_block
+
+  defp flex_sortable_header(assigns) do
+    sortable = assigns.sort_event != nil
+    is_sorted = assigns.field == assigns.sort_field
+    next_direction = if is_sorted && assigns.sort_direction == :asc, do: "desc", else: "asc"
+
+    assigns =
+      assigns
+      |> assign(:sortable, sortable)
+      |> assign(:is_sorted, is_sorted)
+      |> assign(:next_direction, next_direction)
+
+    ~H"""
+    <div
+      class={[
+        @class,
+        "text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
+        @sortable && "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+      ]}
+      phx-click={@sortable && @sort_event}
+      phx-value-field={@sortable && to_string(@field)}
+      phx-value-direction={@sortable && @next_direction}
+    >
+      <span class="inline-flex items-center gap-1 whitespace-nowrap">
+        {@label}
+        <%= if @sortable do %>
+          <span class="inline-flex items-center ml-1">
+            <%= if @is_sorted do %>
+              <%= if @sort_direction == :asc do %>
+                <.icon
+                  name="hero-chevron-up-solid"
+                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                />
+              <% else %>
+                <.icon
+                  name="hero-chevron-down-solid"
+                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+                />
+              <% end %>
+            <% else %>
+              <.icon
+                name="hero-chevron-up-down"
+                class="w-4 h-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+              />
+            <% end %>
+          </span>
+        <% end %>
+        {render_slot(@inner_block)}
+      </span>
+    </div>
+    """
+  end
+
   @doc """
   Actions dropdown menu for HTTP exchanges.
   Shows available actions based on context (recording mode, response availability).
@@ -261,61 +323,75 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <.sortable_header
-                field={:requested_at}
-                label="Timestamp"
-                sort_field={@sort_field}
-                sort_direction={@sort_direction}
-                sort_event={@sort_event}
-                class="w-48 px-6 py-4"
-              >
-                <span class="text-[10px] text-gray-400 normal-case ml-1">
-                  ({get_timezone_abbreviation(@timezone)})
-                </span>
-              </.sortable_header>
-              <.sortable_header
-                field={:method}
-                label="Method"
-                sort_field={@sort_field}
-                sort_direction={@sort_direction}
-                sort_event={@sort_event}
-                class="w-[104px] px-6 py-4"
-              />
-              <.sortable_header
-                field={:url}
-                label="URL"
-                sort_field={@sort_field}
-                sort_direction={@sort_direction}
-                sort_event={@sort_event}
-                class="min-w-0 px-6 py-4"
-              />
-              <.sortable_header
-                field={:status_code}
-                label="Status"
-                sort_field={@sort_field}
-                sort_direction={@sort_direction}
-                sort_event={@sort_event}
-                class="w-20 px-2 py-4"
-              />
-              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Protocol
-              </th>
-              <.sortable_header
-                field={:response_time_ms}
-                label="Time"
-                sort_field={@sort_field}
-                sort_direction={@sort_direction}
-                sort_event={@sort_event}
-                class="w-24 px-6 py-4"
-              />
-              <th class="w-52 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Size
-              </th>
-              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Rules
-              </th>
-              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Test
+              <th colspan="9" class="p-0">
+                <!-- Header using flexbox to match body layout -->
+                <div class="flex items-center w-full">
+                  <%!-- Timestamp: show on sm+ --%>
+                  <.flex_sortable_header
+                    field={:requested_at}
+                    label="Timestamp"
+                    sort_field={@sort_field}
+                    sort_direction={@sort_direction}
+                    sort_event={@sort_event}
+                    class="hidden sm:flex w-48 flex-shrink-0 px-6 py-4"
+                  >
+                    <span class="text-[10px] text-gray-400 normal-case ml-1">
+                      ({get_timezone_abbreviation(@timezone)})
+                    </span>
+                  </.flex_sortable_header>
+                  <%!-- URL: always visible --%>
+                  <.flex_sortable_header
+                    field={:url}
+                    label="URL"
+                    sort_field={@sort_field}
+                    sort_direction={@sort_direction}
+                    sort_event={@sort_event}
+                    class="flex-1 min-w-[150px] sm:min-w-[250px] px-6 py-4"
+                  />
+                  <%!-- Method: show on md+ --%>
+                  <.flex_sortable_header
+                    field={:method}
+                    label="Method"
+                    sort_field={@sort_field}
+                    sort_direction={@sort_direction}
+                    sort_event={@sort_event}
+                    class="hidden md:flex w-[104px] flex-shrink-0 px-6 py-4"
+                  />
+                  <%!-- Status: always visible --%>
+                  <.flex_sortable_header
+                    field={:status_code}
+                    label="Status"
+                    sort_field={@sort_field}
+                    sort_direction={@sort_direction}
+                    sort_event={@sort_event}
+                    class="w-20 flex-shrink-0 px-2 py-4"
+                  />
+                  <%!-- Protocol: show on xl+ --%>
+                  <div class="hidden xl:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Protocol
+                  </div>
+                  <%!-- Response Time: show on sm+ --%>
+                  <.flex_sortable_header
+                    field={:response_time_ms}
+                    label="Time"
+                    sort_field={@sort_field}
+                    sort_direction={@sort_direction}
+                    sort_event={@sort_event}
+                    class="hidden sm:flex w-[6.5rem] flex-shrink-0 px-6 py-4"
+                  />
+                  <%!-- Size: show on xl+ --%>
+                  <div class="hidden xl:block w-52 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Size
+                  </div>
+                  <%!-- Rules: show on xl+ --%>
+                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Rules
+                  </div>
+                  <%!-- Test: show on xl+ --%>
+                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Test
+                  </div>
+                </div>
               </th>
             </tr>
           </thead>
@@ -340,22 +416,26 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               ]}
             >
               <td colspan="9" class="p-0">
-                <!-- Main row content using table layout for perfect alignment -->
-                <div class="main-row-content table table-fixed w-full cursor-pointer">
-                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                <!-- Main row content using flexbox for proper alignment with responsive columns -->
+                <div class="main-row-content flex items-center w-full cursor-pointer">
+                  <%!-- Timestamp: show on sm+ --%>
+                  <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                     {format_timestamp(exchange.requested_at, @timezone)}
                   </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap align-middle">
-                    <.method_badge method={exchange.method} />
-                  </div>
-                  <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                  <%!-- URL: always visible, flexible width --%>
+                  <div class="flex-1 min-w-[150px] sm:min-w-[250px] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono">
                     <div class="truncate">
                       <span class="cursor-help" title={exchange.url}>
                         {exchange.url}
                       </span>
                     </div>
                   </div>
-                  <div class="table-cell w-20 px-2 py-4 whitespace-nowrap align-middle">
+                  <%!-- Method: show on md+ --%>
+                  <div class="hidden md:block w-[104px] flex-shrink-0 px-6 py-4 whitespace-nowrap">
+                    <.method_badge method={exchange.method} />
+                  </div>
+                  <%!-- Status: always visible --%>
+                  <div class="w-20 flex-shrink-0 px-2 py-4 whitespace-nowrap">
                     <.status_badge
                       :if={exchange.status_code}
                       status_code={exchange.status_code}
@@ -367,22 +447,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       Pending
                     </span>
                   </div>
-                  <div class="table-cell w-48 px-6 py-4 whitespace-nowrap align-middle">
-                    <div class="flex items-center gap-1">
-                      <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
-                      <span
-                        :if={Map.get(exchange, :protocol_version)}
-                        class="text-xs text-gray-400 dark:text-gray-500"
-                      >
-                        →
-                      </span>
-                      <.protocol_badge
-                        :if={Map.get(exchange, :protocol_version)}
-                        protocol={Map.get(exchange, :protocol_version)}
-                      />
-                    </div>
+                  <%!-- Protocol: show on xl+ --%>
+                  <div class="hidden xl:flex w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap items-center gap-1">
+                    <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
+                    <span
+                      :if={Map.get(exchange, :protocol_version)}
+                      class="text-xs text-gray-400 dark:text-gray-500"
+                    >
+                      →
+                    </span>
+                    <.protocol_badge
+                      :if={Map.get(exchange, :protocol_version)}
+                      protocol={Map.get(exchange, :protocol_version)}
+                    />
                   </div>
-                  <div class="table-cell w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                  <%!-- Response Time: show on sm+ --%>
+                  <div class="hidden sm:block w-[6.5rem] flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                     <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
                       {format_duration(exchange.response_time_ms)}
                     </span>
@@ -396,10 +476,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       -
                     </span>
                   </div>
-                  <div class="table-cell w-52 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                  <%!-- Size: show on xl+ --%>
+                  <div class="hidden xl:block w-52 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                     {body_sizes_display(exchange)}
                   </div>
-                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle">
+                  <%!-- Rules: show on xl+ --%>
+                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                     <.rules_applied_badge
                       rules_applied={Map.get(exchange, :rules_applied, false)}
                       rule_mode={Map.get(exchange, :rule_evaluation_mode)}
@@ -407,7 +489,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       rule_version={Map.get(exchange, :compiled_rules_version)}
                     />
                   </div>
-                  <div class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle">
+                  <%!-- Test: show on xl+ --%>
+                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                     <.test_executed_badge
                       test_executed={Map.get(exchange, :test_executed, false)}
                       test_id={Map.get(exchange, :executed_test_id)}
@@ -1162,12 +1245,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           📄 Large content stored as file - Total size: {format_size(@body_size)}
           <span class="ml-2">
             <button
-              class="underline hover:no-underline"
+              class="inline-flex items-center underline hover:no-underline"
               phx-click="download_body"
               phx-value-record-id={@record_id}
               phx-value-type={@record_type}
             >
-              Download full content
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Download full content
+              </span>
             </button>
           </span>
         <% else %>
@@ -1252,9 +1338,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           phx-click="download_body"
           phx-value-record-id={@record_id}
           phx-value-type={@record_type}
-          class="text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+          class="inline-flex items-center text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
         >
-          Download
+          <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+          <span class="hidden sm:inline ml-1">
+            Download
+          </span>
         </button>
       </div>
     </div>
@@ -1530,12 +1619,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               📁 Binary content ({format_size(@body_size)}) - {@content_type}
               <span :if={@storage_type == :file} class="ml-2">
                 <button
-                  class="underline hover:no-underline"
+                  class="inline-flex items-center underline hover:no-underline"
                   phx-click="download_body"
                   phx-value-record-id={@record.id}
                   phx-value-type={@record_type}
                 >
-                  Download
+                  <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Download
+                  </span>
                 </button>
               </span>
             </div>
@@ -2978,7 +3070,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               phx-click="clear_rules_filters"
               disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
               class={[
-                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm",
+                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
                 if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
@@ -2986,7 +3078,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 )
               ]}
             >
-              Clear Filters
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Clear
+              </span>
             </button>
             <span
               :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
@@ -2998,12 +3093,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 flex items-center " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if Map.get(assigns, :paused, false) do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
+                <.icon name="hero-play" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Resume
+                </span>
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Pause
+                </span>
               <% end %>
             </button>
           </div>
@@ -3016,29 +3117,40 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
               <tr>
-                <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Timestamp
-                  <span class="text-[10px] text-gray-400 normal-case">
-                    ({get_timezone_abbreviation(@timezone)})
-                  </span>
-                </th>
-                <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Rule
-                </th>
-                <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Host
-                </th>
-                <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Method
-                </th>
-                <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Path
-                </th>
-                <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Status
-                </th>
-                <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Duration
+                <th colspan="7" class="p-0">
+                  <div class="flex items-center w-full">
+                    <%!-- Timestamp: show on sm+ --%>
+                    <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Timestamp
+                      <span class="text-[10px] text-gray-400 normal-case">
+                        ({get_timezone_abbreviation(@timezone)})
+                      </span>
+                    </div>
+                    <%!-- Rule: always visible, flexible --%>
+                    <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Rule
+                    </div>
+                    <%!-- Host: show on lg+ --%>
+                    <div class="hidden lg:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Host
+                    </div>
+                    <%!-- Method: hidden on smallest screens --%>
+                    <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Method
+                    </div>
+                    <%!-- Path: show on lg+, flexible --%>
+                    <div class="hidden lg:block flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Path
+                    </div>
+                    <%!-- Status: always visible --%>
+                    <div class="w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Status
+                    </div>
+                    <%!-- Duration: show on md+ --%>
+                    <div class="hidden md:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Duration
+                    </div>
+                  </div>
                 </th>
               </tr>
             </thead>
@@ -3063,32 +3175,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 ]}
               >
                 <td colspan="7" class="p-0">
-                  <!-- Main row content using table layout for perfect alignment -->
-                  <div class="main-row-content table table-fixed w-full cursor-pointer">
-                    <div class="table-cell w-48 px-6 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                  <!-- Main row content using flexbox for responsive alignment -->
+                  <div class="main-row-content flex items-center w-full cursor-pointer">
+                    <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                       {format_timestamp(execution.inserted_at, @timezone)}
                     </div>
-                    <div class="table-cell px-6 py-3 text-sm text-gray-900 dark:text-white align-middle">
+                    <div class="flex-1 min-w-0 px-6 py-3 text-sm text-gray-900 dark:text-white">
                       <div class="truncate">
                         <span class="font-medium" title={get_rule_name(execution)}>
                           {get_rule_name(execution)}
                         </span>
                       </div>
                     </div>
-                    <div class="table-cell w-48 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="hidden lg:block w-48 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white font-mono">
                       <div class="truncate">
                         {get_host_from_url(execution.original_url)}
                       </div>
                     </div>
-                    <div class="table-cell w-24 px-6 py-3 whitespace-nowrap align-middle">
+                    <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-3 whitespace-nowrap">
                       <.method_badge method={execution.method || "GET"} />
                     </div>
-                    <div class="table-cell px-6 py-3 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <div class="hidden lg:block flex-1 min-w-0 px-6 py-3 text-sm text-gray-900 dark:text-white font-mono">
                       <div class="truncate" title={get_path_from_url(execution.original_url)}>
                         {get_path_from_url(execution.original_url)}
                       </div>
                     </div>
-                    <div class="table-cell w-32 px-6 py-3 whitespace-nowrap align-middle">
+                    <div class="w-32 flex-shrink-0 px-6 py-3 whitespace-nowrap">
                       <span
                         :if={execution.success}
                         class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
@@ -3103,7 +3215,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
                       </span>
                     </div>
-                    <div class="table-cell w-24 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <div class="hidden md:block w-24 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                       <span :if={execution.execution_time_ms}>
                         {Float.round(execution.execution_time_ms, 2)}ms
                       </span>

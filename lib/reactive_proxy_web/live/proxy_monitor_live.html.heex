@@ -464,12 +464,18 @@
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
+                <.icon name="hero-play" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Resume
+                </span>
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Pause
+                </span>
               <% end %>
             </button>
           </:action>
@@ -477,9 +483,12 @@
             <button
               type="button"
               phx-click="refresh"
-              class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap"
+              class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center"
             >
-              <.icon name="hero-arrow-path" class="w-4 h-4 mr-1 inline" /> Refresh
+              <.icon name="hero-arrow-path" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Refresh
+              </span>
             </button>
           </:action>
         </.reactive_filter_action_bar>
@@ -807,7 +816,7 @@
               phx-click="clear_ws_session_filters"
               disabled={Map.get(assigns, :ws_session_active_filter_count, 0) == 0}
               class={[
-                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
                 if(Map.get(assigns, :ws_session_active_filter_count, 0) > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
@@ -815,7 +824,10 @@
                 )
               ]}
             >
-              Clear Filters
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Clear
+              </span>
             </button>
             <span
               :if={@paused && @pending_updates > 0}
@@ -827,12 +839,18 @@
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
+                <.icon name="hero-play" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Resume
+                </span>
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Pause
+                </span>
               <% end %>
             </button>
           </div>
@@ -845,29 +863,40 @@
           <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
               <tr>
-                <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Connected At
-                  <span class="text-[10px] text-gray-400 normal-case">
-                    ({get_timezone_abbreviation(@timezone)})
-                  </span>
-                </th>
-                <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider truncate overflow-hidden">
-                  URL
-                </th>
-                <th class="w-40 px-2 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Status
-                </th>
-                <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Upstream Host
-                </th>
-                <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Duration
-                </th>
-                <th class="w-40 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Messages
-                </th>
-                <th class="w-40 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Bytes
+                <th colspan="7" class="p-0">
+                  <div class="flex items-center w-full">
+                    <%!-- Connected At: show on sm+ --%>
+                    <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Connected At
+                      <span class="text-[10px] text-gray-400 normal-case">
+                        ({get_timezone_abbreviation(@timezone)})
+                      </span>
+                    </div>
+                    <%!-- URL: always visible, flexible --%>
+                    <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      URL
+                    </div>
+                    <%!-- Status: always visible --%>
+                    <div class="w-40 flex-shrink-0 px-2 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Status
+                    </div>
+                    <%!-- Upstream Host: show on lg+ --%>
+                    <div class="hidden lg:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Upstream Host
+                    </div>
+                    <%!-- Duration: show on md+ --%>
+                    <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Duration
+                    </div>
+                    <%!-- Messages: show on lg+ --%>
+                    <div class="hidden lg:block w-40 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Messages
+                    </div>
+                    <%!-- Bytes: show on xl+ --%>
+                    <div class="hidden xl:block w-40 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                      Bytes
+                    </div>
+                  </div>
                 </th>
               </tr>
             </thead>
@@ -887,23 +916,26 @@
                 ]}
               >
                 <td colspan="7" class="p-0">
-                  <!-- Main row content using table layout for perfect alignment -->
-                  <div class="main-row-content table table-fixed w-full cursor-pointer">
-                    <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 align-middle">
+                  <!-- Main row content using flexbox for proper alignment -->
+                  <div class="main-row-content flex items-center w-full cursor-pointer">
+                    <%!-- Connected At: show on sm+ --%>
+                    <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                       <%= if session.connected_at do %>
                         {format_timestamp(session.connected_at, @timezone)}
                       <% else %>
                         -
                       <% end %>
                     </div>
-                    <div class="table-cell px-6 py-4 text-sm text-gray-900 dark:text-white font-mono align-middle">
+                    <%!-- URL: always visible, flexible --%>
+                    <div class="flex-1 min-w-0 px-6 py-4 text-sm text-gray-900 dark:text-white font-mono">
                       <div class="truncate">
                         <span class="cursor-help" title={session.upstream_url}>
                           {strip_query_params(session.upstream_url)}
                         </span>
                       </div>
                     </div>
-                    <div class="table-cell w-40 px-6 py-4 whitespace-nowrap align-middle">
+                    <%!-- Status: always visible --%>
+                    <div class="w-40 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                       <div class="flex items-center gap-2">
                         <%!-- Pulsing dot indicator for active sessions --%>
                         <span
@@ -947,7 +979,8 @@
                         </span>
                       </div>
                     </div>
-                    <div class="table-cell w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <%!-- Upstream Host: show on lg+ --%>
+                    <div class="hidden lg:block w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                       <div
                         class="truncate"
                         title={"#{session.upstream_host}:#{session.upstream_port}"}
@@ -955,13 +988,16 @@
                         {session.upstream_host}:{session.upstream_port}
                       </div>
                     </div>
-                    <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <%!-- Duration: show on md+ --%>
+                    <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                       {format_duration(session)}
                     </div>
-                    <div class="table-cell w-40 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <%!-- Messages: show on lg+ --%>
+                    <div class="hidden lg:block w-40 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                       ↑ {session.messages_sent} ↓ {session.messages_received}
                     </div>
-                    <div class="table-cell w-40 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white align-middle">
+                    <%!-- Bytes: show on xl+ --%>
+                    <div class="hidden xl:block w-40 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                       ↑ {format_bytes(session.bytes_sent)} ↓ {format_bytes(session.bytes_received)}
                     </div>
                   </div>
@@ -1525,12 +1561,18 @@
               type="button"
               phx-click="toggle_pause"
               phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
+                <.icon name="hero-play" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Resume
+                </span>
               <% else %>
-                <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
+                <.icon name="hero-pause" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Pause
+                </span>
               <% end %>
             </button>
           </div>
@@ -1745,7 +1787,7 @@
                 phx-click="clear_error_filters"
                 disabled={@errors_active_filter_count == 0}
                 class={[
-                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap",
+                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap flex items-center",
                   if(@errors_active_filter_count > 0,
                     do: "bg-gray-600 text-white hover:bg-gray-700",
                     else:
@@ -1753,7 +1795,10 @@
                   )
                 ]}
               >
-                Clear Filters
+                <.icon name="hero-x-mark" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Clear
+                </span>
               </button>
               <span
                 :if={@errors_paused && @errors_pending_updates > 0}
@@ -1765,12 +1810,18 @@
                 type="button"
                 phx-click="toggle_errors_pause"
                 phx-disable-with="Processing..."
-                class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@errors_paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+                class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@errors_paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
               >
                 <%= if @errors_paused do %>
-                  <.icon name="hero-play" class="w-4 h-4 mr-1 inline" /> Resume
+                  <.icon name="hero-play" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Resume
+                  </span>
                 <% else %>
-                  <.icon name="hero-pause" class="w-4 h-4 mr-1 inline" /> Pause
+                  <.icon name="hero-pause" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Pause
+                  </span>
                 <% end %>
               </button>
             </div>

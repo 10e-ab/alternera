@@ -18,26 +18,36 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <th class="w-48 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Timestamp
-                <span class="text-[10px] text-gray-400 normal-case">
-                  ({get_timezone_abbreviation(@timezone)})
-                </span>
-              </th>
-              <th class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Direction
-              </th>
-              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Host
-              </th>
-              <th class="w-24 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Port
-              </th>
-              <th class="w-40 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Error Type
-              </th>
-              <th class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                Error Message
+              <th colspan="6" class="p-0">
+                <div class="flex items-center w-full">
+                  <%!-- Timestamp: show on sm+ --%>
+                  <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Timestamp
+                    <span class="text-[10px] text-gray-400 normal-case">
+                      ({get_timezone_abbreviation(@timezone)})
+                    </span>
+                  </div>
+                  <%!-- Direction: show on md+ --%>
+                  <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Direction
+                  </div>
+                  <%!-- Host: always visible --%>
+                  <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Host
+                  </div>
+                  <%!-- Port: show on md+ --%>
+                  <div class="hidden md:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Port
+                  </div>
+                  <%!-- Error Type: hidden on smallest screens --%>
+                  <div class="hidden sm:block w-40 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Error Type
+                  </div>
+                  <%!-- Error Message: always visible --%>
+                  <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Error Message
+                  </div>
+                </div>
               </th>
             </tr>
           </thead>
@@ -62,28 +72,28 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
             >
               <td colspan="6" class="p-0">
                 <%!-- Main Row Content (clickable) --%>
-                <div class="main-row-content flex items-center">
-                  <%!-- Timestamp --%>
-                  <div class="w-48 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100">
+                <div class="main-row-content flex items-center w-full">
+                  <%!-- Timestamp: show on sm+ --%>
+                  <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100">
                     {format_timestamp(error.occurred_at, @timezone)}
                   </div>
-                  <%!-- Direction --%>
-                  <div class="w-32 px-6 py-4 whitespace-nowrap">
+                  <%!-- Direction: show on md+ --%>
+                  <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                     <.direction_badge direction={error.error_direction} />
                   </div>
-                  <%!-- Host --%>
+                  <%!-- Host: always visible --%>
                   <div class="flex-1 min-w-0 px-6 py-4 text-sm text-gray-900 dark:text-gray-100 truncate">
                     <span class="font-mono">{error.host}</span>
                   </div>
-                  <%!-- Port --%>
-                  <div class="w-24 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-400">
+                  <%!-- Port: show on md+ --%>
+                  <div class="hidden md:block w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-400">
                     {error.port}
                   </div>
-                  <%!-- Error Type --%>
-                  <div class="w-40 px-6 py-4 whitespace-nowrap">
+                  <%!-- Error Type: hidden on smallest screens --%>
+                  <div class="hidden sm:block w-40 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                     <.error_type_badge type={error.error_type} />
                   </div>
-                  <%!-- Error Message --%>
+                  <%!-- Error Message: always visible --%>
                   <div class="flex-1 min-w-0 px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
                     <div class="line-clamp-2" title={error.error_message}>
                       {error.error_message}

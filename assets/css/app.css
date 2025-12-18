@@ -322,3 +322,12 @@
   color: #d2a8ff; /* Light purple for DOCTYPE (same as JSON booleans) */
   font-weight: 600;
 }
+
+/* Hide scrollbar but allow scrolling */
+.scrollbar-hide {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;  /* Chrome, Safari and Opera */
+}

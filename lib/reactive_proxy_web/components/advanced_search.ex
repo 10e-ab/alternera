@@ -297,7 +297,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     ~H"""
     <div
       class={[
-        "condition-row flex items-center gap-2 p-3 rounded-md border transition-colors cursor-move",
+        "condition-row flex flex-wrap items-center gap-2 p-3 rounded-md border transition-colors cursor-move",
         @enabled &&
           "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
         !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
@@ -308,7 +308,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     >
       <%!-- Drag handle --%>
       <div
-        class="drag-handle cursor-move text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+        class="drag-handle flex-shrink-0 cursor-move text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
         title="Drag to reorder or move to another group"
       >
         <svg
@@ -324,7 +324,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
       <%!-- Enable/disable checkbox --%>
       <label
-        class="flex items-center cursor-pointer"
+        class="flex-shrink-0 flex items-center cursor-pointer"
         title={if @enabled, do: "Disable this condition", else: "Enable this condition"}
       >
         <input
@@ -338,13 +338,17 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       </label>
 
       <%!-- Field selector --%>
-      <form phx-change="update_condition_field" phx-submit="prevent_submit">
+      <form
+        phx-change="update_condition_field"
+        phx-submit="prevent_submit"
+        class="flex-1 min-w-[120px] max-w-[180px]"
+      >
         <input type="hidden" name="path" value={@path} />
         <input type="hidden" name="index" value={@index} />
         <select
           name="field"
           size="1"
-          class="w-40 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-full h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
           <option
             :for={{field_key, field_info} <- QueryBuilder.supported_fields()}
@@ -358,13 +362,17 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
       <%!-- Operator selector (hidden if only one operator) --%>
       <%= if length(@available_operators) > 1 do %>
-        <form phx-change="update_condition_operator" phx-submit="prevent_submit">
+        <form
+          phx-change="update_condition_operator"
+          phx-submit="prevent_submit"
+          class="flex-1 min-w-[100px] max-w-[150px]"
+        >
           <input type="hidden" name="path" value={@path} />
           <input type="hidden" name="index" value={@index} />
           <select
             name="operator"
             size="1"
-            class="w-40 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             title={"Available operators: #{inspect(@available_operators)}"}
           >
             <option
@@ -381,24 +389,28 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <%!-- Value input --%>
       <%= if @field_type == :json and @operator in ["eq", "not_eq"] do %>
         <%!-- Two-field input for headers/query_params with eq/not_eq --%>
-        <form phx-change="update_condition_value" phx-submit="advanced_search">
+        <form
+          phx-change="update_condition_value"
+          phx-submit="advanced_search"
+          class="flex-1 min-w-[200px]"
+        >
           <input type="hidden" name="path" value={@path} />
           <input type="hidden" name="index" value={@index} />
-          <div class="flex gap-2 items-center">
+          <div class="flex flex-wrap gap-2 items-center">
             <input
               type="text"
               name="key"
               value={if is_map(@value), do: Map.get(@value, "key", ""), else: ""}
               placeholder="Key (optional)"
-              class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
-            <span class="text-gray-500 dark:text-gray-400">=</span>
+            <span class="flex-shrink-0 text-gray-500 dark:text-gray-400">=</span>
             <input
               type="text"
               name="value_field"
               value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
               placeholder="Value (optional)"
-              class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           </div>
         </form>
@@ -406,13 +418,17 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <%= if @field_type == :enum do %>
           <%= if @operator in ["in", "not_in"] do %>
             <%!-- Multi-select for 'in' and 'not_in' operators --%>
-            <form phx-change="update_condition_value" phx-submit="prevent_submit">
+            <form
+              phx-change="update_condition_value"
+              phx-submit="prevent_submit"
+              class="flex-1 min-w-[120px] max-w-[200px]"
+            >
               <input type="hidden" name="path" value={@path} />
               <input type="hidden" name="index" value={@index} />
               <select
                 name="value[]"
                 multiple
-                class="w-48 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                class="w-full rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
                 size="3"
               >
                 <option
@@ -426,13 +442,17 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             </form>
           <% else %>
             <%!-- Single-select for 'eq' and 'not_eq' operators --%>
-            <form phx-change="update_condition_value" phx-submit="prevent_submit">
+            <form
+              phx-change="update_condition_value"
+              phx-submit="prevent_submit"
+              class="flex-1 min-w-[120px] max-w-[200px]"
+            >
               <input type="hidden" name="path" value={@path} />
               <input type="hidden" name="index" value={@index} />
               <select
                 name="value"
                 size="1"
-                class="w-48 h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                class="w-full h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
               >
                 <option value="">Select...</option>
                 <option :for={val <- @enum_values} value={val} selected={val == @value}>
@@ -443,7 +463,11 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <% end %>
         <% else %>
           <%!-- Text/Number input --%>
-          <form phx-change="update_condition_value" phx-submit="advanced_search">
+          <form
+            phx-change="update_condition_value"
+            phx-submit="advanced_search"
+            class="flex-1 min-w-[120px]"
+          >
             <input type="hidden" name="path" value={@path} />
             <input type="hidden" name="index" value={@index} />
             <input
@@ -451,15 +475,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               name="value"
               value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
               placeholder={get_placeholder(@field_type, @operator)}
-              size={
-                max(
-                  20,
-                  String.length(
-                    if(is_map(@value), do: Map.get(@value, "value", ""), else: @value) || ""
-                  )
-                )
-              }
-              class="min-w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="w-full h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           </form>
         <% end %>
@@ -471,7 +487,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-click="remove_condition"
         phx-value-path={@path}
         phx-value-index={@index}
-        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
+        class="flex-shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
         title="Remove condition"
       >
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

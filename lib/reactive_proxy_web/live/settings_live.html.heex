@@ -149,7 +149,10 @@
               </div>
 
               <.reactive_button type="submit">
-                <.icon name="hero-key" class="w-4 h-4 mr-2" /> Change Password
+                <.icon name="hero-key" class="w-4 h-4" />
+                <span class="hidden sm:inline ml-1">
+                  Change Password
+                </span>
               </.reactive_button>
             </.form>
           </div>
@@ -167,7 +170,10 @@
               download="reactive-proxy-ca.crt"
               class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium"
             >
-              <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> Download Certificate
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Download Certificate
+              </span>
             </a>
           </div>
         </div>
@@ -180,7 +186,7 @@
           
 <!-- Create new API key -->
           <div class="mb-6">
-            <div class="flex gap-2">
+            <div class="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 phx-keyup="update_api_key_name"
@@ -193,8 +199,9 @@
                 type="button"
                 phx-click="create_api_key"
                 phx-value-name={@api_key_name}
+                class="w-full sm:w-auto"
               >
-                Generate New API Key
+                Create API Key
               </.reactive_button>
             </div>
           </div>
@@ -253,9 +260,9 @@
             <% else %>
               <div class="space-y-2">
                 <%= for key <- @api_keys do %>
-                  <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                    <div class="flex-1">
-                      <div class="flex items-center gap-2">
+                  <div class="flex items-start justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                    <div class="flex-1 min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
                         <span class="font-medium text-gray-900 dark:text-white">
                           {key.name || "Unnamed key"}
                         </span>
@@ -270,7 +277,7 @@
                         <% end %>
                       </div>
                       <%= if @show_api_keys do %>
-                        <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
+                        <code class="text-xs text-gray-600 dark:text-gray-400 font-mono break-all">
                           ID: {key.id}
                         </code>
                       <% end %>
@@ -282,7 +289,7 @@
                       phx-click="delete_api_key"
                       phx-value-id={key.id}
                       data-confirm="Are you sure you want to delete this API key?"
-                      class="ml-4 text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                      class="ml-4 flex-shrink-0 text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                     >
                       <.icon name="hero-trash" class="w-4 h-4" />
                     </button>
@@ -305,18 +312,18 @@
               Install these certificates in your browser or system trust store.
             </p>
             <%!-- Application CA Certificate --%>
-            <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-6 mb-4 bg-white dark:bg-gray-800">
-              <div class="flex items-start justify-between">
-                <div class="flex-1">
-                  <div class="flex items-center gap-2 mb-2">
+            <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 sm:p-6 mb-4 bg-white dark:bg-gray-800">
+              <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+                <div class="flex-1 min-w-0">
+                  <div class="flex flex-wrap items-center gap-2 mb-2">
                     <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
                       Application CA Certificate
                     </h3>
-                    <span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded">
+                    <span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded whitespace-nowrap">
                       Default
                     </span>
                     <%= if Enum.all?(@tenant_certificates, fn cert -> not cert.active end) do %>
-                      <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
+                      <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded whitespace-nowrap">
                         Currently Active
                       </span>
                     <% end %>
@@ -333,7 +340,7 @@
                       <div>
                         Valid Until: {Calendar.strftime(@app_ca_info.valid_until, "%Y-%m-%d")}
                       </div>
-                      <div class="font-mono">
+                      <div class="font-mono break-all">
                         Fingerprint: {String.slice(@app_ca_info.fingerprint, 0..31)}...
                       </div>
                     </div>
@@ -341,9 +348,12 @@
                 </div>
                 <a
                   href="/download-certificate"
-                  class="ml-4 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                  class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
                 >
-                  Download
+                  <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Download
+                  </span>
                 </a>
               </div>
             </div>
@@ -354,15 +364,15 @@
                   Tenant Certificates
                 </h3>
                 <%= for cert <- @tenant_certificates do %>
-                  <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-white dark:bg-gray-800">
-                    <div class="flex items-start justify-between">
-                      <div class="flex-1">
-                        <div class="flex items-center gap-2 mb-2">
+                  <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 sm:p-6 bg-white dark:bg-gray-800">
+                    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+                      <div class="flex-1 min-w-0">
+                        <div class="flex flex-wrap items-center gap-2 mb-2">
                           <h4 class="text-base font-semibold text-gray-900 dark:text-gray-100">
                             {cert.name}
                           </h4>
                           <%= if cert.active do %>
-                            <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
+                            <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded whitespace-nowrap">
                               Active
                             </span>
                           <% end %>
@@ -382,16 +392,19 @@
                               "%Y-%m-%d"
                             )}
                           </div>
-                          <div class="font-mono">
+                          <div class="font-mono break-all">
                             Fingerprint: {String.slice(cert.fingerprint, 0..31)}...
                           </div>
                         </div>
                       </div>
                       <a
                         href={~p"/api/certificates/tenant/#{cert.id}/download"}
-                        class="ml-4 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                        class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
                       >
-                        Download
+                        <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                        <span class="hidden sm:inline ml-1">
+                          Download
+                        </span>
                       </a>
                     </div>
                   </div>
@@ -438,9 +451,12 @@
                     </div>
                     <a
                       href={~p"/api/certificates/tenant/#{@current_tenant.id}/domain-bundle"}
-                      class="ml-4 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                      class="ml-4 inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
                     >
-                      Download Bundle
+                      <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                      <span class="hidden sm:inline ml-1">
+                        Download Bundle
+                      </span>
                     </a>
                   </div>
                 </div>

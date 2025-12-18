@@ -97,25 +97,17 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
           <span class="whitespace-nowrap">{render_slot(@left_content)}</span>
           <%= if @active_filter_count > 0 do %>
             <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
-              {@active_filter_count}
-              <span class="hidden sm:inline">
-                {if @active_filter_count == 1, do: "active filter", else: "active filters"}
-              </span>
-              <span class="sm:hidden">active</span>
+              {@active_filter_count}<span class="hidden sm:inline"> active</span>
             </span>
           <% end %>
         </div>
       <% end %>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center flex-wrap gap-2">
         <%!-- Active filter count badge (when no left content) --%>
         <%= if @left_content == [] && @active_filter_count > 0 do %>
           <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
-            {@active_filter_count}
-            <span class="hidden sm:inline">
-              {if @active_filter_count == 1, do: "active filter", else: "active filters"}
-            </span>
-            <span class="sm:hidden">active</span>
+            {@active_filter_count}<span class="hidden sm:inline"> active</span>
           </span>
         <% end %>
         <%!-- Pending updates badge --%>
@@ -132,7 +124,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
               phx-click={@clear_event}
               disabled={@active_filter_count == 0}
               class={[
-                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap",
+                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap flex items-center",
                 if(@active_filter_count > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
@@ -141,20 +133,50 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
               ]}
               title={@clear_label}
             >
-              <span class="sm:hidden">Clear</span>
-              <span class="hidden sm:inline">{@clear_label}</span>
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Clear
+              </span>
             </button>
           <% end %>
           <%= if @submit_label do %>
             <button
               type="submit"
-              phx-disable-with="Processing..."
-              class="px-4 py-2 min-w-[120px] bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap"
+              class={[
+                "py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center justify-center",
+                "phx-click-loading:opacity-75 phx-submit-loading:opacity-75",
+                if(@submit_icon, do: "px-3 sm:px-4 sm:min-w-[120px]", else: "px-4 min-w-[120px]")
+              ]}
             >
               <%= if @submit_icon do %>
-                <.icon name={@submit_icon} class="w-4 h-4 mr-1 inline" />
+                <%!-- Spinner shown during loading --%>
+                <svg
+                  class="hidden phx-click-loading:block phx-submit-loading:block animate-spin h-4 w-4 sm:mr-1"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    class="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    stroke-width="4"
+                  />
+                  <path
+                    class="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                  />
+                </svg>
+                <%!-- Icon hidden during loading --%>
+                <.icon
+                  name={@submit_icon}
+                  class="w-4 h-4 sm:mr-1 phx-click-loading:hidden phx-submit-loading:hidden"
+                />
               <% end %>
-              {@submit_label}
+              <span class={if(@submit_icon, do: "hidden sm:inline", else: "")}>{@submit_label}</span>
             </button>
           <% end %>
         <% end %>

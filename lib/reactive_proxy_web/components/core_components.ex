@@ -595,9 +595,9 @@ defmodule ReactiveProxyWeb.CoreComponents do
     <div
       id={@id}
       phx-hook="OverflowTabs"
-      class={["border-b border-gray-200 dark:border-gray-700 mb-6", @class]}
+      class={["relative border-b border-gray-200 dark:border-gray-700 mb-6", @class]}
     >
-      <nav data-tabs-nav class="-mb-px flex items-center gap-x-6">
+      <nav data-tabs-nav class="-mb-px flex items-center gap-x-3 sm:gap-x-6">
         <%!-- All tabs (JS will hide overflow ones) --%>
         <button
           :for={tab <- @tab}
@@ -616,20 +616,20 @@ defmodule ReactiveProxyWeb.CoreComponents do
         </button>
 
         <%!-- More dropdown (hidden by default, JS shows when needed) --%>
-        <div class="relative hidden" data-more-button>
+        <div class="sm:relative hidden flex-shrink-0" data-more-button>
           <button
             type="button"
             phx-click={JS.toggle_class("hidden", to: "##{@id}-dropdown")}
             class="whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm inline-flex items-center gap-1 border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
           >
-            <span data-more-label>More</span>
+            <span data-more-label class="hidden sm:inline">More</span>
             <.icon name="hero-chevron-down" class="w-4 h-4" />
           </button>
           <div
             id={"#{@id}-dropdown"}
             data-more-menu
             phx-click-away={JS.add_class("hidden", to: "##{@id}-dropdown")}
-            class="hidden absolute right-0 top-full mt-1 z-50 min-w-[200px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
+            class="hidden absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-1 z-50 sm:min-w-[200px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
           >
             <button
               :for={tab <- @tab}
@@ -729,17 +729,18 @@ defmodule ReactiveProxyWeb.CoreComponents do
     <div class={@class}>
       <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
-              <tr>
-                <th
+          <%!-- Flexbox-based table for responsive column hiding --%>
+          <div class="w-full min-w-0">
+            <%!-- Header row --%>
+            <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
+              <div class="flex items-center w-full">
+                <div
                   :for={col <- @col}
-                  scope="col"
                   class={[
                     "px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
                     col[:sortable] && @sort_event &&
                       "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
-                    col[:class]
+                    simple_table_col_class(col[:class])
                   ]}
                   phx-click={col[:sortable] && @sort_event && @sort_event}
                   phx-value-field={col[:sortable] && @sort_event && col[:field]}
@@ -763,42 +764,67 @@ defmodule ReactiveProxyWeb.CoreComponents do
                       />
                     <% end %>
                   </span>
-                </th>
-              </tr>
-            </thead>
-            <tbody
+                </div>
+              </div>
+            </div>
+            <%!-- Body rows --%>
+            <div
               id={@id}
               class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%= if @rows == [] do %>
-                <tr>
-                  <td
-                    colspan={length(@col)}
-                    class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                  >
-                    {@empty_message}
-                  </td>
-                </tr>
+                <div class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+                  {@empty_message}
+                </div>
               <% else %>
-                <tr :for={row <- @rows}>
-                  <td
+                <div
+                  :for={row <- @rows}
+                  class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                >
+                  <div
                     :for={col <- @col}
-                    class={["px-6 py-4 text-sm text-gray-900 dark:text-gray-100", col[:class]]}
+                    class={[
+                      "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                      simple_table_col_class(col[:class])
+                    ]}
                   >
                     <%= if col[:type] == "datetime" && col[:field] do %>
                       {format_table_datetime(Map.get(row, col[:field]), @timezone)}
                     <% else %>
                       {render_slot(col, row)}
                     <% end %>
-                  </td>
-                </tr>
+                  </div>
+                </div>
               <% end %>
-            </tbody>
-          </table>
+            </div>
+          </div>
         </div>
       </div>
     </div>
     """
+  end
+
+  # Helper to convert column class to flex-compatible classes
+  # Handles width classes and adds flex-shrink-0 for fixed columns
+  defp simple_table_col_class(nil), do: "flex-1 min-w-0"
+
+  defp simple_table_col_class(class) when is_binary(class) do
+    # Check if class has a width specification
+    has_width = String.contains?(class, "w-")
+
+    cond do
+      has_width ->
+        # Fixed width column - add flex-shrink-0 if not present
+        if String.contains?(class, "flex-shrink-0") do
+          class
+        else
+          "#{class} flex-shrink-0"
+        end
+
+      true ->
+        # No width - make it flexible
+        "#{class} flex-1 min-w-0"
+    end
   end
 
   # Sort indicator component for table headers

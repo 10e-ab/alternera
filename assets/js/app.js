@@ -1330,7 +1330,31 @@ const OverflowTabs = {
       if (!this.nav || !this.moreButton || this.tabs.length === 0) return;
     }
 
-    // Show all tabs first to measure them
+    const isMobile = window.innerWidth < 640;
+
+    // On mobile: show only active tab + dropdown with all tabs
+    if (isMobile) {
+      // Hide all tabs
+      this.tabs.forEach(tab => tab.classList.add('hidden'));
+
+      // Find and show only the active tab
+      const activeTab = this.tabs.find(tab =>
+        tab.classList.contains('border-blue-500') ||
+        tab.classList.contains('text-blue-600')
+      );
+      if (activeTab) {
+        activeTab.classList.remove('hidden');
+      }
+
+      // Show dropdown button (just chevron, label is hidden via CSS)
+      this.moreButton.classList.remove('hidden');
+
+      // Show all menu items in dropdown
+      this.menuTabs.forEach(tab => tab.classList.remove('hidden'));
+      return;
+    }
+
+    // Desktop: show all tabs first to measure them
     this.tabs.forEach(tab => tab.classList.remove('hidden'));
     this.moreButton.classList.add('hidden');
     this.menuTabs.forEach(tab => tab.classList.add('hidden'));
@@ -1340,9 +1364,13 @@ const OverflowTabs = {
     let usedWidth = 0;
     let overflowStartIndex = -1;
 
+    // Get actual gap from computed styles
+    const computedStyle = window.getComputedStyle(this.nav);
+    const gap = parseFloat(computedStyle.columnGap) || 12; // fallback to 12px
+
     // Calculate which tabs fit
     for (let i = 0; i < this.tabs.length; i++) {
-      const tabWidth = this.tabs[i].offsetWidth + 24; // 24px for gap (gap-x-6)
+      const tabWidth = this.tabs[i].offsetWidth + gap;
 
       if (usedWidth + tabWidth + moreButtonWidth > navWidth && i > 0) {
         overflowStartIndex = i;

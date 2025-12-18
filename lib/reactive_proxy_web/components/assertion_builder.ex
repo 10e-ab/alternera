@@ -267,82 +267,86 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       id={"assertion-#{@path}-#{@index}"}
     >
       <%!-- First row: Enable checkbox, Type selector, Operator selector, Remove button --%>
-      <div class="flex items-center gap-2">
-        <%!-- Enable/disable checkbox --%>
-        <label
-          class="flex items-center cursor-pointer"
-          title={if @enabled, do: "Disable this assertion", else: "Enable this assertion"}
-        >
-          <input
-            type="checkbox"
-            checked={@enabled}
-            phx-click="toggle_assertion_enabled"
+      <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+        <div class="flex items-center gap-2">
+          <%!-- Enable/disable checkbox --%>
+          <label
+            class="flex items-center cursor-pointer"
+            title={if @enabled, do: "Disable this assertion", else: "Enable this assertion"}
+          >
+            <input
+              type="checkbox"
+              checked={@enabled}
+              phx-click="toggle_assertion_enabled"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+          </label>
+
+          <%!-- Assertion type selector --%>
+          <select
+            id={"assertion-type-#{@path}-#{@index}"}
+            name={"assertion_type_#{@path}_#{@index}"}
+            phx-change="update_assertion_type"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-          />
-        </label>
-
-        <%!-- Assertion type selector --%>
-        <select
-          id={"assertion-type-#{@path}-#{@index}"}
-          name={"assertion_type_#{@path}_#{@index}"}
-          phx-change="update_assertion_type"
-          phx-value-path={@path}
-          phx-value-index={@index}
-          phx-target={@target}
-          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-        >
-          <option
-            :for={{label, value} <- @types}
-            value={value}
-            selected={@assertion_type == value}
+            class="flex-1 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           >
-            {label}
-          </option>
-        </select>
+            <option
+              :for={{label, value} <- @types}
+              value={value}
+              selected={@assertion_type == value}
+            >
+              {label}
+            </option>
+          </select>
+        </div>
 
-        <%!-- Operator selector --%>
-        <select
-          id={"assertion-operator-#{@path}-#{@index}"}
-          name={"assertion_operator_#{@path}_#{@index}"}
-          phx-change="update_assertion_operator"
-          phx-target={@target}
-          class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-        >
-          <option
-            :for={op <- @available_operators}
-            value={op}
-            selected={op == @operator}
+        <div class="flex items-center gap-2">
+          <%!-- Operator selector --%>
+          <select
+            id={"assertion-operator-#{@path}-#{@index}"}
+            name={"assertion_operator_#{@path}_#{@index}"}
+            phx-change="update_assertion_operator"
+            phx-target={@target}
+            class="flex-1 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           >
-            {format_operator_label(op)}
-          </option>
-        </select>
+            <option
+              :for={op <- @available_operators}
+              value={op}
+              selected={op == @operator}
+            >
+              {format_operator_label(op)}
+            </option>
+          </select>
 
-        <%!-- Remove button --%>
-        <button
-          type="button"
-          phx-click="remove_assertion"
-          phx-value-path={@path}
-          phx-value-index={@index}
-          phx-target={@target}
-          class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
-          title="Remove assertion"
-        >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
-        </button>
+          <%!-- Remove button --%>
+          <button
+            type="button"
+            phx-click="remove_assertion"
+            phx-value-path={@path}
+            phx-value-index={@index}
+            phx-target={@target}
+            class="flex-shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
+            title="Remove assertion"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <%!-- Second row: Type-specific value inputs --%>
-      <div class="flex items-center gap-2 ml-8">
+      <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:ml-8">
         <%= case @assertion_type do %>
           <% "response_time" -> %>
             <.response_time_inputs path={@path} index={@index} value={@value} target={@target} />
@@ -421,7 +425,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       </div>
 
       <%!-- Third row: Description --%>
-      <div class="ml-8">
+      <div class="sm:ml-8">
         <input
           type="text"
           name="description"
@@ -562,7 +566,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     assigns = assign(assigns, :datalist_id, "header-list-#{assigns.path}-#{assigns.index}")
 
     ~H"""
-    <div>
+    <div class="w-full">
       <%= if @operator in ["exists", "not_exists"] do %>
         <%!-- Just header name for exists/not_exists --%>
         <input
@@ -576,11 +580,11 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-full sm:max-w-[200px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
       <% else %>
         <%!-- Key = Value pattern for other operators --%>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <input
             type="text"
             name="header_name"
@@ -592,9 +596,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
-          <span class="text-gray-500 dark:text-gray-400">=</span>
+          <span class="hidden sm:block text-gray-500 dark:text-gray-400 flex-shrink-0">=</span>
           <input
             type="text"
             name="value"
@@ -604,7 +608,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-40 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
         </div>
       <% end %>

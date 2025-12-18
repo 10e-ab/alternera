@@ -93,7 +93,7 @@
             phx-click="clear_filters"
             disabled={@active_filter_count == 0}
             class={[
-              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
               if(@active_filter_count > 0,
                 do: "bg-gray-600 text-white hover:bg-gray-700",
                 else:
@@ -101,13 +101,19 @@
               )
             ]}
           >
-            Clear Filters
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">
+              Clear
+            </span>
           </button>
           <.link
             navigate={~p"/tests/new"}
             class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            New Test
+            <.icon name="hero-plus" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">
+              New Test
+            </span>
           </.link>
         </div>
       </div>
@@ -126,168 +132,167 @@
       <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
         <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
           <tr>
-            <th
-              class="min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-              phx-click="sort"
-              phx-value-field="name"
-              phx-value-direction={
-                if @sort_field == :name && @sort_direction == :asc, do: "desc", else: "asc"
-              }
-            >
-              <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                Name / Description
-                <span class="inline-flex items-center">
-                  <%= if @sort_field == :name do %>
-                    <%= if @sort_direction == :asc do %>
-                      <.icon
-                        name="hero-chevron-up"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% else %>
-                      <.icon
-                        name="hero-chevron-down"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% end %>
-                  <% else %>
-                    <.icon
-                      name="hero-chevron-up-down"
-                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-                    />
-                  <% end %>
-                </span>
-              </span>
-            </th>
-            <th
-              class="w-28 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-              phx-click="sort"
-              phx-value-field="type"
-              phx-value-direction={
-                if @sort_field == :type && @sort_direction == :asc, do: "desc", else: "asc"
-              }
-            >
-              <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                Type
-                <span class="inline-flex items-center">
-                  <%= if @sort_field == :type do %>
-                    <%= if @sort_direction == :asc do %>
-                      <.icon
-                        name="hero-chevron-up"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% else %>
-                      <.icon
-                        name="hero-chevron-down"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% end %>
-                  <% else %>
-                    <.icon
-                      name="hero-chevron-up-down"
-                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-                    />
-                  <% end %>
-                </span>
-              </span>
-            </th>
-            <th
-              class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-              phx-click="sort"
-              phx-value-field="priority"
-              phx-value-direction={
-                if @sort_field == :priority && @sort_direction == :asc, do: "desc", else: "asc"
-              }
-            >
-              <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                Priority
-                <span class="inline-flex items-center">
-                  <%= if @sort_field == :priority do %>
-                    <%= if @sort_direction == :asc do %>
-                      <.icon
-                        name="hero-chevron-up"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% else %>
-                      <.icon
-                        name="hero-chevron-down"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% end %>
-                  <% else %>
-                    <.icon
-                      name="hero-chevron-up-down"
-                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-                    />
-                  <% end %>
-                </span>
-              </span>
-            </th>
-            <th
-              class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-              phx-click="sort"
-              phx-value-field="match_count"
-              phx-value-direction={
-                if @sort_field == :match_count && @sort_direction == :asc, do: "desc", else: "asc"
-              }
-            >
-              <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                Matches
-                <span class="inline-flex items-center">
-                  <%= if @sort_field == :match_count do %>
-                    <%= if @sort_direction == :asc do %>
-                      <.icon
-                        name="hero-chevron-up"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% else %>
-                      <.icon
-                        name="hero-chevron-down"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% end %>
-                  <% else %>
-                    <.icon
-                      name="hero-chevron-up-down"
-                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-                    />
-                  <% end %>
-                </span>
-              </span>
-            </th>
-            <th
-              class="w-32 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-              phx-click="sort"
-              phx-value-field="enabled"
-              phx-value-direction={
-                if @sort_field == :enabled && @sort_direction == :asc, do: "desc", else: "asc"
-              }
-            >
-              <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                Status
-                <span class="inline-flex items-center">
-                  <%= if @sort_field == :enabled do %>
-                    <%= if @sort_direction == :asc do %>
-                      <.icon
-                        name="hero-chevron-up"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% else %>
-                      <.icon
-                        name="hero-chevron-down"
-                        class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                      />
-                    <% end %>
-                  <% else %>
-                    <.icon
-                      name="hero-chevron-up-down"
-                      class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-                    />
-                  <% end %>
-                </span>
-              </span>
-            </th>
-            <th class="w-28 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-              Actions
+            <th colspan="6" class="p-0">
+              <div class="flex items-center w-full">
+                <%!-- Name/Description: always visible, flexible --%>
+                <div
+                  class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-value-field="name"
+                  phx-value-direction={
+                    if @sort_field == :name && @sort_direction == :asc, do: "desc", else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Name / Description
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :name do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Type: hidden on smallest screens --%>
+                <div
+                  class="hidden sm:block w-28 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-value-field="type"
+                  phx-value-direction={
+                    if @sort_field == :type && @sort_direction == :asc, do: "desc", else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Type
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :type do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Priority: show on lg+ --%>
+                <div
+                  class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-value-field="priority"
+                  phx-value-direction={
+                    if @sort_field == :priority && @sort_direction == :asc,
+                      do: "desc",
+                      else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Priority
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :priority do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Matches: show on lg+ --%>
+                <div
+                  class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-value-field="match_count"
+                  phx-value-direction={
+                    if @sort_field == :match_count && @sort_direction == :asc,
+                      do: "desc",
+                      else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Matches
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :match_count do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Status: show on md+ --%>
+                <div
+                  class="hidden md:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-value-field="enabled"
+                  phx-value-direction={
+                    if @sort_field == :enabled && @sort_direction == :asc, do: "desc", else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Status
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :enabled do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Actions: always visible --%>
+                <div class="w-28 flex-shrink-0 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Actions
+                </div>
+              </div>
             </th>
           </tr>
         </thead>
@@ -312,9 +317,10 @@
             ]}
           >
             <td colspan="6" class="p-0">
-              <!-- Main row content using table layout for perfect alignment -->
-              <div class="main-row-content table table-fixed w-full cursor-pointer">
-                <div class="table-cell px-6 py-4 align-middle">
+              <!-- Main row content using flexbox for proper alignment -->
+              <div class="main-row-content flex items-center w-full cursor-pointer">
+                <%!-- Name/Description: always visible, flexible --%>
+                <div class="flex-1 min-w-0 px-6 py-4">
                   <% # Check if there are pending update candidates
                   has_pending_updates =
                     test.update_available &&
@@ -360,7 +366,8 @@
                     {test.description || ""}
                   </div>
                 </div>
-                <div class="table-cell w-28 px-6 py-4 whitespace-nowrap align-middle">
+                <%!-- Type: hidden on smallest screens --%>
+                <div class="hidden sm:block w-28 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                   <span class={[
                     "inline-flex justify-center px-2 py-1 text-xs font-semibold rounded-full w-16",
                     test.type == :mock &&
@@ -371,14 +378,17 @@
                     {String.capitalize(to_string(test.type))}
                   </span>
                 </div>
-                <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                <%!-- Priority: show on lg+ --%>
+                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
                   {test.priority}
                 </div>
-                <div class="table-cell w-32 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 align-middle">
+                <%!-- Matches: show on lg+ --%>
+                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
                   {test.match_count || 0}
                 </div>
+                <%!-- Status: show on md+ --%>
                 <div
-                  class="table-cell w-32 px-6 py-4 whitespace-nowrap align-middle"
+                  class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap"
                   data-no-expand
                 >
                   <button
@@ -395,8 +405,9 @@
                     {if test.enabled, do: "Enabled", else: "Disabled"}
                   </button>
                 </div>
+                <%!-- Actions: always visible --%>
                 <div
-                  class="table-cell w-28 px-6 py-4 whitespace-nowrap text-center text-sm font-medium align-middle"
+                  class="w-28 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
                   data-no-expand
                 >
                   <.link

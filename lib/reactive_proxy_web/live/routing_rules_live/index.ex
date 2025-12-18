@@ -1155,8 +1155,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4"
           >
             <div class="p-4">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center space-x-4">
+              <div class="flex flex-wrap items-center justify-between gap-y-3">
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <!-- Compile Button -->
                   <button
                     id="compile-rules-button"
@@ -1200,14 +1200,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   </button>
                   
     <!-- Version Selector and Actions -->
-                  <div class="flex items-center space-x-2">
-                    <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <label class="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap">
                       Version:
                     </label>
                     <form
                       phx-change="select_version"
                       id="version-selector-form"
-                      class="flex items-center space-x-2"
+                      class="flex flex-wrap items-center gap-2"
                     >
                       <select
                         name="version"
@@ -1274,7 +1274,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   </div>
                   
     <!-- Status Indicator and Compiler Options for Selected Version -->
-                  <div class="flex items-center space-x-2">
+                  <div class="flex flex-wrap items-center gap-2">
                     <%= cond do %>
                       <% @compiling -> %>
                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
@@ -1506,7 +1506,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     phx-click="clear_filters"
                     disabled={@active_filter_count == 0}
                     class={[
-                      "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+                      "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
                       if(@active_filter_count > 0,
                         do: "bg-gray-600 text-white hover:bg-gray-700",
                         else:
@@ -1514,13 +1514,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                       )
                     ]}
                   >
-                    Clear Filters
+                    <.icon name="hero-x-mark" class="w-4 h-4" />
+                    <span class="hidden sm:inline ml-1">
+                      Clear
+                    </span>
                   </button>
                   <.link
                     patch={~p"/routing-rules/new"}
                     class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    New Rule
+                    <.icon name="hero-plus" class="w-4 h-4" />
+                    <span class="hidden sm:inline ml-1">
+                      New Rule
+                    </span>
                   </.link>
                 </div>
               </div>
@@ -1542,10 +1548,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             sort_event="sort"
           >
             <:col :let={rule} label="Name / Description" field={:name} sortable={true}>
-              <div class="text-sm font-medium text-gray-900 dark:text-white">
+              <div class="text-sm font-medium text-gray-900 dark:text-white truncate">
                 {rule.name}
               </div>
-              <div :if={rule.description} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              <div
+                :if={rule.description}
+                class="text-xs text-gray-500 dark:text-gray-400 mt-1 truncate"
+              >
                 {rule.description}
               </div>
               <%!-- Configuration Override Badges --%>
@@ -1592,17 +1601,35 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 <% end %>
               </div>
             </:col>
-            <:col :let={rule} label="Pattern" field={:host_pattern} sortable={true}>
-              <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">
+            <:col
+              :let={rule}
+              label="Pattern"
+              field={:host_pattern}
+              sortable={true}
+              class="hidden lg:block"
+            >
+              <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded truncate block">
                 {rule.host_pattern}
               </code>
             </:col>
-            <:col :let={rule} label="Priority" field={:priority} sortable={true} class="w-32">
+            <:col
+              :let={rule}
+              label="Priority"
+              field={:priority}
+              sortable={true}
+              class="hidden sm:block w-24"
+            >
               <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
                 {rule.priority}
               </span>
             </:col>
-            <:col :let={rule} label="Status" field={:enabled} sortable={true} class="w-32">
+            <:col
+              :let={rule}
+              label="Status"
+              field={:enabled}
+              sortable={true}
+              class="hidden sm:block w-24"
+            >
               <.link
                 phx-click="toggle_enabled"
                 phx-value-rule_id={rule.id}
@@ -1619,7 +1646,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 {if rule.enabled, do: "Enabled", else: "Disabled"}
               </.link>
             </:col>
-            <:col :let={rule} label="Continue" field={:continue} sortable={true} class="w-32">
+            <:col
+              :let={rule}
+              label="Continue"
+              field={:continue}
+              sortable={true}
+              class="hidden md:block w-28"
+            >
               <%= if Map.get(rule, :continue, false) do %>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
                   <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
@@ -1630,7 +1663,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 </span>
               <% end %>
             </:col>
-            <:col :let={rule} label="Actions" class="w-32 text-right">
+            <:col :let={rule} label="Actions" class="w-28 text-right">
               <div class="flex items-center justify-end space-x-2">
                 <button
                   phx-click="test_rule"
@@ -1872,9 +1905,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   <button
                     type="button"
                     phx-click="close_compile_modal"
-                    class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-700 text-base font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm"
+                    class="mt-3 w-full inline-flex items-center justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-700 text-base font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm"
                   >
-                    Cancel
+                    <.icon name="hero-x-mark" class="w-4 h-4" />
+                    <span class="hidden sm:inline ml-1">
+                      Cancel
+                    </span>
                   </button>
                 </div>
               </div>

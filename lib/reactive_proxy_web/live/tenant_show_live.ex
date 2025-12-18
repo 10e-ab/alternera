@@ -1945,13 +1945,32 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp load_tenant_stats(socket, _tenant) do
-    # Load basic statistics (simplified for now)
+  defp load_tenant_stats(socket, tenant) do
+    # Count HTTP exchanges for this tenant
+    exchange_count =
+      try do
+        ReactiveProxy.Proxy.HttpExchange
+        |> Ash.Query.new()
+        |> Ash.count!(authorize?: false, tenant: tenant.id)
+      rescue
+        _ -> 0
+      end
+
+    # Count tests (mocks/asserts) for this tenant
+    mock_count =
+      try do
+        ReactiveProxy.Testing.Test
+        |> Ash.Query.new()
+        |> Ash.count!(authorize?: false, tenant: tenant.id)
+      rescue
+        _ -> 0
+      end
+
     stats = %{
-      member_count: 0,
-      proxy_user_count: 0,
-      exchange_count: 0,
-      mock_count: 0
+      member_count: length(socket.assigns[:members] || []),
+      proxy_user_count: length(socket.assigns[:proxy_users] || []),
+      exchange_count: exchange_count,
+      mock_count: mock_count
     }
 
     assign(socket, :stats, stats)
