@@ -6,7 +6,6 @@
 - [x] In Rules there is an error indicator next to the Compile button even if there is no error - Changed to "Last compile failed" for clarity
 - [x] Unify button colors, make all blue for "save" and confirm actions, red icon for inline delete actions, red background for major destructive buttons, gray for neutral actions
 - [x] Different colors on the Mock and Assert labels in the Tests page (Mock=purple, Assert=yellow)
-- [ ] Add separate forms for Assert and Mock when creating a new Test
 
 ### High Priority
 

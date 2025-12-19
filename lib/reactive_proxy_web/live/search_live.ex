@@ -1841,9 +1841,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp calculate_date_range(filters, timezone) do
     case filters["time_range"] do
       "custom" ->
-        # Use custom date range
-        from_date = parse_datetime(filters["date_from"], timezone)
-        to_date = parse_datetime(filters["date_to"], timezone)
+        # Use custom date range, default missing dates to now
+        now = DateTime.utc_now()
+        from_date = parse_datetime(filters["date_from"], timezone) || now
+        to_date = parse_datetime(filters["date_to"], timezone) || now
         {from_date, to_date}
 
       "" ->
