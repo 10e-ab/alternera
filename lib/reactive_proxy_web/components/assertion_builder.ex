@@ -227,8 +227,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :target, :any, required: true
   attr :assertion_types, :list, default: nil
   attr :exchange_data, :map, default: %{}
+  attr :evaluation_result, :map, default: nil
 
   def assertion_row(assigns) do
+    # Evaluate the assertion against exchange_data if available
+    evaluation_result = evaluate_assertion_live(assigns.assertion, assigns.exchange_data)
+
     assigns =
       assigns
       |> assign(:assertion_type, Map.get(assigns.assertion, "type", "response_time"))
@@ -237,6 +241,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       |> assign(:header_name, Map.get(assigns.assertion, "header_name", ""))
       |> assign(:description, Map.get(assigns.assertion, "description", ""))
       |> assign(:enabled, Map.get(assigns.assertion, "enabled", true))
+      |> assign(:evaluation_result, evaluation_result)
 
     # Get available operators for this assertion type
     operators = get_operators_for_type(assigns.assertion_type)
@@ -323,6 +328,49 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             </option>
           </select>
 
+          <%!-- Live evaluation indicator --%>
+          <div
+            :if={@evaluation_result != nil}
+            class={[
+              "flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium",
+              @evaluation_result.passed &&
+                "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+              !@evaluation_result.passed &&
+                "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+            ]}
+            title={
+              if @evaluation_result.passed,
+                do: "Assertion passes",
+                else: @evaluation_result[:reason] || "Assertion fails"
+            }
+          >
+            <svg
+              :if={@evaluation_result.passed}
+              class="w-3.5 h-3.5"
+              fill="currentColor"
+              viewBox="0 0 20 20"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                clip-rule="evenodd"
+              />
+            </svg>
+            <svg
+              :if={!@evaluation_result.passed}
+              class="w-3.5 h-3.5"
+              fill="currentColor"
+              viewBox="0 0 20 20"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                clip-rule="evenodd"
+              />
+            </svg>
+            <span>{if @evaluation_result.passed, do: "Pass", else: "Fail"}</span>
+          </div>
+
           <%!-- Remove button --%>
           <button
             type="button"
@@ -375,6 +423,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               operator={@operator}
               value={@value}
               normalize_json={Map.get(@assertion, "normalize_json", false)}
+              ignore_fields={Map.get(@assertion, "ignore_fields", "")}
               json_path={Map.get(@assertion, "path", "")}
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
@@ -398,6 +447,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               operator={@operator}
               value={@value}
               normalize_json={Map.get(@assertion, "normalize_json", false)}
+              ignore_fields={Map.get(@assertion, "ignore_fields", "")}
               json_path={Map.get(@assertion, "path", "")}
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
@@ -628,6 +678,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :operator, :string, required: true
   attr :value, :any, required: true
   attr :normalize_json, :boolean, default: false
+  attr :ignore_fields, :string, default: ""
   attr :json_path, :string, default: ""
   attr :schema, :any, default: nil
   attr :target, :any, required: true
@@ -648,6 +699,25 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             rows="4"
             class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
           >{@value}</textarea>
+          <div class="flex flex-col gap-1">
+            <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Ignore fields (optional)
+            </label>
+            <input
+              type="text"
+              name="ignore_fields"
+              value={@ignore_fields}
+              placeholder="$.timestamp, $.metadata.updated_at"
+              phx-blur="update_assertion_ignore_fields"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="w-full h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+            />
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              Comma-separated JSONPath expressions for fields to exclude (e.g., $.timestamp, $.items[*].id)
+            </p>
+          </div>
           <label class="flex items-center gap-2">
             <input
               type="checkbox"
@@ -665,17 +735,16 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           </label>
         </div>
       <% @operator == "contains" -> %>
-        <input
-          type="text"
+        <textarea
           name="value"
-          value={@value}
-          placeholder="success"
           phx-blur="update_assertion_value"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-96 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-        />
+          placeholder="text to search for"
+          rows="3"
+          class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+        >{@value}</textarea>
       <% @operator == "json_path_equals" -> %>
         <div class="flex items-center gap-2">
           <input
@@ -879,4 +948,38 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp get_header_value_placeholder("contains"), do: "json"
   defp get_header_value_placeholder("matches_regex"), do: "application/(json|xml)"
   defp get_header_value_placeholder(_), do: "value"
+
+  # Live evaluation of assertions against exchange data
+  defp evaluate_assertion_live(assertion, exchange_data) when is_map(exchange_data) do
+    # Only evaluate if we have exchange data to compare against
+    if map_size(exchange_data) == 0 do
+      nil
+    else
+      # Build request and response maps from exchange_data
+      request = %{
+        method: Map.get(exchange_data, :method, ""),
+        headers: Map.get(exchange_data, :request_headers, %{}),
+        body: Map.get(exchange_data, :request_body, "")
+      }
+
+      response = %{
+        status: Map.get(exchange_data, :status_code),
+        headers: Map.get(exchange_data, :response_headers, %{}),
+        response_text_body: Map.get(exchange_data, :response_body, ""),
+        response_time_ms: Map.get(exchange_data, :response_time_ms, 0)
+      }
+
+      # Call the evaluator
+      alias ReactiveProxy.Testing.Assertions.Evaluator
+
+      case Evaluator.evaluate_single_assertion(assertion, request, response) do
+        {:ok, result} -> %{passed: true, details: result}
+        {:error, result} -> %{passed: false, details: result, reason: Map.get(result, :reason)}
+      end
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp evaluate_assertion_live(_, _), do: nil
 end

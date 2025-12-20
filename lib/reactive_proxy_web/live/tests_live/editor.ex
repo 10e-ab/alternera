@@ -2288,6 +2288,34 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
+  def handle_event(
+        "update_assertion_ignore_fields",
+        %{"path" => path, "index" => index_str, "value" => ignore_fields},
+        socket
+      ) do
+    # Update ignore_fields for response_body equals operator
+    index = String.to_integer(index_str)
+    test = socket.assigns.test
+
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
+    current_assertions = Map.get(group, "assertions", [])
+    assertion = Enum.at(current_assertions, index)
+    updated_assertion = Map.put(assertion, "ignore_fields", ignore_fields)
+    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+    updated_group = Map.put(group, "assertions", updated_assertions_list)
+
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
+
+    Process.put({__MODULE__, :local_test}, updated_test)
+
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
   @impl true
   def handle_event("toggle_ignore_rules", _params, socket) do
     {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}

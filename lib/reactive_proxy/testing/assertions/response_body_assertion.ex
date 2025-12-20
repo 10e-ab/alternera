@@ -72,6 +72,25 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   response body and expected value are parsed as JSON and re-encoded with
   consistent formatting (sorted keys, no extra whitespace). This prevents
   false negatives due to formatting differences.
+
+  ## Ignore Fields
+
+  When comparing JSON with the `equals` operator and `normalize_json` is true,
+  you can specify `ignore_fields` to exclude dynamic fields (like timestamps)
+  from comparison. Fields are specified as JSONPath expressions:
+
+      %{
+        "type" => "response_body",
+        "operator" => "equals",
+        "value" => "{\"user\": \"john\", \"timestamp\": \"...\"}",
+        "normalize_json" => true,
+        "ignore_fields" => "$.timestamp, $.metadata.updated_at"
+      }
+
+  Supported patterns:
+  - `$.field` - Ignore a top-level field
+  - `$.parent.child` - Ignore a nested field
+  - `$.items[*].id` - Ignore a field in all array elements
   """
 
   require Logger
@@ -133,10 +152,13 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   defp evaluate_equals(actual_body, config) do
     expected = Map.get(config, "value")
     normalize_json = Map.get(config, "normalize_json", false)
+    ignore_fields = Map.get(config, "ignore_fields", "")
+    has_ignore_fields = ignore_fields != "" and ignore_fields != nil
 
     cond do
-      normalize_json ->
-        evaluate_equals_with_json_normalization(actual_body, expected)
+      # If we have ignore_fields, we must parse JSON to remove them
+      normalize_json or has_ignore_fields ->
+        evaluate_equals_with_json_comparison(actual_body, expected, ignore_fields, normalize_json)
 
       actual_body == expected ->
         {:ok, %{actual: actual_body, expected: expected, passed: true}}
@@ -146,23 +168,125 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
     end
   end
 
-  defp evaluate_equals_with_json_normalization(actual_body, expected) do
-    with {:ok, normalized_actual} <- normalize_json(actual_body),
-         {:ok, normalized_expected} <- normalize_json(expected) do
-      if normalized_actual == normalized_expected do
+  defp evaluate_equals_with_json_comparison(actual_body, expected, ignore_fields, normalize_json) do
+    with {:ok, actual_parsed} <- parse_json(actual_body),
+         {:ok, expected_parsed} <- parse_json(expected) do
+      # Remove ignored fields from both parsed JSON objects
+      {actual_filtered, expected_filtered} =
+        if ignore_fields != "" and ignore_fields != nil do
+          paths = parse_ignore_fields(ignore_fields)
+          {remove_paths(actual_parsed, paths), remove_paths(expected_parsed, paths)}
+        else
+          {actual_parsed, expected_parsed}
+        end
+
+      # Compare - either normalized (re-encoded) or direct map comparison
+      {match?, comparison_method} =
+        if normalize_json do
+          # Re-encode to normalize key ordering and whitespace
+          with {:ok, normalized_actual} <- encode_json(actual_filtered),
+               {:ok, normalized_expected} <- encode_json(expected_filtered) do
+            {normalized_actual == normalized_expected, :normalized}
+          else
+            _ -> {false, :error}
+          end
+        else
+          # Direct map comparison (works for ignore_fields without normalization)
+          {actual_filtered == expected_filtered, :direct}
+        end
+
+      if match? do
         {:ok,
          %{
            actual: actual_body,
            expected: expected,
            passed: true,
-           normalized: true
+           normalized: normalize_json,
+           ignored_fields: if(ignore_fields != "", do: ignore_fields, else: nil)
          }}
       else
-        {:error, "Response body JSON does not match expected JSON (after normalization)"}
+        error_msg =
+          if comparison_method == :error do
+            "Failed to encode JSON for comparison"
+          else
+            "Response body JSON does not match expected JSON"
+          end
+
+        {:error, error_msg}
       end
     else
       {:error, :invalid_json} ->
-        {:error, "Failed to parse JSON for normalization (actual or expected is not valid JSON)"}
+        {:error, "Failed to parse JSON (actual or expected is not valid JSON)"}
+    end
+  end
+
+  # Parse comma-separated ignore_fields string into list of path segments
+  defp parse_ignore_fields(ignore_fields) when is_binary(ignore_fields) do
+    ignore_fields
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(&parse_json_path/1)
+  end
+
+  defp parse_ignore_fields(_), do: []
+
+  # Parse a JSONPath like "$.user.email" or "$.items[*].id" into path segments
+  defp parse_json_path(path) do
+    path
+    |> String.trim_leading("$.")
+    |> String.trim_leading("$")
+    |> String.split(".")
+    |> Enum.map(fn segment ->
+      # Handle array wildcard notation like "items[*]"
+      case Regex.run(~r/^(.+)\[\*\]$/, segment) do
+        [_, array_name] -> {:array_wildcard, array_name}
+        nil -> segment
+      end
+    end)
+  end
+
+  # Remove paths from a JSON structure
+  defp remove_paths(json, paths) do
+    Enum.reduce(paths, json, fn path_segments, acc ->
+      remove_path(acc, path_segments)
+    end)
+  end
+
+  # Remove a single path from JSON
+  defp remove_path(json, []) when is_map(json), do: json
+  defp remove_path(json, []) when is_list(json), do: json
+
+  defp remove_path(json, [segment | rest]) when is_map(json) do
+    case segment do
+      {:array_wildcard, array_name} ->
+        case Map.get(json, array_name) do
+          list when is_list(list) ->
+            updated_list = Enum.map(list, &remove_path(&1, rest))
+            Map.put(json, array_name, updated_list)
+
+          _ ->
+            json
+        end
+
+      key when is_binary(key) ->
+        if rest == [] do
+          Map.delete(json, key)
+        else
+          case Map.get(json, key) do
+            nil -> json
+            nested -> Map.put(json, key, remove_path(nested, rest))
+          end
+        end
+    end
+  end
+
+  defp remove_path(json, _path), do: json
+
+  defp encode_json(data) do
+    case Jason.encode(data, pretty: false) do
+      {:ok, encoded} -> {:ok, encoded}
+      {:error, _} -> {:error, :invalid_json}
     end
   end
 
@@ -334,22 +458,6 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
     # Try to get text body first, then binary body
     Map.get(response, :response_text_body) || Map.get(response, :response_binary_body)
   end
-
-  defp normalize_json(json_string) when is_binary(json_string) do
-    case Jason.decode(json_string) do
-      {:ok, decoded} ->
-        # Re-encode with consistent formatting (sorted keys)
-        case Jason.encode(decoded, pretty: false) do
-          {:ok, normalized} -> {:ok, normalized}
-          {:error, _} -> {:error, :invalid_json}
-        end
-
-      {:error, _} ->
-        {:error, :invalid_json}
-    end
-  end
-
-  defp normalize_json(_), do: {:error, :invalid_json}
 
   defp parse_json(json_string) when is_binary(json_string) do
     case Jason.decode(json_string) do
