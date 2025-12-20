@@ -10,5 +10,7 @@ defmodule ReactiveProxy.Testing do
     resource ReactiveProxy.Testing.Test
     resource ReactiveProxy.Testing.TestExecution
     resource ReactiveProxy.Testing.TestUpdateCandidate
+    resource ReactiveProxy.Testing.Scenario
+    resource ReactiveProxy.Testing.ScenarioExecution
   end
 end

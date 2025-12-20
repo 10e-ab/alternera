@@ -15,7 +15,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   @tabs [
     %{id: "mocks", label: "Mocks", filter: :mock},
     %{id: "spies", label: "Spies", filter: :spy},
-    %{id: "probes", label: "Probes", filter: :probe}
+    %{id: "probes", label: "Probes", filter: :probe},
+    %{id: "scenarios", label: "Scenarios", filter: :scenario}
   ]
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -303,6 +304,11 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Build new URL and push patch
     current_uri = build_current_uri(url_params)
     {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  def handle_event("select_tab", %{"tab" => "scenarios"}, socket) do
+    # Redirect to scenarios page
+    {:noreply, push_navigate(socket, to: ~p"/scenarios")}
   end
 
   def handle_event("select_tab", %{"tab" => tab_id}, socket) do

@@ -1,0 +1,413 @@
+defmodule ReactiveProxy.Testing.ScenarioExecutor do
+  @moduledoc """
+  Executes scenarios by orchestrating test steps.
+
+  Handles:
+  - Enabling/disabling mocks
+  - Running request tests
+  - Verifying assert triggers
+  - Wait delays
+  - Result aggregation
+  - Cleanup on completion (always disables mocks that were enabled)
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Testing.{Scenario, ScenarioExecution, Test, ProbeExecutor, TestExecution}
+
+  @doc """
+  Executes a scenario and records the results.
+
+  Options:
+  - :triggered_by - :manual (default), :scheduled, :webhook, :api
+  - :actor - the actor performing the operation
+  """
+  def execute(%Scenario{} = scenario, tenant_id, opts \\ []) do
+    triggered_by = Keyword.get(opts, :triggered_by, :manual)
+    actor = Keyword.get(opts, :actor)
+
+    Logger.info("[ScenarioExecutor] Executing scenario #{scenario.id} (#{scenario.name})")
+
+    started_at = DateTime.utc_now()
+    start_time = System.monotonic_time(:millisecond)
+
+    # Use process dictionary to track enabled mocks for cleanup
+    Process.put(:scenario_enabled_mocks, [])
+
+    try do
+      do_execute(scenario, tenant_id, triggered_by, actor, started_at, start_time)
+    after
+      # Cleanup: disable any mocks we enabled
+      enabled_mocks = Process.get(:scenario_enabled_mocks, [])
+      cleanup_enabled_mocks(enabled_mocks, tenant_id, actor)
+      Process.delete(:scenario_enabled_mocks)
+    end
+  end
+
+  defp do_execute(scenario, tenant_id, triggered_by, actor, started_at, start_time) do
+    # Sort steps by order
+    steps = Enum.sort_by(scenario.steps, & &1["order"])
+
+    # Execute each step
+    {step_results, final_status} =
+      execute_steps(steps, tenant_id, actor, scenario.failure_mode, [], started_at)
+
+    # Calculate metrics
+    completed_at = DateTime.utc_now()
+    duration_ms = System.monotonic_time(:millisecond) - start_time
+
+    steps_passed = Enum.count(step_results, &(&1.result == :success))
+    steps_failed = Enum.count(step_results, &(&1.result in [:failure, :error]))
+    steps_skipped = Enum.count(step_results, &(&1.result == :skipped))
+
+    execution_result = determine_execution_result(final_status, steps_passed, steps_failed)
+
+    failure_reason =
+      case execution_result do
+        :success -> nil
+        :partial_success -> "Some steps failed but execution continued"
+        _ -> find_first_failure_reason(step_results)
+      end
+
+    # Create execution record
+    execution_attrs = %{
+      tenant_id: tenant_id,
+      scenario_id: scenario.id,
+      execution_result: execution_result,
+      triggered_by: triggered_by,
+      started_at: started_at,
+      completed_at: completed_at,
+      duration_ms: duration_ms,
+      step_results: step_results,
+      steps_total: length(steps),
+      steps_passed: steps_passed,
+      steps_failed: steps_failed,
+      steps_skipped: steps_skipped,
+      failure_reason: failure_reason
+    }
+
+    case Ash.create(ScenarioExecution, execution_attrs, tenant: tenant_id, authorize?: false) do
+      {:ok, execution} ->
+        Logger.info("[ScenarioExecutor] Scenario #{scenario.id} completed: #{execution_result}")
+        update_scenario_execution_status(scenario, execution_result, completed_at, actor)
+        {:ok, execution}
+
+      {:error, error} ->
+        Logger.error("[ScenarioExecutor] Failed to create execution record: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp execute_steps(steps, tenant_id, actor, failure_mode, _enabled_mocks, scenario_started_at) do
+    initial_state = {[], :success}
+
+    Enum.reduce_while(steps, initial_state, fn step, {results, status} ->
+      step_start = DateTime.utc_now()
+      step_start_mono = System.monotonic_time(:millisecond)
+
+      step_result = execute_step(step, tenant_id, actor, scenario_started_at)
+
+      step_end = DateTime.utc_now()
+      step_duration = System.monotonic_time(:millisecond) - step_start_mono
+
+      result_entry = %{
+        step_order: step["order"],
+        step_type: step["step_type"],
+        step_name: step["name"],
+        test_id: step["test_id"],
+        result: step_result.result,
+        started_at: step_start,
+        completed_at: step_end,
+        duration_ms: step_duration,
+        details: step_result.details,
+        error_message: step_result.error_message
+      }
+
+      new_results = results ++ [result_entry]
+
+      # Determine if we should continue
+      should_stop =
+        step_result.result in [:failure, :error] and
+          not step_continue_on_failure?(step, failure_mode)
+
+      if should_stop do
+        # Mark remaining steps as skipped
+        remaining_steps = Enum.filter(steps, &(&1["order"] > step["order"]))
+
+        skipped_results =
+          Enum.map(remaining_steps, fn s ->
+            %{
+              step_order: s["order"],
+              step_type: s["step_type"],
+              step_name: s["name"],
+              test_id: s["test_id"],
+              result: :skipped,
+              started_at: nil,
+              completed_at: nil,
+              duration_ms: 0,
+              details: %{},
+              error_message: nil
+            }
+          end)
+
+        {:halt, {new_results ++ skipped_results, :stopped}}
+      else
+        new_status =
+          if step_result.result in [:failure, :error], do: :partial_failure, else: status
+
+        {:cont, {new_results, new_status}}
+      end
+    end)
+  end
+
+  defp execute_step(
+         %{"step_type" => "enable_mock", "test_id" => test_id},
+         tenant_id,
+         actor,
+         _scenario_started_at
+       ) do
+    Logger.debug("[ScenarioExecutor] Enabling mock #{test_id}")
+
+    case enable_mock(test_id, tenant_id, actor) do
+      {:ok, previous_state} ->
+        # Track enabled mock in process dictionary for cleanup
+        enabled_mocks = Process.get(:scenario_enabled_mocks, [])
+        Process.put(:scenario_enabled_mocks, [test_id | enabled_mocks])
+        %{result: :success, details: %{previous_state: previous_state}, error_message: nil}
+
+      {:error, reason} ->
+        Logger.error("[ScenarioExecutor] Failed to enable mock #{test_id}: #{reason}")
+        %{result: :error, details: %{}, error_message: reason}
+    end
+  end
+
+  defp execute_step(
+         %{"step_type" => "disable_mock", "test_id" => test_id},
+         tenant_id,
+         actor,
+         _scenario_started_at
+       ) do
+    Logger.debug("[ScenarioExecutor] Disabling mock #{test_id}")
+
+    case disable_mock(test_id, tenant_id, actor) do
+      {:ok, previous_state} ->
+        # Remove from tracked mocks since we explicitly disabled it
+        enabled_mocks = Process.get(:scenario_enabled_mocks, [])
+        Process.put(:scenario_enabled_mocks, List.delete(enabled_mocks, test_id))
+        %{result: :success, details: %{previous_state: previous_state}, error_message: nil}
+
+      {:error, reason} ->
+        Logger.error("[ScenarioExecutor] Failed to disable mock #{test_id}: #{reason}")
+        %{result: :error, details: %{}, error_message: reason}
+    end
+  end
+
+  defp execute_step(
+         %{"step_type" => "run_request", "test_id" => test_id},
+         tenant_id,
+         actor,
+         _scenario_started_at
+       ) do
+    Logger.debug("[ScenarioExecutor] Running request test #{test_id}")
+
+    case run_request_test(test_id, tenant_id, actor) do
+      {:ok, execution} ->
+        details = %{
+          execution_id: execution.id,
+          response_time_ms: execution.response_time_ms,
+          assertion_results: execution.assertion_results
+        }
+
+        result = if execution.execution_result == :success, do: :success, else: :failure
+        %{result: result, details: details, error_message: execution.failure_reason}
+
+      {:error, reason} ->
+        Logger.error(
+          "[ScenarioExecutor] Failed to run request test #{test_id}: #{inspect(reason)}"
+        )
+
+        %{result: :error, details: %{}, error_message: inspect(reason)}
+    end
+  end
+
+  defp execute_step(
+         %{"step_type" => "verify_assert", "test_id" => test_id} = step,
+         tenant_id,
+         _actor,
+         scenario_started_at
+       ) do
+    Logger.debug("[ScenarioExecutor] Verifying assert #{test_id}")
+
+    min_count = get_in(step, ["config", "min_count"]) || 1
+
+    case verify_assert_triggered(test_id, tenant_id, scenario_started_at) do
+      {:ok, count} when count >= min_count ->
+        %{
+          result: :success,
+          details: %{trigger_count: count, min_count: min_count},
+          error_message: nil
+        }
+
+      {:ok, count} ->
+        %{
+          result: :failure,
+          details: %{trigger_count: count, min_count: min_count},
+          error_message: "Assert was triggered #{count} times, expected at least #{min_count}"
+        }
+
+      {:error, reason} ->
+        Logger.error("[ScenarioExecutor] Failed to verify assert #{test_id}: #{reason}")
+        %{result: :error, details: %{}, error_message: reason}
+    end
+  end
+
+  defp execute_step(
+         %{"step_type" => "wait_ms", "config" => %{"duration_ms" => duration}},
+         _tenant_id,
+         _actor,
+         _scenario_started_at
+       )
+       when is_integer(duration) and duration > 0 do
+    Logger.debug("[ScenarioExecutor] Waiting #{duration}ms")
+    Process.sleep(duration)
+    %{result: :success, details: %{waited_ms: duration}, error_message: nil}
+  end
+
+  defp execute_step(%{"step_type" => "wait_ms"} = step, _tenant_id, _actor, _scenario_started_at) do
+    Logger.error("[ScenarioExecutor] Invalid wait_ms step: #{inspect(step)}")
+    %{result: :error, details: %{}, error_message: "Invalid duration_ms configuration"}
+  end
+
+  defp execute_step(step, _tenant_id, _actor, _scenario_started_at) do
+    Logger.error("[ScenarioExecutor] Unknown step type: #{inspect(step)}")
+    %{result: :error, details: %{}, error_message: "Unknown step type: #{step["step_type"]}"}
+  end
+
+  # Helper functions
+
+  defp enable_mock(test_id, tenant_id, actor) do
+    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+      {:ok, test} ->
+        previous_state = test.enabled
+
+        case Ash.update(test, %{enabled: true},
+               actor: actor,
+               tenant: tenant_id,
+               authorize?: false
+             ) do
+          {:ok, _} -> {:ok, previous_state}
+          {:error, e} -> {:error, "Failed to enable: #{inspect(e)}"}
+        end
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        {:error, "Mock not found"}
+
+      {:error, e} ->
+        {:error, "Failed to load mock: #{inspect(e)}"}
+    end
+  end
+
+  defp disable_mock(test_id, tenant_id, actor) do
+    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+      {:ok, test} ->
+        previous_state = test.enabled
+
+        case Ash.update(test, %{enabled: false},
+               actor: actor,
+               tenant: tenant_id,
+               authorize?: false
+             ) do
+          {:ok, _} -> {:ok, previous_state}
+          {:error, e} -> {:error, "Failed to disable: #{inspect(e)}"}
+        end
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        {:error, "Mock not found"}
+
+      {:error, e} ->
+        {:error, "Failed to load mock: #{inspect(e)}"}
+    end
+  end
+
+  defp run_request_test(test_id, tenant_id, actor) do
+    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+      {:ok, test} when test.type == :probe ->
+        ProbeExecutor.execute(test, tenant_id, triggered_by: :manual, actor: actor)
+
+      {:ok, test} ->
+        {:error, "Test #{test_id} is not a request test (type: #{test.type})"}
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        {:error, "Request test not found"}
+
+      {:error, e} ->
+        {:error, "Failed to load test: #{inspect(e)}"}
+    end
+  end
+
+  defp verify_assert_triggered(test_id, tenant_id, since) do
+    import Ash.Query
+
+    query =
+      TestExecution
+      |> filter(test_id == ^test_id and inserted_at >= ^since)
+      |> filter(execution_type == :assert)
+
+    case Ash.count(query, tenant: tenant_id, authorize?: false) do
+      {:ok, count} -> {:ok, count}
+      {:error, e} -> {:error, inspect(e)}
+    end
+  end
+
+  defp cleanup_enabled_mocks(enabled_mocks, tenant_id, actor) do
+    Enum.each(enabled_mocks, fn test_id ->
+      Logger.debug("[ScenarioExecutor] Cleanup: disabling mock #{test_id}")
+
+      case disable_mock(test_id, tenant_id, actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("[ScenarioExecutor] Cleanup failed for mock #{test_id}: #{reason}")
+      end
+    end)
+  end
+
+  defp step_continue_on_failure?(step, scenario_failure_mode) do
+    # Step-level override takes precedence
+    case step["continue_on_failure"] do
+      true -> true
+      false -> false
+      nil -> scenario_failure_mode == :continue_all_steps
+    end
+  end
+
+  defp determine_execution_result(:stopped, _passed, _failed), do: :failure
+  defp determine_execution_result(:partial_failure, _passed, _failed), do: :partial_success
+  defp determine_execution_result(:success, _passed, 0), do: :success
+  defp determine_execution_result(:success, _passed, _failed), do: :partial_success
+
+  defp find_first_failure_reason(step_results) do
+    step_results
+    |> Enum.find(&(&1.result in [:failure, :error]))
+    |> case do
+      nil -> nil
+      step -> step.error_message || "Step #{step.step_order} (#{step.step_type}) failed"
+    end
+  end
+
+  defp update_scenario_execution_status(scenario, execution_result, completed_at, actor) do
+    case Ash.update(
+           scenario,
+           %{last_executed_at: completed_at, last_execution_status: execution_result},
+           actor: actor,
+           authorize?: false
+         ) do
+      {:ok, _} ->
+        :ok
+
+      {:error, e} ->
+        Logger.error("[ScenarioExecutor] Failed to update scenario status: #{inspect(e)}")
+    end
+  end
+end

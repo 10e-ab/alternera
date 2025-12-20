@@ -87,6 +87,11 @@ defmodule ReactiveProxyWeb.Router do
       live "/tests", TestsLive, :index
       live "/tests/new", TestsLive, :new
       live "/tests/:id/edit", TestsLive, :edit
+
+      # Scenarios
+      live "/scenarios", ScenariosLive, :index
+      live "/scenarios/new", ScenariosLive, :new
+      live "/scenarios/:id/edit", ScenariosLive, :edit
     end
   end
 
@@ -106,6 +111,14 @@ defmodule ReactiveProxyWeb.Router do
         :delete_test,
         :list_test_executions,
         :create_test_from_exchange,
+        # Scenario tools
+        :list_scenarios,
+        :get_scenario,
+        :create_scenario,
+        :update_scenario,
+        :delete_scenario,
+        :run_scenario,
+        :list_scenario_executions,
         # Routing rules tools
         :list_rules,
         :get_rule,
@@ -126,6 +139,13 @@ defmodule ReactiveProxyWeb.Router do
       default_model_expand_depth: 4
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
+  end
+
+  # Webhook routes (no authentication required, uses token-based auth)
+  scope "/api/webhooks", ReactiveProxyWeb do
+    pipe_through [:api]
+
+    post "/scenarios/:token", WebhookController, :trigger_scenario
   end
 
   scope "/api" do
