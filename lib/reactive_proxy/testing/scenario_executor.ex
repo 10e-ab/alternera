@@ -169,15 +169,24 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     Logger.debug("[ScenarioExecutor] Enabling mock #{test_id}")
 
     case enable_mock(test_id, tenant_id, actor) do
-      {:ok, previous_state} ->
+      {:ok, previous_state, test_info} ->
         # Track enabled mock in process dictionary for cleanup
         enabled_mocks = Process.get(:scenario_enabled_mocks, [])
         Process.put(:scenario_enabled_mocks, [test_id | enabled_mocks])
-        %{result: :success, details: %{previous_state: previous_state}, error_message: nil}
+
+        %{
+          result: :success,
+          details: %{
+            previous_state: previous_state,
+            test_name: test_info.name,
+            test_id: test_id
+          },
+          error_message: nil
+        }
 
       {:error, reason} ->
         Logger.error("[ScenarioExecutor] Failed to enable mock #{test_id}: #{reason}")
-        %{result: :error, details: %{}, error_message: reason}
+        %{result: :error, details: %{test_id: test_id}, error_message: reason}
     end
   end
 
@@ -190,15 +199,24 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     Logger.debug("[ScenarioExecutor] Disabling mock #{test_id}")
 
     case disable_mock(test_id, tenant_id, actor) do
-      {:ok, previous_state} ->
+      {:ok, previous_state, test_info} ->
         # Remove from tracked mocks since we explicitly disabled it
         enabled_mocks = Process.get(:scenario_enabled_mocks, [])
         Process.put(:scenario_enabled_mocks, List.delete(enabled_mocks, test_id))
-        %{result: :success, details: %{previous_state: previous_state}, error_message: nil}
+
+        %{
+          result: :success,
+          details: %{
+            previous_state: previous_state,
+            test_name: test_info.name,
+            test_id: test_id
+          },
+          error_message: nil
+        }
 
       {:error, reason} ->
         Logger.error("[ScenarioExecutor] Failed to disable mock #{test_id}: #{reason}")
-        %{result: :error, details: %{}, error_message: reason}
+        %{result: :error, details: %{test_id: test_id}, error_message: reason}
     end
   end
 
@@ -211,11 +229,43 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     Logger.debug("[ScenarioExecutor] Running request test #{test_id}")
 
     case run_request_test(test_id, tenant_id, actor) do
-      {:ok, execution} ->
+      {:ok, execution, test_info} ->
+        # Extract response info from request_snapshot (which actually contains response data)
+        snapshot = execution.request_snapshot || %{}
+        status_code = snapshot["status_code"] || extract_status_code_from_assertions(execution.assertion_results)
+
+        # Load HTTP exchange to get actual request headers and query params
+        {actual_request_headers, actual_query_params} =
+          case execution.http_exchange_id do
+            nil -> {test_info.request_headers, test_info.query_params}
+            exchange_id ->
+              case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id, tenant: tenant_id, authorize?: false) do
+                {:ok, exchange} ->
+                  {exchange.request_headers || test_info.request_headers,
+                   exchange.query_params || test_info.query_params}
+                _ ->
+                  {test_info.request_headers, test_info.query_params}
+              end
+          end
+
         details = %{
           execution_id: execution.id,
           response_time_ms: execution.response_time_ms,
-          assertion_results: execution.assertion_results
+          assertion_results: execution.assertion_results,
+          # Include test info for display
+          test_name: test_info.name,
+          target_url: test_info.target_url,
+          request_method: test_info.request_method,
+          # Request info from actual execution (or test template as fallback)
+          request_headers: actual_request_headers,
+          query_params: actual_query_params,
+          request_body: test_info.request_body,
+          # Include response info from actual execution
+          status_code: status_code,
+          response_headers: snapshot["headers"],
+          response_body: snapshot["body_preview"],
+          # Link to recorded exchange
+          http_exchange_id: execution.http_exchange_id
         }
 
         result = if execution.execution_result == :success, do: :success, else: :failure
@@ -289,13 +339,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
       {:ok, test} ->
         previous_state = test.enabled
+        test_info = %{name: test.name}
 
         case Ash.update(test, %{enabled: true},
                actor: actor,
                tenant: tenant_id,
                authorize?: false
              ) do
-          {:ok, _} -> {:ok, previous_state}
+          {:ok, _} -> {:ok, previous_state, test_info}
           {:error, e} -> {:error, "Failed to enable: #{inspect(e)}"}
         end
 
@@ -311,13 +362,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
       {:ok, test} ->
         previous_state = test.enabled
+        test_info = %{name: test.name}
 
         case Ash.update(test, %{enabled: false},
                actor: actor,
                tenant: tenant_id,
                authorize?: false
              ) do
-          {:ok, _} -> {:ok, previous_state}
+          {:ok, _} -> {:ok, previous_state, test_info}
           {:error, e} -> {:error, "Failed to disable: #{inspect(e)}"}
         end
 
@@ -332,7 +384,19 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   defp run_request_test(test_id, tenant_id, actor) do
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
       {:ok, test} when test.type == :probe ->
-        ProbeExecutor.execute(test, tenant_id, triggered_by: :manual, actor: actor)
+        test_info = %{
+          name: test.name,
+          target_url: test.target_url,
+          request_method: test.target_method,
+          request_body: test.request_text_body,
+          request_headers: test.request_headers,
+          query_params: test.query_params
+        }
+
+        case ProbeExecutor.execute(test, tenant_id, triggered_by: :manual, actor: actor) do
+          {:ok, execution} -> {:ok, execution, test_info}
+          {:error, reason} -> {:error, reason}
+        end
 
       {:ok, test} ->
         {:error, "Test #{test_id} is not a request test (type: #{test.type})"}
@@ -364,7 +428,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       Logger.debug("[ScenarioExecutor] Cleanup: disabling mock #{test_id}")
 
       case disable_mock(test_id, tenant_id, actor) do
-        {:ok, _} ->
+        {:ok, _, _} ->
           :ok
 
         {:error, reason} ->
@@ -410,4 +474,18 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         Logger.error("[ScenarioExecutor] Failed to update scenario status: #{inspect(e)}")
     end
   end
+
+  # Extract status code from assertion results if there's a status_code assertion
+  defp extract_status_code_from_assertions(nil), do: nil
+
+  defp extract_status_code_from_assertions(%{"assertions" => assertions}) when is_list(assertions) do
+    assertions
+    |> Enum.find(fn a -> a["assertion_type"] == "status_code" end)
+    |> case do
+      %{"details" => %{"actual" => actual}} when is_integer(actual) -> actual
+      _ -> nil
+    end
+  end
+
+  defp extract_status_code_from_assertions(_), do: nil
 end

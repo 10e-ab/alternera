@@ -1239,6 +1239,35 @@ const CopyContent = {
 // Unified CopyContent hook is used for all copy functionality
 // Old ClipboardHook and CopyBodyContentHook have been removed
 
+// Sortable Hook for drag and drop reordering of scenario steps
+const SortableSteps = {
+  mounted() {
+    const hook = this;
+
+    new Sortable(this.el, {
+      animation: 150,
+      delay: 100,
+      handle: '.step-drag-handle',
+      draggable: '.step-row',
+      ghostClass: 'opacity-50',
+      dragClass: 'opacity-75',
+      forceFallback: true,
+
+      onEnd: function(evt) {
+        const oldIndex = evt.oldIndex;
+        const newIndex = evt.newIndex;
+
+        if (oldIndex !== newIndex) {
+          hook.pushEvent("reorder_step", {
+            from_index: oldIndex,
+            to_index: newIndex
+          });
+        }
+      }
+    });
+  }
+};
+
 // Sortable Hook for drag and drop reordering of conditions in advanced search
 const SortableConditions = {
   mounted() {
@@ -1713,6 +1742,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Modal: ModalHook,
     Dropdown: Dropdown,
     SortableConditions: SortableConditions,
+    SortableSteps: SortableSteps,
     PrettifyJson: PrettifyJson,
     TimelineChart: TimelineChart,
     OverflowTabs: OverflowTabs,

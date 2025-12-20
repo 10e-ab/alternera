@@ -102,33 +102,44 @@
   <%!-- Scenarios Table --%>
   <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
     <div class="overflow-x-auto">
-      <table class="w-full divide-y divide-gray-200 dark:divide-gray-700">
+      <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
         <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
           <tr>
-            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-              Name
-            </th>
-            <th class="hidden sm:table-cell px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider w-24">
-              Steps
-            </th>
-            <th class="hidden md:table-cell px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider w-32">
-              Failure Mode
-            </th>
-            <th class="hidden lg:table-cell px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider w-32">
-              Last Run
-            </th>
-            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider w-24">
-              Status
-            </th>
-            <th class="px-6 py-4 text-right text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider w-48">
-              Actions
+            <th colspan="6" class="p-0">
+              <div class="flex items-center w-full">
+                <%!-- Name: always visible, flexible --%>
+                <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Name
+                </div>
+                <%!-- Steps: show on sm+ --%>
+                <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Steps
+                </div>
+                <%!-- Failure Mode: show on md+ --%>
+                <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Failure Mode
+                </div>
+                <%!-- Last Run: show on lg+ --%>
+                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Last Run
+                </div>
+                <%!-- Status: always visible --%>
+                <div class="w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Status
+                </div>
+                <%!-- Actions: always visible --%>
+                <div class="w-36 flex-shrink-0 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Actions
+                </div>
+              </div>
             </th>
           </tr>
         </thead>
         <tbody
           id="scenarios"
           phx-update="stream"
-          class="divide-y divide-gray-200 dark:divide-gray-700"
+          phx-hook="RowExpander"
+          class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
         >
           <tr class="hidden only:table-row">
             <td colspan="6" class="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
@@ -148,210 +159,261 @@
           <tr
             :for={{dom_id, scenario} <- @streams.scenarios}
             id={dom_id}
+            data-row-id={scenario.id}
             class={[
-              "hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors",
-              MapSet.member?(@expanded_rows, scenario.id) && "bg-gray-50 dark:bg-gray-700/30"
+              "group transition-all duration-150",
+              if(MapSet.member?(@expanded_rows, to_string(scenario.id)),
+                do:
+                  "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
+                else:
+                  "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+              )
             ]}
           >
-            <td class="px-6 py-4">
-              <div class="flex items-center">
-                <button
-                  type="button"
-                  phx-click="toggle_expand"
-                  phx-value-scenario-id={scenario.id}
-                  class="mr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                >
-                  <.icon
-                    name={
-                      if MapSet.member?(@expanded_rows, scenario.id),
-                        do: "hero-chevron-down",
-                        else: "hero-chevron-right"
-                    }
-                    class="w-4 h-4"
-                  />
-                </button>
-                <div>
-                  <div class="font-medium text-gray-900 dark:text-white">
-                    {scenario.name}
+            <td colspan="6" class="p-0">
+              <%!-- Main row content using flexbox --%>
+              <div class="main-row-content flex items-center w-full cursor-pointer">
+                <%!-- Name/Description column --%>
+                <div class="flex-1 min-w-0 px-6 py-4">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <div
+                      class="text-sm font-medium text-gray-900 dark:text-white truncate"
+                      title={scenario.name}
+                    >
+                      {scenario.name}
+                    </div>
+                    <%= if scenario.schedule_enabled do %>
+                      <span
+                        class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                        title={"Scheduled: #{scenario.cron_schedule}"}
+                      >
+                        <.icon name="hero-clock" class="w-3 h-3 mr-0.5" />Scheduled
+                      </span>
+                    <% end %>
+                    <%= if scenario.webhook_enabled do %>
+                      <span
+                        class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                        title="Webhook enabled"
+                      >
+                        <.icon name="hero-link" class="w-3 h-3 mr-0.5" />Webhook
+                      </span>
+                    <% end %>
                   </div>
-                  <div
-                    :if={scenario.description}
-                    class="text-sm text-gray-500 dark:text-gray-400 truncate max-w-xs"
-                  >
-                    {scenario.description}
-                  </div>
-                  <%!-- Schedule indicator --%>
-                  <div
-                    :if={scenario.schedule_enabled}
-                    class="mt-1 flex items-center text-xs text-purple-600 dark:text-purple-400"
-                  >
-                    <.icon name="hero-clock" class="w-3 h-3 mr-1" />
-                    {scenario.cron_schedule}
-                  </div>
-                  <%!-- Webhook indicator --%>
-                  <div
-                    :if={scenario.webhook_enabled}
-                    class="mt-1 flex items-center text-xs text-green-600 dark:text-green-400"
-                  >
-                    <.icon name="hero-link" class="w-3 h-3 mr-1" /> Webhook enabled
+                  <div class="text-sm text-gray-500 dark:text-gray-400 truncate">
+                    {scenario.description || ""}
                   </div>
                 </div>
-              </div>
-            </td>
-            <td class="hidden sm:table-cell px-6 py-4 text-gray-500 dark:text-gray-400">
-              <span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-full bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
-                {length(scenario.steps || [])} steps
-              </span>
-            </td>
-            <td class="hidden md:table-cell px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
-              {failure_mode_label(scenario.failure_mode)}
-            </td>
-            <td class="hidden lg:table-cell px-6 py-4">
-              <%= if scenario.last_executed_at do %>
-                <div class="text-sm text-gray-500 dark:text-gray-400">
-                  {Calendar.strftime(scenario.last_executed_at, "%Y-%m-%d %H:%M")}
+
+                <%!-- Steps column --%>
+                <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                  <span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-full bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
+                    {length(scenario.steps || [])} steps
+                  </span>
                 </div>
-                <div class={["text-xs", execution_result_color(scenario.last_execution_status)]}>
-                  {scenario.last_execution_status}
+
+                <%!-- Failure Mode column --%>
+                <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                  {failure_mode_label(scenario.failure_mode)}
                 </div>
-              <% else %>
-                <span class="text-sm text-gray-400 dark:text-gray-500">Never</span>
-              <% end %>
-            </td>
-            <td class="px-6 py-4">
-              <button
-                type="button"
-                phx-click="toggle_enabled"
-                phx-value-scenario-id={scenario.id}
-                class={[
-                  "inline-flex items-center px-2 py-1 text-xs font-medium rounded-full transition-colors",
-                  if(scenario.enabled,
-                    do:
-                      "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400 hover:bg-green-200",
-                    else:
-                      "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400 hover:bg-gray-200"
-                  )
-                ]}
-              >
-                {if scenario.enabled, do: "Enabled", else: "Disabled"}
-              </button>
-            </td>
-            <td class="px-6 py-4 text-right">
-              <div class="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  phx-click="run_scenario"
-                  phx-value-scenario-id={scenario.id}
-                  disabled={!scenario.enabled}
-                  title="Run scenario"
-                  class={[
-                    "p-2 rounded-md transition-colors",
-                    if(scenario.enabled,
-                      do: "text-green-600 hover:bg-green-100 dark:hover:bg-green-900/30",
-                      else: "text-gray-400 cursor-not-allowed"
-                    )
-                  ]}
-                >
-                  <.icon name="hero-play" class="w-5 h-5" />
-                </button>
-                <.link
-                  navigate={~p"/scenarios/#{scenario.id}/edit"}
-                  title="Edit scenario"
-                  class="p-2 text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded-md transition-colors"
-                >
-                  <.icon name="hero-pencil" class="w-5 h-5" />
-                </.link>
-                <button
-                  type="button"
-                  phx-click="delete_scenario"
-                  phx-value-scenario-id={scenario.id}
-                  data-confirm="Are you sure you want to delete this scenario?"
-                  title="Delete scenario"
-                  class="p-2 text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-md transition-colors"
-                >
-                  <.icon name="hero-trash" class="w-5 h-5" />
-                </button>
-              </div>
-            </td>
-          </tr>
-          <%!-- Expanded row with steps and executions --%>
-          <tr
-            :for={{dom_id, scenario} <- @streams.scenarios}
-            :if={MapSet.member?(@expanded_rows, scenario.id)}
-            id={"#{dom_id}-expanded"}
-            class="bg-gray-50 dark:bg-gray-700/30"
-          >
-            <td colspan="6" class="px-6 py-4">
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <%!-- Steps --%>
-                <div>
-                  <h4 class="text-sm font-semibold text-gray-900 dark:text-white mb-3">
-                    Steps ({length(scenario.steps || [])})
-                  </h4>
-                  <%= if length(scenario.steps || []) > 0 do %>
-                    <div class="space-y-2">
-                      <%= for step <- Enum.sort_by(scenario.steps || [], & &1["order"]) do %>
-                        <div class="flex items-center gap-3 p-2 bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-600">
-                          <span class="text-xs text-gray-400 font-mono w-6">
-                            #{step["order"]}
-                          </span>
-                          <span class={[
-                            "text-xs px-2 py-0.5 rounded-full font-medium",
-                            step_type_color(step["step_type"])
-                          ]}>
-                            {format_step_type(step["step_type"])}
-                          </span>
-                          <span class="text-sm text-gray-700 dark:text-gray-300 truncate flex-1">
-                            {step["name"] || step["test_id"] || "Unnamed step"}
-                          </span>
-                          <%= if step["step_type"] == "wait_ms" do %>
-                            <span class="text-xs text-gray-500">
-                              {get_in(step, ["config", "duration_ms"]) || 0}ms
-                            </span>
-                          <% end %>
-                        </div>
-                      <% end %>
+
+                <%!-- Last Run column --%>
+                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
+                  <%= if scenario.last_executed_at do %>
+                    <div class="text-sm text-gray-500 dark:text-gray-400">
+                      {Calendar.strftime(scenario.last_executed_at, "%Y-%m-%d %H:%M")}
+                    </div>
+                    <div class={[
+                      "text-xs",
+                      execution_result_color(scenario.last_execution_status)
+                    ]}>
+                      {scenario.last_execution_status}
                     </div>
                   <% else %>
-                    <p class="text-sm text-gray-500 dark:text-gray-400">No steps defined</p>
+                    <span class="text-sm text-gray-400 dark:text-gray-500">Never</span>
                   <% end %>
                 </div>
 
-                <%!-- Recent Executions --%>
-                <div>
-                  <h4 class="text-sm font-semibold text-gray-900 dark:text-white mb-3">
-                    Recent Executions
-                  </h4>
-                  <%= if Map.get(@scenario_executions, scenario.id, []) != [] do %>
-                    <div class="space-y-2">
-                      <%= for execution <- Map.get(@scenario_executions, scenario.id, []) do %>
-                        <div class="flex items-center justify-between p-2 bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-600">
-                          <div class="flex items-center gap-3">
-                            <span class={[
-                              "text-sm font-medium",
-                              execution_result_color(execution.execution_result)
-                            ]}>
-                              {execution.execution_result}
-                            </span>
-                            <span class="text-xs text-gray-500 dark:text-gray-400">
-                              {execution.triggered_by}
-                            </span>
-                          </div>
-                          <div class="text-right">
-                            <div class="text-xs text-gray-500 dark:text-gray-400">
-                              {Calendar.strftime(execution.started_at, "%Y-%m-%d %H:%M:%S")}
+                <%!-- Status column --%>
+                <div class="w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap" data-no-expand>
+                  <button
+                    phx-click="toggle_enabled"
+                    phx-value-scenario-id={scenario.id}
+                    class={[
+                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
+                      scenario.enabled &&
+                        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                      !scenario.enabled &&
+                        "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                    ]}
+                  >
+                    {if scenario.enabled, do: "Enabled", else: "Disabled"}
+                  </button>
+                </div>
+
+                <%!-- Actions column --%>
+                <div
+                  class="w-36 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
+                  data-no-expand
+                >
+                  <button
+                    phx-click="run_scenario"
+                    phx-value-scenario-id={scenario.id}
+                    disabled={!scenario.enabled}
+                    class={[
+                      "mr-3",
+                      if(scenario.enabled,
+                        do:
+                          "text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300",
+                        else: "text-gray-400 cursor-not-allowed"
+                      )
+                    ]}
+                    title="Run this scenario now"
+                  >
+                    <.icon name="hero-play" class="h-4 w-4" />
+                  </button>
+                  <.link
+                    navigate={~p"/scenarios/#{scenario.id}/edit"}
+                    class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
+                  >
+                    <.icon name="hero-pencil" class="h-4 w-4" />
+                  </.link>
+                  <button
+                    phx-click="delete_scenario"
+                    phx-value-scenario-id={scenario.id}
+                    data-confirm="Are you sure you want to delete this scenario?"
+                    class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                  >
+                    <.icon name="hero-trash" class="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <%!-- Expanded details section --%>
+              <div
+                class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
+                style={"display: #{if MapSet.member?(@expanded_rows, to_string(scenario.id)), do: "block", else: "none"};"}
+              >
+                <%!-- Collapse header --%>
+                <div class="flex items-center mb-4">
+                  <button
+                    type="button"
+                    class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                    title="Collapse details"
+                    aria-label="Collapse row details"
+                  >
+                    <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                    <span class="hidden sm:inline">Collapse</span>
+                  </button>
+                  <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                    Scenario Details
+                  </h3>
+                </div>
+
+                <%!-- Details grid --%>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <%!-- Steps --%>
+                  <div>
+                    <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                      Steps ({length(scenario.steps || [])})
+                    </h4>
+                    <%= if length(scenario.steps || []) > 0 do %>
+                      <div class="space-y-2">
+                        <%= for step <- Enum.sort_by(scenario.steps || [], & &1["order"]) do %>
+                          <% test_info = get_test_info(@scenario_tests, step["test_id"]) %>
+                          <div class={[
+                            "p-2 bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600",
+                            if(Map.get(step, "enabled", true) == false,
+                              do: "opacity-50",
+                              else: ""
+                            )
+                          ]}>
+                            <div class="flex items-center gap-3">
+                              <span class="text-xs text-gray-400 font-mono w-6">
+                                #{step["order"]}
+                              </span>
+                              <span class={[
+                                "text-xs px-2 py-0.5 rounded-full font-medium",
+                                step_type_color(step["step_type"])
+                              ]}>
+                                {format_step_type(step["step_type"])}
+                              </span>
+                              <span class="text-sm text-gray-700 dark:text-gray-300 truncate flex-1">
+                                {step["name"] || test_info[:name] || "Unnamed step"}
+                              </span>
+                              <%= if step["step_type"] == "wait_ms" do %>
+                                <span class="text-xs text-gray-500">
+                                  {get_in(step, ["config", "duration_ms"]) || 0}ms
+                                </span>
+                              <% end %>
+                              <%= if Map.get(step, "enabled", true) == false do %>
+                                <span class="text-xs text-gray-400">(disabled)</span>
+                              <% end %>
                             </div>
-                            <div class="text-xs text-gray-400">
-                              {execution.steps_passed}/{execution.steps_total} passed
-                              · {execution.duration_ms}ms
-                            </div>
+                            <%= if test_info[:url] do %>
+                              <div class="mt-1 ml-8 text-xs text-gray-500 dark:text-gray-400 truncate font-mono">
+                                {test_info[:url]}
+                              </div>
+                            <% end %>
                           </div>
-                        </div>
-                      <% end %>
-                    </div>
-                  <% else %>
-                    <p class="text-sm text-gray-500 dark:text-gray-400">No executions yet</p>
-                  <% end %>
+                        <% end %>
+                      </div>
+                    <% else %>
+                      <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+                        No steps defined
+                      </p>
+                    <% end %>
+                  </div>
+
+                  <%!-- Recent Executions --%>
+                  <div>
+                    <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                      Recent Executions
+                    </h4>
+                    <%= if Map.get(@scenario_executions, to_string(scenario.id), []) != [] do %>
+                      <div class="space-y-2">
+                        <%= for execution <- Map.get(@scenario_executions, to_string(scenario.id), []) do %>
+                          <button
+                            type="button"
+                            data-no-expand
+                            phx-click="show_execution_details"
+                            phx-value-execution-id={execution.id}
+                            class="w-full flex items-center justify-between p-2 bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer text-left"
+                          >
+                            <div class="flex items-center gap-3">
+                              <span class={[
+                                "text-sm font-medium",
+                                execution_result_color(execution.execution_result)
+                              ]}>
+                                {execution.execution_result}
+                              </span>
+                              <span class="text-xs text-gray-500 dark:text-gray-400">
+                                {execution.triggered_by}
+                              </span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                              <div class="text-right">
+                                <div class="text-xs text-gray-500 dark:text-gray-400">
+                                  {Calendar.strftime(execution.started_at, "%Y-%m-%d %H:%M:%S")}
+                                </div>
+                                <div class="text-xs text-gray-400">
+                                  {execution.steps_passed}/{execution.steps_total} passed
+                                  · {execution.duration_ms}ms
+                                </div>
+                              </div>
+                              <.icon
+                                name="hero-chevron-right"
+                                class="w-4 h-4 text-gray-400"
+                              />
+                            </div>
+                          </button>
+                        <% end %>
+                      </div>
+                    <% else %>
+                      <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+                        No executions yet
+                      </p>
+                    <% end %>
+                  </div>
                 </div>
               </div>
             </td>
@@ -360,6 +422,536 @@
       </table>
     </div>
   </div>
+
+  <%!-- Execution Details Modal --%>
+  <%= if @selected_execution do %>
+    <div
+      class="fixed inset-0 z-50 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="flex min-h-screen items-center justify-center p-4">
+        <%!-- Backdrop --%>
+        <div
+          class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75 transition-opacity"
+          phx-click="close_execution_details"
+        >
+        </div>
+
+        <%!-- Modal Panel --%>
+        <div class="relative w-full max-w-4xl max-h-[90vh] bg-white dark:bg-gray-800 rounded-lg shadow-xl flex flex-col">
+          <%!-- Header --%>
+          <div class="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+            <div class="flex items-center gap-3">
+              <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+                Execution Details
+              </h3>
+              <span class={[
+                "px-2 py-1 text-xs font-semibold rounded-full",
+                case @selected_execution.execution_result do
+                  :success -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                  :partial_success -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                  :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                  _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                end
+              ]}>
+                {@selected_execution.execution_result}
+              </span>
+            </div>
+            <button
+              type="button"
+              phx-click="close_execution_details"
+              class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+            >
+              <.icon name="hero-x-mark" class="w-6 h-6" />
+            </button>
+          </div>
+
+          <%!-- Content --%>
+          <div class="flex-1 overflow-y-auto p-6">
+            <%!-- Summary Stats --%>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+                <div class="text-2xl font-bold text-gray-900 dark:text-white">
+                  {@selected_execution.steps_total}
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Total Steps</div>
+              </div>
+              <div class="bg-green-50 dark:bg-green-900/30 rounded-lg p-3 text-center">
+                <div class="text-2xl font-bold text-green-600 dark:text-green-400">
+                  {@selected_execution.steps_passed}
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Passed</div>
+              </div>
+              <div class="bg-red-50 dark:bg-red-900/30 rounded-lg p-3 text-center">
+                <div class="text-2xl font-bold text-red-600 dark:text-red-400">
+                  {@selected_execution.steps_failed}
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Failed</div>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+                <div class="text-2xl font-bold text-gray-900 dark:text-white">
+                  {@selected_execution.duration_ms || 0}ms
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Duration</div>
+              </div>
+            </div>
+
+            <%!-- Meta Info --%>
+            <div class="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-400 mb-6 pb-4 border-b border-gray-200 dark:border-gray-700">
+              <div>
+                <span class="font-medium">Triggered by:</span>
+                <span class="ml-1">{@selected_execution.triggered_by}</span>
+              </div>
+              <div>
+                <span class="font-medium">Started:</span>
+                <span class="ml-1">{Calendar.strftime(@selected_execution.started_at, "%Y-%m-%d %H:%M:%S")}</span>
+              </div>
+              <%= if @selected_execution.completed_at do %>
+                <div>
+                  <span class="font-medium">Completed:</span>
+                  <span class="ml-1">{Calendar.strftime(@selected_execution.completed_at, "%Y-%m-%d %H:%M:%S")}</span>
+                </div>
+              <% end %>
+            </div>
+
+            <%!-- Failure Reason (if any) --%>
+            <%= if @selected_execution.failure_reason do %>
+              <div class="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg">
+                <div class="flex items-start gap-2">
+                  <.icon name="hero-exclamation-triangle" class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <div class="font-medium text-red-800 dark:text-red-200">Failure Reason</div>
+                    <div class="text-sm text-red-700 dark:text-red-300 mt-1">
+                      {@selected_execution.failure_reason}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Steps Timeline --%>
+            <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4">
+              Steps Timeline
+            </h4>
+            <div class="space-y-3">
+              <%= for step_result <- (@selected_execution.step_results || []) |> Enum.sort_by(& &1["step_order"]) do %>
+                <%
+                  result = step_result["result"]
+                  result_atom = if is_binary(result), do: String.to_existing_atom(result), else: result
+                %>
+                <div class={[
+                  "border rounded-lg overflow-hidden",
+                  case result_atom do
+                    :success -> "border-green-200 dark:border-green-800"
+                    :failure -> "border-red-200 dark:border-red-800"
+                    :error -> "border-red-200 dark:border-red-800"
+                    :skipped -> "border-gray-200 dark:border-gray-700"
+                    _ -> "border-gray-200 dark:border-gray-700"
+                  end
+                ]}>
+                  <%!-- Step Header --%>
+                  <div class={[
+                    "flex items-center justify-between p-3",
+                    case result_atom do
+                      :success -> "bg-green-50 dark:bg-green-900/20"
+                      :failure -> "bg-red-50 dark:bg-red-900/20"
+                      :error -> "bg-red-50 dark:bg-red-900/20"
+                      :skipped -> "bg-gray-50 dark:bg-gray-700/50"
+                      _ -> "bg-gray-50 dark:bg-gray-700/50"
+                    end
+                  ]}>
+                    <div class="flex items-center gap-3">
+                      <%!-- Result Icon --%>
+                      <%= case result_atom do %>
+                        <% :success -> %>
+                          <div class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center">
+                            <.icon name="hero-check" class="w-4 h-4 text-white" />
+                          </div>
+                        <% :failure -> %>
+                          <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
+                            <.icon name="hero-x-mark" class="w-4 h-4 text-white" />
+                          </div>
+                        <% :error -> %>
+                          <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
+                            <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-white" />
+                          </div>
+                        <% :skipped -> %>
+                          <div class="w-6 h-6 rounded-full bg-gray-400 flex items-center justify-center">
+                            <.icon name="hero-minus" class="w-4 h-4 text-white" />
+                          </div>
+                        <% _ -> %>
+                          <div class="w-6 h-6 rounded-full bg-gray-400 flex items-center justify-center">
+                            <.icon name="hero-question-mark-circle" class="w-4 h-4 text-white" />
+                          </div>
+                      <% end %>
+
+                      <%!-- Step Info --%>
+                      <div>
+                        <div class="flex items-center gap-2">
+                          <span class="text-xs text-gray-400 font-mono">
+                            #{step_result["step_order"]}
+                          </span>
+                          <span class={[
+                            "text-xs px-2 py-0.5 rounded-full font-medium",
+                            step_type_color(step_result["step_type"])
+                          ]}>
+                            {format_step_type(step_result["step_type"])}
+                          </span>
+                          <span class="text-sm font-medium text-gray-900 dark:text-white">
+                            {step_result["step_name"] || "Unnamed step"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <%!-- Duration --%>
+                    <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+                      <%= if step_result["duration_ms"] do %>
+                        <span class="font-mono">{step_result["duration_ms"]}ms</span>
+                      <% end %>
+                      <span class="uppercase font-medium px-2 py-0.5 rounded text-xs" style={
+                        case result_atom do
+                          :success -> "background: rgb(34 197 94 / 0.2); color: rgb(34 197 94);"
+                          :failure -> "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
+                          :error -> "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
+                          :skipped -> "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
+                          _ -> "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
+                        end
+                      }>
+                        {result_atom}
+                      </span>
+                    </div>
+                  </div>
+
+                  <%!-- Step Details (expanded) --%>
+                  <% details = step_result["details"] || %{} %>
+                  <%= if map_size(details) > 0 || step_result["error_message"] do %>
+                    <div class="p-3 bg-white dark:bg-gray-800 border-t border-gray-100 dark:border-gray-700 text-sm">
+                      <%!-- Error Message --%>
+                      <%= if step_result["error_message"] do %>
+                        <div class="mb-3 p-2 bg-red-50 dark:bg-red-900/30 rounded text-red-700 dark:text-red-300 text-sm font-mono">
+                          {step_result["error_message"]}
+                        </div>
+                      <% end %>
+
+                      <%!-- Run Request Details --%>
+                      <%= if step_result["step_type"] == "run_request" do %>
+                        <div class="space-y-3">
+                          <%!-- Request Info --%>
+                          <div class="flex flex-wrap items-center gap-3 pb-2 border-b border-gray-100 dark:border-gray-700">
+                            <%= if details["request_method"] do %>
+                              <span class={[
+                                "px-2 py-0.5 text-xs font-bold rounded",
+                                case to_string(details["request_method"]) |> String.upcase() do
+                                  "GET" -> "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+                                  "POST" -> "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                                  "PUT" -> "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+                                  "PATCH" -> "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                                  "DELETE" -> "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                                  _ -> "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                                end
+                              ]}>
+                                {to_string(details["request_method"]) |> String.upcase()}
+                              </span>
+                            <% end %>
+                            <%= if details["target_url"] do %>
+                              <span class="font-mono text-sm text-gray-700 dark:text-gray-300 break-all">
+                                {details["target_url"]}
+                              </span>
+                            <% end %>
+                          </div>
+
+                          <%!-- Response Stats --%>
+                          <div class="flex flex-wrap items-center gap-4 text-sm">
+                            <%= if details["status_code"] do %>
+                              <div class="flex items-center gap-2">
+                                <span class="text-gray-500 dark:text-gray-400">Status:</span>
+                                <span class={[
+                                  "font-mono font-bold px-2 py-0.5 rounded",
+                                  cond do
+                                    details["status_code"] >= 200 and details["status_code"] < 300 -> "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+                                    details["status_code"] >= 300 and details["status_code"] < 400 -> "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                                    details["status_code"] >= 400 and details["status_code"] < 500 -> "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+                                    details["status_code"] >= 500 -> "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                                    true -> "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                                  end
+                                ]}>
+                                  {details["status_code"]}
+                                </span>
+                              </div>
+                            <% end %>
+                            <%= if details["response_time_ms"] do %>
+                              <div class="flex items-center gap-2">
+                                <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
+                                <span class="font-mono text-gray-700 dark:text-gray-300">
+                                  {details["response_time_ms"]}ms
+                                </span>
+                              </div>
+                            <% end %>
+                            <%= if details["http_exchange_id"] do %>
+                              <div class="flex items-center gap-2">
+                                <.link
+                                  navigate={~p"/search?request_id=#{details["http_exchange_id"]}"}
+                                  class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 flex items-center gap-1"
+                                >
+                                  <.icon name="hero-arrow-top-right-on-square" class="w-3 h-3" />
+                                  View Exchange
+                                </.link>
+                              </div>
+                            <% end %>
+                          </div>
+
+                          <%!-- Query Parameters --%>
+                          <%= if details["query_params"] && is_map(details["query_params"]) && map_size(details["query_params"]) > 0 do %>
+                            <div class="mt-3">
+                              <details class="group">
+                                <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
+                                  Query Parameters ({map_size(details["query_params"])})
+                                  <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                </summary>
+                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
+                                  <%= for {key, value} <- details["query_params"] do %>
+                                    <div class="flex gap-2">
+                                      <span class="text-purple-600 dark:text-purple-400">{key}:</span>
+                                      <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                                    </div>
+                                  <% end %>
+                                </div>
+                              </details>
+                            </div>
+                          <% end %>
+
+                          <%!-- Request Headers --%>
+                          <%= if details["request_headers"] && is_map(details["request_headers"]) && map_size(details["request_headers"]) > 0 do %>
+                            <div class="mt-3">
+                              <details class="group">
+                                <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
+                                  Request Headers ({map_size(details["request_headers"])})
+                                  <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                </summary>
+                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
+                                  <%= for {key, value} <- details["request_headers"] do %>
+                                    <div class="flex gap-2">
+                                      <span class="text-green-600 dark:text-green-400">{key}:</span>
+                                      <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                                    </div>
+                                  <% end %>
+                                </div>
+                              </details>
+                            </div>
+                          <% end %>
+
+                          <%!-- Request Body --%>
+                          <%= if details["request_body"] && details["request_body"] != "" do %>
+                            <%
+                              req_content_type = get_content_type(details["request_headers"]) || ""
+                              req_body = details["request_body"]
+                              req_is_json = JsonFormatter.is_json_content?(req_content_type, req_body)
+                              req_is_xml = XmlFormatter.is_xml_content?(req_content_type, req_body)
+                              req_prettified = prettify_body(req_body, details["request_headers"])
+                            %>
+                            <div class="mt-3">
+                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Request Body:</div>
+                              <pre
+                                id={"scenario-req-body-#{step_result["step_order"]}"}
+                                class="p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
+                                phx-hook="BodyDisplay"
+                                phx-update="ignore"
+                                data-is-prettified="true"
+                                data-is-json={to_string(req_is_json)}
+                                data-is-xml={to_string(req_is_xml)}
+                                data-is-html="false"
+                              >{req_prettified}</pre>
+                            </div>
+                          <% end %>
+
+                          <%!-- Response Headers --%>
+                          <%= if details["response_headers"] && map_size(details["response_headers"]) > 0 do %>
+                            <div class="mt-3">
+                              <details class="group">
+                                <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
+                                  Response Headers ({map_size(details["response_headers"])})
+                                  <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                </summary>
+                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
+                                  <%= for {key, value} <- details["response_headers"] do %>
+                                    <div class="flex gap-2">
+                                      <span class="text-blue-600 dark:text-blue-400">{key}:</span>
+                                      <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                                    </div>
+                                  <% end %>
+                                </div>
+                              </details>
+                            </div>
+                          <% end %>
+
+                          <%!-- Response Body --%>
+                          <%= if details["response_body"] && details["response_body"] != "" do %>
+                            <%
+                              resp_content_type = get_content_type(details["response_headers"]) || ""
+                              resp_body = details["response_body"]
+                              resp_is_json = JsonFormatter.is_json_content?(resp_content_type, resp_body)
+                              resp_is_xml = XmlFormatter.is_xml_content?(resp_content_type, resp_body)
+                              resp_prettified = prettify_body(resp_body, details["response_headers"])
+                            %>
+                            <div class="mt-3">
+                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Response Body:</div>
+                              <pre
+                                id={"scenario-resp-body-#{step_result["step_order"]}"}
+                                class="p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
+                                phx-hook="BodyDisplay"
+                                phx-update="ignore"
+                                data-is-prettified="true"
+                                data-is-json={to_string(resp_is_json)}
+                                data-is-xml={to_string(resp_is_xml)}
+                                data-is-html="false"
+                              >{resp_prettified}</pre>
+                            </div>
+                          <% end %>
+
+                          <%!-- Assertion Results --%>
+                          <%
+                            # assertion_results can be a map with "assertions" key, or a list
+                            assertions_list = case details["assertion_results"] do
+                              %{"assertions" => assertions} when is_list(assertions) -> assertions
+                              list when is_list(list) -> list
+                              _ -> []
+                            end
+                          %>
+                          <%= if assertions_list != [] do %>
+                            <div class="mt-2">
+                              <div class="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">
+                                Assertions ({length(assertions_list)})
+                              </div>
+                              <div class="space-y-1">
+                                <%= for assertion <- assertions_list do %>
+                                  <%
+                                    # Assertions use "passed" boolean field
+                                    assertion_passed = assertion["passed"] == true
+                                  %>
+                                  <div class={[
+                                    "flex flex-wrap items-center gap-2 p-2 rounded text-sm",
+                                    if(assertion_passed, do: "bg-green-50 dark:bg-green-900/20", else: "bg-red-50 dark:bg-red-900/20")
+                                  ]}>
+                                    <%= if assertion_passed do %>
+                                      <.icon name="hero-check-circle" class="w-4 h-4 text-green-500 flex-shrink-0" />
+                                    <% else %>
+                                      <.icon name="hero-x-circle" class="w-4 h-4 text-red-500 flex-shrink-0" />
+                                    <% end %>
+                                    <span class="font-medium text-gray-700 dark:text-gray-300">
+                                      {assertion["assertion_type"] || assertion["type"]}
+                                    </span>
+                                    <%= if assertion["details"]["path"] do %>
+                                      <span class="text-gray-500 dark:text-gray-400 text-xs font-mono">
+                                        {assertion["details"]["path"]}
+                                      </span>
+                                    <% end %>
+                                    <%= if !assertion_passed && assertion["reason"] do %>
+                                      <span class="w-full mt-1 text-xs text-red-600 dark:text-red-400">
+                                        {assertion["reason"]}
+                                      </span>
+                                    <% end %>
+                                  </div>
+                                <% end %>
+                              </div>
+                            </div>
+                          <% end %>
+                        </div>
+                      <% end %>
+
+                      <%!-- Verify Assert Details --%>
+                      <%= if step_result["step_type"] == "verify_assert" do %>
+                        <div class="flex items-center gap-4">
+                          <div class="flex items-center gap-2">
+                            <span class="text-gray-500 dark:text-gray-400">Trigger Count:</span>
+                            <span class={[
+                              "font-mono px-2 py-0.5 rounded",
+                              if((details["trigger_count"] || 0) >= (details["min_count"] || 1),
+                                do: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
+                                else: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
+                              )
+                            ]}>
+                              {details["trigger_count"] || 0}
+                            </span>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-gray-500 dark:text-gray-400">Required:</span>
+                            <span class="font-mono text-gray-700 dark:text-gray-300">
+                              ≥ {details["min_count"] || 1}
+                            </span>
+                          </div>
+                        </div>
+                      <% end %>
+
+                      <%!-- Wait Details --%>
+                      <%= if step_result["step_type"] == "wait_ms" do %>
+                        <div class="flex items-center gap-2">
+                          <span class="text-gray-500 dark:text-gray-400">Waited:</span>
+                          <span class="font-mono text-gray-700 dark:text-gray-300">
+                            {details["waited_ms"] || step_result["duration_ms"] || 0}ms
+                          </span>
+                        </div>
+                      <% end %>
+
+                      <%!-- Enable/Disable Mock Details --%>
+                      <%= if step_result["step_type"] in ["enable_mock", "disable_mock"] do %>
+                        <div class="flex flex-wrap items-center gap-4 text-sm">
+                          <%= if details["test_name"] do %>
+                            <div class="flex items-center gap-2">
+                              <span class="text-gray-500 dark:text-gray-400">Mock:</span>
+                              <span class="font-medium text-gray-700 dark:text-gray-300">
+                                {details["test_name"]}
+                              </span>
+                            </div>
+                          <% end %>
+                          <%= if details["previous_state"] != nil do %>
+                            <div class="flex items-center gap-2">
+                              <span class="text-gray-500 dark:text-gray-400">Previous state:</span>
+                              <span class={[
+                                "px-2 py-0.5 text-xs font-medium rounded",
+                                if(details["previous_state"],
+                                  do: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+                                  else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+                                )
+                              ]}>
+                                {if details["previous_state"], do: "enabled", else: "disabled"}
+                              </span>
+                            </div>
+                          <% end %>
+                          <%= if details["test_id"] do %>
+                            <div class="flex items-center gap-2">
+                              <span class="text-gray-500 dark:text-gray-400">ID:</span>
+                              <span class="font-mono text-xs text-gray-500 dark:text-gray-400">
+                                {String.slice(to_string(details["test_id"]), 0, 8)}...
+                              </span>
+                            </div>
+                          <% end %>
+                        </div>
+                      <% end %>
+                    </div>
+                  <% end %>
+                </div>
+              <% end %>
+
+              <%= if (@selected_execution.step_results || []) == [] do %>
+                <div class="text-center py-8 text-gray-500 dark:text-gray-400">
+                  No step results available
+                </div>
+              <% end %>
+            </div>
+          </div>
+
+          <%!-- Footer --%>
+          <div class="flex justify-end p-4 border-t border-gray-200 dark:border-gray-700">
+            <.reactive_button type="button" variant="secondary" phx-click="close_execution_details">
+              Close
+            </.reactive_button>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
 
   <%!-- Editor Modal --%>
   <%= if @show_editor do %>
@@ -450,20 +1042,178 @@
                 </select>
               </div>
 
-              <%!-- Steps (JSON) --%>
+              <%!-- Steps Editor --%>
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Steps (JSON)
-                </label>
-                <textarea
-                  name="scenario[steps]"
-                  rows="8"
-                  placeholder='[{"order": 1, "step_type": "enable_mock", "test_id": "...", "name": "Enable login mock"}]'
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
-                >{Jason.encode!(@selected_scenario.steps || [], pretty: true)}</textarea>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Step types: enable_mock, disable_mock, run_request, verify_assert, wait_ms
-                </p>
+                <div class="flex items-center justify-between mb-2">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Steps
+                  </label>
+                  <button
+                    type="button"
+                    phx-click="add_step"
+                    class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
+                  >
+                    + Add Step
+                  </button>
+                </div>
+
+                <%= if @editing_steps == [] do %>
+                  <div class="text-center py-8 text-gray-500 dark:text-gray-400 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+                    <p>No steps yet. Click "Add Step" to create your first step.</p>
+                  </div>
+                <% else %>
+                  <div class="space-y-3" id="steps-list" phx-hook="SortableSteps">
+                    <%= for {step, index} <- Enum.with_index(@editing_steps) do %>
+                      <div class={[
+                        "step-row border rounded-lg p-3",
+                        if(Map.get(step, "enabled", true),
+                          do:
+                            "border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700/50",
+                          else:
+                            "border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800/50 opacity-60"
+                        )
+                      ]}>
+                        <div class="flex items-center gap-2 mb-2">
+                          <%!-- Drag handle --%>
+                          <span class="step-drag-handle cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+                            <.icon name="hero-bars-3" class="w-4 h-4" />
+                          </span>
+                          <%!-- Order badge --%>
+                          <span class="flex-shrink-0 w-6 h-6 flex items-center justify-center bg-gray-200 dark:bg-gray-600 rounded-full text-xs font-medium">
+                            {index + 1}
+                          </span>
+
+                          <%!-- Step type selector --%>
+                          <select
+                            name={"step[#{index}][step_type]"}
+                            phx-change="update_step_field"
+                            class="flex-shrink-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >
+                            <option
+                              value="enable_mock"
+                              selected={step["step_type"] == "enable_mock"}
+                            >
+                              Enable Mock
+                            </option>
+                            <option
+                              value="disable_mock"
+                              selected={step["step_type"] == "disable_mock"}
+                            >
+                              Disable Mock
+                            </option>
+                            <option
+                              value="run_request"
+                              selected={step["step_type"] == "run_request"}
+                            >
+                              Run Probe
+                            </option>
+                            <option
+                              value="verify_assert"
+                              selected={step["step_type"] == "verify_assert"}
+                            >
+                              Verify Spy
+                            </option>
+                            <option value="wait_ms" selected={step["step_type"] == "wait_ms"}>
+                              Wait
+                            </option>
+                          </select>
+
+                          <%!-- Step name input --%>
+                          <input
+                            type="text"
+                            name={"step[#{index}][name]"}
+                            phx-change="update_step_field"
+                            phx-debounce="300"
+                            value={step["name"]}
+                            placeholder="Step name (optional)"
+                            class="flex-grow px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+
+                          <%!-- Enable/disable checkbox --%>
+                          <input
+                            type="checkbox"
+                            phx-click="toggle_step_enabled"
+                            phx-value-index={index}
+                            checked={Map.get(step, "enabled", true)}
+                            title={
+                              if Map.get(step, "enabled", true),
+                                do: "Disable step",
+                                else: "Enable step"
+                            }
+                            class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                          />
+
+                          <%!-- Delete button --%>
+                          <button
+                            type="button"
+                            phx-click="remove_step"
+                            phx-value-index={index}
+                            class="p-1 text-red-500 hover:text-red-700"
+                            title="Remove step"
+                          >
+                            <.icon name="hero-trash" class="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <%!-- Test selector (for mock/probe/spy steps) --%>
+                        <%= if step_needs_test?(step["step_type"]) do %>
+                          <div class="mt-2">
+                            <select
+                              name={"step[#{index}][test_id]"}
+                              phx-change="update_step_field"
+                              class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            >
+                              <option value="">-- Select a test --</option>
+                              <%= for test <- tests_for_step_type(@available_tests, step["step_type"]) do %>
+                                <option
+                                  value={test.id}
+                                  selected={
+                                    step["test_id"] != nil and
+                                      to_string(step["test_id"]) == to_string(test.id)
+                                  }
+                                >
+                                  {test.name}
+                                </option>
+                              <% end %>
+                            </select>
+                          </div>
+                        <% end %>
+
+                        <%!-- Duration input (for wait_ms) --%>
+                        <%= if step_needs_duration?(step["step_type"]) do %>
+                          <div class="mt-2 flex items-center gap-2">
+                            <label class="text-sm text-gray-600 dark:text-gray-400">
+                              Duration (ms):
+                            </label>
+                            <input
+                              type="number"
+                              name={"step[#{index}][duration_ms]"}
+                              phx-change="update_step_field"
+                              phx-debounce="300"
+                              value={step["config"]["duration_ms"] || 1000}
+                              min="0"
+                              class="w-24 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            />
+                          </div>
+                        <% end %>
+
+                        <%!-- Continue on failure checkbox --%>
+                        <div class="mt-2 flex items-center">
+                          <input
+                            type="checkbox"
+                            phx-click="toggle_step_continue_on_failure"
+                            phx-value-index={index}
+                            checked={step["continue_on_failure"]}
+                            class="h-3 w-3 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                          />
+                          <label class="ml-2 text-xs text-gray-600 dark:text-gray-400">
+                            Continue on failure
+                          </label>
+                        </div>
+                      </div>
+                    <% end %>
+                  </div>
+                <% end %>
               </div>
 
               <%!-- Settings Row --%>
@@ -488,6 +1238,7 @@
                     type="checkbox"
                     name="scenario[schedule_enabled]"
                     value="true"
+                    phx-click="toggle_schedule_enabled"
                     checked={@selected_scenario.schedule_enabled}
                     class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                   />
@@ -502,6 +1253,7 @@
                     type="checkbox"
                     name="scenario[webhook_enabled]"
                     value="true"
+                    phx-click="toggle_webhook_enabled"
                     checked={@selected_scenario.webhook_enabled}
                     class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                   />
@@ -511,64 +1263,66 @@
                 </div>
               </div>
 
-              <%!-- Cron Schedule --%>
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Cron Schedule
-                </label>
-                <input
-                  type="text"
-                  name="scenario[cron_schedule]"
-                  value={@selected_scenario.cron_schedule || ""}
-                  placeholder="*/5 * * * * (every 5 minutes)"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Standard cron format: minute hour day month weekday
-                </p>
-              </div>
-
-              <%!-- Webhook Token (read-only for existing) --%>
-              <%= if @selected_scenario && Map.has_key?(@selected_scenario, :id) && @selected_scenario.webhook_token do %>
+              <%!-- Cron Schedule (only show when schedule enabled) --%>
+              <%= if @selected_scenario.schedule_enabled do %>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Webhook URL
+                    Cron Schedule *
                   </label>
-                  <div class="flex gap-2">
-                    <input
-                      type="text"
-                      readonly
-                      value={"/api/webhooks/scenarios/#{@selected_scenario.webhook_token}"}
-                      class="flex-1 px-3 py-2 border border-gray-300 rounded-md bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-300 text-sm"
-                    />
-                    <button
-                      type="button"
-                      phx-click="regenerate_webhook_token"
-                      class="px-3 py-2 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-600 dark:hover:bg-gray-500 text-gray-700 dark:text-gray-200 rounded-md"
-                    >
-                      Regenerate
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    name="scenario[cron_schedule]"
+                    value={@selected_scenario.cron_schedule || ""}
+                    placeholder="*/5 * * * * (every 5 minutes)"
+                    required
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Standard cron format: minute hour day month weekday
+                  </p>
                 </div>
+              <% end %>
+
+              <%!-- Webhook Token (only show when webhook enabled and has token) --%>
+              <%= if @selected_scenario.webhook_enabled do %>
+                <%= if @selected_scenario && Map.has_key?(@selected_scenario, :id) && @selected_scenario.webhook_token do %>
+                  <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Webhook URL
+                    </label>
+                    <div class="flex gap-2">
+                      <input
+                        type="text"
+                        readonly
+                        value={"/api/webhooks/scenarios/#{@selected_scenario.webhook_token}"}
+                        class="flex-1 px-3 py-2 border border-gray-300 rounded-md bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-300 text-sm"
+                      />
+                      <button
+                        type="button"
+                        phx-click="regenerate_webhook_token"
+                        class="px-3 py-2 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-600 dark:hover:bg-gray-500 text-gray-700 dark:text-gray-200 rounded-md"
+                      >
+                        Regenerate
+                      </button>
+                    </div>
+                  </div>
+                <% else %>
+                  <p class="text-sm text-gray-500 dark:text-gray-400">
+                    Webhook URL will be generated when you save the scenario.
+                  </p>
+                <% end %>
               <% end %>
 
               <%!-- Actions --%>
               <div class="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-                <button
-                  type="button"
-                  phx-click="close_editor"
-                  class="px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md"
-                >
+                <.reactive_button type="button" variant="secondary" phx-click="close_editor">
                   Cancel
-                </button>
-                <button
-                  type="submit"
-                  class="px-4 py-2 text-sm bg-blue-600 text-white hover:bg-blue-700 rounded-md"
-                >
+                </.reactive_button>
+                <.reactive_button type="submit">
                   {if @selected_scenario && Map.has_key?(@selected_scenario, :id),
                     do: "Update",
                     else: "Create"}
-                </button>
+                </.reactive_button>
               </div>
             </.form>
           </div>
