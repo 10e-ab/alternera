@@ -118,14 +118,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     invalid_chars = ["/", "\\", ":", "?", "\"", "<", ">", "|"]
     # Allow * only at the beginning for wildcard certificates (e.g., *.example.com)
     is_valid =
-      cond do
-        String.starts_with?(hostname, "*.") ->
-          # Check the rest of the hostname after *.
-          rest = String.slice(hostname, 2..-1//1)
-          not String.contains?(rest, invalid_chars ++ ["*"])
-
-        true ->
-          not String.contains?(hostname, invalid_chars ++ ["*"])
+      if String.starts_with?(hostname, "*.") do
+        # Check the rest of the hostname after *.
+        rest = String.slice(hostname, 2..-1//1)
+        not String.contains?(rest, invalid_chars ++ ["*"])
+      else
+        not String.contains?(hostname, invalid_chars ++ ["*"])
       end
 
     if is_valid do

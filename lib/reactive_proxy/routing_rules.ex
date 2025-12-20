@@ -155,8 +155,9 @@ defmodule ReactiveProxy.RoutingRules do
     host = Map.get(request_attrs, :host, "")
 
     rules
-    |> Enum.filter(&rule_matches_host?(&1, host))
-    |> Enum.filter(&rule_conditions_match?(&1, request_attrs))
+    |> Enum.filter(fn rule ->
+      rule_matches_host?(rule, host) and rule_conditions_match?(rule, request_attrs)
+    end)
     |> Enum.sort_by(& &1.priority)
   end
 

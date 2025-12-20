@@ -526,7 +526,7 @@ defmodule ReactiveProxy.BodyStorage do
     |> :binary.bin_to_list()
     |> Enum.chunk_every(bytes_per_line)
     |> Enum.with_index()
-    |> Enum.map(fn {line, index} ->
+    |> Enum.map_join("\n", fn {line, index} ->
       offset = String.pad_leading(Integer.to_string(index * bytes_per_line, 16), 8, "0")
 
       hex_part =
@@ -539,7 +539,6 @@ defmodule ReactiveProxy.BodyStorage do
 
       "#{offset}: #{hex_part} |#{ascii_part}|"
     end)
-    |> Enum.join("\n")
   end
 
   @doc """

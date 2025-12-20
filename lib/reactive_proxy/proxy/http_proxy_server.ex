@@ -702,45 +702,43 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     content_length = get_content_length(headers)
 
-    cond do
-      # If Transfer-Encoding: chunked is present, use streaming
-      transfer_encoding == "chunked" ->
-        # For methods that typically don't have a body, don't try to read chunked body
-        # This handles the case where clients send Transfer-Encoding header without body
-        if String.upcase(to_string(method)) in Enum.map(no_body_methods, &String.upcase/1) do
-          Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
-          {:ok, ""}
-        else
-          Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
-          # Start collector for chunked data (no content length known)
-          start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
-        end
+    # If Transfer-Encoding: chunked is present, use streaming
+    if transfer_encoding == "chunked" do
+      # For methods that typically don't have a body, don't try to read chunked body
+      # This handles the case where clients send Transfer-Encoding header without body
+      if String.upcase(to_string(method)) in Enum.map(no_body_methods, &String.upcase/1) do
+        Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
+        {:ok, ""}
+      else
+        Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
+        # Start collector for chunked data (no content length known)
+        start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
+      end
+    else
+      # Regular content-length based reading
+      if is_integer(content_length) and content_length > 0 do
+        if content_length >= @streaming_threshold do
+          # Stream large bodies (>= 64KB) with capture
+          Logger.info(
+            "Large request body detected (#{content_length} bytes), using streaming with capture"
+          )
 
-      true ->
-        # Regular content-length based reading
-        if is_integer(content_length) and content_length > 0 do
-          if content_length >= @streaming_threshold do
-            # Stream large bodies (>= 64KB) with capture
-            Logger.info(
-              "Large request body detected (#{content_length} bytes), using streaming with capture"
-            )
-
-            start_streaming_with_collector(
-              socket,
-              content_length,
-              headers,
-              tenant_id,
-              request_host
-            )
-          else
-            # Buffer small bodies (< 64KB) in memory
-            :inet.setopts(socket, [{:packet, :raw}])
-            body_timeout = get_timeout(:request_body, 60_000)
-            :gen_tcp.recv(socket, content_length, body_timeout)
-          end
+          start_streaming_with_collector(
+            socket,
+            content_length,
+            headers,
+            tenant_id,
+            request_host
+          )
         else
-          {:ok, ""}
+          # Buffer small bodies (< 64KB) in memory
+          :inet.setopts(socket, [{:packet, :raw}])
+          body_timeout = get_timeout(:request_body, 60_000)
+          :gen_tcp.recv(socket, content_length, body_timeout)
         end
+      else
+        {:ok, ""}
+      end
     end
   end
 
@@ -5319,40 +5317,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     content_length = get_content_length(headers)
 
-    cond do
-      # If Transfer-Encoding: chunked is present, use streaming with body capture
-      transfer_encoding == "chunked" ->
-        Logger.info(
-          "Client using chunked transfer encoding (SSL), enabling streaming with capture"
-        )
+    # If Transfer-Encoding: chunked is present, use streaming with body capture
+    if transfer_encoding == "chunked" do
+      Logger.info("Client using chunked transfer encoding (SSL), enabling streaming with capture")
 
-        start_streaming_with_collector(ssl_socket, :chunked, headers, tenant_id, request_host)
+      start_streaming_with_collector(ssl_socket, :chunked, headers, tenant_id, request_host)
+    else
+      # Regular content-length based reading
+      if is_integer(content_length) and content_length > 0 do
+        if content_length >= @streaming_threshold do
+          # Stream large bodies (>= 64KB) with body capture
+          Logger.info(
+            "Large SSL request body detected (#{content_length} bytes), using streaming with capture"
+          )
 
-      true ->
-        # Regular content-length based reading
-        if is_integer(content_length) and content_length > 0 do
-          if content_length >= @streaming_threshold do
-            # Stream large bodies (>= 64KB) with body capture
-            Logger.info(
-              "Large SSL request body detected (#{content_length} bytes), using streaming with capture"
-            )
-
-            start_streaming_with_collector(
-              ssl_socket,
-              content_length,
-              headers,
-              tenant_id,
-              request_host
-            )
-          else
-            # Buffer small bodies (< 64KB) in memory
-            :ssl.setopts(ssl_socket, [{:packet, :raw}])
-            body_timeout = get_timeout(:request_body, 60_000)
-            :ssl.recv(ssl_socket, content_length, body_timeout)
-          end
+          start_streaming_with_collector(
+            ssl_socket,
+            content_length,
+            headers,
+            tenant_id,
+            request_host
+          )
         else
-          {:ok, ""}
+          # Buffer small bodies (< 64KB) in memory
+          :ssl.setopts(ssl_socket, [{:packet, :raw}])
+          body_timeout = get_timeout(:request_body, 60_000)
+          :ssl.recv(ssl_socket, content_length, body_timeout)
         end
+      else
+        {:ok, ""}
+      end
     end
   end
 
