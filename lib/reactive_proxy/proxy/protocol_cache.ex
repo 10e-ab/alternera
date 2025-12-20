@@ -133,15 +133,13 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
 
     case :ets.lookup(@protocol_cache_table, {host, port}) do
       [{{^host, ^port}, {protocol, _detected_at, expires_at, source}}] ->
-        cond do
-          # Check if entry has expired
-          expires_at && now >= expires_at ->
-            :expired
-
+        # Check if entry has expired
+        if expires_at && now >= expires_at do
+          :expired
+        else
           # Entry is still valid
-          true ->
-            GenServer.cast(__MODULE__, {:record_hit})
-            {:ok, protocol, source}
+          GenServer.cast(__MODULE__, {:record_hit})
+          {:ok, protocol, source}
         end
 
       [] ->

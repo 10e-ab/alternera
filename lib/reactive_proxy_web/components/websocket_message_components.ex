@@ -719,25 +719,20 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp format_query_params_for_copy(params) when is_map(params) do
-    params
-    |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
-    |> Enum.join("\n")
+    Enum.map_join(params, "\n", fn {key, value} -> "#{key}=#{value}" end)
   end
 
   defp format_query_params_for_copy(_), do: ""
 
   defp format_headers_for_copy(headers) when is_map(headers) do
-    headers
-    |> Enum.map(fn
+    Enum.map_join(headers, "\n", fn
       {key, value} when is_list(value) ->
         # For headers with multiple values, format each on its own line
-        Enum.map(value, fn v -> "#{key}: #{v}" end)
-        |> Enum.join("\n")
+        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
 
       {key, value} ->
         "#{key}: #{value}"
     end)
-    |> Enum.join("\n")
   end
 
   defp format_headers_for_copy(_), do: ""

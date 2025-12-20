@@ -334,9 +334,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     defp validate_conditions_format(_), do: {:error, "conditions must be a list"}
 
     defp format_changeset_errors(changeset) do
-      changeset.errors
-      |> Enum.map(fn {field, {message, _}} -> "#{field} #{message}" end)
-      |> Enum.join(", ")
+      Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
     end
   end
 
@@ -381,9 +379,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       do: {:error, "#{type}_transformations must be a list"}
 
     defp format_changeset_errors(changeset) do
-      changeset.errors
-      |> Enum.map(fn {field, {message, _}} -> "#{field} #{message}" end)
-      |> Enum.join(", ")
+      Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
     end
   end
 end

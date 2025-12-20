@@ -250,10 +250,11 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     # Build guards for remaining conditions that cannot be pattern matched
     # Exclude conditions we've already pattern matched
     remaining_conditions =
-      conditions
-      |> Enum.reject(&(&1["type"] == "method"))
-      |> Enum.reject(&(&1["type"] == "protocol"))
-      |> Enum.reject(&(&1["type"] == "path" && &1["operator"] in ["starts_with", "equals"]))
+      Enum.reject(conditions, fn c ->
+        c["type"] == "method" or
+          c["type"] == "protocol" or
+          (c["type"] == "path" && c["operator"] in ["starts_with", "equals"])
+      end)
 
     guards =
       remaining_conditions

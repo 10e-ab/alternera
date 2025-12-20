@@ -661,8 +661,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   defp convert_map_to_list(_), do: []
 
   defp format_error(%Ash.Error.Invalid{errors: errors}) do
-    errors
-    |> Enum.map(fn
+    Enum.map_join(errors, ", ", fn
       %{field: field, message: message} ->
         "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
 
@@ -672,7 +671,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       error ->
         inspect(error)
     end)
-    |> Enum.join(", ")
   end
 
   defp format_error(error) when is_binary(error), do: error

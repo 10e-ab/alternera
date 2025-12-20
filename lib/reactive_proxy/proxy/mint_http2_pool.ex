@@ -589,8 +589,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             {:data, _} -> true
             _ -> false
           end)
-          |> Enum.map(fn {:data, data} -> data end)
-          |> Enum.join()
+          |> Enum.map_join(fn {:data, data} -> data end)
 
         # Convert headers to map format
         headers_map =

@@ -2250,9 +2250,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp format_transformation_details(details) when is_map(details) do
-    details
-    |> Enum.map(fn {k, v} -> "#{k}: #{inspect(v)}" end)
-    |> Enum.join(", ")
+    Enum.map_join(details, ", ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
   end
 
   defp format_transformation_details(details), do: inspect(details)

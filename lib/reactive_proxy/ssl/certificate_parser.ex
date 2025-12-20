@@ -201,13 +201,9 @@ defmodule ReactiveProxy.SSL.CertificateParser do
   defp format_rdn_sequence({:rdnSequence, rdn_list}) do
     rdn_list
     |> Enum.reverse()
-    |> Enum.map(fn rdn_set ->
-      Enum.map(rdn_set, fn attr_value ->
-        format_attribute(attr_value)
-      end)
-      |> Enum.join(", ")
+    |> Enum.map_join(", ", fn rdn_set ->
+      Enum.map_join(rdn_set, ", ", &format_attribute/1)
     end)
-    |> Enum.join(", ")
   end
 
   # Format individual attribute

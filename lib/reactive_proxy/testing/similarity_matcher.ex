@@ -305,7 +305,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       if uri.path do
         uri.path
         |> String.split("/")
-        |> Enum.map(fn segment ->
+        |> Enum.map_join("/", fn segment ->
           # Replace numeric segments and UUIDs with wildcards
           cond do
             String.match?(segment, ~r/^\d+$/) -> "*"
@@ -313,7 +313,6 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
             true -> segment
           end
         end)
-        |> Enum.join("/")
       else
         ""
       end

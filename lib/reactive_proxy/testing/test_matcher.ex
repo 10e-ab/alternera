@@ -328,10 +328,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
             ""
 
           params ->
-            "?" <>
-              (params
-               |> Enum.map(fn {k, v} -> "#{k}=#{v}" end)
-               |> Enum.join("&"))
+            "?" <> Enum.map_join(params, "&", fn {k, v} -> "#{k}=#{v}" end)
         end
       end
 
@@ -1233,10 +1230,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       {:xmlText, _, _, _, _, _} -> true
       _ -> false
     end)
-    |> Enum.map(fn {:xmlText, _, _, _, value, _} ->
+    |> Enum.map_join("", fn {:xmlText, _, _, _, value, _} ->
       if is_list(value), do: List.to_string(value), else: ""
     end)
-    |> Enum.join("")
     |> case do
       "" -> nil
       text -> text

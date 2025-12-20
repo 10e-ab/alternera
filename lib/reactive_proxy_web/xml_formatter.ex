@@ -136,23 +136,22 @@ defmodule ReactiveProxyWeb.XmlFormatter do
             if has_elements? do
               # Has child elements - format with newlines
               formatted_children =
-                Enum.map(content_list, fn child ->
+                Enum.map_join(content_list, "", fn child ->
                   format_xml_element(child, indent_level + 1)
                 end)
-                |> Enum.join("")
 
               "#{indent}<#{tag}#{attrs}>\n#{formatted_children}#{indent}</#{tag}>\n"
             else
               # Only text content - keep inline
               text =
-                Enum.map(content_list, fn
+                content_list
+                |> Enum.map_join("", fn
                   {:xmlText, _parents, _pos, _lang, text_value, _type} ->
                     to_string(text_value) |> String.trim()
 
                   _ ->
                     ""
                 end)
-                |> Enum.join("")
                 |> escape_xml()
 
               "#{indent}<#{tag}#{attrs}>#{text}</#{tag}>\n"

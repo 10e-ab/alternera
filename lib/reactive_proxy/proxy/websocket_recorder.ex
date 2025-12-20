@@ -413,27 +413,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         payload
       end
 
-    cond do
-      # Small payloads: store inline
-      payload_size < @inline_threshold ->
-        if String.printable?(masked_payload) do
-          {%{payload_text: masked_payload, payload_storage_type: "inline_text"}, false}
-        else
-          {%{payload_binary: masked_payload, payload_storage_type: "inline_binary"}, false}
-        end
-
+    # Small payloads: store inline
+    if payload_size < @inline_threshold do
+      if String.printable?(masked_payload) do
+        {%{payload_text: masked_payload, payload_storage_type: "inline_text"}, false}
+      else
+        {%{payload_binary: masked_payload, payload_storage_type: "inline_binary"}, false}
+      end
+    else
       # Large payloads: check if domain is in save_large_payload_to_file_domains
       # For now, truncate to 64KB (file storage can be implemented later)
-      true ->
-        # TODO: Implement file storage for allowed domains
-        # For now, truncate to inline threshold
-        truncated = binary_part(masked_payload, 0, @inline_threshold)
+      # TODO: Implement file storage for allowed domains
+      # For now, truncate to inline threshold
+      truncated = binary_part(masked_payload, 0, @inline_threshold)
 
-        if String.printable?(truncated) do
-          {%{payload_text: truncated, payload_storage_type: "inline_text"}, true}
-        else
-          {%{payload_binary: truncated, payload_storage_type: "inline_binary"}, true}
-        end
+      if String.printable?(truncated) do
+        {%{payload_text: truncated, payload_storage_type: "inline_text"}, true}
+      else
+        {%{payload_binary: truncated, payload_storage_type: "inline_binary"}, true}
+      end
     end
   end
 

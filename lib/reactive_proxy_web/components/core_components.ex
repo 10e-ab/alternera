@@ -812,18 +812,16 @@ defmodule ReactiveProxyWeb.CoreComponents do
     # Check if class has a width specification
     has_width = String.contains?(class, "w-")
 
-    cond do
-      has_width ->
-        # Fixed width column - add flex-shrink-0 if not present
-        if String.contains?(class, "flex-shrink-0") do
-          class
-        else
-          "#{class} flex-shrink-0"
-        end
-
-      true ->
-        # No width - make it flexible
-        "#{class} flex-1 min-w-0"
+    if has_width do
+      # Fixed width column - add flex-shrink-0 if not present
+      if String.contains?(class, "flex-shrink-0") do
+        class
+      else
+        "#{class} flex-shrink-0"
+      end
+    else
+      # No width - make it flexible
+      "#{class} flex-1 min-w-0"
     end
   end
 

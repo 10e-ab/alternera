@@ -539,20 +539,18 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
       pattern = pattern_config["pattern"] || ""
       pattern_lower = String.downcase(pattern)
 
-      cond do
-        # Wildcard pattern (e.g., "x-trace-*")
-        String.contains?(pattern_lower, "*") ->
-          regex =
-            pattern_lower
-            |> Regex.escape()
-            |> String.replace("\\*", ".*")
-            |> then(&Regex.compile!("^#{&1}$"))
+      # Wildcard pattern (e.g., "x-trace-*")
+      if String.contains?(pattern_lower, "*") do
+        regex =
+          pattern_lower
+          |> Regex.escape()
+          |> String.replace("\\*", ".*")
+          |> then(&Regex.compile!("^#{&1}$"))
 
-          Regex.match?(regex, header_lower)
-
+        Regex.match?(regex, header_lower)
+      else
         # Exact match
-        true ->
-          pattern_lower == header_lower
+        pattern_lower == header_lower
       end
     end)
   end
