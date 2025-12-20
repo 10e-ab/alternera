@@ -33,9 +33,9 @@
       <%!-- Filter Panel --%>
       <div class={[
         "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-        if(@simple_search_collapsed, do: "px-3 py-1.5", else: "")
+        if(@search_filters_collapsed, do: "px-3 py-1.5", else: "")
       ]}>
-        <%= if @simple_search_collapsed do %>
+        <%= if @search_filters_collapsed do %>
           <%!-- Collapsed State --%>
           <div class="flex items-center gap-2" phx-click="toggle_simple_search">
             <div class="flex items-center gap-1.5 flex-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1">
@@ -306,9 +306,9 @@
       <%!-- Advanced Search Component --%>
       <div class={[
         "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-        if(@advanced_search_collapsed, do: "px-3 py-1.5", else: "")
+        if(@search_filters_collapsed, do: "px-3 py-1.5", else: "")
       ]}>
-        <%= if @advanced_search_collapsed do %>
+        <%= if @search_filters_collapsed do %>
           <%!-- Collapsed State --%>
           <div class="flex items-center gap-2" phx-click="toggle_advanced_search">
             <div class="flex items-center gap-1.5 flex-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1">

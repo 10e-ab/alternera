@@ -378,6 +378,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               json_path={Map.get(@assertion, "path", "")}
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
+              response_body={Map.get(@exchange_data, :response_body, "")}
             />
             <%!-- Request assertion types (reuse response components) --%>
           <% "request_header" -> %>
@@ -400,6 +401,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               json_path={Map.get(@assertion, "path", "")}
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
+              response_body={Map.get(@exchange_data, :request_body, "")}
             />
           <% "request_method" -> %>
             <.request_method_inputs
@@ -629,6 +631,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :json_path, :string, default: ""
   attr :schema, :any, default: nil
   attr :target, :any, required: true
+  attr :response_body, :string, default: ""
 
   defp response_body_inputs(assigns) do
     ~H"""
@@ -680,7 +683,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             name="path"
             value={@json_path}
             placeholder="$.user.email"
-            phx-blur="update_assertion_json_path"
+            phx-keyup="update_assertion_json_path"
+            phx-debounce="300"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
@@ -691,7 +695,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             type="text"
             name="value"
             value={@value}
-            placeholder="john@example.com"
+            placeholder="expected value"
             phx-blur="update_assertion_value"
             phx-value-path={@path}
             phx-value-index={@index}

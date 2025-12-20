@@ -9,8 +9,14 @@ defmodule ReactiveProxyWeb.TestsLive do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.RequestExecutor
 
   @page_size 20
+  @tabs [
+    %{id: "asserts", label: "Asserts", filter: :assert},
+    %{id: "mocks", label: "Mocks", filter: :mock},
+    %{id: "requests", label: "Requests", filter: :request}
+  ]
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -29,7 +35,6 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Initialize filters
     initial_filters = %{
-      "type" => "all",
       "enabled" => "all",
       "priority" => "all",
       "name" => ""
@@ -46,6 +51,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
+      |> assign(:filters_collapsed, false)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:expanded_sections, %{})
       |> assign(:test_executions, %{})
@@ -61,24 +67,86 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:skipped_headers, MapSet.new())
       |> assign(:sort_field, :priority)
       |> assign(:sort_direction, :asc)
+      |> assign(:active_tab, "asserts")
+      |> assign(:tabs, @tabs)
+      |> assign(:url_params, %{})
+      |> assign(:current_uri, "/tests")
       |> stream(:tests, [], reset: true)
-      |> load_tests()
 
+    # Don't load tests here - handle_params will be called next and will load
+    # tests for the correct tab based on URL params
     {:ok, socket}
   end
 
   @impl true
   def handle_params(params, _url, socket) do
+    # Get tab from query params, default to "asserts"
+    # Use tests_tab prefix to avoid conflicts with other pages' tabs
+    tab = Map.get(params, "tests_tab", "asserts")
+    valid_tabs = Enum.map(@tabs, & &1.id)
+    active_tab = if tab in valid_tabs, do: tab, else: "asserts"
+
+    # Load filters from URL params (using tests_ prefix)
+    filters = load_filters_from_params(params)
+    active_filter_count = count_active_filters(filters)
+
+    # Get filters_collapsed state from URL params
+    filters_collapsed = params["tests_filters_collapsed"] == "true"
+
+    # Build url_params preserving all incoming params and adding/updating tests-specific ones
+    url_params =
+      params
+      |> Map.put("tests_tab", active_tab)
+      |> maybe_put_filter("tests_name", filters["name"], "")
+      |> maybe_put_filter("tests_enabled", filters["enabled"], "all")
+      |> maybe_put_filter("tests_priority", filters["priority"], "all")
+      |> maybe_put_bool_param("tests_filters_collapsed", filters_collapsed, false)
+
     # Build current_uri from params for navbar link preservation
-    current_uri = build_current_uri(params)
+    current_uri = build_current_uri(url_params)
 
     # Store the URL params so we can use them for navigation links
     socket =
       socket
-      |> assign(:url_params, params)
+      |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
+      |> assign(:active_tab, active_tab)
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:active_filter_count, active_filter_count)
+      |> assign(:filters_collapsed, filters_collapsed)
+      |> load_tests()
 
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  defp load_filters_from_params(params) do
+    # Load filters from URL params using tests_ prefix
+    # This ensures clearing filters actually clears them
+    %{
+      "name" => params["tests_name"] || "",
+      "enabled" => params["tests_enabled"] || "all",
+      "priority" => params["tests_priority"] || "all"
+    }
+  end
+
+  # Helper to add filter param only if it differs from default
+  defp maybe_put_filter(params, key, value, default)
+       when value == default or value == "" or is_nil(value) do
+    Map.delete(params, key)
+  end
+
+  defp maybe_put_filter(params, key, value, _default) do
+    Map.put(params, key, value)
+  end
+
+  # Helper to add boolean param only if it differs from default
+  defp maybe_put_bool_param(params, key, value, default) when value == default do
+    Map.delete(params, key)
+  end
+
+  defp maybe_put_bool_param(params, key, value, _default) do
+    Map.put(params, key, to_string(value))
   end
 
   defp apply_action(socket, :edit, %{"id" => id} = params) do
@@ -121,11 +189,25 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  defp apply_action(socket, :new, _params) do
-    socket
-    |> assign(:page_title, "New Test")
-    |> assign(:selected_test, %{
-      type: :mock,
+  defp apply_action(socket, :new, params) do
+    # Get type from query params, default to :mock
+    test_type =
+      case Map.get(params, "type") do
+        "request" -> :request
+        "assert" -> :assert
+        _ -> :mock
+      end
+
+    type_label =
+      case test_type do
+        :request -> "Request Test"
+        :assert -> "Assertion"
+        :mock -> "Mock"
+      end
+
+    # Build base test params
+    base_test = %{
+      type: test_type,
       enabled: true,
       priority: 100,
       conditions: %{},
@@ -134,7 +216,25 @@ defmodule ReactiveProxyWeb.TestsLive do
       response_text_body: "",
       status_code: 200,
       response_delay_ms: 0
-    })
+    }
+
+    # Add request-specific defaults
+    selected_test =
+      if test_type == :request do
+        Map.merge(base_test, %{
+          target_url: "",
+          target_method: "GET",
+          timeout_ms: 30_000,
+          cron_schedule: nil,
+          schedule_enabled: false
+        })
+      else
+        base_test
+      end
+
+    socket
+    |> assign(:page_title, "New #{type_label}")
+    |> assign(:selected_test, selected_test)
     |> assign(:show_editor, true)
     |> assign(:return_to, nil)
   end
@@ -162,37 +262,21 @@ defmodule ReactiveProxyWeb.TestsLive do
   def handle_event("update_filters", %{"filters" => filters}, socket) do
     Logger.info("[Tests] Updating filters: #{inspect(filters)}")
 
-    # Update filter count
-    active_count = count_active_filters(filters)
-
-    socket =
-      socket
-      |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
-      |> assign(:active_filter_count, active_count)
-      |> assign(:current_page, 1)
-      |> load_tests()
-
-    {:noreply, socket}
+    # Push filters to URL, preserving other pages' params
+    path = build_tests_url(socket.assigns.url_params, socket.assigns.active_tab, filters)
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
-      "all" => "",
-      "type" => "all",
-      "enabled" => "all",
-      "priority" => "all",
       "name" => "",
-      "row_limit" => "100"
+      "enabled" => "all",
+      "priority" => "all"
     }
 
-    socket =
-      socket
-      |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:active_filter_count, 0)
-
-    {:noreply, socket}
+    # Push cleared filters to URL, preserving other pages' params
+    path = build_tests_url(socket.assigns.url_params, socket.assigns.active_tab, initial_filters)
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
@@ -206,6 +290,67 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> load_tests()
 
     {:noreply, socket}
+  end
+
+  def handle_event("toggle_filters", _params, socket) do
+    new_collapsed = !socket.assigns.filters_collapsed
+
+    # Update url_params with new collapsed state
+    url_params =
+      socket.assigns.url_params
+      |> maybe_put_bool_param("tests_filters_collapsed", new_collapsed, false)
+
+    # Build new URL and push patch
+    current_uri = build_current_uri(url_params)
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  def handle_event("select_tab", %{"tab" => tab_id}, socket) do
+    Logger.info("[Tests] Switching to tab: #{tab_id}")
+
+    # Push tab to URL, preserving current filters and other pages' params
+    path = build_tests_url(socket.assigns.url_params, tab_id, socket.assigns.filters)
+    {:noreply, push_patch(socket, to: path)}
+  end
+
+  def handle_event("run_request_test", %{"test-id" => test_id}, socket) do
+    # Prevent double-execution if already running this test
+    running_tests = socket.assigns[:running_request_tests] || MapSet.new()
+
+    if MapSet.member?(running_tests, test_id) do
+      {:noreply, notify_warning(socket, "Test is already running...")}
+    else
+      current_user = socket.assigns.current_user
+      tenant_id = socket.assigns.tenant_id
+      liveview_pid = self()
+
+      socket =
+        socket
+        |> assign(:running_request_tests, MapSet.put(running_tests, test_id))
+        |> notify_info("Running request test...")
+
+      # Run in a Task to avoid blocking the LiveView
+      Task.start(fn ->
+        case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+          {:ok, test} ->
+            case RequestExecutor.execute(test, tenant_id,
+                   triggered_by: :manual,
+                   actor: current_user
+                 ) do
+              {:ok, execution} ->
+                send(liveview_pid, {:request_test_complete, test_id, execution})
+
+              {:error, error} ->
+                send(liveview_pid, {:request_test_error, test_id, error})
+            end
+
+          {:error, _} ->
+            send(liveview_pid, {:request_test_error, test_id, :not_found})
+        end
+      end)
+
+      {:noreply, socket}
+    end
   end
 
   def handle_event("toggle_enabled", %{"test-id" => test_id}, socket) do
@@ -1325,6 +1470,51 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, assign(socket, :selected_test, updated_test)}
   end
 
+  def handle_info({:request_test_complete, test_id, execution}, socket) do
+    Logger.info("[Tests] Request test #{test_id} completed: #{execution.execution_result}")
+
+    message =
+      case execution.execution_result do
+        :success -> "Request test passed!"
+        :failure -> "Request test failed: #{execution.failure_reason || "Assertions failed"}"
+        :timeout -> "Request test timed out"
+        :error -> "Request test error: #{execution.failure_reason || "Unknown error"}"
+      end
+
+    # Clear running state for this test
+    running_tests = socket.assigns[:running_request_tests] || MapSet.new()
+
+    socket =
+      socket
+      |> assign(:running_request_tests, MapSet.delete(running_tests, test_id))
+      |> then(fn s ->
+        if execution.execution_result == :success do
+          notify_success(s, message)
+        else
+          notify_error(s, message)
+        end
+      end)
+      |> load_tests()
+      # Reload executions for this test so the new execution appears in recent executions
+      |> load_test_executions(test_id)
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:request_test_error, test_id, error}, socket) do
+    Logger.error("[Tests] Request test #{test_id} failed to execute: #{inspect(error)}")
+
+    # Clear running state for this test
+    running_tests = socket.assigns[:running_request_tests] || MapSet.new()
+
+    socket =
+      socket
+      |> assign(:running_request_tests, MapSet.delete(running_tests, test_id))
+      |> notify_error("Failed to execute request test")
+
+    {:noreply, socket}
+  end
+
   def handle_info({:staleness_check_complete, test_id, result}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
@@ -1466,12 +1656,18 @@ defmodule ReactiveProxyWeb.TestsLive do
     per_page = socket.assigns.per_page
     sort_field = socket.assigns.sort_field
     sort_direction = socket.assigns.sort_direction
+    active_tab = socket.assigns.active_tab
     offset = (page - 1) * per_page
+
+    # Get tab filter
+    tab_config = Enum.find(@tabs, fn t -> t.id == active_tab end)
+    tab_type_filter = tab_config && tab_config.filter
 
     # Build base query with filters at database level
     base_query =
       Test
       |> apply_query_filters(filters)
+      |> maybe_filter_by_tab_type(tab_type_filter)
 
     # Get total count of filtered results
     total_count =
@@ -1563,6 +1759,10 @@ defmodule ReactiveProxyWeb.TestsLive do
     Ash.Query.filter(query, type == :assert)
   end
 
+  defp maybe_filter_by_type(query, "request") do
+    Ash.Query.filter(query, type == :request)
+  end
+
   defp maybe_filter_by_type(query, _), do: query
 
   defp maybe_filter_by_enabled(query, "all"), do: query
@@ -1597,6 +1797,12 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp maybe_filter_by_priority(query, _), do: query
+
+  defp maybe_filter_by_tab_type(query, nil), do: query
+
+  defp maybe_filter_by_tab_type(query, type) when is_atom(type) do
+    Ash.Query.filter(query, type == ^type)
+  end
 
   defp count_active_filters(filters) do
     Enum.count(filters, fn {key, value} ->
@@ -1668,7 +1874,6 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   # Load test executions for a specific test
-  # Only loads executions that occurred after the test was last updated
   defp load_test_executions(socket, test_id) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
@@ -1676,14 +1881,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     Logger.debug("[Tests] Loading last 10 executions for test #{test_id}")
 
     try do
-      # First get the test's updated_at to filter executions
-      test_updated_at =
-        case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
-          {:ok, test} -> test.updated_at
-          _ -> nil
-        end
-
-      # Query test executions - only those after test was updated
+      # Query test executions - show the 10 most recent
       executions =
         TestExecution
         |> Ash.Query.for_read(:read, %{},
@@ -1692,21 +1890,12 @@ defmodule ReactiveProxyWeb.TestsLive do
           tenant: tenant_id
         )
         |> Ash.Query.filter(test_id == ^test_id)
-        |> then(fn query ->
-          if test_updated_at do
-            Ash.Query.filter(query, inserted_at >= ^test_updated_at)
-          else
-            query
-          end
-        end)
         |> Ash.Query.sort(inserted_at: :desc)
         |> Ash.Query.limit(10)
         |> Ash.Query.load([:http_exchange, :test])
         |> Ash.read!()
 
-      Logger.debug(
-        "[Tests] Loaded #{length(executions)} executions for test #{test_id} (after #{test_updated_at})"
-      )
+      Logger.debug("[Tests] Loaded #{length(executions)} executions for test #{test_id}")
 
       # Store in socket assigns
       test_executions = Map.put(socket.assigns.test_executions, test_id, executions)
@@ -1789,6 +1978,34 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     if map_size(query_params) > 0 do
       "/tests?" <> URI.encode_query(query_params)
+    else
+      "/tests"
+    end
+  end
+
+  defp build_tests_url(url_params, tab, filters) do
+    # Build query params preserving other pages' params (like monitor_tab)
+    # and updating tests-specific params with tests_ prefix
+    params =
+      url_params
+      # Update tests-specific params
+      |> Map.put("tests_tab", tab)
+      |> maybe_put_filter("tests_name", filters["name"], "")
+      |> maybe_put_filter("tests_enabled", filters["enabled"], "all")
+      |> maybe_put_filter("tests_priority", filters["priority"], "all")
+      # Remove nested maps and other non-serializable values
+      |> Enum.filter(fn
+        {_key, value} when is_map(value) -> false
+        {_key, list} when is_list(list) -> false
+        {"id", _} -> false
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(params) > 0 do
+      "/tests?" <> URI.encode_query(params)
     else
       "/tests"
     end

@@ -114,6 +114,7 @@ defmodule ReactiveProxy.MixProject do
       # No external dependencies needed (OTP 21+)
       {:oban, "~> 2.20"},
       {:oban_web, "~> 2.11", only: [:dev, :test]},
+      {:crontab, "~> 1.1"},
 
       # Test dependencies
       {:ex_machina, "~> 2.7", only: :test},

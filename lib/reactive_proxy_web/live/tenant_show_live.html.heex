@@ -107,15 +107,22 @@
     </div>
 
     <%!-- Tab Navigation --%>
-    <.reactive_tabs active={@active_tab} on_change="switch_tab">
-      <:tab id="settings" label="Organization Settings" />
-      <:tab id="api" label="API & Integration" />
-      <:tab id="users" label="Organization Users" />
-      <:tab id="proxy" label="Proxy Users" />
-      <:tab id="certificates" label="Certificates" />
-      <:tab id="ssl_verification" label="SSL Verification" />
-      <:tab id="data" label="Data" />
-    </.reactive_tabs>
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+      <.reactive_tabs
+        id="tenant-tabs"
+        active={@active_tab}
+        on_change="switch_tab"
+        class="border-none mb-0"
+      >
+        <:tab id="settings" label="Organization Settings" />
+        <:tab id="api" label="API & Integration" />
+        <:tab id="users" label="Organization Users" />
+        <:tab id="proxy" label="Proxy Users" />
+        <:tab id="certificates" label="Certificates" />
+        <:tab id="ssl_verification" label="SSL Verification" />
+        <:tab id="data" label="Data" />
+      </.reactive_tabs>
+    </div>
 
     <%!-- Tab Content --%>
     <div class="space-y-6">

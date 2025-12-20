@@ -211,6 +211,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             />
             <span>Create Assertion</span>
           </button>
+
+          <button
+            :if={Map.get(@exchange, :status_code)}
+            type="button"
+            phx-click={
+              JS.push("create_request_test", value: %{request_id: @exchange.id})
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
+            <span>Create Request Test</span>
+          </button>
         </div>
 
         <div :if={@show_ignore_buttons && @recording_mode == :record_all} class="py-1">

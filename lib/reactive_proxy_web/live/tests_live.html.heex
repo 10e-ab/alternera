@@ -4,6 +4,7 @@
   current_user={@current_user}
   current_uri={@current_uri}
 >
+  <%!-- Header Section --%>
   <div class="mb-4">
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Test Management</h1>
     <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -11,82 +12,110 @@
     </p>
   </div>
 
-  <%!-- Filter Panel --%>
-  <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
-    <.form for={@filter_form} phx-change="update_filters" id="filter-form">
-      <div class="flex flex-wrap items-end gap-4">
+  <%!-- Tab Navigation --%>
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+    <.reactive_tabs
+      id="tests-tabs"
+      active={@active_tab}
+      on_change="select_tab"
+      class="border-none mb-0"
+    >
+      <:tab id="asserts" label="Asserts" />
+      <:tab id="mocks" label="Mocks" />
+      <:tab id="requests" label="Requests" />
+    </.reactive_tabs>
+  </div>
+
+  <%!-- Filter Panel (collapsible) --%>
+  <div class={[
+    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+  ]}>
+    <button
+      :if={@filters_collapsed}
+      type="button"
+      phx-click="toggle_filters"
+      class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Expand filters"
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <.icon name="hero-chevron-right" class="w-4 h-4" />
+      </div>
+      <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+        Filters
+      </h3>
+      <span class="text-sm text-gray-500 dark:text-gray-400">
+        Showing {@displayed_count} of {@total_count} tests
+      </span>
+    </button>
+
+    <button
+      :if={!@filters_collapsed}
+      type="button"
+      phx-click="toggle_filters"
+      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Collapse filters"
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <.icon name="hero-chevron-down" class="w-4 h-4" />
+      </div>
+      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+        Filter tests by name, status, and priority
+      </p>
+    </button>
+
+    <.form
+      :if={!@filters_collapsed}
+      for={@filter_form}
+      phx-change="update_filters"
+      id="filter-form"
+    >
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-end">
         <%!-- Name Filter --%>
-        <div class="flex-1 min-w-[200px]">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Search by name/description
-          </label>
-          <input
-            type="text"
+        <div class="sm:col-span-2">
+          <.reactive_filter_text_input
+            label="Search"
             name="filters[name]"
             value={@filters["name"] || ""}
             placeholder="Search by name/description..."
-            phx-debounce="300"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            id="name-filter"
           />
         </div>
 
-        <%!-- Type Filter --%>
-        <div class="w-[120px]">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Type
-          </label>
-          <select
-            name="filters[type]"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="all" selected={@filters["type"] == "all"}>All</option>
-            <option value="mock" selected={@filters["type"] == "mock"}>Test</option>
-            <option value="assert" selected={@filters["type"] == "assert"}>Assert</option>
-          </select>
-        </div>
-
         <%!-- Enabled Filter --%>
-        <div class="w-[120px]">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Status
-          </label>
-          <select
+        <div>
+          <.reactive_filter_select
+            label="Status"
             name="filters[enabled]"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="all" selected={@filters["enabled"] == "all"}>All</option>
-            <option value="enabled" selected={@filters["enabled"] == "enabled"}>
-              Enabled
-            </option>
-            <option value="disabled" selected={@filters["enabled"] == "disabled"}>
-              Disabled
-            </option>
-          </select>
+            value={@filters["enabled"] || "all"}
+            options={[
+              {"All", "all"},
+              {"Enabled", "enabled"},
+              {"Disabled", "disabled"}
+            ]}
+          />
         </div>
 
         <%!-- Priority Filter --%>
-        <div class="w-[120px]">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Priority
-          </label>
-          <select
+        <div>
+          <.reactive_filter_select
+            label="Priority"
             name="filters[priority]"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="all" selected={@filters["priority"] == "all"}>All</option>
-            <option value="high" selected={@filters["priority"] == "high"}>
-              High (1-50)
-            </option>
-            <option value="normal" selected={@filters["priority"] == "normal"}>
-              Normal (51-150)
-            </option>
-            <option value="low" selected={@filters["priority"] == "low"}>
-              Low (>150)
-            </option>
-          </select>
+            value={@filters["priority"] || "all"}
+            options={[
+              {"All", "all"},
+              {"High (1-50)", "high"},
+              {"Normal (51-150)", "normal"},
+              {"Low (>150)", "low"}
+            ]}
+          />
         </div>
+      </div>
 
-        <%!-- Clear Filters and Add New Test Buttons --%>
+      <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
+        <div class="text-sm text-gray-600 dark:text-gray-400">
+          Showing {@displayed_count} of {@total_count} tests
+        </div>
         <div class="flex items-center gap-2">
           <button
             type="button"
@@ -102,22 +131,27 @@
             ]}
           >
             <.icon name="hero-x-mark" class="w-4 h-4" />
-            <span class="hidden sm:inline ml-1">
-              Clear
-            </span>
+            <span class="hidden sm:inline ml-1">Clear</span>
           </button>
           <.link
-            navigate={~p"/tests/new"}
+            navigate={
+              case @active_tab do
+                "requests" -> ~p"/tests/new?type=request"
+                "mocks" -> ~p"/tests/new?type=mock"
+                "asserts" -> ~p"/tests/new?type=assert"
+                _ -> ~p"/tests/new"
+              end
+            }
             class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Test
+            <.icon name="hero-plus" class="w-4 h-4 mr-1" />
+            {case @active_tab do
+              "requests" -> "New Request"
+              "mocks" -> "New Mock"
+              "asserts" -> "New Assert"
+              _ -> "New Test"
+            end}
           </.link>
-        </div>
-      </div>
-
-      <div class="mt-4 flex justify-between items-center">
-        <div class="text-sm text-gray-600 dark:text-gray-400">
-          Showing {@displayed_count} of {@total_count} tests
         </div>
       </div>
     </.form>
@@ -129,7 +163,7 @@
       <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
         <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
           <tr>
-            <th colspan="6" class="p-0">
+            <th colspan="5" class="p-0">
               <div class="flex items-center w-full">
                 <%!-- Name/Description: always visible, flexible --%>
                 <div
@@ -144,36 +178,6 @@
                     Name / Description
                     <span class="inline-flex items-center">
                       <%= if @sort_field == :name do %>
-                        <%= if @sort_direction == :asc do %>
-                          <.icon
-                            name="hero-chevron-up"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% else %>
-                          <.icon
-                            name="hero-chevron-down"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% end %>
-                      <% else %>
-                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
-                      <% end %>
-                    </span>
-                  </span>
-                </div>
-                <%!-- Type: hidden on smallest screens --%>
-                <div
-                  class="hidden sm:block w-28 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-                  phx-click="sort"
-                  phx-value-field="type"
-                  phx-value-direction={
-                    if @sort_field == :type && @sort_direction == :asc, do: "desc", else: "asc"
-                  }
-                >
-                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                    Type
-                    <span class="inline-flex items-center">
-                      <%= if @sort_field == :type do %>
                         <%= if @sort_direction == :asc do %>
                           <.icon
                             name="hero-chevron-up"
@@ -286,7 +290,7 @@
                   </span>
                 </div>
                 <%!-- Actions: always visible --%>
-                <div class="w-28 flex-shrink-0 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                <div class="w-36 flex-shrink-0 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                   Actions
                 </div>
               </div>
@@ -313,7 +317,7 @@
               )
             ]}
           >
-            <td colspan="6" class="p-0">
+            <td colspan="5" class="p-0">
               <!-- Main row content using flexbox for proper alignment -->
               <div class="main-row-content flex items-center w-full cursor-pointer">
                 <%!-- Name/Description: always visible, flexible --%>
@@ -363,18 +367,6 @@
                     {test.description || ""}
                   </div>
                 </div>
-                <%!-- Type: hidden on smallest screens --%>
-                <div class="hidden sm:block w-28 flex-shrink-0 px-6 py-4 whitespace-nowrap">
-                  <span class={[
-                    "inline-flex justify-center px-2 py-1 text-xs font-semibold rounded-full w-16",
-                    test.type == :mock &&
-                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200",
-                    test.type == :assert &&
-                      "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-                  ]}>
-                    {String.capitalize(to_string(test.type))}
-                  </span>
-                </div>
                 <%!-- Priority: show on lg+ --%>
                 <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
                   {test.priority}
@@ -404,9 +396,19 @@
                 </div>
                 <%!-- Actions: always visible --%>
                 <div
-                  class="w-28 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
+                  class="w-36 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
                   data-no-expand
                 >
+                  <%= if test.type == :request do %>
+                    <button
+                      phx-click="run_request_test"
+                      phx-value-test-id={test.id}
+                      class="text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300 mr-3"
+                      title="Run this request test now"
+                    >
+                      <.icon name="hero-play" class="h-4 w-4" />
+                    </button>
+                  <% end %>
                   <.link
                     navigate={~p"/tests/#{test.id}/edit?#{Map.delete(@url_params || %{}, "id")}"}
                     class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
@@ -444,40 +446,62 @@
                     Test Details
                   </h3>
                 </div>
-                
-<!-- Existing details content -->
+
+                <%!-- Existing details content --%>
                 <div class="grid grid-cols-2 gap-4 text-sm">
-                  <%!-- Conditions --%>
-                  <div>
-                    <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                      Conditions
-                    </h4>
-                    <%= if test.conditions && is_map(test.conditions) && map_size(test.conditions) > 0 do %>
+                  <%= if test.type == :request do %>
+                    <%!-- Request details for Request tests --%>
+                    <div>
+                      <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                        Request
+                      </h4>
                       <ul class="space-y-1">
-                        <%= for {_key, condition} <- test.conditions do %>
+                        <li class="text-gray-600 dark:text-gray-400">
+                          • Method = {test.target_method || "GET"}
+                        </li>
+                        <li class="text-gray-600 dark:text-gray-400">
+                          • URL: {test.target_url || "Not set"}
+                        </li>
+                        <%= if test.timeout_ms do %>
                           <li class="text-gray-600 dark:text-gray-400">
-                            • {ReactiveProxyWeb.TestsLive.format_condition(condition)}
+                            • Timeout: {test.timeout_ms}ms
                           </li>
                         <% end %>
                       </ul>
-                    <% else %>
-                      <p class="text-gray-500 dark:text-gray-500 italic">
-                        No conditions defined
-                      </p>
-                    <% end %>
-                  </div>
-
-                  <%!-- Response (for Mock tests) --%>
-                  <%= if test.type == :mock do %>
+                    </div>
+                  <% else %>
+                    <%!-- Conditions for Mock and Assert tests --%>
                     <div>
                       <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                        Response
+                        Conditions
                       </h4>
-                      <div class="text-gray-600 dark:text-gray-400">
-                        <p>Status: {test.status_code || 200}</p>
-                        <p>Delay: {test.response_delay_ms || 0}ms</p>
-                      </div>
+                      <%= if test.conditions && is_map(test.conditions) && map_size(test.conditions) > 0 do %>
+                        <ul class="space-y-1">
+                          <%= for {_key, condition} <- test.conditions do %>
+                            <li class="text-gray-600 dark:text-gray-400">
+                              • {ReactiveProxyWeb.TestsLive.format_condition(condition)}
+                            </li>
+                          <% end %>
+                        </ul>
+                      <% else %>
+                        <p class="text-gray-500 dark:text-gray-500 italic">
+                          No conditions defined
+                        </p>
+                      <% end %>
                     </div>
+
+                    <%!-- Response (for Mock tests) --%>
+                    <%= if test.type == :mock do %>
+                      <div>
+                        <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                          Response
+                        </h4>
+                        <div class="text-gray-600 dark:text-gray-400">
+                          <p>Status: {test.status_code || 200}</p>
+                          <p>Delay: {test.response_delay_ms || 0}ms</p>
+                        </div>
+                      </div>
+                    <% end %>
                   <% end %>
 
                   <%!-- Assertions (for both Mock and Assert tests) --%>

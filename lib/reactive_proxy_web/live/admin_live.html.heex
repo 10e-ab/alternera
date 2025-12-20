@@ -12,10 +12,17 @@
   </div>
 
   <%!-- Tab Navigation --%>
-  <.reactive_tabs active={@active_tab} on_change="switch_tab">
-    <:tab id="users" label="Users" />
-    <:tab id="tenants" label="Tenants" />
-  </.reactive_tabs>
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+    <.reactive_tabs
+      id="admin-tabs"
+      active={@active_tab}
+      on_change="switch_tab"
+      class="border-none mb-0"
+    >
+      <:tab id="users" label="Users" />
+      <:tab id="tenants" label="Tenants" />
+    </.reactive_tabs>
+  </div>
 
   <%!-- Users Tab --%>
   <%= if @active_tab == "users" do %>

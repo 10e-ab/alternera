@@ -55,7 +55,11 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :matching_duration_ms,
         :execution_duration_ms,
         :response_time_ms,
-        :request_snapshot
+        :request_snapshot,
+        # Request test fields
+        :triggered_by,
+        :request_sent_at,
+        :response_received_at
       ]
     end
 
@@ -150,13 +154,13 @@ defmodule ReactiveProxy.Testing.TestExecution do
     # Execution details
     attribute :execution_type, :atom do
       allow_nil? false
-      constraints one_of: [:mock, :assert]
+      constraints one_of: [:mock, :assert, :request]
       description "Type of test execution"
     end
 
     attribute :execution_result, :atom do
       allow_nil? false
-      constraints one_of: [:success, :failure, :error]
+      constraints one_of: [:success, :failure, :error, :timeout]
       description "Result of the execution"
     end
 
@@ -187,6 +191,21 @@ defmodule ReactiveProxy.Testing.TestExecution do
     attribute :request_snapshot, :map do
       default %{}
       description "Snapshot of key request details for debugging"
+    end
+
+    # Request test execution fields
+    attribute :triggered_by, :atom do
+      default :manual
+      constraints one_of: [:manual, :scheduled]
+      description "How the request test was triggered"
+    end
+
+    attribute :request_sent_at, :utc_datetime_usec do
+      description "Timestamp when the request was sent"
+    end
+
+    attribute :response_received_at, :utc_datetime_usec do
+      description "Timestamp when the response was received"
     end
 
     create_timestamp :inserted_at

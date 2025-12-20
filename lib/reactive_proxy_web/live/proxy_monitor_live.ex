@@ -497,7 +497,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     stats_collapsed_changed = new_stats_collapsed != socket.assigns.stats_collapsed
 
     # Check for collapsed filters parameter change
-    new_filters_collapsed = parse_pause_param(Map.get(params, "filters_collapsed"))
+    new_filters_collapsed = parse_pause_param(Map.get(params, "monitor_filters_collapsed"))
     filters_collapsed_changed = new_filters_collapsed != socket.assigns.filters_collapsed
 
     # Check if filters actually changed to avoid infinite loops
@@ -512,7 +512,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> Map.put("time_range", time_range_str)
       |> Map.put("paused", to_string(new_paused))
       |> Map.put("stats_collapsed", to_string(new_stats_collapsed))
-      |> Map.put("filters_collapsed", to_string(new_filters_collapsed))
+      |> Map.put("monitor_filters_collapsed", to_string(new_filters_collapsed))
       |> then(fn p ->
         if new_time_range == :custom do
           p
@@ -2057,7 +2057,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Update URL with new collapsed state
     url_params =
-      Map.put(socket.assigns.url_params, "filters_collapsed", to_string(new_filters_collapsed))
+      Map.put(
+        socket.assigns.url_params,
+        "monitor_filters_collapsed",
+        to_string(new_filters_collapsed)
+      )
 
     path = build_current_uri(url_params)
 
@@ -4275,6 +4279,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     handle_create_test(request_id, :assert, socket)
   end
 
+  # Handle create_request_test - creates a test with type :request
+  def handle_event("create_request_test", %{"request_id" => request_id}, socket) do
+    handle_create_test(request_id, :request, socket)
+  end
+
   def handle_event("show_raw_body", params, socket) do
     # Handle both old hyphenated and new underscore formats
     body_id = params["body_id"] || params["body-id"]
@@ -4772,7 +4781,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp convert_headers_to_structured_list(_headers), do: %{}
 
-  defp handle_create_test(request_id, test_type, socket) when test_type in [:mock, :assert] do
+  defp handle_create_test(request_id, test_type, socket)
+       when test_type in [:mock, :assert, :request] do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -4801,9 +4811,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             case test_type do
               :mock -> "Mock #{exchange.method} #{url_without_query}"
               :assert -> "Assertion #{exchange.method} #{url_without_query}"
+              :request -> "Request Test #{exchange.method} #{url_without_query}"
             end
 
-          test_params = %{
+          base_test_params = %{
             tenant_id: tenant_id,
             name: test_name,
             description: "Created from request #{exchange.id}",
@@ -4839,6 +4850,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             user_agent: exchange.user_agent,
             created_from_request_id: exchange.id
           }
+
+          # For request tests, add target_url and target_method
+          test_params =
+            if test_type == :request do
+              Map.merge(base_test_params, %{
+                target_url: url_string,
+                target_method: exchange.method || "GET"
+              })
+            else
+              base_test_params
+            end
 
           case Ash.create(ReactiveProxy.Testing.Test, test_params,
                  actor: current_user,
@@ -4916,7 +4938,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                     end
 
                   # Create a notification with a link to edit the test
-                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+                  test_type_name = test_type_display_name(test_type)
                   message = "#{test_type_name} created with #{condition_desc}"
 
                   # Build return URL to come back to current monitor view
@@ -4944,7 +4966,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                   )
 
                   # Still created successfully, just without the condition
-                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+                  test_type_name = test_type_display_name(test_type)
 
                   socket =
                     notify_success(socket, "#{test_type_name} created (without conditions)")
@@ -4953,7 +4975,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               end
 
             {:error, error} ->
-              test_type_name = if test_type == :mock, do: "mock", else: "assertion"
+              test_type_name = test_type_display_name(test_type, :lowercase)
 
               Logger.error(
                 "[ProxyMonitorLive] Failed to create #{test_type_name}: #{inspect(error)}"
@@ -4963,7 +4985,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               {:noreply, socket}
           end
         else
-          test_type_name = if test_type == :mock, do: "mock", else: "assertion"
+          test_type_name = test_type_display_name(test_type, :lowercase)
 
           socket =
             notify_error(socket, "Request must have a response to create a #{test_type_name}")
@@ -4976,6 +4998,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         {:noreply, socket}
     end
   end
+
+  defp test_type_display_name(test_type, case_type \\ :titlecase)
+
+  defp test_type_display_name(:mock, :titlecase), do: "Mock"
+  defp test_type_display_name(:assert, :titlecase), do: "Assertion"
+  defp test_type_display_name(:request, :titlecase), do: "Request Test"
+  defp test_type_display_name(:mock, :lowercase), do: "mock"
+  defp test_type_display_name(:assert, :lowercase), do: "assertion"
+  defp test_type_display_name(:request, :lowercase), do: "request test"
 
   defp apply_filters_immediately(socket, filters) do
     apply_filters_immediately(socket, filters, true)
@@ -7431,8 +7462,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> Enum.reject(fn
           # Keep stats_collapsed even when "false"
           {"stats_collapsed", _value} -> false
-          # Keep filters_collapsed even when "false"
-          {"filters_collapsed", _value} -> false
+          # Keep monitor_filters_collapsed even when "false"
+          {"monitor_filters_collapsed", _value} -> false
           # Keep paused even when "false"
           {"paused", _value} -> false
           # Remove other empty values

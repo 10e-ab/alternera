@@ -363,10 +363,12 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp find_test_by_conditions(request, tenant_id) do
     # Get all enabled tests for the tenant, ordered by priority
+    # Exclude :request type tests - they are executed manually, not by matching traffic
     tests =
       ReactiveProxy.Testing.Test
       |> Ash.Query.for_read(:list_enabled, %{}, actor: :system, authorize?: false)
       |> Ash.read!(tenant: tenant_id)
+      |> Enum.reject(fn test -> test.type == :request end)
 
     case tests do
       [] ->

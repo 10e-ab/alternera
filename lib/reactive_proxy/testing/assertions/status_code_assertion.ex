@@ -107,20 +107,38 @@ defmodule ReactiveProxy.Testing.Assertions.StatusCodeAssertion do
   # Private evaluation functions
 
   defp evaluate_equals(actual, expected) do
-    if actual == expected do
-      {:ok, %{actual: actual, expected: expected, passed: true}}
+    # Normalize expected to integer for comparison
+    normalized_expected = normalize_to_integer(expected)
+
+    if actual == normalized_expected do
+      {:ok, %{actual: actual, expected: normalized_expected, passed: true}}
     else
-      {:error, "Expected status code #{expected}, got #{actual}"}
+      {:error, "Expected status code #{normalized_expected}, got #{actual}"}
     end
   end
 
   defp evaluate_not_equals(actual, expected) do
-    if actual != expected do
-      {:ok, %{actual: actual, expected: "not #{expected}", passed: true}}
+    # Normalize expected to integer for comparison
+    normalized_expected = normalize_to_integer(expected)
+
+    if actual != normalized_expected do
+      {:ok, %{actual: actual, expected: "not #{normalized_expected}", passed: true}}
     else
       {:error, "Status code should not be #{actual}"}
     end
   end
+
+  # Normalize value to integer (handles string inputs from JSON)
+  defp normalize_to_integer(value) when is_integer(value), do: value
+
+  defp normalize_to_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> value
+    end
+  end
+
+  defp normalize_to_integer(value), do: value
 
   defp evaluate_one_of(actual, expected_list) when is_list(expected_list) do
     # Normalize list to integers

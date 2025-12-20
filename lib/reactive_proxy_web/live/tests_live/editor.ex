@@ -148,7 +148,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Get request and response data from the linked exchange
   defp get_exchange_data(test, tenant_id, current_user) do
     try do
+      test_type = Map.get(test, :type)
       exchange_id = Map.get(test, :created_from_request_id)
+
+      # For Request tests, always use the test's stored response_text_body for JSONPath evaluation
+      # because that's the expected response we're validating assertions against
+      test_response_body = Map.get(test, :response_text_body, "") || ""
+      test_request_body = Map.get(test, :request_text_body, "") || ""
 
       if exchange_id do
         case Ash.get(HttpExchange, exchange_id,
@@ -177,9 +183,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   end
               end
 
+            # For request tests, prefer test's response body; for others use exchange's
+            response_body =
+              if test_type == :request and test_response_body != "" do
+                test_response_body
+              else
+                Map.get(exchange, :response_text_body) || ""
+              end
+
             %{
               request_body: Map.get(exchange, :request_text_body) || "",
-              response_body: Map.get(exchange, :response_text_body) || "",
+              response_body: response_body,
               status_code: Map.get(exchange, :status_code),
               method: Map.get(exchange, :method),
               path: path,
@@ -201,42 +215,44 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               "[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}"
             )
 
+            # Fall back to test's stored data
             %{
-              request_body: "",
-              response_body: "",
-              status_code: nil,
-              method: nil,
+              request_body: test_request_body,
+              response_body: test_response_body,
+              status_code: Map.get(test, :status_code),
+              method: Map.get(test, :target_method),
               path: "",
               host: "",
               scheme: "https",
               port: nil,
               response_time_ms: nil,
-              request_headers: %{},
-              response_headers: %{},
+              request_headers: Map.get(test, :request_headers, %{}) || %{},
+              response_headers: Map.get(test, :response_headers, %{}) || %{},
               query_params: %{},
-              request_header_names: [],
-              response_header_names: [],
+              request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
+              response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
               query_param_names: []
             }
         end
       else
         Logger.debug("[TestEditor] No created_from_request_id on test")
 
+        # Use the test's stored data for JSONPath evaluation
         %{
-          request_body: "",
-          response_body: "",
-          status_code: nil,
-          method: nil,
+          request_body: test_request_body,
+          response_body: test_response_body,
+          status_code: Map.get(test, :status_code),
+          method: Map.get(test, :target_method),
           path: "",
           host: "",
           scheme: "https",
           port: nil,
           response_time_ms: nil,
-          request_headers: %{},
-          response_headers: %{},
+          request_headers: Map.get(test, :request_headers, %{}) || %{},
+          response_headers: Map.get(test, :response_headers, %{}) || %{},
           query_params: %{},
-          request_header_names: [],
-          response_header_names: [],
+          request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
+          response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
           query_param_names: []
         }
       end
@@ -762,6 +778,95 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, socket |> assign(:test, updated_test) |> assign(:form_error, nil)}
   end
 
+  # Request header event handlers (for request tests)
+  def handle_event("add_request_header", _, socket) do
+    test = socket.assigns.test
+    headers = Map.get(test, :request_headers, %{})
+    # Add a new empty header
+    updated_headers = Map.put(headers, "New-Header", "")
+    updated_test = Map.put(test, :request_headers, updated_headers)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("remove_request_header", %{"name" => name}, socket) do
+    test = socket.assigns.test
+    headers = Map.get(test, :request_headers, %{})
+    updated_headers = Map.delete(headers, name)
+    updated_test = Map.put(test, :request_headers, updated_headers)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event(
+        "update_request_header_name",
+        %{"old-name" => old_name, "value" => new_name},
+        socket
+      ) do
+    test = socket.assigns.test
+    headers = Map.get(test, :request_headers, %{})
+    value = Map.get(headers, old_name, "")
+    updated_headers = headers |> Map.delete(old_name) |> Map.put(new_name, value)
+    updated_test = Map.put(test, :request_headers, updated_headers)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("update_request_header_value", %{"name" => name, "value" => value}, socket) do
+    test = socket.assigns.test
+    headers = Map.get(test, :request_headers, %{})
+    updated_headers = Map.put(headers, name, value)
+    updated_test = Map.put(test, :request_headers, updated_headers)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  # Request query param event handlers (for request tests)
+  def handle_event("add_request_query_param", _, socket) do
+    test = socket.assigns.test
+    params = Map.get(test, :query_params, %{})
+    updated_params = Map.put(params, "new_param", "")
+    updated_test = Map.put(test, :query_params, updated_params)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event("remove_request_query_param", %{"name" => name}, socket) do
+    test = socket.assigns.test
+    params = Map.get(test, :query_params, %{})
+    updated_params = Map.delete(params, name)
+    updated_test = Map.put(test, :query_params, updated_params)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event(
+        "update_request_query_param_name",
+        %{"old-name" => old_name, "value" => new_name},
+        socket
+      ) do
+    test = socket.assigns.test
+    params = Map.get(test, :query_params, %{})
+    value = Map.get(params, old_name, "")
+    updated_params = params |> Map.delete(old_name) |> Map.put(new_name, value)
+    updated_test = Map.put(test, :query_params, updated_params)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
+  def handle_event(
+        "update_request_query_param_value",
+        %{"name" => name, "value" => value},
+        socket
+      ) do
+    test = socket.assigns.test
+    params = Map.get(test, :query_params, %{})
+    updated_params = Map.put(params, name, value)
+    updated_test = Map.put(test, :query_params, updated_params)
+    Process.put({__MODULE__, :local_test}, updated_test)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
   def handle_event("save", %{"test" => test_params}, socket) do
     Logger.info("[TestEditor.save] ========== SAVE EVENT RECEIVED ==========")
     Logger.info("[TestEditor.save] test_params: #{inspect(test_params)}")
@@ -794,12 +899,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # Convert structured response_headers back to flat map (only enabled headers)
         response_headers = convert_headers_to_flat_map(test.response_headers)
 
+        # Get request_headers and query_params from socket.assigns.test (for request tests)
+        request_headers = test.request_headers || %{}
+        query_params = test.query_params || %{}
+
         # Prepare final params
         final_params =
           test_params
           |> Map.put("conditions", conditions)
           |> Map.put("assertions", assertions)
           |> Map.put("response_headers", response_headers)
+          |> Map.put("request_headers", request_headers)
+          |> Map.put("query_params", query_params)
           |> prepare_test_params()
 
         Logger.info(
@@ -1561,7 +1672,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       socket = assign(socket, :exchange_data, exchange_data)
 
       current_assertions = Map.get(group, "assertions", [])
-      updated_group = Map.put(group, "assertions", current_assertions ++ [new_assertion])
+
+      # Ensure the group has the full structure required by AssertionBuilder
+      # When adding to an empty group, we need to include all required keys
+      updated_group =
+        group
+        |> Map.put_new("combinator", "and")
+        |> Map.put_new("not", false)
+        |> Map.put_new("enabled", true)
+        |> Map.put_new("groups", [])
+        |> Map.put("assertions", current_assertions ++ [new_assertion])
 
       # Update the assertions structure
       updated_assertions = put_in_path(assertions, local_path, updated_group)
@@ -1633,7 +1753,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     }
 
     current_groups = Map.get(group, "groups", [])
-    updated_group = Map.put(group, "groups", current_groups ++ [new_group])
+
+    # Ensure the group has the full structure required by AssertionBuilder
+    # When adding to an empty group, we need to include all required keys
+    updated_group =
+      group
+      |> Map.put_new("combinator", "and")
+      |> Map.put_new("not", false)
+      |> Map.put_new("enabled", true)
+      |> Map.put_new("assertions", [])
+      |> Map.put("groups", current_groups ++ [new_group])
 
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
@@ -1850,7 +1979,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       group = get_in_path(assertions, local_path)
       current_assertions = Map.get(group, "assertions", [])
       assertion = Enum.at(current_assertions, index)
-      updated_assertion = Map.put(assertion, "operator", operator)
+
+      # When switching to json_path_equals, backup value and clear it
+      # When switching away from json_path_equals, restore backup value
+      updated_assertion =
+        cond do
+          operator == "json_path_equals" ->
+            # Backup current value before clearing
+            assertion
+            |> Map.put("operator", operator)
+            |> Map.put("path", "")
+            |> Map.put("_value_backup", assertion["value"])
+            |> Map.put("value", "")
+
+          assertion["operator"] == "json_path_equals" ->
+            # Switching away from json_path_equals - restore backup value if available
+            backup_value = assertion["_value_backup"] || ""
+
+            assertion
+            |> Map.put("operator", operator)
+            |> Map.delete("path")
+            |> Map.delete("_value_backup")
+            |> Map.put("value", backup_value)
+
+          true ->
+            Map.put(assertion, "operator", operator)
+        end
+
       updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
       updated_group = Map.put(group, "assertions", updated_assertions_list)
 
@@ -2384,13 +2539,50 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         Map.put(filtered_params, "tenant_id", tenant_id)
       end
 
+    Logger.info(
+      "[TestEditor.save] filtered_params: #{inspect(filtered_params, pretty: true, limit: :infinity)}"
+    )
+
+    Logger.info(
+      "[TestEditor.save] filtered_params[assertions]: #{inspect(filtered_params["assertions"], pretty: true)}"
+    )
+
+    Logger.info(
+      "[TestEditor.save] filtered_params[request_headers]: #{inspect(filtered_params["request_headers"], pretty: true)}"
+    )
+
     result =
       if Map.get(test, :id) do
-        Ash.update(test, filtered_params,
-          actor: current_user,
-          tenant: tenant_id,
-          authorize?: true
-        )
+        Logger.info("[TestEditor.save] Updating existing test with id: #{test.id}")
+
+        # CRITICAL: We must reload the test fresh from the database before updating.
+        # The `test` in socket.assigns has been modified in memory (e.g., assertions, request_headers).
+        # When we pass the modified test to Ash.update, Ash compares the params to the struct's
+        # current values, not the database values. Since our params equal the modified struct's
+        # values, Ash doesn't see any changes to apply.
+        # By reloading from DB, Ash will correctly detect that the params differ from DB values.
+        case Ash.get(Testing.Test, test.id, tenant: tenant_id, authorize?: false) do
+          {:ok, fresh_test} ->
+            Logger.info("[TestEditor.save] Reloaded fresh test from DB")
+
+            Logger.info(
+              "[TestEditor.save] Fresh test.assertions: #{inspect(fresh_test.assertions, pretty: true)}"
+            )
+
+            Logger.info(
+              "[TestEditor.save] Fresh test.request_headers: #{inspect(fresh_test.request_headers, pretty: true)}"
+            )
+
+            Ash.update(fresh_test, filtered_params,
+              actor: current_user,
+              tenant: tenant_id,
+              authorize?: true
+            )
+
+          {:error, error} ->
+            Logger.error("[TestEditor.save] Failed to reload test: #{inspect(error)}")
+            {:error, error}
+        end
       else
         Ash.create(Testing.Test, final_params_with_tenant,
           actor: current_user,
@@ -2400,7 +2592,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end
 
     case result do
-      {:ok, _test} ->
+      {:ok, saved_test} ->
+        Logger.info(
+          "[TestEditor.save] SUCCESS! Saved test.assertions: #{inspect(saved_test.assertions, pretty: true)}"
+        )
+
+        Logger.info(
+          "[TestEditor.save] SUCCESS! Saved test.request_headers: #{inspect(saved_test.request_headers, pretty: true)}"
+        )
+
         send(self(), {:test_saved, if(Map.get(test, :id), do: :updated, else: :created)})
         {:noreply, socket}
 
@@ -2616,22 +2816,29 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <div class="w-full xl:flex-1 xl:min-w-[300px]">
             <h2 class="text-lg font-bold text-gray-900 dark:text-white">
               <%= if Map.get(@test, :id) do %>
-                {if to_string(Map.get(@test, :type)) == "assert", do: "Edit Assert", else: "Edit Mock"}
+                {case to_string(Map.get(@test, :type)) do
+                  "request" -> "Edit Request Test"
+                  "assert" -> "Edit Assert"
+                  _ -> "Edit Mock"
+                end}
               <% else %>
-                {if to_string(Map.get(@test, :type)) == "assert",
-                  do: "Create New Assert",
-                  else: "Create New Mock"}
+                {case to_string(Map.get(@test, :type)) do
+                  "request" -> "Create New Request Test"
+                  "assert" -> "Create New Assert"
+                  _ -> "Create New Mock"
+                end}
               <% end %>
             </h2>
           </div>
           <div class="hidden xl:block xl:flex-1 xl:min-w-[300px]">
             <div class="flex items-center justify-between">
               <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-                {if to_string(Map.get(@test, :type)) == "assert",
-                  do: "Response Assertions",
-                  else: "Mock Response"}
+                {cond do
+                  to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
+                  true -> "Response Assertions"
+                end}
               </h3>
-              <%= if to_string(Map.get(@test, :type)) != "assert" && Map.get(@test, :created_from_request_id) do %>
+              <%= if to_string(Map.get(@test, :type)) == "mock" && Map.get(@test, :created_from_request_id) do %>
                 <button
                   type="button"
                   phx-click="repopulate_response"
@@ -2647,7 +2854,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             </div>
           </div>
           <div
-            :if={to_string(Map.get(@test, :type)) != "assert"}
+            :if={to_string(Map.get(@test, :type)) == "mock"}
             class="hidden xl:block xl:flex-1 xl:min-w-[300px]"
           >
             <h3 class="text-lg font-bold text-gray-900 dark:text-white">
@@ -2764,7 +2971,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               />
             </div>
 
-            <%!-- Hidden type field - type is set when creating test --%>
+            <%!-- Hidden type input - type is determined by the tab context --%>
             <input type="hidden" name="test[type]" value={to_string(Map.get(@test, :type, "mock"))} />
 
             <div>
@@ -2782,6 +2989,214 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 placeholder="Describe what this test does"
               ><%= Map.get(@test, :description, "") %></textarea>
             </div>
+
+            <%!-- Request Test Specific Fields --%>
+            <%= if to_string(Map.get(@test, :type)) == "request" do %>
+              <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                  Request Configuration
+                </h4>
+
+                <div class="space-y-4">
+                  <div>
+                    <label
+                      for="test_target_url"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Target URL <span class="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="url"
+                      id="test_target_url"
+                      name="test[target_url]"
+                      value={Map.get(@test, :target_url, "")}
+                      required
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="https://api.example.com/endpoint"
+                    />
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        for="test_target_method"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                      >
+                        HTTP Method
+                      </label>
+                      <select
+                        id="test_target_method"
+                        name="test[target_method]"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option value="GET" selected={Map.get(@test, :target_method, "GET") == "GET"}>
+                          GET
+                        </option>
+                        <option value="POST" selected={Map.get(@test, :target_method) == "POST"}>
+                          POST
+                        </option>
+                        <option value="PUT" selected={Map.get(@test, :target_method) == "PUT"}>
+                          PUT
+                        </option>
+                        <option value="PATCH" selected={Map.get(@test, :target_method) == "PATCH"}>
+                          PATCH
+                        </option>
+                        <option value="DELETE" selected={Map.get(@test, :target_method) == "DELETE"}>
+                          DELETE
+                        </option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        for="test_timeout_ms"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                      >
+                        Timeout (ms)
+                      </label>
+                      <input
+                        type="number"
+                        id="test_timeout_ms"
+                        name="test[timeout_ms]"
+                        value={Map.get(@test, :timeout_ms, 30000)}
+                        min="1000"
+                        max="300000"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="30000"
+                      />
+                    </div>
+                  </div>
+
+                  <%!-- Request Headers --%>
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Request Headers
+                      </label>
+                      <button
+                        type="button"
+                        phx-click="add_request_header"
+                        phx-target={@myself}
+                        class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                      >
+                        <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Header
+                      </button>
+                    </div>
+                    <div class="space-y-2 max-h-48 overflow-y-auto">
+                      <div
+                        :for={{name, value} <- Map.get(@test, :request_headers, %{}) |> Enum.sort()}
+                        class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
+                      >
+                        <input
+                          type="text"
+                          value={name}
+                          phx-blur="update_request_header_name"
+                          phx-value-old-name={name}
+                          phx-target={@myself}
+                          placeholder="Header-Name"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          value={value}
+                          phx-blur="update_request_header_value"
+                          phx-value-name={name}
+                          phx-target={@myself}
+                          placeholder="value"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          phx-click="remove_request_header"
+                          phx-value-name={name}
+                          phx-target={@myself}
+                          class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+                        >
+                          <.icon name="hero-trash" class="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div
+                        :if={Map.get(@test, :request_headers, %{}) == %{}}
+                        class="text-sm text-gray-500 dark:text-gray-400 italic"
+                      >
+                        No headers configured
+                      </div>
+                    </div>
+                  </div>
+
+                  <%!-- Query Parameters --%>
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Query Parameters
+                      </label>
+                      <button
+                        type="button"
+                        phx-click="add_request_query_param"
+                        phx-target={@myself}
+                        class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                      >
+                        <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Param
+                      </button>
+                    </div>
+                    <div class="space-y-2 max-h-48 overflow-y-auto">
+                      <div
+                        :for={{name, value} <- Map.get(@test, :query_params, %{}) |> Enum.sort()}
+                        class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
+                      >
+                        <input
+                          type="text"
+                          value={name}
+                          phx-blur="update_request_query_param_name"
+                          phx-value-old-name={name}
+                          phx-target={@myself}
+                          placeholder="param_name"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          value={value}
+                          phx-blur="update_request_query_param_value"
+                          phx-value-name={name}
+                          phx-target={@myself}
+                          placeholder="value"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          phx-click="remove_request_query_param"
+                          phx-value-name={name}
+                          phx-target={@myself}
+                          class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+                        >
+                          <.icon name="hero-trash" class="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div
+                        :if={Map.get(@test, :query_params, %{}) == %{}}
+                        class="text-sm text-gray-500 dark:text-gray-400 italic"
+                      >
+                        No query parameters configured
+                      </div>
+                    </div>
+                  </div>
+
+                  <%!-- Request Body --%>
+                  <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Request Body
+                    </label>
+                    <textarea
+                      id="test_request_body"
+                      name="test[request_text_body]"
+                      rows="4"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                      placeholder="Request body content (optional)"
+                    ><%= Map.get(@test, :request_text_body, "") %></textarea>
+                  </div>
+                </div>
+              </div>
+            <% end %>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -2850,8 +3265,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               </label>
             </div>
 
-            <%!-- Conditions Section --%>
-            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+            <%!-- Conditions Section (not shown for request tests) --%>
+            <div
+              :if={to_string(Map.get(@test, :type)) != "request"}
+              class="border-t border-gray-200 dark:border-gray-700 pt-4"
+            >
               <div class="flex items-center justify-between mb-3">
                 <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
                 <select
@@ -3408,13 +3826,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
             <%!-- Section header for mobile (hidden on xl) --%>
             <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
-              {if to_string(Map.get(@test, :type)) == "assert",
-                do: "Response Assertions",
-                else: "Mock Response"}
+              {cond do
+                to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
+                true -> "Response Assertions"
+              end}
             </h3>
             <%!-- Mock-specific fields --%>
             <div
-              :if={to_string(Map.get(@test, :type)) != "assert"}
+              :if={to_string(Map.get(@test, :type)) == "mock"}
               class="space-y-4"
             >
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -3607,9 +4026,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               </div>
             </div>
 
-            <%!-- Assert-specific fields --%>
+            <%!-- Assert and Request test fields: Response Assertions --%>
             <div
-              :if={to_string(Map.get(@test, :type)) == "assert"}
+              :if={to_string(Map.get(@test, :type)) in ["assert", "request"]}
               class="space-y-4"
             >
               <%!-- Assertion Builder Component --%>
@@ -3624,7 +4043,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           <%!-- THIRD COLUMN: Request Assertions (Mocks only) --%>
           <div
-            :if={to_string(Map.get(@test, :type)) != "assert"}
+            :if={to_string(Map.get(@test, :type)) == "mock"}
             class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
           >
             <%!-- Section header for mobile (hidden on xl) --%>

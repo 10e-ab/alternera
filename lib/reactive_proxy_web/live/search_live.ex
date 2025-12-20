@@ -114,8 +114,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:search_mode, search_mode)
       |> assign(:query_structure, query_structure)
       |> assign(:query_modified, false)
-      |> assign(:simple_search_collapsed, false)
-      |> assign(:advanced_search_collapsed, false)
+      |> assign(:search_filters_collapsed, params["search_filters_collapsed"] == "true")
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
       |> assign(:show_save_dialog, false)
@@ -191,6 +190,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       filters_changed || search_mode_changed || query_structure_changed ||
         (new_search_mode == "advanced" && timestamp_changed)
 
+    # Get collapsed state from URL params (single param for both modes)
+    search_filters_collapsed = params["search_filters_collapsed"] == "true"
+
     if should_reload do
       active_count = count_active_filters(filters)
       # Preserve all params including non-search ones like tab
@@ -205,6 +207,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:current_uri, current_uri)
         |> assign(:search_mode, new_search_mode)
         |> assign(:query_structure, new_query_structure)
+        |> assign(:search_filters_collapsed, search_filters_collapsed)
         |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
 
       # Trigger data load if connected
@@ -226,8 +229,10 @@ defmodule ReactiveProxyWeb.SearchLive do
           |> assign(:url_params, params)
           |> assign(:current_uri, current_uri)
           |> assign(:query_structure, new_query_structure)
+          |> assign(:search_filters_collapsed, search_filters_collapsed)
         else
           socket
+          |> assign(:search_filters_collapsed, search_filters_collapsed)
         end
 
       {:noreply, socket}
@@ -590,6 +595,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     handle_create_test_from_exchange(request_id, :assert, socket)
   end
 
+  # Handle create_request_test - creates a test with type :request
+  def handle_event("create_request_test", %{"request_id" => request_id}, socket) do
+    handle_create_test_from_exchange(request_id, :request, socket)
+  end
+
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
     # Find the record directly from database
     record = find_record_by_id_and_type(record_id, type, socket)
@@ -929,13 +939,33 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("toggle_simple_search", _params, socket) do
-    new_collapsed = !socket.assigns.simple_search_collapsed
-    {:noreply, assign(socket, :simple_search_collapsed, new_collapsed)}
+    new_collapsed = !socket.assigns.search_filters_collapsed
+
+    # Update URL with new collapsed state
+    url_params =
+      if new_collapsed do
+        Map.put(socket.assigns.url_params, "search_filters_collapsed", "true")
+      else
+        Map.delete(socket.assigns.url_params, "search_filters_collapsed")
+      end
+
+    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   def handle_event("toggle_advanced_search", _params, socket) do
-    new_collapsed = !socket.assigns.advanced_search_collapsed
-    {:noreply, assign(socket, :advanced_search_collapsed, new_collapsed)}
+    new_collapsed = !socket.assigns.search_filters_collapsed
+
+    # Update URL with new collapsed state (uses same param as simple search)
+    url_params =
+      if new_collapsed do
+        Map.put(socket.assigns.url_params, "search_filters_collapsed", "true")
+      else
+        Map.delete(socket.assigns.url_params, "search_filters_collapsed")
+      end
+
+    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   # Timeline event handlers

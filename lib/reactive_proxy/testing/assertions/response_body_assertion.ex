@@ -200,7 +200,9 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
       end
     else
       {:error, :invalid_json} ->
-        {:error, "Response body is not valid JSON"}
+        # Include a preview of the actual body to help debug why it's not valid JSON
+        body_preview = truncate_for_error(actual_body, 200)
+        {:error, "Response body is not valid JSON. Body preview: #{body_preview}"}
 
       {:error, :path_not_found} ->
         {:error, "JSONPath '#{json_path}' not found in response body"}
@@ -209,6 +211,18 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
         {:error, "JSONPath evaluation failed: #{inspect(reason)}"}
     end
   end
+
+  defp truncate_for_error(nil, _max_len), do: "(nil)"
+
+  defp truncate_for_error(body, max_len) when is_binary(body) do
+    if String.length(body) > max_len do
+      String.slice(body, 0, max_len) <> "..."
+    else
+      body
+    end
+  end
+
+  defp truncate_for_error(other, _max_len), do: inspect(other)
 
   defp evaluate_json_schema(actual_body, config) do
     schema = Map.get(config, "schema")

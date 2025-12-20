@@ -45,6 +45,7 @@ defmodule ReactiveProxyWeb.Layouts do
   def app(assigns) do
     # Extract query params from current_uri and preserve them across navigation
     # Each page is responsible for maintaining its own current_uri with all relevant params
+    # including params from other pages (like tests_tab when on /monitor)
     assigns =
       if assigns[:current_uri] do
         uri = URI.parse(assigns.current_uri)
