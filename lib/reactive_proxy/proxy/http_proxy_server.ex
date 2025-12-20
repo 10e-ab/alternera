@@ -2198,15 +2198,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 send_ssl_response_to_client(ssl_socket, response)
                 handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
 
-              {:assert_and_continue, assert_info} ->
-                # Found a matching assertion test - let request proceed normally
+              {:spy_and_continue, assert_info} ->
+                # Found a matching spy test - let request proceed normally
                 # but mark it for assertion evaluation after receiving response
                 Logger.info(
-                  "🔍 Assertion test matched! Continuing with request for validation: #{assert_info.test_name}"
+                  "🔍 Spy test matched! Continuing with request for validation: #{assert_info.test_name}"
                 )
 
                 # Add assertion info to request_data for post-response evaluation
-                request_data_with_assert = Map.put(request_data, :assert_test_info, assert_info)
+                request_data_with_assert = Map.put(request_data, :spy_test_info, assert_info)
 
                 process_normal_ssl_request(
                   ssl_socket,
@@ -2431,15 +2431,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_response_to_client(socket, response)
         handle_http_connection_loop(socket, %{client_ip: request_data.client_ip})
 
-      {:assert_and_continue, assert_info} ->
-        # Found a matching assertion test - let request proceed normally
+      {:spy_and_continue, assert_info} ->
+        # Found a matching spy test - let request proceed normally
         # but mark it for assertion evaluation after receiving response
         Logger.info(
-          "🔍 Assertion test matched! Continuing with request for validation: #{assert_info.test_name}"
+          "🔍 Spy test matched! Continuing with request for validation: #{assert_info.test_name}"
         )
 
         # Add assertion info to request_data for post-response evaluation
-        request_data_with_assert = Map.put(request_data, :assert_test_info, assert_info)
+        request_data_with_assert = Map.put(request_data, :spy_test_info, assert_info)
 
         handle_normal_http_request(socket, request_data_with_assert)
 
@@ -2706,13 +2706,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response_with_content_length
       end
 
-    # Evaluate assertions first (if this was an assertion test) to get result for headers
+    # Evaluate assertions first (if this was an spy test) to get result for headers
     assertion_result =
       if should_record do
-        if assert_test_info = Map.get(request_data_with_rules, :assert_test_info) do
+        if spy_test_info = Map.get(request_data_with_rules, :spy_test_info) do
           case Ash.get(
                  ReactiveProxy.Testing.Test,
-                 assert_test_info.test_id,
+                 spy_test_info.test_id,
                  actor: :system,
                  authorize?: false,
                  tenant: tenant_id
@@ -2735,7 +2735,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               # Return result info for adding headers
               %{
                 status: status,
-                test_id: assert_test_info.test_id,
+                test_id: spy_test_info.test_id,
                 assertion_results: assertion_results
               }
 
@@ -2767,7 +2767,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # Add assertion evaluation results to prepared_request for the recorder
       prepared_request_with_assertion =
         if assertion_result do
-          Map.update(prepared_request, :assert_test_info, nil, fn info ->
+          Map.update(prepared_request, :spy_test_info, nil, fn info ->
             if info do
               Map.merge(info, %{
                 assertion_status: assertion_result.status,
@@ -3181,13 +3181,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # (small responses use buffering even with response_callback enabled)
           was_streamed = Map.get(final_response, :headers_sent, false)
 
-          # Evaluate assertions first (if this was an assertion test) to get result for headers
+          # Evaluate assertions first (if this was an spy test) to get result for headers
           assertion_result =
             if should_record do
-              if assert_test_info = Map.get(request_data, :assert_test_info) do
+              if spy_test_info = Map.get(request_data, :spy_test_info) do
                 case Ash.get(
                        ReactiveProxy.Testing.Test,
-                       assert_test_info.test_id,
+                       spy_test_info.test_id,
                        actor: :system,
                        authorize?: false,
                        tenant: tenant_id
@@ -3210,7 +3210,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     # Return result info for adding headers
                     %{
                       status: status,
-                      test_id: assert_test_info.test_id,
+                      test_id: spy_test_info.test_id,
                       assertion_results: assertion_results
                     }
 
@@ -3241,7 +3241,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # Add assertion evaluation results to prepared_request for the recorder
             prepared_request_with_assertion =
               if assertion_result do
-                Map.update(prepared_request, :assert_test_info, nil, fn info ->
+                Map.update(prepared_request, :spy_test_info, nil, fn info ->
                   if info do
                     Map.merge(info, %{
                       assertion_status: assertion_result.status,
@@ -5400,11 +5400,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     "https://#{host}:#{port}#{path}"
   end
 
-  # Adds assertion test result headers to the response
+  # Adds spy test result headers to the response
   defp add_assertion_result_headers(%Req.Response{} = response, assertion_result) do
     base_headers = %{
       "reactive-proxy-test-executed" => ["true"],
-      "reactive-proxy-test-type" => ["assert"],
+      "reactive-proxy-test-type" => ["spy"],
       "reactive-proxy-test-id" => [to_string(assertion_result.test_id)],
       "reactive-proxy-test-result" => [to_string(assertion_result.status)]
     }

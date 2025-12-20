@@ -53,10 +53,10 @@ defmodule ReactiveProxy.Mcp do
     # Testing tools
     tool :list_tests, ReactiveProxy.Mcp.TestingTools, :list_tests do
       description """
-      List tests (mocks and assertions) with optional filtering.
+      List tests (mocks and spies) with optional filtering.
 
       Supports filtering by:
-      - type: "mock" or "assert"
+      - type: "mock" or "spy"
       - enabled: true or false
       - limit: maximum number of results (default 100)
       """
@@ -72,10 +72,10 @@ defmodule ReactiveProxy.Mcp do
 
     tool :create_test, ReactiveProxy.Mcp.TestingTools, :create_test do
       description """
-      Create a new test (mock or assertion).
+      Create a new test (mock or spy).
 
       For mock tests, specify status_code and optionally response_headers, response_text_body.
-      For assertion tests, specify assertions configuration.
+      For spy tests, specify assertions configuration.
       Both types can use conditions for matching requests.
       """
     end
@@ -110,12 +110,12 @@ defmodule ReactiveProxy.Mcp do
       Create a test from an existing HTTP exchange.
 
       This copies the request and response data from a captured HTTP exchange
-      to create a new mock or assert test. Useful for quickly creating tests
+      to create a new mock or spy test. Useful for quickly creating tests
       based on real traffic.
 
       Parameters:
       - exchange_id: UUID of the HTTP exchange to create test from
-      - type: "mock" or "assert"
+      - type: "mock" or "spy"
       - name: Optional custom name (auto-generated if not provided)
       - enabled: Whether test is active (default: true)
       - priority: Test ordering priority (default: 100)

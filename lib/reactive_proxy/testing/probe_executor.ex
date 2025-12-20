@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Testing.RequestExecutor do
+defmodule ReactiveProxy.Testing.ProbeExecutor do
   @moduledoc """
-  Executes request-type tests through the proxy and validates responses.
+  Executes probe-type tests through the proxy and validates responses.
 
-  Request tests send HTTP requests through the proxy at localhost:8888,
+  Probe tests send HTTP requests through the proxy at localhost:8888,
   which allows them to trigger mocks and get recorded in traffic logs.
   """
 
@@ -31,7 +31,7 @@ defmodule ReactiveProxy.Testing.RequestExecutor do
     timeout = test.timeout_ms || @default_timeout
 
     Logger.info(
-      "[RequestExecutor] Executing request test #{test.id} (#{test.name}) to #{test.target_url}"
+      "[ProbeExecutor] Executing probe test #{test.id} (#{test.name}) to #{test.target_url}"
     )
 
     request_sent_at = DateTime.utc_now()
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Testing.RequestExecutor do
         execute_request(test, tenant_id, timeout)
       catch
         kind, reason ->
-          Logger.error("[RequestExecutor] Request failed with #{kind}: #{inspect(reason)}")
+          Logger.error("[ProbeExecutor] Request failed with #{kind}: #{inspect(reason)}")
 
           {:error, :error, "Request failed: #{inspect(reason)}"}
       end
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Testing.RequestExecutor do
       test_id: test.id,
       match_type: :conditions,
       matched_conditions: %{},
-      execution_type: :request,
+      execution_type: :probe,
       execution_result: execution_result,
       assertion_results: assertion_results,
       failure_reason: failure_reason,
@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Testing.RequestExecutor do
         {:ok, execution}
 
       {:error, error} ->
-        Logger.error("[RequestExecutor] Failed to create execution record: #{inspect(error)}")
+        Logger.error("[ProbeExecutor] Failed to create execution record: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Testing.RequestExecutor do
     case Req.request(req_opts) do
       {:ok, response} ->
         Logger.debug(
-          "[RequestExecutor] Response received: status=#{response.status}, " <>
+          "[ProbeExecutor] Response received: status=#{response.status}, " <>
             "body_type=#{typeof(response.body)}, body_size=#{body_size(response.body)}"
         )
 
@@ -235,9 +235,7 @@ defmodule ReactiveProxy.Testing.RequestExecutor do
         :ok
 
       {:error, error} ->
-        Logger.error(
-          "[RequestExecutor] Failed to update test execution status: #{inspect(error)}"
-        )
+        Logger.error("[ProbeExecutor] Failed to update test execution status: #{inspect(error)}")
 
         :error
     end

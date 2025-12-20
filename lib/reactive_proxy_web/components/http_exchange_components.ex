@@ -216,13 +216,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
-              JS.push("create_request_test", value: %{request_id: @exchange.id})
+              JS.push("create_probe", value: %{request_id: @exchange.id})
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
           >
             <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
-            <span>Create Request Test</span>
+            <span>Create Probe</span>
           </button>
         </div>
 
@@ -1040,7 +1040,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <.body_display
                 record={@full_exchange}
                 tenant_id={@tenant_id}
-                body_type="request"
+                body_type="probe"
               />
             </div>
           </div>
@@ -1381,7 +1381,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           # Check for struct type first
           is_struct(assigns.record) ->
             case assigns.record.__struct__ do
-              ReactiveProxy.Proxy.ProxyRequest -> "request"
+              ReactiveProxy.Proxy.ProxyRequest -> "probe"
               ReactiveProxy.Proxy.ProxyResponse -> "response"
               # Can't determine without body_type
               ReactiveProxy.Proxy.HttpExchange -> "unknown"
@@ -1396,7 +1396,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                  Map.has_key?(assigns.record, :request_binary_body)) and
                   not (Map.has_key?(assigns.record, :response_text_body) or
                            Map.has_key?(assigns.record, :response_binary_body)) ->
-                "request"
+                "probe"
 
               # Has ONLY response fields (not both)  
               (Map.has_key?(assigns.record, :response_text_body) or
@@ -1439,7 +1439,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           (Map.get(assigns.record, :request_text_body) ||
              Map.get(assigns.record, :request_binary_body)) &&
             !Map.get(assigns.record, :text_body) && !Map.get(assigns.record, :binary_body) ->
-            "request"
+            "probe"
 
           # Legacy fields (text_body/binary_body) - use the determined record_type
           true ->
@@ -1465,7 +1465,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         # Check if content might be JSON - use the correct content type field based on body_type
         content_type_field =
           cond do
-            actual_body_type == "request" -> :request_content_type
+            actual_body_type == "probe" -> :request_content_type
             actual_body_type == "response" -> :response_content_type
             # fallback
             true -> :content_type
@@ -1528,28 +1528,28 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         # Get the appropriate storage type, body size, and truncation fields based on body_type
         storage_type_field =
           cond do
-            actual_body_type == "request" -> :request_storage_type
+            actual_body_type == "probe" -> :request_storage_type
             actual_body_type == "response" -> :response_storage_type
             true -> :storage_type
           end
 
         body_size_field =
           cond do
-            actual_body_type == "request" -> :request_body_size
+            actual_body_type == "probe" -> :request_body_size
             actual_body_type == "response" -> :response_body_size
             true -> :body_size
           end
 
         is_truncated_field =
           cond do
-            actual_body_type == "request" -> :request_is_truncated
+            actual_body_type == "probe" -> :request_is_truncated
             actual_body_type == "response" -> :response_is_truncated
             true -> :is_truncated
           end
 
         body_decompressed_field =
           cond do
-            actual_body_type == "request" -> :request_body_decompressed
+            actual_body_type == "probe" -> :request_body_decompressed
             actual_body_type == "response" -> :response_body_decompressed
             true -> :body_decompressed
           end
@@ -1598,21 +1598,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         # Get the appropriate fields based on body_type
         storage_type_field =
           cond do
-            actual_body_type == "request" -> :request_storage_type
+            actual_body_type == "probe" -> :request_storage_type
             actual_body_type == "response" -> :response_storage_type
             true -> :storage_type
           end
 
         body_size_field =
           cond do
-            actual_body_type == "request" -> :request_body_size
+            actual_body_type == "probe" -> :request_body_size
             actual_body_type == "response" -> :response_body_size
             true -> :body_size
           end
 
         content_type_field =
           cond do
-            actual_body_type == "request" -> :request_content_type
+            actual_body_type == "probe" -> :request_content_type
             actual_body_type == "response" -> :response_content_type
             true -> :content_type
           end
@@ -2472,7 +2472,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <%= if @test_executed && @test_id && is_binary(@test_id) do %>
       <%= if @test do %>
         <%!-- Live view with full details --%>
-        <%= if @test.type == :assert && @test_execution do %>
+        <%= if @test.type == :spy && @test_execution do %>
           <%!-- Assertion test with result --%>
           <div class="flex flex-col gap-0.5 text-xs">
             <.link
@@ -3513,10 +3513,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
                     Mock
                   </span>
-                <% execution.test.type == :assert -> %>
-                  <%!-- Assert test execution --%>
+                <% execution.test.type == :spy -> %>
+                  <%!-- Spy test execution --%>
                   <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                    Assert
+                    Spy
                   </span>
                 <% true -> %>
                   <%!-- Fallback --%>
@@ -3601,13 +3601,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <%!-- Assertion details (show all assertions from test) --%>
           <% # Extract assertion list from test.assertions structure
-          # For request assertions: test.assertions["request"]["assertions"]
+          # For request assertions: test.assertions["probe"]["assertions"]
           # For response assertions: test.assertions["assertions"]
           test_assertions =
             cond do
               execution.test && execution.test.assertions && is_map(execution.test.assertions) ->
                 request_assertions =
-                  get_in(execution.test.assertions, ["request", "assertions"]) || []
+                  get_in(execution.test.assertions, ["probe", "assertions"]) || []
 
                 response_assertions = Map.get(execution.test.assertions, "assertions", [])
                 request_assertions ++ response_assertions

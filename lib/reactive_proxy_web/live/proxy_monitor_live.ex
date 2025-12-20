@@ -4274,14 +4274,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     handle_create_test(request_id, :mock, socket)
   end
 
-  # Handle create_assertion - creates a test with type :assert
+  # Handle create_spy - creates a test with type :spy
   def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
-    handle_create_test(request_id, :assert, socket)
+    handle_create_test(request_id, :spy, socket)
   end
 
-  # Handle create_request_test - creates a test with type :request
-  def handle_event("create_request_test", %{"request_id" => request_id}, socket) do
-    handle_create_test(request_id, :request, socket)
+  # Handle create_probe - creates a test with type :probe
+  def handle_event("create_probe", %{"request_id" => request_id}, socket) do
+    handle_create_test(request_id, :probe, socket)
   end
 
   def handle_event("show_raw_body", params, socket) do
@@ -4322,7 +4322,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Extract body_type from body_id for HTTP exchanges
     body_type =
       cond do
-        String.contains?(body_id || "", "request") -> "request"
+        String.contains?(body_id || "", "probe") -> "probe"
         String.contains?(body_id || "", "response") -> "response"
         true -> nil
       end
@@ -4389,10 +4389,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     record_id = params["record_id"] || params["record-id"]
     record_type = params["record_type"] || params["record-type"]
 
-    # Extract body_type from body_id (e.g., "body-request-..." -> "request")
+    # Extract body_type from body_id (e.g., "body-request-..." -> "probe")
     body_type =
       cond do
-        String.contains?(body_id || "", "request") -> "request"
+        String.contains?(body_id || "", "probe") -> "probe"
         String.contains?(body_id || "", "response") -> "response"
         true -> nil
       end
@@ -4782,7 +4782,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp convert_headers_to_structured_list(_headers), do: %{}
 
   defp handle_create_test(request_id, test_type, socket)
-       when test_type in [:mock, :assert, :request] do
+       when test_type in [:mock, :spy, :probe] do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -4810,8 +4810,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           test_name =
             case test_type do
               :mock -> "Mock #{exchange.method} #{url_without_query}"
-              :assert -> "Assertion #{exchange.method} #{url_without_query}"
-              :request -> "Request Test #{exchange.method} #{url_without_query}"
+              :spy -> "Spy #{exchange.method} #{url_without_query}"
+              :probe -> "Probe #{exchange.method} #{url_without_query}"
             end
 
           base_test_params = %{
@@ -4851,9 +4851,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             created_from_request_id: exchange.id
           }
 
-          # For request tests, add target_url and target_method
+          # For probes, add target_url and target_method
           test_params =
-            if test_type == :request do
+            if test_type == :probe do
               Map.merge(base_test_params, %{
                 target_url: url_string,
                 target_method: exchange.method || "GET"
@@ -5002,11 +5002,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp test_type_display_name(test_type, case_type \\ :titlecase)
 
   defp test_type_display_name(:mock, :titlecase), do: "Mock"
-  defp test_type_display_name(:assert, :titlecase), do: "Assertion"
-  defp test_type_display_name(:request, :titlecase), do: "Request Test"
+  defp test_type_display_name(:spy, :titlecase), do: "Spy"
+  defp test_type_display_name(:probe, :titlecase), do: "Probe"
   defp test_type_display_name(:mock, :lowercase), do: "mock"
-  defp test_type_display_name(:assert, :lowercase), do: "assertion"
-  defp test_type_display_name(:request, :lowercase), do: "request test"
+  defp test_type_display_name(:spy, :lowercase), do: "spy"
+  defp test_type_display_name(:probe, :lowercase), do: "probe"
 
   defp apply_filters_immediately(socket, filters) do
     apply_filters_immediately(socket, filters, true)
@@ -7753,7 +7753,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Helper functions for download functionality
 
-  defp find_record_by_id_and_type_from_db(record_id, "request", current_user) do
+  defp find_record_by_id_and_type_from_db(record_id, "probe", current_user) do
     # Try to get from HttpExchange table
     tenant_id = current_user && current_user.current_tenant_id
     actor = current_user || :system

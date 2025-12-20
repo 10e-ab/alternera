@@ -185,7 +185,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             # For request tests, prefer test's response body; for others use exchange's
             response_body =
-              if test_type == :request and test_response_body != "" do
+              if test_type == :probe and test_response_body != "" do
                 test_response_body
               else
                 Map.get(exchange, :response_text_body) || ""
@@ -345,7 +345,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Ensure request assertions have the proper group structure for AssertionBuilder
   defp ensure_request_assertions_structure(test) do
     assertions_map = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions_map, "request", [])
+    request_assertions = Map.get(assertions_map, "probe", [])
 
     # Convert list to AssertionBuilder structure
     cond do
@@ -673,7 +673,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def handle_event("validate", %{"test" => test_params}, socket) do
     # Update request assertions from form if present
     socket =
-      case get_in(test_params, ["assertions", "request"]) do
+      case get_in(test_params, ["assertions", "probe"]) do
         nil ->
           socket
 
@@ -695,7 +695,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           # Update test with new request assertions
           test = socket.assigns.test
           assertions = Map.get(test, :assertions, %{})
-          updated_assertions = Map.put(assertions, "request", request_assertions)
+          updated_assertions = Map.put(assertions, "probe", request_assertions)
           updated_test = Map.put(test, :assertions, updated_assertions)
 
           assign(socket, :test, updated_test)
@@ -1100,7 +1100,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions, "request", [])
+    request_assertions = Map.get(assertions, "probe", [])
 
     Logger.info("[TestEditor] Current request_assertions: #{inspect(request_assertions)}")
 
@@ -1140,7 +1140,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end
 
     updated_request_assertions = request_assertions ++ [new_assertion]
-    updated_assertions = Map.put(assertions, "request", updated_request_assertions)
+    updated_assertions = Map.put(assertions, "probe", updated_request_assertions)
     updated_test = Map.put(test, :assertions, updated_assertions)
 
     Logger.info("[TestEditor] Updated request_assertions: #{inspect(updated_request_assertions)}")
@@ -1162,10 +1162,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     index = String.to_integer(index_str)
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions, "request", [])
+    request_assertions = Map.get(assertions, "probe", [])
 
     updated_request_assertions = List.delete_at(request_assertions, index)
-    updated_assertions = Map.put(assertions, "request", updated_request_assertions)
+    updated_assertions = Map.put(assertions, "probe", updated_request_assertions)
     updated_test = Map.put(test, :assertions, updated_assertions)
 
     {:noreply, assign(socket, :test, updated_test)}
@@ -1606,7 +1606,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       # Get assertions for this path (request or response)
       assertions = get_assertions_for_path(test, path)
 
-      # Strip "request" prefix if this is a request assertion
+      # Strip "probe" prefix if this is a request assertion
       local_path = strip_request_prefix(path)
 
       # Navigate to the group at the given path
@@ -2487,13 +2487,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Helper functions for request assertion paths
   # Request assertions are stored at test.assertions.request
-  # Paths from AssertionBuilder will be "request" or "request.groups.0" etc.
+  # Paths from AssertionBuilder will be "probe" or "request.groups.0" etc.
 
   defp is_request_assertion_path?(path) do
-    path == "request" || String.starts_with?(path, "request.")
+    path == "probe" || String.starts_with?(path, "request.")
   end
 
-  defp strip_request_prefix("request"), do: ""
+  defp strip_request_prefix("probe"), do: ""
   defp strip_request_prefix("request." <> rest), do: rest
   defp strip_request_prefix(path), do: path
 
@@ -2501,7 +2501,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if is_request_assertion_path?(path) do
       # Request assertions - get from test.assertions.request
       assertions_map = Map.get(test, :assertions, %{})
-      Map.get(assertions_map, "request", %{})
+      Map.get(assertions_map, "probe", %{})
     else
       # Response assertions - get from test.assertions
       Map.get(test, :assertions, %{})
@@ -2512,7 +2512,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if is_request_assertion_path?(path) do
       # Request assertions - save to test.assertions.request
       assertions_map = Map.get(test, :assertions, %{})
-      updated_assertions_map = Map.put(assertions_map, "request", updated_assertions)
+      updated_assertions_map = Map.put(assertions_map, "probe", updated_assertions)
       Map.put(test, :assertions, updated_assertions_map)
     else
       # Response assertions - save to test.assertions
@@ -2845,13 +2845,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <h2 class="text-lg font-bold text-gray-900 dark:text-white">
               <%= if Map.get(@test, :id) do %>
                 {case to_string(Map.get(@test, :type)) do
-                  "request" -> "Edit Request Test"
+                  "probe" -> "Edit Probe"
                   "assert" -> "Edit Assert"
                   _ -> "Edit Mock"
                 end}
               <% else %>
                 {case to_string(Map.get(@test, :type)) do
-                  "request" -> "Create New Request Test"
+                  "probe" -> "Create New Probe"
                   "assert" -> "Create New Assert"
                   _ -> "Create New Mock"
                 end}
@@ -3018,8 +3018,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               ><%= Map.get(@test, :description, "") %></textarea>
             </div>
 
-            <%!-- Request Test Specific Fields --%>
-            <%= if to_string(Map.get(@test, :type)) == "request" do %>
+            <%!-- Probe Specific Fields --%>
+            <%= if to_string(Map.get(@test, :type)) == "probe" do %>
               <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
                 <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
                   Request Configuration
@@ -3295,7 +3295,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             <%!-- Conditions Section (not shown for request tests) --%>
             <div
-              :if={to_string(Map.get(@test, :type)) != "request"}
+              :if={to_string(Map.get(@test, :type)) != "probe"}
               class="border-t border-gray-200 dark:border-gray-700 pt-4"
             >
               <div class="flex items-center justify-between mb-3">
@@ -4056,7 +4056,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             <%!-- Assert and Request test fields: Response Assertions --%>
             <div
-              :if={to_string(Map.get(@test, :type)) in ["assert", "request"]}
+              :if={to_string(Map.get(@test, :type)) in ["assert", "probe"]}
               class="space-y-4"
             >
               <%!-- Assertion Builder Component --%>
@@ -4090,7 +4090,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
                 assertions={ensure_request_assertions_structure(@test)}
                 target={@myself}
-                path="request"
+                path="probe"
                 exchange_data={@exchange_data}
                 assertion_types={[
                   {"Request Header", "request_header"},

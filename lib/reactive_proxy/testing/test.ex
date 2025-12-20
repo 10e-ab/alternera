@@ -176,8 +176,8 @@ defmodule ReactiveProxy.Testing.Test do
 
       argument :type, :atom do
         allow_nil? false
-        constraints one_of: [:mock, :assert, :request]
-        description "Type of test to create: mock, assert, or request"
+        constraints one_of: [:mock, :spy, :probe]
+        description "Type of test to create: mock, spy, or probe"
       end
 
       argument :name, :string do
@@ -235,8 +235,8 @@ defmodule ReactiveProxy.Testing.Test do
                 custom_name ||
                   case type do
                     :mock -> "Mock #{exchange.method} #{url_without_query}"
-                    :assert -> "Assertion #{exchange.method} #{url_without_query}"
-                    :request -> "Request #{exchange.method} #{url_without_query}"
+                    :spy -> "Spy #{exchange.method} #{url_without_query}"
+                    :probe -> "Probe #{exchange.method} #{url_without_query}"
                   end
 
               # Filter out illegal response headers
@@ -244,7 +244,7 @@ defmodule ReactiveProxy.Testing.Test do
 
               # Build conditions based on exchange (not needed for request tests)
               conditions =
-                if type == :request do
+                if type == :probe do
                   %{}
                 else
                   base_conditions = %{
@@ -277,7 +277,7 @@ defmodule ReactiveProxy.Testing.Test do
 
               # For request tests, generate assertions from actual response
               assertions =
-                if type == :request do
+                if type == :probe do
                   %{
                     "0" => %{
                       "type" => "status_code",
@@ -363,7 +363,7 @@ defmodule ReactiveProxy.Testing.Test do
                 |> Ash.Changeset.change_attribute(:created_from_request_id, exchange.id)
 
               # For request tests, add target_url and target_method
-              if type == :request do
+              if type == :probe do
                 base_changeset
                 |> Ash.Changeset.change_attribute(:target_url, url_string)
                 |> Ash.Changeset.change_attribute(:target_method, exchange.method || "GET")
@@ -443,7 +443,7 @@ defmodule ReactiveProxy.Testing.Test do
       type = Ash.Changeset.get_attribute(changeset, :type)
       target_url = Ash.Changeset.get_attribute(changeset, :target_url)
 
-      if type == :request and (is_nil(target_url) or target_url == "") do
+      if type == :probe and (is_nil(target_url) or target_url == "") do
         {:error, field: :target_url, message: "is required for request tests"}
       else
         :ok
@@ -473,9 +473,9 @@ defmodule ReactiveProxy.Testing.Test do
       allow_nil? false
       default :mock
       public? true
-      constraints one_of: [:mock, :assert, :request]
+      constraints one_of: [:mock, :spy, :probe]
 
-      description "Type of test: :mock returns responses, :assert verifies conditions, :request executes requests"
+      description "Type of test: :mock returns responses, :spy observes and validates traffic, :probe actively tests endpoints"
     end
 
     attribute :enabled, :boolean do
@@ -697,7 +697,7 @@ defmodule ReactiveProxy.Testing.Test do
       """
     end
 
-    # Request test fields (for type == :request)
+    # Request test fields (for type == :probe)
     attribute :target_url, :string do
       public? true
       description "Full URL to execute for request-type tests"

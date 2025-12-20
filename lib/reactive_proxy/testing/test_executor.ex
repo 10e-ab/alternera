@@ -25,8 +25,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
             :mock ->
               execute_mock(test, request, tenant_id)
 
-            :assert ->
-              execute_assert(test, request, tenant_id)
+            :spy ->
+              execute_spy(test, request, tenant_id)
 
             _ ->
               {:error, :unknown_test_type}
@@ -36,15 +36,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
         # Record execution asynchronously, but skip if execution will be created elsewhere:
         # - execute_mock creates an execution when there are request assertions
-        # - execute_assert: execution is created by HttpExchangeRecorder after exchange is saved
+        # - execute_spy: execution is created by HttpExchangeRecorder after exchange is saved
         already_recorded =
           case result do
             {:ok, response} when is_map(response) ->
               # Mock test with assertions - check metadata
               Map.get(response, :metadata, %{}) |> Map.get(:test_execution_id) != nil
 
-            {:assert_and_continue, _info} ->
-              # Assert test - execution will be created by HttpExchangeRecorder
+            {:spy_and_continue, _info} ->
+              # Spy test - execution will be created by HttpExchangeRecorder
               # after the exchange is saved (so we have the exchange_id)
               true
 
@@ -208,14 +208,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   The actual assertion evaluation happens in `evaluate_assertions_post_response/5`.
   """
-  def execute_assert(test, request, tenant_id) do
-    Logger.info("[TestExecutor] Marking request for assertion test: #{test.name || test.id}")
+  def execute_spy(test, request, tenant_id) do
+    Logger.info("[TestExecutor] Marking request for spy test: #{test.name || test.id}")
 
-    # Don't create execution here - it will be created in record_assertion_execution
+    # Don't create execution here - it will be created in record_spy_execution
     # after we have the exchange ID and assertion results
 
     # Return info for the proxy to continue with the request
-    {:assert_and_continue,
+    {:spy_and_continue,
      %{
        test_id: test.id,
        test_name: test.name,
@@ -328,12 +328,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         exchange_id \\ nil
       ) do
     # Get test info from the request
-    assert_test_info = get_in(request, [:assert_test_info]) || %{}
-    test_id = assert_test_info[:test_id]
-    request_snapshot = assert_test_info[:request_snapshot]
+    spy_test_info = get_in(request, [:spy_test_info]) || %{}
+    test_id = spy_test_info[:test_id]
+    request_snapshot = spy_test_info[:request_snapshot]
 
     if is_nil(test_id) do
-      Logger.warning("[TestExecutor] No test_id found in request for assertion execution")
+      Logger.warning("[TestExecutor] No test_id found in request for spy execution")
       nil
     else
       execution_data = %{
@@ -342,7 +342,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         http_exchange_id: exchange_id,
         match_type: :conditions,
         matched_conditions: %{},
-        execution_type: :assert,
+        execution_type: :spy,
         execution_result: if(status == :success, do: :success, else: :failure),
         assertion_results: assertion_results,
         matching_duration_ms: 0,
@@ -580,10 +580,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         request_snapshot: build_request_snapshot(request)
       }
 
-      # Add assertion results if this was an assert
+      # Add assertion results if this was a spy
       execution_data =
         case result do
-          {:assert, _status, assertion_results} ->
+          {:spy, _status, assertion_results} ->
             Map.put(execution_data, :assertion_results, assertion_results)
 
           _ ->
@@ -609,8 +609,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   defp determine_execution_result(result) do
     case result do
       {:ok, _} -> :success
-      {:assert, :success, _} -> :success
-      {:assert, :failure, _} -> :failure
+      {:spy, :success, _} -> :success
+      {:spy, :failure, _} -> :failure
       {:error, _} -> :error
       {:error, _, _} -> :error
       _ -> :error

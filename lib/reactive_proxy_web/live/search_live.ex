@@ -590,14 +590,14 @@ defmodule ReactiveProxyWeb.SearchLive do
     handle_create_test_from_exchange(request_id, :mock, socket)
   end
 
-  # Handle create_assertion - creates a test with type :assert
+  # Handle create_spy - creates a test with type :spy
   def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
-    handle_create_test_from_exchange(request_id, :assert, socket)
+    handle_create_test_from_exchange(request_id, :spy, socket)
   end
 
-  # Handle create_request_test - creates a test with type :request
-  def handle_event("create_request_test", %{"request_id" => request_id}, socket) do
-    handle_create_test_from_exchange(request_id, :request, socket)
+  # Handle create_probe - creates a test with type :probe
+  def handle_event("create_probe", %{"request_id" => request_id}, socket) do
+    handle_create_test_from_exchange(request_id, :probe, socket)
   end
 
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
@@ -1428,7 +1428,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Private helper to create test from exchange
   defp handle_create_test_from_exchange(request_id, test_type, socket)
-       when test_type in [:mock, :assert] do
+       when test_type in [:mock, :spy, :probe] do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -1455,7 +1455,8 @@ defmodule ReactiveProxyWeb.SearchLive do
           test_name =
             case test_type do
               :mock -> "Mock #{exchange.method} #{url_without_query}"
-              :assert -> "Assertion #{exchange.method} #{url_without_query}"
+              :spy -> "Spy #{exchange.method} #{url_without_query}"
+              :probe -> "Probe #{exchange.method} #{url_without_query}"
             end
 
           # Create test from exchange data
@@ -1537,7 +1538,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                      authorize?: true
                    ) do
                 {:ok, _updated_test} ->
-                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+                  test_type_name = if test_type == :mock, do: "Mock", else: "Spy"
                   socket = notify_success(socket, "#{test_type_name} created successfully")
                   {:noreply, socket}
 
@@ -1547,7 +1548,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                   )
 
                   # Still created successfully, just without the condition
-                  test_type_name = if test_type == :mock, do: "Mock", else: "Assertion"
+                  test_type_name = if test_type == :mock, do: "Mock", else: "Spy"
 
                   socket =
                     notify_success(
@@ -1988,7 +1989,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       {:ok, exchange} ->
         # Return the appropriate part based on type
         case type do
-          "request" ->
+          "probe" ->
             %{
               id: exchange.id,
               text_body: exchange.request_text_body,

@@ -9,13 +9,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxy.Testing.RequestExecutor
+  alias ReactiveProxy.Testing.ProbeExecutor
 
   @page_size 20
   @tabs [
-    %{id: "asserts", label: "Asserts", filter: :assert},
     %{id: "mocks", label: "Mocks", filter: :mock},
-    %{id: "requests", label: "Requests", filter: :request}
+    %{id: "spies", label: "Spies", filter: :spy},
+    %{id: "probes", label: "Probes", filter: :probe}
   ]
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -67,7 +67,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:skipped_headers, MapSet.new())
       |> assign(:sort_field, :priority)
       |> assign(:sort_direction, :asc)
-      |> assign(:active_tab, "asserts")
+      |> assign(:active_tab, "mocks")
       |> assign(:tabs, @tabs)
       |> assign(:url_params, %{})
       |> assign(:current_uri, "/tests")
@@ -80,11 +80,11 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   @impl true
   def handle_params(params, _url, socket) do
-    # Get tab from query params, default to "asserts"
+    # Get tab from query params, default to "mocks"
     # Use tests_tab prefix to avoid conflicts with other pages' tabs
-    tab = Map.get(params, "tests_tab", "asserts")
+    tab = Map.get(params, "tests_tab", "mocks")
     valid_tabs = Enum.map(@tabs, & &1.id)
-    active_tab = if tab in valid_tabs, do: tab, else: "asserts"
+    active_tab = if tab in valid_tabs, do: tab, else: "mocks"
 
     # Load filters from URL params (using tests_ prefix)
     filters = load_filters_from_params(params)
@@ -193,15 +193,15 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Get type from query params, default to :mock
     test_type =
       case Map.get(params, "type") do
-        "request" -> :request
-        "assert" -> :assert
+        "probe" -> :probe
+        "spy" -> :spy
         _ -> :mock
       end
 
     type_label =
       case test_type do
-        :request -> "Request Test"
-        :assert -> "Assertion"
+        :probe -> "Probe"
+        :spy -> "Spy"
         :mock -> "Mock"
       end
 
@@ -220,7 +220,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Add request-specific defaults
     selected_test =
-      if test_type == :request do
+      if test_type == :probe do
         Map.merge(base_test, %{
           target_url: "",
           target_method: "GET",
@@ -313,9 +313,9 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
-  def handle_event("run_request_test", %{"test-id" => test_id}, socket) do
+  def handle_event("run_probe", %{"test-id" => test_id}, socket) do
     # Prevent double-execution if already running this test
-    running_tests = socket.assigns[:running_request_tests] || MapSet.new()
+    running_tests = socket.assigns[:running_probes] || MapSet.new()
 
     if MapSet.member?(running_tests, test_id) do
       {:noreply, notify_warning(socket, "Test is already running...")}
@@ -326,26 +326,26 @@ defmodule ReactiveProxyWeb.TestsLive do
 
       socket =
         socket
-        |> assign(:running_request_tests, MapSet.put(running_tests, test_id))
-        |> notify_info("Running request test...")
+        |> assign(:running_probes, MapSet.put(running_tests, test_id))
+        |> notify_info("Running probe...")
 
       # Run in a Task to avoid blocking the LiveView
       Task.start(fn ->
         case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
           {:ok, test} ->
-            case RequestExecutor.execute(test, tenant_id,
+            case ProbeExecutor.execute(test, tenant_id,
                    triggered_by: :manual,
                    actor: current_user
                  ) do
               {:ok, execution} ->
-                send(liveview_pid, {:request_test_complete, test_id, execution})
+                send(liveview_pid, {:probe_complete, test_id, execution})
 
               {:error, error} ->
-                send(liveview_pid, {:request_test_error, test_id, error})
+                send(liveview_pid, {:probe_error, test_id, error})
             end
 
           {:error, _} ->
-            send(liveview_pid, {:request_test_error, test_id, :not_found})
+            send(liveview_pid, {:probe_error, test_id, :not_found})
         end
       end)
 
@@ -1470,23 +1470,23 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, assign(socket, :selected_test, updated_test)}
   end
 
-  def handle_info({:request_test_complete, test_id, execution}, socket) do
+  def handle_info({:probe_complete, test_id, execution}, socket) do
     Logger.info("[Tests] Request test #{test_id} completed: #{execution.execution_result}")
 
     message =
       case execution.execution_result do
         :success -> "Request test passed!"
-        :failure -> "Request test failed: #{execution.failure_reason || "Assertions failed"}"
+        :failure -> "Request test failed: #{execution.failure_reason || "Spys failed"}"
         :timeout -> "Request test timed out"
         :error -> "Request test error: #{execution.failure_reason || "Unknown error"}"
       end
 
     # Clear running state for this test
-    running_tests = socket.assigns[:running_request_tests] || MapSet.new()
+    running_tests = socket.assigns[:running_probes] || MapSet.new()
 
     socket =
       socket
-      |> assign(:running_request_tests, MapSet.delete(running_tests, test_id))
+      |> assign(:running_probes, MapSet.delete(running_tests, test_id))
       |> then(fn s ->
         if execution.execution_result == :success do
           notify_success(s, message)
@@ -1501,16 +1501,16 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  def handle_info({:request_test_error, test_id, error}, socket) do
+  def handle_info({:probe_error, test_id, error}, socket) do
     Logger.error("[Tests] Request test #{test_id} failed to execute: #{inspect(error)}")
 
     # Clear running state for this test
-    running_tests = socket.assigns[:running_request_tests] || MapSet.new()
+    running_tests = socket.assigns[:running_probes] || MapSet.new()
 
     socket =
       socket
-      |> assign(:running_request_tests, MapSet.delete(running_tests, test_id))
-      |> notify_error("Failed to execute request test")
+      |> assign(:running_probes, MapSet.delete(running_tests, test_id))
+      |> notify_error("Failed to execute probe")
 
     {:noreply, socket}
   end
@@ -1755,12 +1755,12 @@ defmodule ReactiveProxyWeb.TestsLive do
     Ash.Query.filter(query, type == :mock)
   end
 
-  defp maybe_filter_by_type(query, "assert") do
-    Ash.Query.filter(query, type == :assert)
+  defp maybe_filter_by_type(query, "spy") do
+    Ash.Query.filter(query, type == :spy)
   end
 
-  defp maybe_filter_by_type(query, "request") do
-    Ash.Query.filter(query, type == :request)
+  defp maybe_filter_by_type(query, "probe") do
+    Ash.Query.filter(query, type == :probe)
   end
 
   defp maybe_filter_by_type(query, _), do: query

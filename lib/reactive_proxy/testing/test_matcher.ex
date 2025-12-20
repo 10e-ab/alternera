@@ -368,7 +368,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       ReactiveProxy.Testing.Test
       |> Ash.Query.for_read(:list_enabled, %{}, actor: :system, authorize?: false)
       |> Ash.read!(tenant: tenant_id)
-      |> Enum.reject(fn test -> test.type == :request end)
+      |> Enum.reject(fn test -> test.type == :probe end)
 
     case tests do
       [] ->

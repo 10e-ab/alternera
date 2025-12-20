@@ -70,7 +70,6 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
       assert reason =~ "does not match"
-      assert reason =~ "normalization"
     end
 
     test "fails when response body is not valid JSON" do

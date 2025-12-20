@@ -356,12 +356,12 @@ config :reactive_proxy, Oban,
        {"0 */6 * * *", ReactiveProxy.Workers.DataCleanupWorker},
        # Run test staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC)
        {"0 3,9,15,21 * * *", ReactiveProxy.Workers.TestStalenessChecker},
-       # Check for scheduled request tests every minute
-       {"* * * * *", ReactiveProxy.Workers.RequestTestScheduler}
+       # Check for scheduled probe tests every minute
+       {"* * * * *", ReactiveProxy.Workers.ProbeScheduler}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],
-  queues: [default: 10, cleanup: 1, staleness_check: 2, request_tests: 5]
+  queues: [default: 10, cleanup: 1, staleness_check: 2, probes: 5]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

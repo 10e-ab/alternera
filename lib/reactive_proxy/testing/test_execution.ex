@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
     # Execution details
     attribute :execution_type, :atom do
       allow_nil? false
-      constraints one_of: [:mock, :assert, :request]
+      constraints one_of: [:mock, :spy, :probe]
       description "Type of test execution"
     end
 

@@ -98,8 +98,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       auth_ip: Map.get(auth_info, :ip),
       # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
-      # Assertion test info (if this request matched an assertion test)
-      assert_test_info: Map.get(request_data, :assert_test_info),
+      # Spy test info (if this request matched an spy test)
+      spy_test_info: Map.get(request_data, :spy_test_info),
       # Routing rules tracking
       routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
       matching_rules: Map.get(request_data, :matching_rules, []),
@@ -196,10 +196,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
       {:ok, exchange} ->
-        # Create test execution with exchange ID if this was an assertion test
-        if assert_test_info = prepared_request[:assert_test_info] do
+        # Create test execution with exchange ID if this was an spy test
+        if spy_test_info = prepared_request[:spy_test_info] do
           create_test_execution_for_assertion(
-            assert_test_info,
+            spy_test_info,
             exchange.id,
             tenant_id
           )
@@ -591,7 +591,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
       rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode),
-      # Test execution tracking (for assertion tests)
+      # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
       test_execution_id: get_test_execution_id(prepared_request)
@@ -638,7 +638,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
       rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode),
-      # Test execution tracking (for assertion tests)
+      # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
       test_execution_id: get_test_execution_id(prepared_request)
@@ -846,7 +846,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   # Helper functions to extract test execution info from prepared_request
   defp has_test_execution?(prepared_request) do
-    case Map.get(prepared_request, :assert_test_info) do
+    case Map.get(prepared_request, :spy_test_info) do
       nil ->
         false
 
@@ -862,37 +862,37 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp get_executed_test_id(prepared_request) do
-    case Map.get(prepared_request, :assert_test_info) do
+    case Map.get(prepared_request, :spy_test_info) do
       %{test_id: test_id} -> test_id
       _ -> nil
     end
   end
 
   defp get_test_execution_id(prepared_request) do
-    case Map.get(prepared_request, :assert_test_info) do
+    case Map.get(prepared_request, :spy_test_info) do
       %{test_execution_id: test_execution_id} -> test_execution_id
       _ -> nil
     end
   end
 
-  # Create test execution for assertion tests after exchange is created
-  defp create_test_execution_for_assertion(assert_test_info, exchange_id, tenant_id) do
+  # Create test execution for spy tests after exchange is created
+  defp create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id) do
     alias ReactiveProxy.Testing.TestExecution
 
     # Only create if we have assertion results (evaluation was done)
-    has_results = Map.has_key?(assert_test_info, :assertion_status)
-    test_id = assert_test_info[:test_id]
+    has_results = Map.has_key?(spy_test_info, :assertion_status)
+    test_id = spy_test_info[:test_id]
 
     cond do
       not has_results ->
         Logger.debug(
-          "[HttpExchangeRecorder] No assertion results in assert_test_info, skipping execution creation"
+          "[HttpExchangeRecorder] No assertion results in spy_test_info, skipping execution creation"
         )
 
         nil
 
       is_nil(test_id) ->
-        Logger.warning("[HttpExchangeRecorder] No test_id in assert_test_info")
+        Logger.warning("[HttpExchangeRecorder] No test_id in spy_test_info")
         nil
 
       true ->
@@ -902,13 +902,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           http_exchange_id: exchange_id,
           match_type: :conditions,
           matched_conditions: %{},
-          execution_type: :assert,
+          execution_type: :spy,
           execution_result:
-            if(assert_test_info[:assertion_status] == :success, do: :success, else: :failure),
-          assertion_results: assert_test_info[:assertion_results],
+            if(spy_test_info[:assertion_status] == :success, do: :success, else: :failure),
+          assertion_results: spy_test_info[:assertion_results],
           matching_duration_ms: 0,
-          execution_duration_ms: assert_test_info[:evaluation_duration] || 0,
-          request_snapshot: assert_test_info[:request_snapshot]
+          execution_duration_ms: spy_test_info[:evaluation_duration] || 0,
+          request_snapshot: spy_test_info[:request_snapshot]
         }
 
         try do

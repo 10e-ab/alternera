@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       List tests (mocks and assertions) with optional filtering.
 
       Supports filtering by:
-      - type: "mock" or "assert"
+      - type: "mock" or "spy"
       - enabled: true or false
       - limit: maximum number of results (default 100)
       """
@@ -163,7 +163,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :assertions, :map do
-        description "Assertion configurations for assert-type tests"
+        description "Spy configurations for assert-type tests"
         default %{}
       end
 
@@ -198,7 +198,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           type_atom =
             case input.arguments[:type] do
               "mock" -> :mock
-              "assert" -> :assert
+              "spy" -> :assert
               other -> raise "Invalid test type: #{other}"
             end
 
@@ -496,7 +496,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           type_atom =
             case input.arguments[:type] do
               "mock" -> :mock
-              "assert" -> :assert
+              "spy" -> :assert
               other -> throw({:error, "Invalid test type: #{other}"})
             end
 
@@ -528,7 +528,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 input.arguments[:name] ||
                   case type_atom do
                     :mock -> "Mock #{exchange.method} #{url_without_query}"
-                    :assert -> "Assertion #{exchange.method} #{url_without_query}"
+                    :spy -> "Spy #{exchange.method} #{url_without_query}"
                   end
 
               # Filter out illegal response headers
@@ -738,8 +738,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       "mock" ->
         Map.put(attrs, :type, :mock)
 
-      "assert" ->
-        Map.put(attrs, :type, :assert)
+      "spy" ->
+        Map.put(attrs, :type, :spy)
 
       other ->
         raise "Invalid test type: #{other}"
