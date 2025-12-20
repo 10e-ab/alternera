@@ -74,7 +74,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Disabled for proxies
         enable_push: false,
         max_concurrent_streams: 100,
-        initial_window_size: 65535,
+        initial_window_size: 65_535,
         max_frame_size: 16_384,
         max_header_list_size: 8192
       },
@@ -112,7 +112,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       request_start_time: nil,
       response_headers: [],
       response_body: <<>>,
-      window_size: 65535
+      window_size: 65_535
     ]
   end
 
@@ -870,7 +870,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Handle streaming data - send DATA frame immediately and capture body
   defp handle_stream_data(state, stream_id, chunk) do
     # Send DATA frame without END_STREAM flag (more data may follow)
-    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16384)
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
 
     # If chunk is larger than max_frame_size, need to split it
     if byte_size(chunk) <= max_frame_size do
@@ -1500,7 +1500,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Send DATA frames, respecting peer's max_frame_size
     # Split body into chunks if needed
-    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16384)
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
     send_data_frames(state, stream_id, body_binary, max_frame_size)
 
     Logger.debug(
@@ -1571,7 +1571,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     socket_send(state, headers_frame)
 
     # Send DATA frames, respecting peer's max_frame_size
-    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16384)
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
     send_data_frames(state, stream_id, message, max_frame_size)
 
     Logger.debug("[HTTP/2] Sent HPACK-encoded response #{status_code} on stream #{stream_id}")

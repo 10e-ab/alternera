@@ -1,4 +1,9 @@
 defmodule Mix.Tasks.TestSsl do
+  @moduledoc """
+  Mix task to test SSL connections and debug handshake issues.
+
+  Usage: mix test_ssl [hostname]
+  """
   use Mix.Task
   require Logger
 
@@ -91,7 +96,7 @@ defmodule Mix.Tasks.TestSsl do
 
     IO.puts("   Connecting to #{host}:443...")
 
-    case :ssl.connect(String.to_charlist(host), 443, ssl_opts, 10000) do
+    case :ssl.connect(String.to_charlist(host), 443, ssl_opts, 10_000) do
       {:ok, socket} ->
         IO.puts("   ✓ Connected successfully")
 
@@ -195,7 +200,7 @@ defmodule Mix.Tasks.TestSsl do
         IO.puts("   - versions: #{inspect(ssl_opts[:versions])}")
         IO.puts("   - middlebox_comp_mode: #{ssl_opts[:middlebox_comp_mode]}")
 
-        case :ssl.handshake(socket, ssl_opts, 10000) do
+        case :ssl.handshake(socket, ssl_opts, 10_000) do
           {:ok, ssl_socket} ->
             IO.puts("   [Server] ✓ SSL handshake successful!")
 

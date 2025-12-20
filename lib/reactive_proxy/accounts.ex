@@ -1,4 +1,7 @@
 defmodule ReactiveProxy.Accounts do
+  @moduledoc """
+  Ash domain for user accounts and authentication.
+  """
   use Ash.Domain, otp_app: :reactive_proxy, extensions: [AshAdmin.Domain]
 
   admin do

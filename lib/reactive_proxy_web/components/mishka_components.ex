@@ -1,4 +1,7 @@
 defmodule ReactiveProxyWeb.Components.MishkaComponents do
+  @moduledoc """
+  Provides a convenient way to import all Mishka UI components.
+  """
   defmacro __using__(_) do
     quote do
       import ReactiveProxyWeb.Components.Accordion,

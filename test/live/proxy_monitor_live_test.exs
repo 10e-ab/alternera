@@ -535,7 +535,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
             upstream_port: 443,
             protocol: "wss",
             client_ip: "127.0.0.1",
-            client_port: 50000 + i
+            client_port: 50_000 + i
           })
         end
 
@@ -592,7 +592,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
         upstream_port: 443,
         protocol: "wss",
         client_ip: "127.0.0.1",
-        client_port: 60000
+        client_port: 60_000
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
       |> then(fn session ->
@@ -655,7 +655,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
           upstream_port: 443,
           protocol: "wss",
           client_ip: "127.0.0.1",
-          client_port: 50000
+          client_port: 50_000
         })
 
       conn = log_in_user(conn, user)
@@ -684,7 +684,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
           upstream_port: 443,
           protocol: "wss",
           client_ip: "127.0.0.1",
-          client_port: 50001
+          client_port: 50_001
         })
 
       # Create 25 test messages for this session
@@ -820,7 +820,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       upstream_port: 443,
       protocol: "wss",
       client_ip: "127.0.0.1",
-      client_port: 50000
+      client_port: 50_000
     }
 
     attrs = Map.merge(default_attrs, attrs)

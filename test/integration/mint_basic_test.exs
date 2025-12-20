@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Integration.MintBasicTest do
           url,
           [],
           nil,
-          timeout: 10000
+          timeout: 10_000
         )
 
       case result do
@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Integration.MintBasicTest do
           url,
           [],
           nil,
-          timeout: 10000
+          timeout: 10_000
         )
 
       case result do

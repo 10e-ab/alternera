@@ -293,57 +293,58 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_connection(socket, connection_id) do
     # Reset socket options after accept to ensure clean state
     # The listen socket has packet: :http_bin, but we need to reset it
-    with :ok <- :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do
-      # Check if PROXY protocol is enabled via configuration
-      real_client_ip =
-        if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
-          case read_proxy_protocol_header(socket) do
-            {:ok, client_ip} ->
-              Logger.info(
-                "[Conn #{connection_id}] PROXY protocol: Real client IP is #{client_ip}"
-              )
+    case :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do
+      :ok ->
+        # Check if PROXY protocol is enabled via configuration
+        real_client_ip =
+          if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
+            case read_proxy_protocol_header(socket) do
+              {:ok, client_ip} ->
+                Logger.info(
+                  "[Conn #{connection_id}] PROXY protocol: Real client IP is #{client_ip}"
+                )
 
-              client_ip
+                client_ip
 
-            {:error, reason} ->
-              Logger.warning(
-                "[Conn #{connection_id}] PROXY protocol error: #{inspect(reason)}, using socket IP"
-              )
+              {:error, reason} ->
+                Logger.warning(
+                  "[Conn #{connection_id}] PROXY protocol error: #{inspect(reason)}, using socket IP"
+                )
 
-              # Fall back to socket IP
-              get_client_ip(socket)
+                # Fall back to socket IP
+                get_client_ip(socket)
+            end
+          else
+            # PROXY protocol not enabled, use socket IP directly
+            get_client_ip(socket)
           end
-        else
-          # PROXY protocol not enabled, use socket IP directly
-          get_client_ip(socket)
+
+        # Detect the protocol being used by the client
+        case ReactiveProxy.Proxy.ConnectionProtocolDetector.detect_protocol(socket, connection_id) do
+          {:ok, :http2_cleartext, initial_data} ->
+            handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
+
+          {:ok, :tls, _initial_data} ->
+            # TLS connection - could be HTTPS with ALPN for HTTP/2
+            # For now, we don't support direct TLS connections
+            Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
+
+            send_to_socket(
+              socket,
+              "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n"
+            )
+
+            close_socket(socket)
+
+          {:ok, :http1, initial_data} ->
+            # Regular HTTP/1.1 connection
+            handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
+
+          {:error, reason} ->
+            Logger.error("[Conn #{connection_id}] Protocol detection failed: #{inspect(reason)}")
+            :gen_tcp.close(socket)
         end
 
-      # Detect the protocol being used by the client
-      case ReactiveProxy.Proxy.ConnectionProtocolDetector.detect_protocol(socket, connection_id) do
-        {:ok, :http2_cleartext, initial_data} ->
-          handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
-
-        {:ok, :tls, _initial_data} ->
-          # TLS connection - could be HTTPS with ALPN for HTTP/2
-          # For now, we don't support direct TLS connections
-          Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
-
-          send_to_socket(
-            socket,
-            "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n"
-          )
-
-          close_socket(socket)
-
-        {:ok, :http1, initial_data} ->
-          # Regular HTTP/1.1 connection
-          handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
-
-        {:error, reason} ->
-          Logger.error("[Conn #{connection_id}] Protocol detection failed: #{inspect(reason)}")
-          :gen_tcp.close(socket)
-      end
-    else
       {:error, reason} ->
         Logger.error("[Conn #{connection_id}] Failed to set socket options: #{inspect(reason)}")
         :gen_tcp.close(socket)

@@ -45,6 +45,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   # GenServer state
   defmodule State do
+    @moduledoc false
     defstruct [:ca_key, :ca_cert, :generation_lock]
   end
 

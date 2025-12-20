@@ -1,4 +1,7 @@
 defmodule ReactiveProxyWeb.AshJsonApiRouter do
+  @moduledoc """
+  JSON API router for Ash resources.
+  """
   use AshJsonApi.Router,
     domains: [ReactiveProxy.RoutingRules, ReactiveProxy.Proxy, ReactiveProxy.Testing],
     open_api: "/open_api"

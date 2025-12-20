@@ -184,7 +184,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
             {:rsa, 0}
         end
 
-      {1, 2, 840, 10045, 2, 1} ->
+      {1, 2, 840, 10_045, 2, 1} ->
         # EC (Elliptic Curve)
         # For EC, key size depends on the curve parameter
         # Algorithm params: {:namedCurve, curve_oid}
@@ -193,7 +193,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
         key_size =
           case algorithm_params do
             # P-256 (secp256r1)
-            {:namedCurve, {1, 2, 840, 10045, 3, 1, 7}} ->
+            {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}} ->
               256
 
             # P-384 (secp384r1)

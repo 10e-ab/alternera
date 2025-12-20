@@ -1,4 +1,7 @@
 defmodule ReactiveProxy.Secrets do
+  @moduledoc """
+  Secret management for AshAuthentication.
+  """
   use AshAuthentication.Secret
 
   def secret_for(

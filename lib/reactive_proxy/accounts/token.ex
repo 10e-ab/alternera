@@ -1,4 +1,7 @@
 defmodule ReactiveProxy.Accounts.Token do
+  @moduledoc """
+  Token resource for AshAuthentication.
+  """
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Accounts,

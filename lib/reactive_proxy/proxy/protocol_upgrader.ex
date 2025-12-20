@@ -115,8 +115,8 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
       # Disable server push by default
       enable_push: 0,
       max_concurrent_streams: 100,
-      initial_window_size: 65535,
-      max_frame_size: 16384,
+      initial_window_size: 65_535,
+      max_frame_size: 16_384,
       max_header_list_size: 8192
     }
   end

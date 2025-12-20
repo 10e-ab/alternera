@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
 
   # Resource tracking for cleanup
   defmodule ResourceTracker do
+    @moduledoc false
     use Agent
 
     def start_link(_opts \\ []) do

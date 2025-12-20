@@ -133,8 +133,8 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         [:reactive_proxy, :passthrough, :tunnel_closed],
         %{
           duration_ms: 5000,
-          total_bytes_sent: 10240,
-          total_bytes_received: 20480
+          total_bytes_sent: 10_240,
+          total_bytes_received: 20_480
         },
         %{
           tenant_id: tenant_id,

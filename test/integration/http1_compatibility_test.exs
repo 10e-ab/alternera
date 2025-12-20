@@ -178,10 +178,10 @@ defmodule ReactiveProxy.Integration.Http1CompatibilityTest do
   describe "body handling" do
     test "large binary bodies are handled correctly" do
       # Request 10KB of random bytes
-      response = make_proxy_request(:get, "https://httpbin.dev/bytes/10240")
+      response = make_proxy_request(:get, "https://httpbin.dev/bytes/10_240")
 
       assert response.status == 200
-      assert byte_size(response.body) == 10240
+      assert byte_size(response.body) == 10_240
     end
 
     test "form-encoded bodies work correctly" do

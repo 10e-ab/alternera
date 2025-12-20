@@ -171,7 +171,7 @@ defmodule ReactiveProxy.SSL.CertificateParser do
             0
         end
 
-      {1, 2, 840, 10045, 2, 1} ->
+      {1, 2, 840, 10_045, 2, 1} ->
         # ECDSA - key size depends on curve
         # Common curves: P-256 (256 bits), P-384 (384 bits), P-521 (521 bits)
         # For simplicity, we'll return the bit length of the public key
@@ -193,8 +193,8 @@ defmodule ReactiveProxy.SSL.CertificateParser do
 
   # Map OID to key type string
   defp key_type_from_oid({1, 2, 840, 113_549, 1, 1, 1}), do: "RSA"
-  defp key_type_from_oid({1, 2, 840, 10045, 2, 1}), do: "ECDSA"
-  defp key_type_from_oid({1, 2, 840, 10040, 4, 1}), do: "DSA"
+  defp key_type_from_oid({1, 2, 840, 10_045, 2, 1}), do: "ECDSA"
+  defp key_type_from_oid({1, 2, 840, 10_040, 4, 1}), do: "DSA"
   defp key_type_from_oid(_), do: "Unknown"
 
   # Format RDN sequence as string

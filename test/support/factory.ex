@@ -1,4 +1,7 @@
 defmodule ReactiveProxy.Factory do
+  @moduledoc """
+  Factory module for generating test data using ExMachina.
+  """
   use ExMachina.Ecto, repo: ReactiveProxy.Repo
 
   alias ReactiveProxy.Accounts.{User, Tenant, ProxyUser, ApiKey}

@@ -304,6 +304,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
   # Custom changes for validation
   defmodule ValidateConditions do
+    @moduledoc false
     use Ash.Resource.Change
 
     def change(changeset, _opts, _context) do
@@ -340,6 +341,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
   end
 
   defmodule ValidateTransformations do
+    @moduledoc false
     use Ash.Resource.Change
 
     def change(changeset, _opts, _context) do

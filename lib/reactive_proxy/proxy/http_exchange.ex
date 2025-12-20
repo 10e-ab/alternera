@@ -214,6 +214,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
   # Custom preparation for applying search filters
   defmodule PrepareSearchFilters do
+    @moduledoc false
     use Ash.Resource.Preparation
 
     def prepare(query, _opts, _context) do

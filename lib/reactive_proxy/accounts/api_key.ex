@@ -1,4 +1,7 @@
 defmodule ReactiveProxy.Accounts.ApiKey do
+  @moduledoc """
+  API key resource for programmatic authentication.
+  """
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Accounts,

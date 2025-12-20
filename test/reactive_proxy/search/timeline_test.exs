@@ -11,8 +11,8 @@ defmodule ReactiveProxy.Search.TimelineTest do
       assert Timeline.bucket_duration_seconds(:minutes) == 60
       assert Timeline.bucket_duration_seconds(:quarter_hours) == 900
       assert Timeline.bucket_duration_seconds(:hours) == 3600
-      assert Timeline.bucket_duration_seconds(:four_hours) == 14400
-      assert Timeline.bucket_duration_seconds(:days) == 86400
+      assert Timeline.bucket_duration_seconds(:four_hours) == 14_400
+      assert Timeline.bucket_duration_seconds(:days) == 86_400
     end
   end
 

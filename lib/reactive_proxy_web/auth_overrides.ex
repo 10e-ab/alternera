@@ -1,4 +1,7 @@
 defmodule ReactiveProxyWeb.AuthOverrides do
+  @moduledoc """
+  Overrides for AshAuthentication.Phoenix components.
+  """
   use AshAuthentication.Phoenix.Overrides
 
   alias AshAuthentication.Phoenix.{

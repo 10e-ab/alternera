@@ -1,4 +1,7 @@
 defmodule ReactiveProxyWeb.GraphqlSchema do
+  @moduledoc """
+  GraphQL schema for the ReactiveProxy API using Absinthe.
+  """
   use Absinthe.Schema
 
   use AshGraphql,

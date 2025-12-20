@@ -185,9 +185,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     end
 
     # Build response
-    with {:ok, response_body} <- retrieve_response_body(test) do
-      {:ok, build_mock_response(test, response_body)}
-    else
+    case retrieve_response_body(test) do
+      {:ok, response_body} ->
+        {:ok, build_mock_response(test, response_body)}
+
       {:error, reason} ->
         Logger.error("[TestExecutor] Failed to retrieve test body: #{inspect(reason)}")
         {:error, :retrieval_error, "Failed to retrieve test body: #{inspect(reason)}"}

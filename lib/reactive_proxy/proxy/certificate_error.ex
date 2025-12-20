@@ -204,7 +204,7 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     attribute :port, :integer do
       description "Port where error occurred"
       allow_nil? false
-      constraints min: 1, max: 65535
+      constraints min: 1, max: 65_535
     end
 
     attribute :error_direction, :atom do

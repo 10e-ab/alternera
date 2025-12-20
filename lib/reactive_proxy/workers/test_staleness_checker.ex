@@ -95,18 +95,19 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     Logger.info("Starting mock staleness check for tenant #{tenant_id}")
     start_time = System.monotonic_time(:millisecond)
 
-    with {:ok, tenant} <- get_tenant(tenant_id) do
-      result = check_tenant_mocks(tenant)
+    case get_tenant(tenant_id) do
+      {:ok, tenant} ->
+        result = check_tenant_mocks(tenant)
 
-      duration_ms = System.monotonic_time(:millisecond) - start_time
+        duration_ms = System.monotonic_time(:millisecond) - start_time
 
-      Logger.info(
-        "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
-          "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created"
-      )
+        Logger.info(
+          "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
+            "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created"
+        )
 
-      {:ok, result}
-    else
+        {:ok, result}
+
       {:error, reason} ->
         Logger.error("Failed to get tenant #{tenant_id}: #{inspect(reason)}")
         {:error, reason}

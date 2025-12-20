@@ -99,7 +99,7 @@ defmodule ReactiveProxy.Integration.Http2NegotiationTest do
       assert settings.header_table_size > 0
       assert settings.max_concurrent_streams > 0
       assert settings.initial_window_size > 0
-      assert settings.max_frame_size >= 16384
+      assert settings.max_frame_size >= 16_384
       assert settings.enable_push in [0, 1]
     end
   end

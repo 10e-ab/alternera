@@ -1,4 +1,7 @@
 defmodule ReactiveProxy.Accounts.User do
+  @moduledoc """
+  User resource for authentication and account management.
+  """
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Accounts,
