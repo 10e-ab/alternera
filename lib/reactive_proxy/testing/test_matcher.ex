@@ -100,9 +100,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
   def evaluate_condition_with_details(condition, request) do
     # Guard against invalid condition structures
-    unless is_map(condition) and Map.has_key?(condition, "type") do
-      {:no_match, %{type: "invalid", error: "Condition missing required 'type' field"}}
-    else
+    if is_map(condition) and Map.has_key?(condition, "type") do
       case evaluate_condition(condition, request) do
         {:match, details} ->
           {:match, details}
@@ -112,6 +110,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           details = extract_condition_details(condition, request)
           {:no_match, details}
       end
+    else
+      {:no_match, %{type: "invalid", error: "Condition missing required 'type' field"}}
     end
   end
 

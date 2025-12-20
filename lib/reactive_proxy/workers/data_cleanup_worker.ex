@@ -126,9 +126,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
          {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
          {:ok, stats} <- cleanup_rule_executions(tenant, stats),
          {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
-         {:ok, stats} <- cleanup_certificate_errors(tenant, stats),
-         {:ok, stats} <- enforce_storage_limits(tenant, stats) do
-      {:ok, stats}
+         {:ok, stats} <- cleanup_certificate_errors(tenant, stats) do
+      enforce_storage_limits(tenant, stats)
     end
   end
 

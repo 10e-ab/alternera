@@ -214,12 +214,7 @@ defmodule ReactiveProxy.Testing.Test do
             Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
 
           {:ok, exchange} ->
-            unless exchange.status_code do
-              Ash.Changeset.add_error(changeset,
-                field: :exchange_id,
-                message: "Exchange has no response yet"
-              )
-            else
+            if exchange.status_code do
               # Generate test name if not provided
               url_string = exchange.url || "/"
               uri = URI.parse(url_string)
@@ -370,6 +365,11 @@ defmodule ReactiveProxy.Testing.Test do
               else
                 base_changeset
               end
+            else
+              Ash.Changeset.add_error(changeset,
+                field: :exchange_id,
+                message: "Exchange has no response yet"
+              )
             end
 
           {:error, _} ->

@@ -357,9 +357,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       {:ok, file} ->
         # File opened successfully, now try to write redacted data
         write_result =
-          with :ok <- IO.binwrite(file, redacted_buffer),
-               :ok <- IO.binwrite(file, redacted_chunk) do
-            :ok
+          with :ok <- IO.binwrite(file, redacted_buffer) do
+            IO.binwrite(file, redacted_chunk)
           end
 
         case write_result do
