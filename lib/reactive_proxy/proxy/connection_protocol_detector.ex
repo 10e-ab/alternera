@@ -69,11 +69,11 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
         :http2_cleartext
 
       # Check for TLS handshake
-      is_tls_handshake?(data) ->
+      tls_handshake?(data) ->
         :tls
 
       # Check for HTTP/1.x methods
-      is_http1_request?(data) ->
+      http1_request?(data) ->
         :http1
 
       # Default to HTTP/1.1 if we can't determine
@@ -83,15 +83,15 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   end
 
   # Check if data starts with TLS handshake
-  defp is_tls_handshake?(<<@tls_handshake_byte, 0x03, _minor, _rest::binary>>) do
+  defp tls_handshake?(<<@tls_handshake_byte, 0x03, _minor, _rest::binary>>) do
     # 0x03 is the major version for all TLS versions (1.0-1.3)
     true
   end
 
-  defp is_tls_handshake?(_), do: false
+  defp tls_handshake?(_), do: false
 
   # Check if data starts with an HTTP method
-  defp is_http1_request?(data) do
+  defp http1_request?(data) do
     # Check if it starts with a valid HTTP method
     http_methods = [
       "GET ",

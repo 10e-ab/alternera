@@ -72,10 +72,7 @@ defmodule ReactiveProxyWeb.NotificationHelpers do
   end
 
   def notify_result(socket, {:error, %{errors: errors}}, _success_message) when is_list(errors) do
-    error_messages =
-      errors
-      |> Enum.map(&format_error/1)
-      |> Enum.join(", ")
+    error_messages = Enum.map_join(errors, ", ", &format_error/1)
 
     notify_error(socket, error_messages)
   end

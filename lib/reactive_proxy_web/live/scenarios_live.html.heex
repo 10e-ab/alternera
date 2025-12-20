@@ -449,10 +449,17 @@
               <span class={[
                 "px-2 py-1 text-xs font-semibold rounded-full",
                 case @selected_execution.execution_result do
-                  :success -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-                  :partial_success -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-                  :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-                  _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                  :success ->
+                    "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+                  :partial_success ->
+                    "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+
+                  :failure ->
+                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+                  _ ->
+                    "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
                 end
               ]}>
                 {@selected_execution.execution_result}
@@ -505,12 +512,16 @@
               </div>
               <div>
                 <span class="font-medium">Started:</span>
-                <span class="ml-1">{Calendar.strftime(@selected_execution.started_at, "%Y-%m-%d %H:%M:%S")}</span>
+                <span class="ml-1">
+                  {Calendar.strftime(@selected_execution.started_at, "%Y-%m-%d %H:%M:%S")}
+                </span>
               </div>
               <%= if @selected_execution.completed_at do %>
                 <div>
                   <span class="font-medium">Completed:</span>
-                  <span class="ml-1">{Calendar.strftime(@selected_execution.completed_at, "%Y-%m-%d %H:%M:%S")}</span>
+                  <span class="ml-1">
+                    {Calendar.strftime(@selected_execution.completed_at, "%Y-%m-%d %H:%M:%S")}
+                  </span>
                 </div>
               <% end %>
             </div>
@@ -519,7 +530,10 @@
             <%= if @selected_execution.failure_reason do %>
               <div class="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg">
                 <div class="flex items-start gap-2">
-                  <.icon name="hero-exclamation-triangle" class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5"
+                  />
                   <div>
                     <div class="font-medium text-red-800 dark:text-red-200">Failure Reason</div>
                     <div class="text-sm text-red-700 dark:text-red-300 mt-1">
@@ -536,10 +550,10 @@
             </h4>
             <div class="space-y-3">
               <%= for step_result <- (@selected_execution.step_results || []) |> Enum.sort_by(& &1["step_order"]) do %>
-                <%
-                  result = step_result["result"]
-                  result_atom = if is_binary(result), do: String.to_existing_atom(result), else: result
-                %>
+                <% result = step_result["result"]
+
+                result_atom =
+                  if is_binary(result), do: String.to_existing_atom(result), else: result %>
                 <div class={[
                   "border rounded-lg overflow-hidden",
                   case result_atom do
@@ -610,15 +624,27 @@
                       <%= if step_result["duration_ms"] do %>
                         <span class="font-mono">{step_result["duration_ms"]}ms</span>
                       <% end %>
-                      <span class="uppercase font-medium px-2 py-0.5 rounded text-xs" style={
-                        case result_atom do
-                          :success -> "background: rgb(34 197 94 / 0.2); color: rgb(34 197 94);"
-                          :failure -> "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
-                          :error -> "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
-                          :skipped -> "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
-                          _ -> "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
-                        end
-                      }>
+                      <span
+                        class="uppercase font-medium px-2 py-0.5 rounded text-xs"
+                        style={
+                          case result_atom do
+                            :success ->
+                              "background: rgb(34 197 94 / 0.2); color: rgb(34 197 94);"
+
+                            :failure ->
+                              "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
+
+                            :error ->
+                              "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
+
+                            :skipped ->
+                              "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
+
+                            _ ->
+                              "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
+                          end
+                        }
+                      >
                         {result_atom}
                       </span>
                     </div>
@@ -644,12 +670,23 @@
                               <span class={[
                                 "px-2 py-0.5 text-xs font-bold rounded",
                                 case to_string(details["request_method"]) |> String.upcase() do
-                                  "GET" -> "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
-                                  "POST" -> "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-                                  "PUT" -> "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
-                                  "PATCH" -> "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
-                                  "DELETE" -> "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-                                  _ -> "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                                  "GET" ->
+                                    "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+
+                                  "POST" ->
+                                    "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+
+                                  "PUT" ->
+                                    "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+
+                                  "PATCH" ->
+                                    "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+
+                                  "DELETE" ->
+                                    "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+
+                                  _ ->
+                                    "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
                                 end
                               ]}>
                                 {to_string(details["request_method"]) |> String.upcase()}
@@ -670,11 +707,20 @@
                                 <span class={[
                                   "font-mono font-bold px-2 py-0.5 rounded",
                                   cond do
-                                    details["status_code"] >= 200 and details["status_code"] < 300 -> "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
-                                    details["status_code"] >= 300 and details["status_code"] < 400 -> "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-                                    details["status_code"] >= 400 and details["status_code"] < 500 -> "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
-                                    details["status_code"] >= 500 -> "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-                                    true -> "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                                    details["status_code"] >= 200 and details["status_code"] < 300 ->
+                                      "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+
+                                    details["status_code"] >= 300 and details["status_code"] < 400 ->
+                                      "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+
+                                    details["status_code"] >= 400 and details["status_code"] < 500 ->
+                                      "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+
+                                    details["status_code"] >= 500 ->
+                                      "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+
+                                    true ->
+                                      "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
                                   end
                                 ]}>
                                   {details["status_code"]}
@@ -683,7 +729,9 @@
                             <% end %>
                             <%= if details["response_time_ms"] do %>
                               <div class="flex items-center gap-2">
-                                <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
+                                <span class="text-gray-500 dark:text-gray-400">
+                                  Response Time:
+                                </span>
                                 <span class="font-mono text-gray-700 dark:text-gray-300">
                                   {details["response_time_ms"]}ms
                                 </span>
@@ -708,13 +756,20 @@
                               <details class="group">
                                 <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
                                   Query Parameters ({map_size(details["query_params"])})
-                                  <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                  <.icon
+                                    name="hero-chevron-right"
+                                    class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                                  />
                                 </summary>
                                 <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
                                   <%= for {key, value} <- details["query_params"] do %>
                                     <div class="flex gap-2">
-                                      <span class="text-purple-600 dark:text-purple-400">{key}:</span>
-                                      <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                                      <span class="text-purple-600 dark:text-purple-400">
+                                        {key}:
+                                      </span>
+                                      <span class="text-gray-700 dark:text-gray-300">
+                                        {value}
+                                      </span>
                                     </div>
                                   <% end %>
                                 </div>
@@ -728,13 +783,20 @@
                               <details class="group">
                                 <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
                                   Request Headers ({map_size(details["request_headers"])})
-                                  <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                  <.icon
+                                    name="hero-chevron-right"
+                                    class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                                  />
                                 </summary>
                                 <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
                                   <%= for {key, value} <- details["request_headers"] do %>
                                     <div class="flex gap-2">
-                                      <span class="text-green-600 dark:text-green-400">{key}:</span>
-                                      <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                                      <span class="text-green-600 dark:text-green-400">
+                                        {key}:
+                                      </span>
+                                      <span class="text-gray-700 dark:text-gray-300">
+                                        {value}
+                                      </span>
                                     </div>
                                   <% end %>
                                 </div>
@@ -744,15 +806,17 @@
 
                           <%!-- Request Body --%>
                           <%= if details["request_body"] && details["request_body"] != "" do %>
-                            <%
-                              req_content_type = get_content_type(details["request_headers"]) || ""
-                              req_body = details["request_body"]
-                              req_is_json = JsonFormatter.is_json_content?(req_content_type, req_body)
-                              req_is_xml = XmlFormatter.is_xml_content?(req_content_type, req_body)
-                              req_prettified = prettify_body(req_body, details["request_headers"])
-                            %>
+                            <% req_content_type =
+                              get_content_type(details["request_headers"]) || ""
+
+                            req_body = details["request_body"]
+                            req_is_json = JsonFormatter.json_content?(req_content_type, req_body)
+                            req_is_xml = XmlFormatter.xml_content?(req_content_type, req_body)
+                            req_prettified = prettify_body(req_body, details["request_headers"]) %>
                             <div class="mt-3">
-                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Request Body:</div>
+                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                                Request Body:
+                              </div>
                               <pre
                                 id={"scenario-req-body-#{step_result["step_order"]}"}
                                 class="p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
@@ -772,13 +836,18 @@
                               <details class="group">
                                 <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
                                   Response Headers ({map_size(details["response_headers"])})
-                                  <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                  <.icon
+                                    name="hero-chevron-right"
+                                    class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                                  />
                                 </summary>
                                 <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
                                   <%= for {key, value} <- details["response_headers"] do %>
                                     <div class="flex gap-2">
                                       <span class="text-blue-600 dark:text-blue-400">{key}:</span>
-                                      <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                                      <span class="text-gray-700 dark:text-gray-300">
+                                        {value}
+                                      </span>
                                     </div>
                                   <% end %>
                                 </div>
@@ -788,15 +857,22 @@
 
                           <%!-- Response Body --%>
                           <%= if details["response_body"] && details["response_body"] != "" do %>
-                            <%
-                              resp_content_type = get_content_type(details["response_headers"]) || ""
-                              resp_body = details["response_body"]
-                              resp_is_json = JsonFormatter.is_json_content?(resp_content_type, resp_body)
-                              resp_is_xml = XmlFormatter.is_xml_content?(resp_content_type, resp_body)
-                              resp_prettified = prettify_body(resp_body, details["response_headers"])
-                            %>
+                            <% resp_content_type =
+                              get_content_type(details["response_headers"]) || ""
+
+                            resp_body = details["response_body"]
+
+                            resp_is_json =
+                              JsonFormatter.json_content?(resp_content_type, resp_body)
+
+                            resp_is_xml = XmlFormatter.xml_content?(resp_content_type, resp_body)
+
+                            resp_prettified =
+                              prettify_body(resp_body, details["response_headers"]) %>
                             <div class="mt-3">
-                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Response Body:</div>
+                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                                Response Body:
+                              </div>
                               <pre
                                 id={"scenario-resp-body-#{step_result["step_order"]}"}
                                 class="p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
@@ -811,14 +887,13 @@
                           <% end %>
 
                           <%!-- Assertion Results --%>
-                          <%
-                            # assertion_results can be a map with "assertions" key, or a list
-                            assertions_list = case details["assertion_results"] do
+                          <% # assertion_results can be a map with "assertions" key, or a list
+                          assertions_list =
+                            case details["assertion_results"] do
                               %{"assertions" => assertions} when is_list(assertions) -> assertions
                               list when is_list(list) -> list
                               _ -> []
-                            end
-                          %>
+                            end %>
                           <%= if assertions_list != [] do %>
                             <div class="mt-2">
                               <div class="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">
@@ -826,18 +901,25 @@
                               </div>
                               <div class="space-y-1">
                                 <%= for assertion <- assertions_list do %>
-                                  <%
-                                    # Assertions use "passed" boolean field
-                                    assertion_passed = assertion["passed"] == true
-                                  %>
+                                  <% # Assertions use "passed" boolean field
+                                  assertion_passed = assertion["passed"] == true %>
                                   <div class={[
                                     "flex flex-wrap items-center gap-2 p-2 rounded text-sm",
-                                    if(assertion_passed, do: "bg-green-50 dark:bg-green-900/20", else: "bg-red-50 dark:bg-red-900/20")
+                                    if(assertion_passed,
+                                      do: "bg-green-50 dark:bg-green-900/20",
+                                      else: "bg-red-50 dark:bg-red-900/20"
+                                    )
                                   ]}>
                                     <%= if assertion_passed do %>
-                                      <.icon name="hero-check-circle" class="w-4 h-4 text-green-500 flex-shrink-0" />
+                                      <.icon
+                                        name="hero-check-circle"
+                                        class="w-4 h-4 text-green-500 flex-shrink-0"
+                                      />
                                     <% else %>
-                                      <.icon name="hero-x-circle" class="w-4 h-4 text-red-500 flex-shrink-0" />
+                                      <.icon
+                                        name="hero-x-circle"
+                                        class="w-4 h-4 text-red-500 flex-shrink-0"
+                                      />
                                     <% end %>
                                     <span class="font-medium text-gray-700 dark:text-gray-300">
                                       {assertion["assertion_type"] || assertion["type"]}
@@ -868,8 +950,10 @@
                             <span class={[
                               "font-mono px-2 py-0.5 rounded",
                               if((details["trigger_count"] || 0) >= (details["min_count"] || 1),
-                                do: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-                                else: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
+                                do:
+                                  "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
+                                else:
+                                  "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
                               )
                             ]}>
                               {details["trigger_count"] || 0}
@@ -907,12 +991,16 @@
                           <% end %>
                           <%= if details["previous_state"] != nil do %>
                             <div class="flex items-center gap-2">
-                              <span class="text-gray-500 dark:text-gray-400">Previous state:</span>
+                              <span class="text-gray-500 dark:text-gray-400">
+                                Previous state:
+                              </span>
                               <span class={[
                                 "px-2 py-0.5 text-xs font-medium rounded",
                                 if(details["previous_state"],
-                                  do: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
-                                  else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+                                  do:
+                                    "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+                                  else:
+                                    "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
                                 )
                               ]}>
                                 {if details["previous_state"], do: "enabled", else: "disabled"}
@@ -944,7 +1032,11 @@
 
           <%!-- Footer --%>
           <div class="flex justify-end p-4 border-t border-gray-200 dark:border-gray-700">
-            <.reactive_button type="button" variant="secondary" phx-click="close_execution_details">
+            <.reactive_button
+              type="button"
+              variant="secondary"
+              phx-click="close_execution_details"
+            >
               Close
             </.reactive_button>
           </div>

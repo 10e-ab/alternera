@@ -284,7 +284,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
     historical = get_historical_metrics()
 
     _avg_rate =
-      if length(historical) > 0 do
+      if historical != [] do
         total = Enum.reduce(historical, 0, fn m, acc -> acc + Map.get(m, :message_rate, 0) end)
         Float.round(total / length(historical), 2)
       else
@@ -292,7 +292,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
       end
 
     _avg_memory =
-      if length(historical) > 0 do
+      if historical != [] do
         total = Enum.reduce(historical, 0, fn m, acc -> acc + Map.get(m, :memory_bytes, 0) end)
         div(total, length(historical))
       else

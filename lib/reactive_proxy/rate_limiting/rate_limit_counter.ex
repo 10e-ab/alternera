@@ -96,7 +96,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCounter do
       |> DateTime.to_date()
       |> DateTime.new(~T[00:00:00], "Etc/UTC")
 
-    end_time = DateTime.add(start, 86400, :second)
+    end_time = DateTime.add(start, 86_400, :second)
     {start, end_time}
   end
 

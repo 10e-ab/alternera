@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
 
       # Should have the default ignored_hosts
       assert tenant.ignored_hosts == defaults
-      assert length(tenant.ignored_hosts) > 0
+      assert tenant.ignored_hosts != []
 
       # Verify some key domains
       assert "login.microsoftonline.com" in tenant.ignored_hosts

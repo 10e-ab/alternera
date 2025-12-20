@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   @doc """
   Detect if an HTTP request is a WebSocket upgrade request.
   """
-  def is_websocket_upgrade?(headers) do
+  def websocket_upgrade?(headers) do
     headers = normalize_headers(headers)
 
     connection = get_header_value(headers, "connection")
@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     # instead of receiving raw socket messages. This is a future enhancement.
     HTTP.connect(scheme, uri.host, port,
       protocols: [:http1],
-      transport_opts: [timeout: 15000]
+      transport_opts: [timeout: 15_000]
     )
   end
 
@@ -460,10 +460,10 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
       end)
 
     # Always include Host header
-    if not Enum.any?(filtered_headers, fn {name, _} -> String.downcase(name) == "host" end) do
-      [{"host", host} | filtered_headers]
-    else
+    if Enum.any?(filtered_headers, fn {name, _} -> String.downcase(name) == "host" end) do
       filtered_headers
+    else
+      [{"host", host} | filtered_headers]
     end
   end
 

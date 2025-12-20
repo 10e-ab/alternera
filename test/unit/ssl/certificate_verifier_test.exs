@@ -119,7 +119,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       cacerts = ssl_opts[:cacerts]
       assert is_list(cacerts)
       # System CA bundle should have certificates
-      assert length(cacerts) > 0
+      assert cacerts != []
     end
 
     test "includes hostname verification options", %{tenant: tenant} do

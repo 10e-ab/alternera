@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         enable_push: false,
         max_concurrent_streams: 100,
         initial_window_size: 65535,
-        max_frame_size: 16384,
+        max_frame_size: 16_384,
         max_header_list_size: 8192
       },
       peer_settings: %{},
@@ -624,7 +624,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         record_id = Ecto.UUID.generate()
 
         request_collector =
-          if !end_stream do
+          if end_stream do
+            nil
+          else
             # Only start collector if more DATA frames are expected
             collector_opts = [
               content_type: content_type,
@@ -634,8 +636,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             ]
 
             ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
-          else
-            nil
           end
 
         # Create or update stream
@@ -1255,7 +1255,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                     # Update request_data with transformations
                     request_data
                     |> Map.merge(transformed)
-                    |> Map.put(:routing_rules_applied, length(matching_rules) > 0)
+                    |> Map.put(:routing_rules_applied, matching_rules != [])
                     |> Map.put(:matching_rules, matching_rules)
                     |> Map.merge(rule_overrides)
 

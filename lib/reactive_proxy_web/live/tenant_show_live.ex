@@ -33,7 +33,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       current_user.is_super_admin ->
         mount_tenant_page(tenant_id, current_user, socket, true, current_uri, params)
 
-      is_tenant_admin_for?(current_user, tenant_id) ->
+      tenant_admin_for?(current_user, tenant_id) ->
         mount_tenant_page(tenant_id, current_user, socket, false, current_uri, params)
 
       true ->
@@ -1888,7 +1888,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     Ash.get(Tenant, tenant_id, actor: :system, authorize?: false)
   end
 
-  defp is_tenant_admin_for?(user, tenant_id) do
+  defp tenant_admin_for?(user, tenant_id) do
     query =
       UserTenantMembership
       |> Ash.Query.filter(
@@ -2063,15 +2063,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp parse_integer_field(value) when is_integer(value), do: value
 
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
-    errors
-    |> Enum.map(fn error ->
+    Enum.map_join(errors, ", ", fn error ->
       case error do
         %{field: field, message: message} -> "#{field}: #{message}"
         %{message: message} -> message
         _ -> "Unknown error"
       end
     end)
-    |> Enum.join(", ")
   end
 
   defp format_changeset_errors(_), do: "Unknown error"
@@ -2237,7 +2235,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     socket
     |> assign(:certificates, certificates)
-    |> assign(:has_certificates, length(certificates) > 0)
+    |> assign(:has_certificates, certificates != [])
   end
 
   defp load_ca_certificates(socket, tenant) do
@@ -2358,7 +2356,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       params
       |> Map.drop(["id"])
       |> Enum.filter(fn
-        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, list} when is_list(list) -> list != []
         {_key, ""} -> false
         {_key, nil} -> false
         {_key, _value} -> true

@@ -43,13 +43,13 @@ defmodule ReactiveProxyWeb.HtmlFormatter do
 
   ## Examples
 
-      iex> HtmlFormatter.is_html_content?("text/html", "<html></html>")
+      iex> HtmlFormatter.html_content?("text/html", "<html></html>")
       true
 
-      iex> HtmlFormatter.is_html_content?("text/plain", "plain text")
+      iex> HtmlFormatter.html_content?("text/plain", "plain text")
       false
   """
-  def is_html_content?(content_type, content)
+  def html_content?(content_type, content)
       when is_binary(content_type) and is_binary(content) do
     cond do
       # Check content type
@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.HtmlFormatter do
     end
   end
 
-  def is_html_content?(_, _), do: false
+  def html_content?(_, _), do: false
 
   # Private functions
 
@@ -178,12 +178,12 @@ defmodule ReactiveProxyWeb.HtmlFormatter do
   defp format_tokens([{:tag, tag} | rest], indent_level, acc) do
     cond do
       # Self-closing tag or void element
-      is_self_closing?(tag) or is_void_element?(tag) ->
+      self_closing?(tag) or void_element?(tag) ->
         indent = String.duplicate("  ", indent_level)
         format_tokens(rest, indent_level, ["\n#{indent}#{tag}" | acc])
 
       # Closing tag
-      is_closing_tag?(tag) ->
+      closing_tag?(tag) ->
         indent = String.duplicate("  ", indent_level - 1)
         format_tokens(rest, indent_level - 1, ["\n#{indent}#{tag}" | acc])
 
@@ -203,7 +203,7 @@ defmodule ReactiveProxyWeb.HtmlFormatter do
       # Check if next token is a closing tag - if so, keep inline
       case rest do
         [{:tag, tag} | _] when byte_size(tag) < 100 ->
-          if is_closing_tag?(tag) do
+          if closing_tag?(tag) do
             format_tokens(rest, indent_level, [trimmed | acc])
           else
             indent = String.duplicate("  ", indent_level)
@@ -217,16 +217,16 @@ defmodule ReactiveProxyWeb.HtmlFormatter do
     end
   end
 
-  defp is_closing_tag?(tag) do
+  defp closing_tag?(tag) do
     String.starts_with?(tag, "</")
   end
 
-  defp is_self_closing?(tag) do
+  defp self_closing?(tag) do
     String.ends_with?(tag, "/>")
   end
 
   # HTML void elements that don't have closing tags
-  defp is_void_element?(tag) do
+  defp void_element?(tag) do
     tag_name =
       tag
       |> String.trim_leading("<")

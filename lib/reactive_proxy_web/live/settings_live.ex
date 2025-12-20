@@ -177,12 +177,11 @@ defmodule ReactiveProxyWeb.SettingsLive do
           {:error, %Ash.Error.Invalid{errors: errors}} ->
             error_messages =
               errors
-              |> Enum.map(fn error ->
+              |> Enum.map_join(", ", fn error ->
                 field = Map.get(error, :field) || "password"
                 message = Map.get(error, :message) || "Invalid input"
                 "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
               end)
-              |> Enum.join(", ")
 
             {:noreply, notify_error(socket, error_messages)}
 
@@ -461,7 +460,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
     query_params =
       params
       |> Enum.filter(fn
-        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, list} when is_list(list) -> list != []
         {_key, ""} -> false
         {_key, nil} -> false
         {_key, _value} -> true

@@ -43,16 +43,16 @@ defmodule ReactiveProxyWeb.JsonFormatter do
 
   ## Examples
 
-      iex> JsonFormatter.is_json_content?("application/json", ~s({"key":"value"}))
+      iex> JsonFormatter.json_content?("application/json", ~s({"key":"value"}))
       true
 
-      iex> JsonFormatter.is_json_content?("text/plain", "plain text")
+      iex> JsonFormatter.json_content?("text/plain", "plain text")
       false
 
-      iex> JsonFormatter.is_json_content?(nil, ~s({"key":"value"}))
+      iex> JsonFormatter.json_content?(nil, ~s({"key":"value"}))
       true
   """
-  def is_json_content?(content_type, content)
+  def json_content?(content_type, content)
       when is_binary(content_type) and is_binary(content) do
     is_json_type = String.contains?(String.downcase(content_type), "json")
 
@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.JsonFormatter do
     end
   end
 
-  def is_json_content?(_, content) when is_binary(content) do
+  def json_content?(_, content) when is_binary(content) do
     # No content type, try to detect JSON from content
     case String.trim(content) do
       "{" <> _ -> true
@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.JsonFormatter do
     end
   end
 
-  def is_json_content?(_, _), do: false
+  def json_content?(_, _), do: false
 
   @doc """
   Prettifies JSON and optionally expands nested JSON strings.

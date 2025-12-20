@@ -171,7 +171,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
       value when is_binary(value) ->
         value
 
-      values when is_list(values) and length(values) > 0 ->
+      values when is_list(values) and values != [] ->
         List.first(values)
 
       _other ->

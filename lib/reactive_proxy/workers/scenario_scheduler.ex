@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
 
     case list_scheduled_scenarios() do
       {:ok, scenarios} ->
-        due_scenarios = Enum.filter(scenarios, &scenario_is_due?(&1, now))
+        due_scenarios = Enum.filter(scenarios, &scenario_due?(&1, now))
 
         Logger.debug(
           "[ScenarioScheduler] Found #{length(due_scenarios)} due scenarios out of #{length(scenarios)} scheduled"
@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
     Ash.read(query, authorize?: false)
   end
 
-  defp scenario_is_due?(scenario, now) do
+  defp scenario_due?(scenario, now) do
     case Crontab.CronExpression.Parser.parse(scenario.cron_schedule) do
       {:ok, cron_expr} ->
         Crontab.DateChecker.matches_date?(cron_expr, now)

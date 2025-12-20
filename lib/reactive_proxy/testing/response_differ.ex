@@ -102,11 +102,11 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
     cond do
       # Both are JSON
-      is_json?(test_content_type) and is_json?(exchange_content_type) ->
+      json?(test_content_type) and json?(exchange_content_type) ->
         diff_json(test_body, exchange_body)
 
       # Both are text or at least one is text (try text diff)
-      is_text?(test_content_type) or is_text?(exchange_content_type) ->
+      text?(test_content_type) or text?(exchange_content_type) ->
         diff_text(test_body, exchange_body)
 
       # Binary or mixed types
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
     # Determine content type for summary
     cond do
-      is_json?(test_content_type) and is_json?(exchange_content_type) ->
+      json?(test_content_type) and json?(exchange_content_type) ->
         json_counts = count_json_changes(test_body, exchange_body)
 
         %{
@@ -153,7 +153,7 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
           size_change_bytes: exchange_size - test_size
         }
 
-      is_text?(test_content_type) or is_text?(exchange_content_type) ->
+      text?(test_content_type) or text?(exchange_content_type) ->
         {text_added, text_changed, text_removed} = count_text_changes(test_body, exchange_body)
 
         %{
@@ -195,13 +195,13 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
   defp get_response_body(_), do: ""
 
-  defp is_json?(content_type) when is_binary(content_type) do
+  defp json?(content_type) when is_binary(content_type) do
     String.contains?(String.downcase(content_type), "json")
   end
 
-  defp is_json?(_), do: false
+  defp json?(_), do: false
 
-  defp is_text?(content_type) when is_binary(content_type) do
+  defp text?(content_type) when is_binary(content_type) do
     content_type_lower = String.downcase(content_type)
 
     String.contains?(content_type_lower, "text") or
@@ -210,7 +210,7 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
       String.contains?(content_type_lower, "javascript")
   end
 
-  defp is_text?(_), do: false
+  defp text?(_), do: false
 
   # JSON diff using simple field comparison
   defp diff_json(old_body, new_body) do

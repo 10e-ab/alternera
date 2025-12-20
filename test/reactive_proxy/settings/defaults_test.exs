@@ -72,7 +72,7 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
     test "ignored_hosts/0 returns list with certificate pinning domains" do
       hosts = Defaults.ignored_hosts()
       assert is_list(hosts)
-      assert length(hosts) > 0
+      assert hosts != []
     end
 
     test "ssl_skip_verification_hostnames/0 returns list (default empty)" do

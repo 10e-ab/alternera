@@ -74,16 +74,14 @@ defmodule ReactiveProxy.SSL.HostnameMatcher do
 
     # Wildcard can only replace ONE subdomain level
     # hostname must have exactly one more part than the suffix
-    cond do
-      # Not enough parts (e.g., "example.com" vs "*.example.com")
-      length(hostname_parts) != length(suffix_parts) + 1 ->
-        false
-
+    # Not enough parts (e.g., "example.com" vs "*.example.com")
+    if length(hostname_parts) != length(suffix_parts) + 1 do
+      false
+    else
       # Domain suffix must match
-      true ->
-        # Drop the first part (wildcard replacement) and compare the rest
-        hostname_suffix = Enum.drop(hostname_parts, 1)
-        hostname_suffix == suffix_parts
+      # Drop the first part (wildcard replacement) and compare the rest
+      hostname_suffix = Enum.drop(hostname_parts, 1)
+      hostname_suffix == suffix_parts
     end
   end
 end

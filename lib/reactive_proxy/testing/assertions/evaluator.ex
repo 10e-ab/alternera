@@ -124,22 +124,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
     enabled = Map.get(group, "enabled", true)
 
     # If group is disabled, skip it (treat as passing)
-    if !enabled do
-      {:ok,
-       %{
-         type: :group,
-         combinator: combinator,
-         not: not_flag,
-         enabled: false,
-         passed: true,
-         skipped: true,
-         total: 0,
-         passed_count: 0,
-         failed_count: 0,
-         assertions: [],
-         groups: []
-       }}
-    else
+    if enabled do
       # Evaluate all individual assertions in this group
       assertion_results =
         group
@@ -225,6 +210,21 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       else
         {:error, result_map}
       end
+    else
+      {:ok,
+       %{
+         type: :group,
+         combinator: combinator,
+         not: not_flag,
+         enabled: false,
+         passed: true,
+         skipped: true,
+         total: 0,
+         passed_count: 0,
+         failed_count: 0,
+         assertions: [],
+         groups: []
+       }}
     end
   end
 
@@ -240,18 +240,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
     description = Map.get(assertion, "description", "")
 
     # Skip disabled assertions (treat as passing)
-    if !enabled do
-      {:ok,
-       %{
-         type: :assertion,
-         assertion_type: type,
-         assertion_id: assertion_id,
-         description: description,
-         enabled: false,
-         passed: true,
-         skipped: true
-       }}
-    else
+    if enabled do
       evaluator = Map.get(@evaluators, type)
 
       if evaluator do
@@ -295,6 +284,17 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
            reason: "Unknown assertion type: #{type}"
          }}
       end
+    else
+      {:ok,
+       %{
+         type: :assertion,
+         assertion_type: type,
+         assertion_id: assertion_id,
+         description: description,
+         enabled: false,
+         passed: true,
+         skipped: true
+       }}
     end
   end
 

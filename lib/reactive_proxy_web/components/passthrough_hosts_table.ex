@@ -362,7 +362,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   <%!-- Type: always visible --%>
                   <div class="w-[8.5rem] flex-shrink-0 px-6 py-3 whitespace-nowrap">
                     <div class="flex gap-1 items-center min-h-[20px]">
-                      <%= for type <- Enum.reject(host.types, &is_nil_or_empty?/1) do %>
+                      <%= for type <- Enum.reject(host.types, &nil_or_empty?/1) do %>
                         <span key={type} class={type_badge_class(type)}>
                           {format_type(type)}
                         </span>
@@ -626,9 +626,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp format_type(:http_passthrough), do: "HTTP"
   defp format_type(type), do: to_string(type)
 
-  defp is_nil_or_empty?(nil), do: true
-  defp is_nil_or_empty?(""), do: true
-  defp is_nil_or_empty?(_), do: false
+  defp nil_or_empty?(nil), do: true
+  defp nil_or_empty?(""), do: true
+  defp nil_or_empty?(_), do: false
 
   defp get_timezone_abbreviation(timezone) do
     case DateTime.now(timezone) do

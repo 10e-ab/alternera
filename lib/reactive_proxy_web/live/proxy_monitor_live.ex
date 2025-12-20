@@ -652,7 +652,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             if from_date && to_date do
               DateTime.diff(to_date, from_date, :minute)
             else
-              10080
+              10_080
             end
           else
             new_time_range
@@ -1188,7 +1188,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
             require Logger
 
-            if socket.assigns.filters["methods"] && length(socket.assigns.filters["methods"]) > 0 do
+            if socket.assigns.filters["methods"] && socket.assigns.filters["methods"] != [] do
               Logger.debug(
                 "Broadcast filter check: method=#{new_exchange.method}, filters=#{inspect(socket.assigns.filters["methods"])}, passes=#{passes_filter}"
               )
@@ -1802,7 +1802,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       Logger.info("[Debug Check] Sessions in database: #{length(sessions)}")
 
       # If we have sessions but they're not showing, reload them
-      if length(sessions) > 0 and socket.assigns[:ws_sessions_empty] == true do
+      if sessions != [] and socket.assigns[:ws_sessions_empty] == true do
         Logger.warning("[Debug Check] Sessions disappeared from UI! Reloading...")
         socket = load_websocket_data(socket)
         {:noreply, socket}
@@ -1931,9 +1931,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     auto_pause_enabled = socket.assigns.auto_pause_enabled
 
     # If auto-pause is disabled, do nothing
-    if not auto_pause_enabled do
-      socket
-    else
+    if auto_pause_enabled do
       has_expanded_rows = MapSet.size(updated_expanded_rows) > 0
       currently_paused = socket.assigns.paused
       manually_paused = socket.assigns.manually_paused
@@ -1994,6 +1992,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         true ->
           socket
       end
+    else
+      socket
     end
   end
 
@@ -2306,7 +2306,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
 
     # Check if clearing a field (should apply immediately)
-    is_clearing = is_clearing_filter?(socket.assigns.ws_session_filters, filters)
+    is_clearing = clearing_filter?(socket.assigns.ws_session_filters, filters)
 
     # For text inputs, use debounce (unless clearing)
     should_debounce =
@@ -3199,10 +3199,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id = socket.assigns.current_tenant_id
     current_user = socket.assigns.current_user
 
-    if !tenant_id do
-      socket = notify_error(socket, "No tenant selected")
-      {:noreply, socket}
-    else
+    if tenant_id do
       # Load the tenant
       case Tenant.get_by_id(tenant_id, actor: current_user) do
         {:ok, tenant} ->
@@ -3303,6 +3300,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = notify_error(socket, "Failed to load tenant settings")
           {:noreply, socket}
       end
+    else
+      socket = notify_error(socket, "No tenant selected")
+      {:noreply, socket}
     end
   end
 
@@ -3310,10 +3310,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id = socket.assigns.current_tenant_id
     current_user = socket.assigns.current_user
 
-    if !tenant_id do
-      socket = notify_error(socket, "No tenant selected")
-      {:noreply, socket}
-    else
+    if tenant_id do
       # Load the certificate error to get the PEM
       case Ash.get(CertificateError, error_id,
              tenant: tenant_id,
@@ -3418,6 +3415,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = notify_error(socket, "Failed to load error details")
           {:noreply, socket}
       end
+    else
+      socket = notify_error(socket, "No tenant selected")
+      {:noreply, socket}
     end
   end
 
@@ -3429,10 +3429,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id = socket.assigns.current_tenant_id
     current_user = socket.assigns.current_user
 
-    if !tenant_id do
-      socket = notify_error(socket, "No tenant selected")
-      {:noreply, socket}
-    else
+    if tenant_id do
       # Use CertificateExtractor to extract the certificate
       port_int = String.to_integer(port)
 
@@ -3529,6 +3526,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           socket = notify_error(socket, "Failed to extract certificate from host: #{reason}")
           {:noreply, socket}
       end
+    else
+      socket = notify_error(socket, "No tenant selected")
+      {:noreply, socket}
     end
   end
 
@@ -4955,7 +4955,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                       message: message,
                       link: edit_url,
                       link_text: "Edit #{String.downcase(test_type_name)}",
-                      duration: 10000
+                      duration: 10_000
                     })
 
                   {:noreply, socket}
@@ -5209,7 +5209,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       old_filters["size_max"] != new_filters["size_max"]
   end
 
-  defp is_clearing_filter?(old_filters, new_filters) do
+  defp clearing_filter?(old_filters, new_filters) do
     # Check if any field went from having a value to being empty
     Enum.any?(old_filters, fn {key, old_value} ->
       new_value = Map.get(new_filters, key, "")
@@ -5299,7 +5299,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Apply method filter at database level if provided
     query =
       case filters["methods"] do
-        methods when is_list(methods) and length(methods) > 0 ->
+        methods when is_list(methods) and methods != [] ->
           require Logger
           Logger.info("Applying database method filter: #{inspect(methods)}")
           Ash.Query.filter(query, method in ^methods)
@@ -5537,7 +5537,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           "Loaded #{length(exchanges)} exchanges (page #{page}, offset #{offset}) from last #{time_range_minutes} minutes with filters: #{inspect(filters["methods"])}"
         )
 
-        if length(exchanges) > 0 do
+        if exchanges != [] do
           Logger.info("First exchange method: #{hd(exchanges).method}")
         end
 
@@ -5701,7 +5701,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Apply method filter at database level if provided
     query =
       case filters["methods"] do
-        methods when is_list(methods) and length(methods) > 0 ->
+        methods when is_list(methods) and methods != [] ->
           Ash.Query.filter(query, method in ^methods)
 
         _ ->
@@ -6128,9 +6128,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if is_struct(headers) do
       ""
     else
-      headers
-      |> Enum.map(fn {key, value} -> "#{key}: #{value}" end)
-      |> Enum.join(" ")
+      Enum.map_join(headers, " ", fn {key, value} -> "#{key}: #{value}" end)
     end
   end
 
@@ -6144,9 +6142,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if is_struct(map) do
       ""
     else
-      map
-      |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
-      |> Enum.join(" ")
+      Enum.map_join(map, " ", fn {key, value} -> "#{key}=#{value}" end)
     end
   end
 
@@ -6297,8 +6293,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       # Convert query params map to a searchable string format
       query_text =
         search_query_params
-        |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
-        |> Enum.join("&")
+        |> Enum.map_join("&", fn {key, value} -> "#{key}=#{value}" end)
         |> String.downcase()
 
       Enum.any?(search_terms, fn search_term ->
@@ -6867,7 +6862,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp count_active_filters(filters) do
     filters
     |> Enum.count(fn
-      {"methods", methods} when is_list(methods) -> length(methods) > 0
+      {"methods", methods} when is_list(methods) -> methods != []
       # Don't count row_limit as an active filter
       {"row_limit", _} -> false
       {_key, value} -> value != nil and value != ""
@@ -7376,7 +7371,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     filters
     |> Enum.filter(fn
       # Skip empty lists (methods or any other list fields)
-      {_key, list} when is_list(list) -> length(list) > 0
+      {_key, list} when is_list(list) -> list != []
       # Skip default row limit
       {"row_limit", "10"} -> false
       {_key, ""} -> false
@@ -8244,11 +8239,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp load_websocket_messages(socket, filters, current_user) do
     tenant_id = socket.assigns.current_tenant_id
 
-    if !tenant_id do
+    if tenant_id do
+      do_load_websocket_messages(socket, filters, current_user, tenant_id)
+    else
       Logger.warning("No tenant_id available for loading WebSocket messages")
       socket
-    else
-      do_load_websocket_messages(socket, filters, current_user, tenant_id)
     end
   end
 

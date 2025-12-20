@@ -136,13 +136,14 @@ defmodule ReactiveProxy.IntegrationCase do
   def wait_for(fun, timeout \\ 5000) do
     start_time = System.monotonic_time(:millisecond)
 
-    Stream.interval(100)
-    |> Stream.take_while(fn _ ->
-      System.monotonic_time(:millisecond) - start_time < timeout
-    end)
-    |> Enum.find(fn _ -> fun.() end)
+    result =
+      Stream.interval(100)
+      |> Stream.take_while(fn _ ->
+        System.monotonic_time(:millisecond) - start_time < timeout
+      end)
+      |> Enum.find(fn _ -> fun.() end)
 
-    unless fun.() do
+    if is_nil(result) and not fun.() do
       raise "Timeout waiting for condition"
     end
   end

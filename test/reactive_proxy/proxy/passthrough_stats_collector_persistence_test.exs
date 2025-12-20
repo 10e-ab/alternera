@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
       import Ash.Query
       query = PassthroughStats |> filter(tenant_id == ^tenant_id)
       stats = Ash.read!(query, tenant: tenant_id)
-      assert length(stats) > 0
+      assert stats != []
 
       first_stat = hd(stats)
       assert first_stat.tenant_id == tenant_id
@@ -264,7 +264,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
 
       # Valid stats should still be persisted
       stats = PassthroughStats.read!(%{tenant_id: tenant_id})
-      assert length(stats) > 0
+      assert stats != []
     end
   end
 end

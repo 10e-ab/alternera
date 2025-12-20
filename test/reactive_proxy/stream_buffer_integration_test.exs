@@ -137,7 +137,7 @@ defmodule ReactiveProxy.StreamBufferIntegrationTest do
       results = Enum.map(subscribers, fn task -> Task.await(task, 5000) end)
 
       # Verify all subscribers received batches
-      assert Enum.all?(results, fn batches -> length(batches) > 0 end)
+      assert Enum.all?(results, fn batches -> batches != [] end)
 
       # Calculate total messages received
       total_received =

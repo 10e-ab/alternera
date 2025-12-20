@@ -531,14 +531,11 @@ defmodule ReactiveProxy.BodyStorage do
 
       hex_part =
         line
-        |> Enum.map(&String.pad_leading(Integer.to_string(&1, 16), 2, "0"))
-        |> Enum.join(" ")
+        |> Enum.map_join(" ", &String.pad_leading(Integer.to_string(&1, 16), 2, "0"))
         |> String.pad_trailing(bytes_per_line * 3 - 1)
 
       ascii_part =
-        line
-        |> Enum.map(fn byte -> if byte >= 32 and byte <= 126, do: <<byte>>, else: "." end)
-        |> Enum.join()
+        Enum.map_join(line, fn byte -> if byte >= 32 and byte <= 126, do: <<byte>>, else: "." end)
 
       "#{offset}: #{hex_part} |#{ascii_part}|"
     end)

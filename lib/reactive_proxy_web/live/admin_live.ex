@@ -562,7 +562,7 @@ defmodule ReactiveProxyWeb.AdminLive do
     query_parts =
       params
       |> Enum.filter(fn
-        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, list} when is_list(list) -> list != []
         {_key, ""} -> false
         {_key, nil} -> false
         {_key, _value} -> true
@@ -577,7 +577,7 @@ defmodule ReactiveProxyWeb.AdminLive do
           [{key, value}]
       end)
 
-    if length(query_parts) > 0 do
+    if query_parts != [] do
       "/admin?" <> URI.encode_query(query_parts)
     else
       "/admin"

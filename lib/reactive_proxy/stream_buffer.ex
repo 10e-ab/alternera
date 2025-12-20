@@ -400,14 +400,13 @@ defmodule ReactiveProxy.StreamBuffer do
           if rem(drop_count, 100) == 1 do
             subscriber_info =
               if map_size(state.subscribers) > 0 do
-                Enum.map(state.subscribers, fn {pid, config} ->
+                Enum.map_join(state.subscribers, ", ", fn {pid, config} ->
                   has_stream = MapSet.member?(config.active_streams, stream_type)
                   is_paused = MapSet.member?(config.paused_streams, stream_type)
                   active_list = MapSet.to_list(config.active_streams) |> Enum.take(3)
 
                   "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
                 end)
-                |> Enum.join(", ")
               else
                 "none"
               end
@@ -447,14 +446,13 @@ defmodule ReactiveProxy.StreamBuffer do
           if rem(new_buffer.dropped, 100) == 1 do
             # Get detailed subscriber info to debug active_streams mismatch
             subscriber_info =
-              Enum.map(state.subscribers, fn {pid, config} ->
+              Enum.map_join(state.subscribers, ", ", fn {pid, config} ->
                 has_stream = MapSet.member?(config.active_streams, stream_type)
                 is_paused = MapSet.member?(config.paused_streams, stream_type)
                 active_list = MapSet.to_list(config.active_streams) |> Enum.take(3)
 
                 "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
               end)
-              |> Enum.join(", ")
 
             Logger.warning(
               "[StreamBuffer] Buffer full for #{stream_type}: #{new_buffer.dropped} OLD messages dropped (keeping fresh), " <>
@@ -678,11 +676,10 @@ defmodule ReactiveProxy.StreamBuffer do
             "total_subs=#{map_size(state.subscribers)}"
         )
 
-        if length(active_subscribers) == 0 && map_size(state.subscribers) > 0 do
+        if active_subscribers == [] && map_size(state.subscribers) > 0 do
           # We have subscribers but none are active for this stream - debug this
           subscriber_info =
-            state.subscribers
-            |> Enum.map(fn {pid, config} ->
+            Enum.map_join(state.subscribers, ", ", fn {pid, config} ->
               has_stream = MapSet.member?(config.active_streams, stream_type)
               is_paused = MapSet.member?(config.paused_streams, stream_type)
 
@@ -694,7 +691,6 @@ defmodule ReactiveProxy.StreamBuffer do
 
               "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}, paused_streams=#{inspect(paused_list)}]"
             end)
-            |> Enum.join(", ")
 
           Logger.info(
             "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(state.subscribers)} total. " <>
@@ -706,7 +702,7 @@ defmodule ReactiveProxy.StreamBuffer do
       # Slow consumer detection
       utilization = buffer.count / buffer.max_buffer_size
 
-      if utilization >= 0.8 && length(active_subscribers) > 0 do
+      if utilization >= 0.8 && active_subscribers != [] do
         Logger.warning(
           "[StreamBuffer] Slow consumer detected for #{stream_type}: " <>
             "buffer #{buffer.count}/#{buffer.max_buffer_size} (#{trunc(utilization * 100)}% full), " <>
@@ -726,7 +722,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
       # Send batch if messages exist and subscribers are listening
       new_buffer =
-        if buffer.count > 0 && length(active_subscribers) > 0 do
+        if buffer.count > 0 && active_subscribers != [] do
           # Expire old messages (time-based eviction)
           now = System.monotonic_time(:second)
           max_age = buffer.max_message_age

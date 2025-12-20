@@ -582,7 +582,7 @@ defmodule ReactiveProxy.Integration.StreamingModesTest do
         |> Repo.all()
 
       # Should have at least the redirect
-      assert length(exchanges) >= 1
+      assert exchanges != []
 
       redirect_exchange = Enum.find(exchanges, &(&1.status_code in [301, 302, 307, 308]))
 

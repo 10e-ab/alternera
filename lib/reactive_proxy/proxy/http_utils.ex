@@ -95,9 +95,9 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   def build_query_string(params) when params == %{}, do: ""
 
   def build_query_string(params) when is_map(params) do
-    params
-    |> Enum.map(fn {k, v} -> "#{URI.encode_www_form(k)}=#{URI.encode_www_form(v)}" end)
-    |> Enum.join("&")
+    Enum.map_join(params, "&", fn {k, v} ->
+      "#{URI.encode_www_form(k)}=#{URI.encode_www_form(v)}"
+    end)
   end
 
   @doc """

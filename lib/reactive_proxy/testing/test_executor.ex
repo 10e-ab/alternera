@@ -131,7 +131,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
           # Create TestExecution record if we have assertions
           test_execution_id =
-            if length(results) > 0 do
+            if results != [] do
               create_mock_test_execution(test, request, tenant_id, results, :success)
             else
               nil

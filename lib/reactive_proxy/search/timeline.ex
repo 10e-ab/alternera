@@ -54,8 +54,8 @@ defmodule ReactiveProxy.Search.Timeline do
   def bucket_duration_seconds(:minutes), do: 60
   def bucket_duration_seconds(:quarter_hours), do: 900
   def bucket_duration_seconds(:hours), do: 3600
-  def bucket_duration_seconds(:four_hours), do: 14400
-  def bucket_duration_seconds(:days), do: 86400
+  def bucket_duration_seconds(:four_hours), do: 14_400
+  def bucket_duration_seconds(:days), do: 86_400
 
   @doc """
   Calculates the appropriate resolution based on time range.
@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Search.Timeline do
       # 5 min - 2 hours (7200 seconds) -> 1-minute buckets
       range_seconds < 7200 -> :minutes
       # 2 - 12 hours (43200 seconds) -> 15-minute buckets
-      range_seconds < 43200 -> :quarter_hours
+      range_seconds < 43_200 -> :quarter_hours
       # 12 - 48 hours (172800 seconds) -> 1-hour buckets
       range_seconds < 172_800 -> :hours
       # 2 - 14 days (1209600 seconds) -> 4-hour buckets

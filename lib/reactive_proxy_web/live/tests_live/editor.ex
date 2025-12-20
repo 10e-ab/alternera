@@ -1244,7 +1244,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           {params["key"], field_name, params[field_name]}
 
         # Pattern 3: Select with name="condition-{key}-{field}"
-        params["_target"] && is_list(params["_target"]) && length(params["_target"]) > 0 ->
+        params["_target"] && is_list(params["_target"]) && params["_target"] != [] ->
           target_name = List.first(params["_target"])
           # Parse "condition-item_3-operator" to extract key and field
           case Regex.run(~r/^condition-(.+)-(.+)$/, target_name) do
@@ -1622,7 +1622,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       )
 
       new_assertion =
-        if is_request_assertion_path?(path) do
+        if request_assertion_path?(path) do
           # For request assertions, prefer: body > method > header
           cond do
             exchange_data.request_body != "" ->
@@ -2489,7 +2489,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Request assertions are stored at test.assertions.request
   # Paths from AssertionBuilder will be "probe" or "request.groups.0" etc.
 
-  defp is_request_assertion_path?(path) do
+  defp request_assertion_path?(path) do
     path == "probe" || String.starts_with?(path, "request.")
   end
 
@@ -2498,7 +2498,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp strip_request_prefix(path), do: path
 
   defp get_assertions_for_path(test, path) do
-    if is_request_assertion_path?(path) do
+    if request_assertion_path?(path) do
       # Request assertions - get from test.assertions.request
       assertions_map = Map.get(test, :assertions, %{})
       Map.get(assertions_map, "probe", %{})
@@ -2509,7 +2509,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp put_assertions_for_path(test, path, updated_assertions) do
-    if is_request_assertion_path?(path) do
+    if request_assertion_path?(path) do
       # Request assertions - save to test.assertions.request
       assertions_map = Map.get(test, :assertions, %{})
       updated_assertions_map = Map.put(assertions_map, "probe", updated_assertions)

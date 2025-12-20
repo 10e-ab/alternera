@@ -124,7 +124,8 @@ defmodule ReactiveProxy.MixProject do
       {:excoveralls, "~> 0.17", only: :test},
       {:stream_data, "~> 1.0"},
       {:benchee, "~> 1.2", only: [:dev, :test]},
-      {:sobelow, "~> 0.13", only: [:dev, :test]}
+      {:sobelow, "~> 0.13", only: [:dev, :test]},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false}
     ]
   end
 

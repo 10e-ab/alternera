@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
     # Find all enabled scheduled request tests
     case list_scheduled_tests() do
       {:ok, tests} ->
-        due_tests = Enum.filter(tests, &test_is_due?(&1, now))
+        due_tests = Enum.filter(tests, &test_due?(&1, now))
 
         Logger.debug(
           "[ProbeScheduler] Found #{length(due_tests)} due tests out of #{length(tests)} scheduled"
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
     Ash.read(query, authorize?: false)
   end
 
-  defp test_is_due?(test, now) do
+  defp test_due?(test, now) do
     case Crontab.CronExpression.Parser.parse(test.cron_schedule) do
       {:ok, cron_expr} ->
         Crontab.DateChecker.matches_date?(cron_expr, now)

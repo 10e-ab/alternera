@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       allow_nil? false
       description "Port number of the WebSocket client"
       public? true
-      constraints min: 1, max: 65535
+      constraints min: 1, max: 65_535
     end
 
     attribute :upstream_url, :string do
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       allow_nil? false
       description "Upstream WebSocket server port"
       public? true
-      constraints min: 1, max: 65535
+      constraints min: 1, max: 65_535
     end
 
     attribute :protocol, :string do

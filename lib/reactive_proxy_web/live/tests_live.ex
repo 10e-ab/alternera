@@ -1308,7 +1308,10 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Load executions if not already loaded
     socket =
-      if not Map.has_key?(test_executions, test_id) do
+      if Map.has_key?(test_executions, test_id) do
+        Logger.debug("[Tests] Executions already loaded for test_id: #{test_id}")
+        socket
+      else
         Logger.debug("[Tests] Loading executions for test_id: #{test_id}")
         socket = load_test_executions(socket, test_id)
 
@@ -1344,9 +1347,6 @@ defmodule ReactiveProxyWeb.TestsLive do
           _ ->
             socket
         end
-      else
-        Logger.debug("[Tests] Executions already loaded for test_id: #{test_id}")
-        socket
       end
 
     {:noreply, socket}

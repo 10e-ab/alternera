@@ -171,7 +171,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
                 matches = normalized_exchange_url == normalized_test_url
 
                 # Log first few comparisons for debugging
-                if Enum.count(exchanges) > 0 and exchange == List.first(exchanges) do
+                if exchanges != [] and exchange == List.first(exchanges) do
                   Logger.info("[SimilarityMatcher] Sample exchange URL: #{inspect(exchange.url)}")
 
                   Logger.info(
@@ -207,7 +207,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
           "[SimilarityMatcher] #{length(above_threshold)} exchanges above threshold #{threshold}"
         )
 
-        if length(above_threshold) == 0 and length(exchanges) > 0 do
+        if above_threshold == [] and exchanges != [] do
           # Log the top 3 scores for debugging
           top_scores =
             scored_exchanges

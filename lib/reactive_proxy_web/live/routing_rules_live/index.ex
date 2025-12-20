@@ -1048,10 +1048,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp has_compile_permission?(user, tenant_id) do
     # Check if user is super admin or tenant admin
-    user && (user.is_super_admin || is_tenant_admin?(user, tenant_id))
+    user && (user.is_super_admin || tenant_admin?(user, tenant_id))
   end
 
-  defp is_tenant_admin?(user, tenant_id) do
+  defp tenant_admin?(user, tenant_id) do
     # Check user's role in the tenant using the by_user_and_tenant query
     case ReactiveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user.id, tenant_id,
            authorize?: false

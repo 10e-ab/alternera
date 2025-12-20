@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       # Optionally check if errors were recorded (if automatic recording is implemented)
       {:ok, errors} = CertificateError.for_host(tenant.id, "self-signed.badssl.com")
 
-      if length(errors) > 0 do
+      if errors != [] do
         error = hd(errors)
         assert error.host == "self-signed.badssl.com"
         assert error.port == 443
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
       {:ok, errors} = CertificateError.for_host(tenant.id, "wrong.host.badssl.com")
 
-      if length(errors) > 0 do
+      if errors != [] do
         error = hd(errors)
         assert error.error_type in [:hostname_mismatch, :unknown_ca]
       end

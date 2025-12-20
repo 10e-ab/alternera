@@ -41,12 +41,12 @@ defmodule ReactiveProxy.ContentTypeDetector do
   @doc """
   Checks if a content type represents binary content.
   """
-  @spec is_binary_type?(String.t()) :: boolean()
-  def is_binary_type?(content_type) when is_binary(content_type) do
+  @spec binary_type?(String.t()) :: boolean()
+  def binary_type?(content_type) when is_binary(content_type) do
     content_type = String.downcase(content_type)
 
     # Check for known text types first (to handle application/x-www-form-urlencoded)
-    if is_text_type?(content_type) do
+    if text_type?(content_type) do
       false
     else
       Enum.any?(
@@ -68,13 +68,13 @@ defmodule ReactiveProxy.ContentTypeDetector do
     end
   end
 
-  def is_binary_type?(_), do: false
+  def binary_type?(_), do: false
 
   @doc """
   Checks if a content type represents text content.
   """
-  @spec is_text_type?(String.t()) :: boolean()
-  def is_text_type?(content_type) when is_binary(content_type) do
+  @spec text_type?(String.t()) :: boolean()
+  def text_type?(content_type) when is_binary(content_type) do
     content_type = String.downcase(content_type)
 
     Enum.any?(
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.ContentTypeDetector do
     )
   end
 
-  def is_text_type?(_), do: false
+  def text_type?(_), do: false
 
   @doc """
   Gets the main content type without parameters (e.g., "application/json" from "application/json; charset=utf-8").

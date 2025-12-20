@@ -20,9 +20,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   import ReactiveProxyWeb.ReactiveButton
 
   # Helper to check if an Ash relationship is loaded
-  defp is_loaded?(%Ash.NotLoaded{}), do: false
-  defp is_loaded?(nil), do: false
-  defp is_loaded?(_), do: true
+  defp loaded?(%Ash.NotLoaded{}), do: false
+  defp loaded?(nil), do: false
+  defp loaded?(_), do: true
 
   # Sortable table header component for HTTP exchange tables.
   attr :field, :atom, required: true
@@ -904,7 +904,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           </dt>
                           <dd class={[
                             "text-gray-600 dark:text-gray-400 break-all flex-1",
-                            if(is_masked_value?(single_value),
+                            if(masked_value?(single_value),
                               do: "font-mono text-red-600 dark:text-red-400"
                             )
                           ]}>
@@ -929,7 +929,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         </dt>
                         <dd class={[
                           "text-gray-600 dark:text-gray-400 break-all flex-1",
-                          if(is_masked_value?(value),
+                          if(masked_value?(value),
                             do: "font-mono text-red-600 dark:text-red-400"
                           )
                         ]}>
@@ -991,7 +991,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     </dt>
                     <dd class={[
                       "text-gray-600 dark:text-gray-400 break-all flex-1",
-                      if(is_masked_value?(value),
+                      if(masked_value?(value),
                         do: "font-mono text-red-600 dark:text-red-400"
                       )
                     ]}>
@@ -1144,7 +1144,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           </dt>
                           <dd class={[
                             "break-all flex-1",
-                            if(is_masked_value?(single_value),
+                            if(masked_value?(single_value),
                               do: "font-mono text-red-600 dark:text-red-400",
                               else: "text-gray-600 dark:text-gray-400"
                             )
@@ -1161,7 +1161,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         </dt>
                         <dd class={[
                           "break-all flex-1",
-                          if(is_masked_value?(value),
+                          if(masked_value?(value),
                             do: "font-mono text-red-600 dark:text-red-400",
                             else: "text-gray-600 dark:text-gray-400"
                           )
@@ -1472,9 +1472,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           end
 
         content_type = Map.get(assigns.record, content_type_field)
-        is_json = is_json_content?(content_type, content)
-        is_xml = XmlFormatter.is_xml_content?(content_type, content)
-        is_html = HtmlFormatter.is_html_content?(content_type, content)
+        is_json = json_content?(content_type, content)
+        is_xml = XmlFormatter.xml_content?(content_type, content)
+        is_html = HtmlFormatter.html_content?(content_type, content)
 
         # Check for nested JSON if this is JSON content
         has_nested =
@@ -1787,23 +1787,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_status_code(code), do: to_string(code)
 
   defp format_headers_for_copy(headers) when is_map(headers) do
-    headers
-    |> Enum.map(fn {key, value} ->
+    Enum.map_join(headers, "\n", fn {key, value} ->
       if is_list(value) do
-        Enum.map(value, fn v -> "#{key}: #{v}" end) |> Enum.join("\n")
+        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
       else
         "#{key}: #{value}"
       end
     end)
-    |> Enum.join("\n")
   end
 
   defp format_headers_for_copy(_), do: ""
 
   defp format_query_params_for_copy(params) when is_map(params) do
-    params
-    |> Enum.map(fn {key, value} -> "#{key}=#{value}" end)
-    |> Enum.join("&")
+    Enum.map_join(params, "&", fn {key, value} -> "#{key}=#{value}" end)
   end
 
   defp format_query_params_for_copy(_), do: ""
@@ -1823,8 +1819,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_duration(ms) when is_number(ms) do
     cond do
       ms < 1000 -> "#{round(ms)}ms"
-      ms < 60000 -> "#{Float.round(ms / 1000, 1)}s"
-      true -> "#{Float.round(ms / 60000, 1)}m"
+      ms < 60_000 -> "#{Float.round(ms / 1000, 1)}s"
+      true -> "#{Float.round(ms / 60_000, 1)}m"
     end
   end
 
@@ -1936,11 +1932,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp mask_sensitive_data_with_list(data, _, _, _), do: data
 
-  defp is_masked_value?(value) do
+  defp masked_value?(value) do
     value == DataMasker.mask_value()
   end
 
-  defp is_json_content?(content_type, content)
+  defp json_content?(content_type, content)
        when is_binary(content_type) and is_binary(content) do
     is_json_type = String.contains?(String.downcase(content_type), "json")
 
@@ -1956,7 +1952,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  defp is_json_content?(_, content) when is_binary(content) do
+  defp json_content?(_, content) when is_binary(content) do
     # No content type, try to detect JSON
     case String.trim(content) do
       "{" <> _ -> true
@@ -1965,7 +1961,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  defp is_json_content?(_, _), do: false
+  defp json_content?(_, _), do: false
 
   # Helper to check if body fields are loaded (not NotLoaded structs)
   defp has_body_fields_loaded?(exchange) do
@@ -2110,7 +2106,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_rule_name(execution) do
     cond do
       # Check if routing_rule is loaded and has a name
-      is_loaded?(Map.get(execution, :routing_rule)) &&
+      loaded?(Map.get(execution, :routing_rule)) &&
         is_binary(execution.routing_rule.name) &&
           execution.routing_rule.name != "" ->
         execution.routing_rule.name
@@ -3353,7 +3349,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           </div>
                         </div>
 
-                        <div :if={is_loaded?(execution.routing_rule)}>
+                        <div :if={loaded?(execution.routing_rule)}>
                           <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
                             Priority
                           </span>
@@ -3365,7 +3361,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
                       <%!-- Rule Info --%>
                       <div
-                        :if={is_loaded?(execution.routing_rule)}
+                        :if={loaded?(execution.routing_rule)}
                         class="grid grid-cols-1 lg:grid-cols-2 gap-4"
                       >
                         <div>
@@ -3721,12 +3717,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         minutes = div(diff_seconds, 60)
         "#{minutes}m ago"
 
-      diff_seconds < 86400 ->
+      diff_seconds < 86_400 ->
         hours = div(diff_seconds, 3600)
         "#{hours}h ago"
 
       true ->
-        days = div(diff_seconds, 86400)
+        days = div(diff_seconds, 86_400)
         "#{days}d ago"
     end
   end

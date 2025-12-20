@@ -85,7 +85,7 @@ defmodule ReactiveProxy.SSL.DebugHelper do
       {:ok, socket} ->
         IO.puts("✓ Connection successful")
         info = get_connection_info(socket)
-        IO.inspect(info, label: "Connection Details")
+        IO.puts("Connection Details: #{inspect(info, pretty: true)}")
         :ssl.close(socket)
         {:ok, info}
 
@@ -100,10 +100,6 @@ defmodule ReactiveProxy.SSL.DebugHelper do
   """
   def enable_verbose_logging do
     Logger.configure(level: :debug)
-
-    # Add metadata to logger
-    Logger.metadata(ssl_debug: true)
-
     IO.puts("Verbose SSL logging enabled")
   end
 
@@ -145,6 +141,7 @@ defmodule ReactiveProxy.SSL.DebugHelper do
   """
   def show_ssl_env do
     ssl_env = :application.get_all_env(:ssl)
-    IO.inspect(ssl_env, label: "SSL Application Environment")
+    IO.puts("SSL Application Environment: #{inspect(ssl_env, pretty: true)}")
+    ssl_env
   end
 end

@@ -270,7 +270,9 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     )
 
     socket =
-      if not already_loaded do
+      if already_loaded do
+        socket
+      else
         # Load scenario first (needed for both executions refresh and tests)
         case get_scenario_by_id(socket, scenario_id) do
           {:ok, scenario} ->
@@ -283,8 +285,6 @@ defmodule ReactiveProxyWeb.ScenariosLive do
           _ ->
             load_scenario_executions(socket, scenario_id)
         end
-      else
-        socket
       end
 
     {:noreply, socket}
@@ -952,10 +952,12 @@ defmodule ReactiveProxyWeb.ScenariosLive do
 
   # Helper to extract content-type from headers map
   def get_content_type(nil), do: nil
+
   def get_content_type(headers) when is_map(headers) do
     # Headers may have different case keys
     headers["content-type"] || headers["Content-Type"] || nil
   end
+
   def get_content_type(_), do: nil
 
   # Helper to prettify JSON or XML content (uses same logic as HTTP exchanges)
@@ -967,13 +969,13 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     content_type = get_content_type(headers) || ""
 
     cond do
-      JsonFormatter.is_json_content?(content_type, content) ->
+      JsonFormatter.json_content?(content_type, content) ->
         case JsonFormatter.prettify_json(content) do
           {:ok, prettified} -> prettified
           _ -> content
         end
 
-      XmlFormatter.is_xml_content?(content_type, content) ->
+      XmlFormatter.xml_content?(content_type, content) ->
         case XmlFormatter.prettify_xml(content) do
           {:ok, prettified} -> prettified
           _ -> content

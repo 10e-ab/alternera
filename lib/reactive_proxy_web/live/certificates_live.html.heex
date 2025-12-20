@@ -320,7 +320,7 @@
                     <div>
                       <span class="font-medium">Valid Until:</span>
                       <span class={[
-                        if(is_expired?(cert.not_after), do: "text-red-600 dark:text-red-400")
+                        if(expired?(cert.not_after), do: "text-red-600 dark:text-red-400")
                       ]}>
                         {format_datetime(cert.not_after)}
                       </span>
@@ -423,7 +423,7 @@
                 </:item>
                 <:item label="Valid Until">
                   <span class={[
-                    if(is_expired?(@selected_certificate.not_after),
+                    if(expired?(@selected_certificate.not_after),
                       do: "text-red-600 dark:text-red-400"
                     )
                   ]}>

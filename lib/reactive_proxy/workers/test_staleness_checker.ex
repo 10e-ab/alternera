@@ -295,7 +295,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # Update last_staleness_check_at timestamp
     update_check_timestamp(test)
 
-    if length(similar_exchanges) > 0 do
+    if similar_exchanges != [] do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
 
       # Create update candidates for top matches

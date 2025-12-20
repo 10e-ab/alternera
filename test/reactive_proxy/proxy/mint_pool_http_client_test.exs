@@ -160,7 +160,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
           _ -> false
         end)
 
-      assert length(pools_before) > 0
+      assert pools_before != []
 
       # Remove pools
       MintPoolHttpClient.remove_pools(@test_tenant_id)
@@ -173,7 +173,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
           _ -> false
         end)
 
-      assert length(pools_after) == 0
+      assert pools_after == []
     end
   end
 

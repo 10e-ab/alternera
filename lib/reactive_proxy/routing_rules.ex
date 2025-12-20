@@ -137,7 +137,7 @@ defmodule ReactiveProxy.RoutingRules do
     case host do
       nil ->
         # Just check if tenant has any rules
-        length(rules) > 0
+        rules != []
 
       host when is_binary(host) ->
         # Check if any rule matches this host

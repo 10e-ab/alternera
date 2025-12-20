@@ -539,7 +539,7 @@ defmodule ReactiveProxy.DataMasker do
           {:ok, String.t()} | {:error, term()}
   defp get_file_content_for_search(file_path, content_type) do
     # Only search text-based content types
-    if is_text_content_type?(content_type) do
+    if text_content_type?(content_type) do
       # Read first 64KB for search performance
       search_limit = 64 * 1024
 
@@ -565,7 +565,7 @@ defmodule ReactiveProxy.DataMasker do
   end
 
   # Check if content type represents text content
-  defp is_text_content_type?(content_type) when is_binary(content_type) do
+  defp text_content_type?(content_type) when is_binary(content_type) do
     content_type = String.downcase(content_type)
 
     Enum.any?(
@@ -580,7 +580,7 @@ defmodule ReactiveProxy.DataMasker do
     )
   end
 
-  defp is_text_content_type?(_), do: false
+  defp text_content_type?(_), do: false
 
   @doc """
   Helper to check if a record has any body content.

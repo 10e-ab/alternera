@@ -209,7 +209,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
       params
       |> Map.drop(["id"])
       |> Enum.filter(fn
-        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, list} when is_list(list) -> list != []
         {_key, ""} -> false
         {_key, nil} -> false
         {_key, _value} -> true

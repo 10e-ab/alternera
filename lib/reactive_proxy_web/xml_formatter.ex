@@ -49,13 +49,13 @@ defmodule ReactiveProxyWeb.XmlFormatter do
 
   ## Examples
 
-      iex> XmlFormatter.is_xml_content?("application/xml", "<root></root>")
+      iex> XmlFormatter.xml_content?("application/xml", "<root></root>")
       true
 
-      iex> XmlFormatter.is_xml_content?("text/plain", "plain text")
+      iex> XmlFormatter.xml_content?("text/plain", "plain text")
       false
   """
-  def is_xml_content?(content_type, content)
+  def xml_content?(content_type, content)
       when is_binary(content_type) and is_binary(content) do
     cond do
       # Check content type
@@ -72,7 +72,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
     end
   end
 
-  def is_xml_content?(_, _), do: false
+  def xml_content?(_, _), do: false
 
   # Private functions
 

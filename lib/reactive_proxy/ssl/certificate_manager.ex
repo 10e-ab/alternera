@@ -127,9 +127,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
           not String.contains?(hostname, invalid_chars ++ ["*"])
       end
 
-    if not is_valid do
-      {:reply, {:error, :invalid_hostname}, state}
-    else
+    if is_valid do
       cert_name = get_cert_name_for_host(hostname)
 
       # Determine certificate directory
@@ -195,10 +193,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         end
 
       {:reply, result, state}
+    else
+      {:reply, {:error, :invalid_hostname}, state}
     end
   end
 
-  # Handle invalid hostname inputs
+  # Handle invalid hostname inputs (empty string, nil, etc. that don't match the guard)
   def handle_call({:get_certificate, _hostname, _tenant_id}, _from, state) do
     {:reply, {:error, :invalid_hostname}, state}
   end
@@ -303,30 +303,28 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp validate_and_repair_serial_file do
-    cond do
-      not File.exists?(serial_file()) ->
-        Logger.warning("Serial file missing, recovering from certificates...")
-        recover_serial_file()
+    if File.exists?(serial_file()) do
+      case File.read(serial_file()) do
+        {:ok, content} ->
+          # Validate format (should be hex string)
+          serial = String.trim(content)
 
-      true ->
-        case File.read(serial_file()) do
-          {:ok, content} ->
-            # Validate format (should be hex string)
-            serial = String.trim(content)
-
-            if Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) do
-              # Backup the valid serial file
-              File.copy!(serial_file(), serial_backup_file())
-              :ok
-            else
-              Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
-              recover_serial_file()
-            end
-
-          {:error, reason} ->
-            Logger.error("Failed to read serial file: #{reason}, recovering...")
+          if Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) do
+            # Backup the valid serial file
+            File.copy!(serial_file(), serial_backup_file())
+            :ok
+          else
+            Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
             recover_serial_file()
-        end
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to read serial file: #{reason}, recovering...")
+          recover_serial_file()
+      end
+    else
+      Logger.warning("Serial file missing, recovering from certificates...")
+      recover_serial_file()
     end
   end
 
@@ -335,17 +333,17 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     # Check if CA files exist
     issues =
-      if not File.exists?(ca_cert_file()) do
-        ["CA certificate file missing" | issues]
-      else
+      if File.exists?(ca_cert_file()) do
         issues
+      else
+        ["CA certificate file missing" | issues]
       end
 
     issues =
-      if not File.exists?(ca_key_file()) do
-        ["CA key file missing" | issues]
-      else
+      if File.exists?(ca_key_file()) do
         issues
+      else
+        ["CA key file missing" | issues]
       end
 
     # Try to load and validate CA certificate
@@ -366,10 +364,10 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     # Check if key file exists
     issues =
-      if not File.exists?(key_file) do
-        ["Missing key for #{cert_name}" | issues]
-      else
+      if File.exists?(key_file) do
         issues
+      else
+        ["Missing key for #{cert_name}" | issues]
       end
 
     # Validate certificate
@@ -566,7 +564,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     cond do
       # Check if it's an IP address
-      is_ip_address?(hostname) ->
+      ip_address?(hostname) ->
         hostname
 
       # Check if it's localhost or a local domain
@@ -601,7 +599,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
-  defp is_ip_address?(hostname) do
+  defp ip_address?(hostname) do
     # Check for IPv4
     case :inet.parse_ipv4_address(String.to_charlist(hostname)) do
       {:ok, _} ->

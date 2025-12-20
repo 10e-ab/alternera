@@ -976,7 +976,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     # Load timeline data when expanding (if we have valid filters)
     socket =
-      if !new_collapsed do
+      if new_collapsed do
+        # Clear timeline data when collapsing
+        socket
+        |> assign(:timeline_has_data, false)
+        |> assign(:timeline_loading, false)
+      else
         tenant_id = socket.assigns.current_tenant_id
         date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
 
@@ -985,11 +990,6 @@ defmodule ReactiveProxyWeb.SearchLive do
         else
           socket
         end
-      else
-        # Clear timeline data when collapsing
-        socket
-        |> assign(:timeline_has_data, false)
-        |> assign(:timeline_loading, false)
       end
 
     {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
@@ -1011,7 +1011,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     # Load timeline data when expanding (if we have valid filters)
     socket =
-      if !collapsed do
+      if collapsed do
+        # Clear timeline data when collapsing
+        socket
+        |> assign(:timeline_has_data, false)
+        |> assign(:timeline_loading, false)
+      else
         tenant_id = socket.assigns.current_tenant_id
 
         if tenant_id do
@@ -1020,11 +1025,6 @@ defmodule ReactiveProxyWeb.SearchLive do
         else
           socket
         end
-      else
-        # Clear timeline data when collapsing
-        socket
-        |> assign(:timeline_has_data, false)
-        |> assign(:timeline_loading, false)
       end
 
     {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
@@ -1364,7 +1364,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             has_more: next_continuation != nil,
             total_count: length(buckets)
           })
-          |> assign(:timeline_has_data, socket.assigns.timeline_has_data || length(buckets) > 0)
+          |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
           |> assign(:timeline_buckets, socket.assigns.timeline_buckets ++ buckets)
 
         # Load next batch if there's more data
@@ -2148,7 +2148,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     query_parts =
       combined_params
       |> Enum.filter(fn
-        {_key, list} when is_list(list) -> length(list) > 0
+        {_key, list} when is_list(list) -> list != []
         {"row_limit", "100"} -> false
         {_key, ""} -> false
         {_key, nil} -> false
@@ -2164,7 +2164,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           [{key, value}]
       end)
 
-    if length(query_parts) > 0 do
+    if query_parts != [] do
       path <> "?" <> URI.encode_query(query_parts)
     else
       path

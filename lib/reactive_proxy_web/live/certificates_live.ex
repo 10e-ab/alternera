@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
         |> assign(:current_tenant, tenant)
         |> assign(:current_membership, membership)
         |> assign(:certificates, certificates)
-        |> assign(:has_certificates, length(certificates) > 0)
+        |> assign(:has_certificates, certificates != [])
         |> assign(:can_edit_tenant, can_edit_tenant)
         |> assign(:can_manage_proxy, can_manage_proxy)
         |> assign(:user_tenants, user_tenants)
@@ -178,11 +178,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
             _ -> false
           end)
 
-        if not all_deactivations_succeeded do
-          Logger.error("Failed to deactivate some certificates")
-          socket = put_flash(socket, :error, "Failed to deactivate existing certificate")
-          {:noreply, socket}
-        else
+        if all_deactivations_succeeded do
           Logger.info("All deactivations succeeded, now activating certificate #{cert.id}")
 
           # Activate the selected certificate in the database
@@ -242,9 +238,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
               error_message =
                 case error do
                   %Ash.Error.Invalid{errors: errors} ->
-                    errors
-                    |> Enum.map(fn e -> Map.get(e, :message, "Unknown error") end)
-                    |> Enum.join(", ")
+                    Enum.map_join(errors, ", ", fn e -> Map.get(e, :message, "Unknown error") end)
 
                   _ ->
                     inspect(error)
@@ -255,6 +249,10 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
               {:noreply, socket}
           end
+        else
+          Logger.error("Failed to deactivate some certificates")
+          socket = put_flash(socket, :error, "Failed to deactivate existing certificate")
+          {:noreply, socket}
         end
       end
     else
@@ -318,7 +316,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
             socket.assigns.certificates
             |> Enum.filter(fn c -> c.id != cert.id end)
 
-          has_more = length(updated_certificates) > 0
+          has_more = updated_certificates != []
 
           socket =
             socket
@@ -521,9 +519,9 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     Calendar.strftime(datetime, "%B %d, %Y at %I:%M %p")
   end
 
-  defp is_expired?(nil), do: false
+  defp expired?(nil), do: false
 
-  defp is_expired?(datetime) do
+  defp expired?(datetime) do
     DateTime.compare(datetime, DateTime.utc_now()) == :lt
   end
 

@@ -188,7 +188,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           :ets.delete(:proxy_connections, conn_id)
         end)
 
-        if length(stale) > 0 do
+        if stale != [] do
           Logger.info("Cleaned up #{length(stale)} stale connections")
         end
     end
@@ -386,7 +386,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # First, set to http_bin for HTTP parsing
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
-    :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65536}, {:active, false}])
+    :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}, {:active, false}])
 
     Logger.debug("[Conn #{connection_id}] New HTTP/1.1 connection from #{real_client_ip}")
 
@@ -513,7 +513,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     timeout = get_timeout(:initial_request, 30_000)
 
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
-    :inet.setopts(socket, [{:packet_size, 65536}])
+    :inet.setopts(socket, [{:packet_size, 65_536}])
 
     # Handle both atom and string methods (keep-alive requests may return strings)
     with {:ok, {:http_request, method, uri, version}} <-
@@ -616,7 +616,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp read_remaining_headers(socket, connection_id) do
     # Set socket to header reading mode and continue
     # Increase packet size limit for long header values (cookies, auth tokens, etc.)
-    :inet.setopts(socket, [{:packet, :httph_bin}, {:packet_size, 65536}])
+    :inet.setopts(socket, [{:packet, :httph_bin}, {:packet_size, 65_536}])
     read_headers(socket, connection_id)
   end
 
@@ -883,7 +883,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Create streaming function for chunked transfer encoding
   defp create_chunked_stream_function(socket) do
     fn ->
-      is_ssl = is_ssl_socket(socket)
+      is_ssl = ssl_socket?(socket)
       set_packet_mode(socket, :line, is_ssl)
 
       case socket_recv(socket, 0, 30_000, is_ssl) do
@@ -930,7 +930,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       if remaining <= 0 do
         :eof
       else
-        is_ssl = is_ssl_socket(socket)
+        is_ssl = ssl_socket?(socket)
         set_packet_mode(socket, :raw, is_ssl)
 
         # Read up to chunk_size or remaining bytes, whichever is smaller
@@ -1005,7 +1005,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Tee stream for chunked encoding - reads chunks and writes to both collector and upstream
   defp create_tee_chunked_stream(socket, collector, result_pid) do
     fn ->
-      is_ssl = is_ssl_socket(socket)
+      is_ssl = ssl_socket?(socket)
       set_packet_mode(socket, :line, is_ssl)
 
       case socket_recv(socket, 0, 30_000, is_ssl) do
@@ -1075,7 +1075,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         finalize_and_store(collector, result_pid)
         :eof
       else
-        is_ssl = is_ssl_socket(socket)
+        is_ssl = ssl_socket?(socket)
         set_packet_mode(socket, :raw, is_ssl)
 
         # Read up to chunk_size or remaining bytes
@@ -1178,9 +1178,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # SSL socket tuple can have different formats:
   # - 3 elements: {:sslsocket, gen_tcp_info, pids}
   # - 8 elements: {:sslsocket, port, pid, pid, atom, atom, ref, list}
-  defp is_ssl_socket({:sslsocket, _, _}), do: true
-  defp is_ssl_socket({:sslsocket, _, _, _, _, _, _, _}), do: true
-  defp is_ssl_socket(_), do: false
+  defp ssl_socket?({:sslsocket, _, _}), do: true
+  defp ssl_socket?({:sslsocket, _, _, _, _, _, _, _}), do: true
+  defp ssl_socket?(_), do: false
 
   # Helper to set packet mode for both TCP and SSL sockets
   defp set_packet_mode(socket, mode, true = _is_ssl), do: :ssl.setopts(socket, [{:packet, mode}])
@@ -1612,7 +1612,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         # Increase packet size limit for long URIs (WebSocket requests with many query params)
                         :inet.setopts(socket,
                           packet: :http_bin,
-                          packet_size: 65536,
+                          packet_size: 65_536,
                           active: false
                         )
 
@@ -1791,7 +1791,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                         # Increase packet size limit for long URIs (WebSocket requests with many query params)
                         :inet.setopts(socket,
                           packet: :http_bin,
-                          packet_size: 65536,
+                          packet_size: 65_536,
                           active: false
                         )
 
@@ -2462,7 +2462,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     # Check if this is a WebSocket upgrade request
-    if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+    if WebSocketHandler.websocket_upgrade?(request_data.headers) do
       # Add auth_info and user_id to request_data for WebSocket handling
       request_data_with_auth =
         request_data
@@ -2944,7 +2944,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_normal_http_request(socket, request_data) do
     # Check if this is a WebSocket upgrade request
-    if WebSocketHandler.is_websocket_upgrade?(request_data.headers) do
+    if WebSocketHandler.websocket_upgrade?(request_data.headers) do
       handle_websocket_upgrade(socket, request_data)
     else
       # Check if this is an HTTP/2 upgrade request (h2c)
@@ -3398,7 +3398,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # CRITICAL: Reset socket to :http_bin packet mode for HTTP parsing
     # The socket may have been set to :raw mode after reading a request body
-    :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65536}])
+    :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}])
 
     # Try to read the next HTTP request from the socket
     # If the client closed the connection or sent Connection: close, this will fail gracefully
@@ -3583,7 +3583,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.info("🔌 WebSocket upgrade request detected")
 
     # Detect if client connected via SSL/TLS
-    is_ssl = is_ssl_socket(socket)
+    is_ssl = ssl_socket?(socket)
 
     # Get tenant_id from auth_info
     auth_info = Map.get(request_data, :auth_info, %{})
@@ -3597,62 +3597,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     settings = Settings.get_settings(tenant_id)
     websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
-    if not websocket_enabled do
-      Logger.warning(
-        "[WebSocket] WebSocket support is disabled for tenant #{tenant_id}, rejecting upgrade"
-      )
-
-      # Build URL for recording
-      url = build_websocket_url(request_data)
-
-      # Record this rejection if recording is enabled
-      should_record = should_record_exchange(request_data, tenant_id)
-
-      Logger.debug(
-        "[WebSocket] Recording enabled: #{should_record} for tenant #{tenant_id}, will #{if should_record, do: "record", else: "skip"} rejection"
-      )
-
-      if should_record do
-        Logger.info("[WebSocket] Recording rejected upgrade for #{url}")
-
-        # Broadcast the request
-        prepared_request =
-          HttpExchangeRecorder.broadcast_request(
-            request_data,
-            url,
-            user_id,
-            auth_info,
-            nil
-          )
-
-        # Record as a failed exchange with 403 status
-        error_reason = "WebSocket support is disabled for this tenant"
-
-        HttpExchangeRecorder.record_failed_exchange_async(
-          prepared_request,
-          error_reason,
-          0,
-          403,
-          error_reason,
-          "text/plain"
-        )
-
-        Logger.info("[WebSocket] Rejected upgrade recorded to database")
-      end
-
-      response = """
-      HTTP/1.1 403 Forbidden\r
-      Content-Type: text/plain\r
-      Content-Length: 49\r
-      Connection: close\r
-      \r
-      WebSocket support is disabled for this tenant.
-      """
-
-      send_to_socket(socket, response)
-      close_socket(socket)
-      :ok
-    else
+    if websocket_enabled do
       # Build the upstream WebSocket URL
       url = build_websocket_url(request_data, is_ssl)
 
@@ -3743,6 +3688,61 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
           send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
       end
+    else
+      Logger.warning(
+        "[WebSocket] WebSocket support is disabled for tenant #{tenant_id}, rejecting upgrade"
+      )
+
+      # Build URL for recording
+      url = build_websocket_url(request_data)
+
+      # Record this rejection if recording is enabled
+      should_record = should_record_exchange(request_data, tenant_id)
+
+      Logger.debug(
+        "[WebSocket] Recording enabled: #{should_record} for tenant #{tenant_id}, will #{if should_record, do: "record", else: "skip"} rejection"
+      )
+
+      if should_record do
+        Logger.info("[WebSocket] Recording rejected upgrade for #{url}")
+
+        # Broadcast the request
+        prepared_request =
+          HttpExchangeRecorder.broadcast_request(
+            request_data,
+            url,
+            user_id,
+            auth_info,
+            nil
+          )
+
+        # Record as a failed exchange with 403 status
+        error_reason = "WebSocket support is disabled for this tenant"
+
+        HttpExchangeRecorder.record_failed_exchange_async(
+          prepared_request,
+          error_reason,
+          0,
+          403,
+          error_reason,
+          "text/plain"
+        )
+
+        Logger.info("[WebSocket] Rejected upgrade recorded to database")
+      end
+
+      response = """
+      HTTP/1.1 403 Forbidden\r
+      Content-Type: text/plain\r
+      Content-Length: 49\r
+      Connection: close\r
+      \r
+      WebSocket support is disabled for this tenant.
+      """
+
+      send_to_socket(socket, response)
+      close_socket(socket)
+      :ok
     end
   end
 
@@ -3751,10 +3751,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     response = "HTTP/1.1 101 Switching Protocols\r\n"
 
     # Add the response headers
-    header_lines =
-      headers
-      |> Enum.map(fn {name, value} -> "#{name}: #{value}" end)
-      |> Enum.join("\r\n")
+    header_lines = Enum.map_join(headers, "\r\n", fn {name, value} -> "#{name}: #{value}" end)
 
     full_response = response <> header_lines <> "\r\n\r\n"
 
@@ -6661,7 +6658,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           path: transformed.path,
           transformed_url: transformed.url,
           original_url: url,
-          routing_rules_applied: length(matching_rules) > 0,
+          routing_rules_applied: matching_rules != [],
           matching_rules: matching_rules,
           request_id: request.request_id,
           # Configuration overrides from rule metadata

@@ -232,17 +232,26 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       {:ok, execution, test_info} ->
         # Extract response info from request_snapshot (which actually contains response data)
         snapshot = execution.request_snapshot || %{}
-        status_code = snapshot["status_code"] || extract_status_code_from_assertions(execution.assertion_results)
+
+        status_code =
+          snapshot["status_code"] ||
+            extract_status_code_from_assertions(execution.assertion_results)
 
         # Load HTTP exchange to get actual request headers and query params
         {actual_request_headers, actual_query_params} =
           case execution.http_exchange_id do
-            nil -> {test_info.request_headers, test_info.query_params}
+            nil ->
+              {test_info.request_headers, test_info.query_params}
+
             exchange_id ->
-              case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id, tenant: tenant_id, authorize?: false) do
+              case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+                     tenant: tenant_id,
+                     authorize?: false
+                   ) do
                 {:ok, exchange} ->
                   {exchange.request_headers || test_info.request_headers,
                    exchange.query_params || test_info.query_params}
+
                 _ ->
                   {test_info.request_headers, test_info.query_params}
               end
@@ -478,7 +487,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   # Extract status code from assertion results if there's a status_code assertion
   defp extract_status_code_from_assertions(nil), do: nil
 
-  defp extract_status_code_from_assertions(%{"assertions" => assertions}) when is_list(assertions) do
+  defp extract_status_code_from_assertions(%{"assertions" => assertions})
+       when is_list(assertions) do
     assertions
     |> Enum.find(fn a -> a["assertion_type"] == "status_code" end)
     |> case do

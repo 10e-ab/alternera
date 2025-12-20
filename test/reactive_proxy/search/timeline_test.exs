@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Search.TimelineTest do
       }
 
       assert {:ok, response} = Timeline.get_timeline_data(request)
-      assert length(response.buckets) > 0
+      assert response.buckets != []
       assert response.total_count == 4
 
       # Verify buckets are ordered newest first
@@ -228,7 +228,7 @@ defmodule ReactiveProxy.Search.TimelineTest do
       }
 
       assert {:ok, buckets, continuation} = Timeline.load_timeline_batch(request, nil)
-      assert length(buckets) > 0
+      assert buckets != []
       # Should have continuation if more data
       assert continuation != nil || length(buckets) < 20
     end

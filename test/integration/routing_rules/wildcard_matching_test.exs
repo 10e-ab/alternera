@@ -228,7 +228,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.WildcardMatchingTest do
       # Check that patterns are cached
       assert [{_, compiled_rules}] = :ets.lookup(:routing_rules_cache, {tenant_id, :rules})
       assert is_list(compiled_rules)
-      assert length(compiled_rules) > 0
+      assert compiled_rules != []
 
       # Second request should use cached patterns
       request2 = %{

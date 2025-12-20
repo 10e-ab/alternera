@@ -53,32 +53,32 @@ defmodule ReactiveProxyWeb.XmlFormatterTest do
     end
   end
 
-  describe "is_xml_content?/2" do
+  describe "xml_content?/2" do
     test "detects XML by content type" do
       xml = "<root><item>value</item></root>"
 
-      assert XmlFormatter.is_xml_content?("application/xml", xml)
-      assert XmlFormatter.is_xml_content?("text/xml", xml)
-      assert XmlFormatter.is_xml_content?("application/soap+xml", xml)
-      assert XmlFormatter.is_xml_content?("APPLICATION/XML", xml)
+      assert XmlFormatter.xml_content?("application/xml", xml)
+      assert XmlFormatter.xml_content?("text/xml", xml)
+      assert XmlFormatter.xml_content?("application/soap+xml", xml)
+      assert XmlFormatter.xml_content?("APPLICATION/XML", xml)
     end
 
     test "detects XML by structure when content type suggests XML" do
       xml = "<root><item>value</item></root>"
 
-      assert XmlFormatter.is_xml_content?("text/plain", xml)
+      assert XmlFormatter.xml_content?("text/plain", xml)
     end
 
     test "rejects non-XML content" do
-      refute XmlFormatter.is_xml_content?("application/json", ~s({"key": "value"}))
-      refute XmlFormatter.is_xml_content?("text/plain", "plain text")
-      refute XmlFormatter.is_xml_content?("text/plain", "this is not <xml>")
+      refute XmlFormatter.xml_content?("application/json", ~s({"key": "value"}))
+      refute XmlFormatter.xml_content?("text/plain", "plain text")
+      refute XmlFormatter.xml_content?("text/plain", "this is not <xml>")
     end
 
     test "handles edge cases" do
-      refute XmlFormatter.is_xml_content?(nil, "<root></root>")
-      refute XmlFormatter.is_xml_content?("application/xml", nil)
-      refute XmlFormatter.is_xml_content?(nil, nil)
+      refute XmlFormatter.xml_content?(nil, "<root></root>")
+      refute XmlFormatter.xml_content?("application/xml", nil)
+      refute XmlFormatter.xml_content?(nil, nil)
     end
   end
 end

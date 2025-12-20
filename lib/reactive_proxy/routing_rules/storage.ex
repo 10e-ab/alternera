@@ -440,8 +440,8 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   - `{:ok, boolean}` - True if compiling
   - `{:error, reason}` - Query failed
   """
-  @spec is_compiling?(binary()) :: {:ok, boolean()} | {:error, term()}
-  def is_compiling?(tenant_id) do
+  @spec compiling?(binary()) :: {:ok, boolean()} | {:error, term()}
+  def compiling?(tenant_id) do
     case get_compilation_status(tenant_id) do
       {:ok, status} ->
         {:ok, status.status == "compiling"}
