@@ -515,7 +515,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     />
                   </div>
                 </div>
-
+                
     <!-- Expanded details (render based on server state) -->
                 <div
                   class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
@@ -782,7 +782,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               tenant_id={@tenant_id}
               return_to={@return_to}
             />
-
+            
     <!-- Applied Rules Section with Metrics -->
             <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
             applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
@@ -1045,7 +1045,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </div>
           </div>
         </div>
-
+        
     <!-- Response Details -->
         <div class="space-y-4">
           <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
@@ -3231,7 +3231,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       </span>
                     </div>
                   </div>
-
+                  
     <!-- Expanded details (render based on server state) -->
                   <div
                     class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
@@ -3567,6 +3567,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   {format_relative_time(execution.inserted_at, @timezone)}
                 </div>
                 <div class="text-xs text-gray-400 dark:text-gray-500">
+                  {format_execution_timestamp(execution.inserted_at, @timezone)}
+                </div>
+                <div class="text-xs text-gray-400 dark:text-gray-500">
                   <%= if execution.execution_duration_ms do %>
                     {execution.execution_duration_ms}ms
                   <% end %>
@@ -3579,91 +3582,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </div>
           </button>
 
-          <%!-- Assertion Details (shown below the clickable header) --%>
-          <% test_assertions =
-            cond do
-              execution.test && execution.test.assertions && is_map(execution.test.assertions) ->
-                request_assertions =
-                  get_in(execution.test.assertions, ["probe", "assertions"]) || []
+          <%!-- Failed Assertion Details (shown below the clickable header) --%>
+          <% all_assertion_results =
+            if execution.assertion_results && is_map(execution.assertion_results) do
+              Map.get(execution.assertion_results, "assertions", [])
+            else
+              []
+            end
 
-                response_assertions = Map.get(execution.test.assertions, "assertions", [])
-                request_assertions ++ response_assertions
-
-              true ->
-                []
-            end %>
-          <%= if length(test_assertions) > 0 do %>
+          failed_assertions =
+            Enum.filter(all_assertion_results, fn a ->
+              Map.get(a, "passed") == false
+            end) %>
+          <%= if length(failed_assertions) > 0 do %>
             <div class="px-3 pb-3 pt-0 border-t border-gray-100 dark:border-gray-600">
-              <div class="mt-2 pl-2 border-l-2 border-gray-300 dark:border-gray-600 text-xs">
-                <div class="font-medium mb-1 text-gray-700 dark:text-gray-300">Assertions:</div>
+              <div class="mt-2 pl-2 border-l-2 border-red-300 dark:border-red-600 text-xs">
+                <div class="font-medium mb-1 text-red-700 dark:text-red-300">
+                  Failed Assertions ({length(failed_assertions)}):
+                </div>
                 <ul class="space-y-1">
-                  <%= for test_assertion <- test_assertions do %>
-                    <% assertion_type = test_assertion["type"]
-
-                    all_assertion_results =
-                      if execution.assertion_results && is_map(execution.assertion_results) do
-                        Map.get(execution.assertion_results, "assertions", [])
-                      else
-                        []
-                      end
-
-                    execution_result =
-                      Enum.find(all_assertion_results, fn a ->
-                        Map.get(a, "assertion_type") == assertion_type
-                      end)
-
-                    {passed, unknown} =
-                      cond do
-                        execution_result != nil ->
-                          {Map.get(execution_result, "passed", false), false}
-
-                        all_assertion_results == [] and
-                            execution.execution_result in [:error, :failure] ->
-                          {false, true}
-
-                        true ->
-                          {true, false}
-                      end %>
-                    <li class={[
-                      "flex items-start gap-2",
-                      passed && !unknown && "text-green-600 dark:text-green-400",
-                      !passed && !unknown && "text-red-600 dark:text-red-400",
-                      unknown && "text-gray-500 dark:text-gray-400"
-                    ]}>
-                      <span class="flex-shrink-0">
-                        <%= cond do %>
-                          <% unknown -> %>
-                            ?
-                          <% passed -> %>
-                            ✓
-                          <% true -> %>
-                            ✗
-                        <% end %>
-                      </span>
+                  <%= for failed <- failed_assertions do %>
+                    <li class="flex items-start gap-2 text-red-600 dark:text-red-400">
+                      <span class="flex-shrink-0">✗</span>
                       <span>
-                        <span class="font-medium">{test_assertion["type"]}</span>
-                        <% raw_value = test_assertion["value"] || test_assertion["expected"] || ""
-                        value_str = if is_binary(raw_value), do: raw_value, else: inspect(raw_value)
-
-                        display_value =
-                          if String.contains?(test_assertion["type"] || "", "body") &&
-                               String.length(value_str) > 100 do
-                            String.slice(value_str, 0, 100) <> "..."
-                          else
-                            value_str
-                          end %>
-                        <span class="text-gray-600 dark:text-gray-400">
-                          {test_assertion["operator"] || ""} {display_value}
+                        <span class="font-medium">
+                          {failed["assertion_type"] || failed["type"] |> to_string() |> String.replace("_", " ") |> String.capitalize()}
                         </span>
-                        <%= if !passed && execution_result do %>
+                        <%= if failed["reason"] do %>
                           <span class="text-gray-600 dark:text-gray-400">
-                            - {Map.get(execution_result, "reason", "failed")}
+                            - {failed["reason"]}
                           </span>
-                          <%= if actual_value = Map.get(execution_result, "actual") do %>
-                            <span class="text-gray-500 dark:text-gray-500">
-                              (actual: {inspect(actual_value)})
-                            </span>
-                          <% end %>
                         <% end %>
                       </span>
                     </li>
@@ -3702,6 +3650,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         days = div(diff_seconds, 86_400)
         "#{days}d ago"
     end
+  end
+
+  defp format_execution_timestamp(datetime, _timezone) when is_nil(datetime), do: ""
+
+  defp format_execution_timestamp(datetime, timezone) do
+    datetime
+    |> DateTime.from_naive!("Etc/UTC")
+    |> DateTime.shift_zone!(timezone || "Etc/UTC")
+    |> Calendar.strftime("%Y-%m-%d %H:%M:%S")
   end
 
   defp result_badge_class(:success),
