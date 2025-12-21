@@ -1096,6 +1096,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
+
     request_assertions =
       case Map.get(assertions, "request") do
         %{"assertions" => list} when is_list(list) -> list
@@ -1165,6 +1166,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     index = String.to_integer(index_str)
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
+
     request_assertions =
       case Map.get(assertions, "request") do
         %{"assertions" => list} when is_list(list) -> list
@@ -3269,7 +3271,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               </div>
             <% end %>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <%!-- Priority and Method - not shown for probe tests (probes don't match incoming requests) --%>
+            <div
+              :if={to_string(Map.get(@test, :type)) != "probe"}
+              class="grid grid-cols-1 sm:grid-cols-2 gap-4"
+            >
               <div>
                 <label
                   for="test_priority"
