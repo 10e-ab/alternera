@@ -338,17 +338,17 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   end
 
   defp execute_step(
-         %{"step_type" => "verify_assert", "test_id" => test_id} = step,
+         %{"step_type" => "verify_mock", "test_id" => test_id} = step,
          tenant_id,
          _actor,
          scenario_started_at,
          _scenario_execution_id
        ) do
-    Logger.debug("[ScenarioExecutor] Verifying assert #{test_id}")
+    Logger.debug("[ScenarioExecutor] Verifying mock #{test_id}")
 
     min_count = get_in(step, ["config", "min_count"]) || 1
 
-    case verify_assert_triggered(test_id, tenant_id, scenario_started_at) do
+    case verify_test_triggered(test_id, tenant_id, scenario_started_at, :mock) do
       {:ok, count} when count >= min_count ->
         %{
           result: :success,
@@ -360,13 +360,63 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         %{
           result: :failure,
           details: %{trigger_count: count, min_count: min_count},
-          error_message: "Assert was triggered #{count} times, expected at least #{min_count}"
+          error_message: "Mock was triggered #{count} times, expected at least #{min_count}"
         }
 
       {:error, reason} ->
-        Logger.error("[ScenarioExecutor] Failed to verify assert #{test_id}: #{reason}")
+        Logger.error("[ScenarioExecutor] Failed to verify mock #{test_id}: #{reason}")
         %{result: :error, details: %{}, error_message: reason}
     end
+  end
+
+  defp execute_step(
+         %{"step_type" => "verify_spy", "test_id" => test_id} = step,
+         tenant_id,
+         _actor,
+         scenario_started_at,
+         _scenario_execution_id
+       ) do
+    Logger.debug("[ScenarioExecutor] Verifying spy #{test_id}")
+
+    min_count = get_in(step, ["config", "min_count"]) || 1
+
+    case verify_test_triggered(test_id, tenant_id, scenario_started_at, :spy) do
+      {:ok, count} when count >= min_count ->
+        %{
+          result: :success,
+          details: %{trigger_count: count, min_count: min_count},
+          error_message: nil
+        }
+
+      {:ok, count} ->
+        %{
+          result: :failure,
+          details: %{trigger_count: count, min_count: min_count},
+          error_message: "Spy was triggered #{count} times, expected at least #{min_count}"
+        }
+
+      {:error, reason} ->
+        Logger.error("[ScenarioExecutor] Failed to verify spy #{test_id}: #{reason}")
+        %{result: :error, details: %{}, error_message: reason}
+    end
+  end
+
+  # Legacy support for verify_assert (maps to verify_spy)
+  defp execute_step(
+         %{"step_type" => "verify_assert"} = step,
+         tenant_id,
+         actor,
+         scenario_started_at,
+         scenario_execution_id
+       ) do
+    # Map verify_assert to verify_spy for backwards compatibility
+    execute_step(
+      Map.put(step, "step_type", "verify_spy"),
+      tenant_id,
+      actor,
+      scenario_started_at,
+      scenario_execution_id
+    )
   end
 
   defp execute_step(
@@ -478,13 +528,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     end
   end
 
-  defp verify_assert_triggered(test_id, tenant_id, since) do
+  defp verify_test_triggered(test_id, tenant_id, since, execution_type) do
     import Ash.Query
 
+    # Count executions for this test since the scenario started
     query =
       TestExecution
       |> filter(test_id == ^test_id and inserted_at >= ^since)
-      |> filter(execution_type == :assert)
+      |> filter(execution_type == ^execution_type)
 
     case Ash.count(query, tenant: tenant_id, authorize?: false) do
       {:ok, count} -> {:ok, count}

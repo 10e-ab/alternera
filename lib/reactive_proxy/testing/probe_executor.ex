@@ -88,15 +88,8 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         # Update the test's last execution info
         update_test_execution_status(test, execution_result, actor)
 
-        # Link any mock executions that happened during this probe to the scenario
-        if scenario_execution_id do
-          link_mock_executions_to_scenario(
-            tenant_id,
-            scenario_execution_id,
-            request_sent_at,
-            response_received_at
-          )
-        end
+        # Note: Mock/spy executions are now linked to scenario_execution_id at creation time
+        # via the REACTIVE-PROXY-SCENARIO-EXECUTION-ID header (recorded synchronously)
 
         # Broadcast execution result to LiveView
         Phoenix.PubSub.broadcast(
@@ -111,40 +104,6 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         Logger.error("[ProbeExecutor] Failed to create execution record: #{inspect(error)}")
         {:error, error}
     end
-  end
-
-  # Link mock executions that happened during the probe window to the scenario execution
-  defp link_mock_executions_to_scenario(tenant_id, scenario_execution_id, start_time, end_time) do
-    import Ecto.Query
-
-    # Find mock test executions without a scenario_execution_id that happened during the probe
-    query =
-      from te in "test_executions",
-        where: te.tenant_id == ^tenant_id,
-        where: te.execution_type == "mock",
-        where: is_nil(te.scenario_execution_id),
-        where: te.inserted_at >= ^start_time,
-        where: te.inserted_at <= ^end_time,
-        select: te.id
-
-    case ReactiveProxy.Repo.all(query) do
-      [] ->
-        :ok
-
-      execution_ids ->
-        Logger.info(
-          "[ProbeExecutor] Linking #{length(execution_ids)} mock executions to scenario #{scenario_execution_id}"
-        )
-
-        from(te in "test_executions", where: te.id in ^execution_ids)
-        |> ReactiveProxy.Repo.update_all(set: [scenario_execution_id: scenario_execution_id])
-
-        :ok
-    end
-  rescue
-    error ->
-      Logger.error("[ProbeExecutor] Failed to link mock executions: #{inspect(error)}")
-      :ok
   end
 
   defp execute_request(test, tenant_id, timeout, scenario_execution_id) do

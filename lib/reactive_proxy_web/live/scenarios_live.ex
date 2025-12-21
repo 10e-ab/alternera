@@ -830,14 +830,18 @@ defmodule ReactiveProxyWeb.ScenariosLive do
   def format_step_type("enable_mock"), do: "Enable Mock"
   def format_step_type("disable_mock"), do: "Disable Mock"
   def format_step_type("run_request"), do: "Run Request"
-  def format_step_type("verify_assert"), do: "Verify Assert"
+  def format_step_type("verify_mock"), do: "Verify Mock"
+  def format_step_type("verify_spy"), do: "Verify Spy"
+  def format_step_type("verify_assert"), do: "Verify Spy"
   def format_step_type("wait_ms"), do: "Wait"
   def format_step_type(type), do: type
 
   def step_type_color("enable_mock"), do: "bg-green-500/20 text-green-400"
   def step_type_color("disable_mock"), do: "bg-yellow-500/20 text-yellow-400"
   def step_type_color("run_request"), do: "bg-blue-500/20 text-blue-400"
-  def step_type_color("verify_assert"), do: "bg-purple-500/20 text-purple-400"
+  def step_type_color("verify_mock"), do: "bg-purple-500/20 text-purple-400"
+  def step_type_color("verify_spy"), do: "bg-cyan-500/20 text-cyan-400"
+  def step_type_color("verify_assert"), do: "bg-cyan-500/20 text-cyan-400"
   def step_type_color("wait_ms"), do: "bg-gray-500/20 text-gray-400"
   def step_type_color(_), do: "bg-gray-500/20 text-gray-400"
 
@@ -909,7 +913,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       |> Ash.Query.sort(name: :asc)
       |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
       |> Enum.map(fn test ->
-        %{id: test.id, name: test.name, type: test.type}
+        %{id: test.id, name: test.name, type: test.type, enabled: test.enabled}
       end)
     rescue
       _ -> []
@@ -974,13 +978,15 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       "enable_mock" -> Enum.filter(available_tests, &(&1.type == :mock))
       "disable_mock" -> Enum.filter(available_tests, &(&1.type == :mock))
       "run_request" -> Enum.filter(available_tests, &(&1.type == :probe))
-      "verify_assert" -> Enum.filter(available_tests, &(&1.type == :spy))
+      # For verify steps, only show enabled tests
+      "verify_mock" -> Enum.filter(available_tests, &(&1.type == :mock && &1.enabled))
+      "verify_spy" -> Enum.filter(available_tests, &(&1.type == :spy && &1.enabled))
       _ -> []
     end
   end
 
   def step_needs_test?(step_type) do
-    step_type in ["enable_mock", "disable_mock", "run_request", "verify_assert"]
+    step_type in ["enable_mock", "disable_mock", "run_request", "verify_mock", "verify_spy"]
   end
 
   def step_needs_duration?(step_type) do

@@ -599,11 +599,13 @@ defmodule ReactiveProxy.Testing.TestExecutor do
          execution_duration,
          tenant_id
        ) do
-    Task.start(fn ->
-      # Extract scenario_execution_id from headers if present (when triggered by scenario)
-      headers = request[:headers] || %{}
-      scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    # Extract scenario_execution_id from headers if present (when triggered by scenario)
+    headers = request[:headers] || %{}
+    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
 
+    # If this is a scenario request, record synchronously so verification steps can find it.
+    # Otherwise, record async to not block the proxy response.
+    record_fn = fn ->
       execution_data = %{
         tenant_id: tenant_id,
         test_id: test.id,
@@ -650,7 +652,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         error ->
           Logger.error("[TestExecutor] Failed to record execution: #{inspect(error)}")
       end
-    end)
+    end
+
+    if scenario_execution_id do
+      # Scenario request - record synchronously so verify steps can find the execution
+      record_fn.()
+    else
+      # Normal request - record async to not block proxy response
+      Task.start(record_fn)
+    end
   end
 
   defp determine_execution_result(result) do

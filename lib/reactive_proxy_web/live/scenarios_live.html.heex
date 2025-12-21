@@ -942,8 +942,8 @@
                         </div>
                       <% end %>
 
-                      <%!-- Verify Assert Details --%>
-                      <%= if step_result["step_type"] == "verify_assert" do %>
+                      <%!-- Verify Mock/Spy Details --%>
+                      <%= if step_result["step_type"] in ["verify_mock", "verify_spy", "verify_assert"] do %>
                         <div class="flex items-center gap-4">
                           <div class="flex items-center gap-2">
                             <span class="text-gray-500 dark:text-gray-400">Trigger Count:</span>
@@ -1201,8 +1201,14 @@
                               Run Probe
                             </option>
                             <option
-                              value="verify_assert"
-                              selected={step["step_type"] == "verify_assert"}
+                              value="verify_mock"
+                              selected={step["step_type"] == "verify_mock"}
+                            >
+                              Verify Mock
+                            </option>
+                            <option
+                              value="verify_spy"
+                              selected={step["step_type"] in ["verify_spy", "verify_assert"]}
                             >
                               Verify Spy
                             </option>

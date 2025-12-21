@@ -117,11 +117,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   @doc """
   Record a complete HTTP exchange (request + response) to the database.
   This is called when the response is received.
+
+  If the request is part of a scenario (has REACTIVE-PROXY-SCENARIO-EXECUTION-ID header),
+  recording is done synchronously so verification steps can find the execution.
+  Otherwise, recording is async to not block the proxy response.
   """
   def record_exchange_async(prepared_request, response, response_time_ms, retry_count \\ 0) do
     # Rate limit check is now done earlier in the request flow (before broadcast)
     # This function is only called when recording is allowed
-    Task.start(fn ->
+
+    # Check if this is a scenario request - if so, record synchronously
+    headers = prepared_request[:headers] || %{}
+    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+
+    record_fn = fn ->
       try do
         record_exchange(prepared_request, response, response_time_ms, retry_count)
       rescue
@@ -129,7 +138,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           Logger.error("Error recording HTTP exchange: #{inspect(error)}")
           Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
       end
-    end)
+    end
+
+    if scenario_execution_id do
+      # Scenario request - record synchronously so verify steps can find the execution
+      record_fn.()
+    else
+      # Normal request - record async to not block proxy response
+      Task.start(record_fn)
+    end
   end
 
   @doc """
@@ -201,7 +218,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           create_test_execution_for_assertion(
             spy_test_info,
             exchange.id,
-            tenant_id
+            tenant_id,
+            prepared_request[:headers] || %{}
           )
         end
 
@@ -876,12 +894,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   # Create test execution for spy tests after exchange is created
-  defp create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id) do
+  defp create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
     alias ReactiveProxy.Testing.TestExecution
 
     # Only create if we have assertion results (evaluation was done)
     has_results = Map.has_key?(spy_test_info, :assertion_status)
     test_id = spy_test_info[:test_id]
+
+    # Extract scenario_execution_id from headers if present (for linking to scenario)
+    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
 
     cond do
       not has_results ->
@@ -900,6 +921,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           tenant_id: tenant_id,
           test_id: test_id,
           http_exchange_id: exchange_id,
+          scenario_execution_id: scenario_execution_id,
           match_type: :conditions,
           matched_conditions: %{},
           execution_type: :spy,
