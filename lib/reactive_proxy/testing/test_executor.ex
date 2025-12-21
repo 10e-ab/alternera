@@ -8,6 +8,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher}
 
+  # Broadcast test execution result to LiveView
+  defp broadcast_execution_result(execution, tenant_id) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "tenant:#{tenant_id}:tests",
+      {:test_execution, execution.test_id, execution.execution_result}
+    )
+  end
+
   @doc """
   Main entry point for test execution.
   Finds matching test and executes it based on type.
@@ -385,6 +394,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           "[TestExecutor] Created assertion execution: #{execution.id} with result: #{execution.execution_result}, exchange_id: #{exchange_id || "nil"}"
         )
 
+        broadcast_execution_result(execution, tenant_id)
         execution.id
       rescue
         error ->
@@ -630,6 +640,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           )
 
         Logger.debug("[TestExecutor] Recorded test execution: #{execution.id}")
+        broadcast_execution_result(execution, tenant_id)
       rescue
         error ->
           Logger.error("[TestExecutor] Failed to record execution: #{inspect(error)}")
@@ -693,6 +704,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       "[TestExecutor] Created mock test execution: #{execution.id} with #{length(assertion_results)} assertion results"
     )
 
+    broadcast_execution_result(execution, tenant_id)
     execution.id
   rescue
     error ->

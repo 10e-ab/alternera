@@ -635,7 +635,7 @@
                           phx-value-test-id={test.id}
                           class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
                         >
-                          🔄 Refresh
+                          Check for Updates
                         </button>
                       </div>
                       <%= if pending_candidates != [] do %>
@@ -928,17 +928,6 @@
 
                   <%= if executions_expanded do %>
                     <div class="mt-3">
-                      <div class="flex items-center justify-end mb-3">
-                        <button
-                          type="button"
-                          phx-click="refresh_executions"
-                          phx-value-test-id={test.id}
-                          class="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium"
-                        >
-                          🔄 Refresh
-                        </button>
-                      </div>
-
                       <%= if executions do %>
                         <%= if executions == [] do %>
                           <p class="text-sm text-gray-500 dark:text-gray-500 italic">

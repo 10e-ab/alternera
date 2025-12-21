@@ -576,6 +576,24 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     {:noreply, socket}
   end
 
+  def handle_info({:scenario_execution, scenario_id, _execution_result}, socket) do
+    # Reload scenarios to update last_execution_result indicator
+    socket = load_scenarios(socket)
+
+    # Refresh executions if this scenario is expanded
+    # Note: expanded_rows uses string keys (from HTML phx-value-scenario-id)
+    scenario_id_string = to_string(scenario_id)
+
+    socket =
+      if MapSet.member?(socket.assigns.expanded_rows, scenario_id_string) do
+        refresh_scenario_executions(socket, scenario_id_string)
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
   # Private functions
 
   defp load_scenarios(socket) do

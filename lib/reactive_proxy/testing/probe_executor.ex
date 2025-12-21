@@ -84,6 +84,14 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       {:ok, execution} ->
         # Update the test's last execution info
         update_test_execution_status(test, execution_result, actor)
+
+        # Broadcast execution result to LiveView
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "tenant:#{tenant_id}:tests",
+          {:test_execution, execution.test_id, execution.execution_result}
+        )
+
         {:ok, execution}
 
       {:error, error} ->

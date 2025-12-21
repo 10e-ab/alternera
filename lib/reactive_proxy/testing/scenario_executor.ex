@@ -90,6 +90,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       {:ok, execution} ->
         Logger.info("[ScenarioExecutor] Scenario #{scenario.id} completed: #{execution_result}")
         update_scenario_execution_status(scenario, execution_result, completed_at, actor)
+
+        # Broadcast execution result to LiveView
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "tenant:#{tenant_id}:scenarios",
+          {:scenario_execution, execution.scenario_id, execution.execution_result}
+        )
+
         {:ok, execution}
 
       {:error, error} ->

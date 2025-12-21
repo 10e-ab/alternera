@@ -924,6 +924,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             "[HttpExchangeRecorder] Created test execution #{execution.id} for exchange #{exchange_id}"
           )
 
+          # Broadcast execution result to LiveView
+          Phoenix.PubSub.broadcast(
+            ReactiveProxy.PubSub,
+            "tenant:#{tenant_id}:tests",
+            {:test_execution, execution.test_id, execution.execution_result}
+          )
+
           execution.id
         rescue
           error ->

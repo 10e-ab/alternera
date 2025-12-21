@@ -1609,6 +1609,64 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  def handle_info({:test_execution, test_id, _execution_result}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    # Reload executions if the section is currently expanded
+    # Note: expanded_sections uses string keys (from HTML phx-value-test-id)
+    test_id_string = to_string(test_id)
+
+    executions_expanded =
+      socket.assigns.expanded_sections
+      |> Map.get(test_id_string, %{})
+      |> Map.get("executions", false)
+
+    socket =
+      if executions_expanded do
+        load_test_executions(socket, test_id_string)
+      else
+        socket
+      end
+
+    # Reload the test to get the updated last_execution_result
+    socket =
+      case Test
+           |> Ash.Query.filter(id == ^test_id)
+           |> Ash.Query.load([:match_count, :last_execution_result])
+           |> Ash.Query.select([
+             :id,
+             :name,
+             :description,
+             :type,
+             :enabled,
+             :priority,
+             :update_available,
+             :last_staleness_check_at,
+             :inserted_at,
+             :updated_at,
+             :conditions,
+             :assertions,
+             :status_code,
+             :response_delay_ms
+           ])
+           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+        {:ok, test} when not is_nil(test) ->
+          # Update the stream with fresh test data
+          stream_insert(socket, :tests, test)
+
+        {:ok, nil} ->
+          Logger.debug("[Tests] Test #{test_id} not found when updating execution result")
+          socket
+
+        {:error, error} ->
+          Logger.error("[Tests] Failed to reload test #{test_id}: #{inspect(error)}")
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
   # Private functions
 
   @doc """
