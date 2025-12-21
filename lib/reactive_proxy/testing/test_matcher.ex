@@ -1128,98 +1128,96 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp evaluate_xpath(xml_doc, xpath, expected_value, operator) do
-    try do
-      # Check for unsupported namespace wildcard syntax and provide helpful error
-      if String.contains?(xpath, "*:") do
-        raise ArgumentError, """
-        Namespace wildcard syntax (e.g., //*:identifier) is not supported.
-        Use local-name() function instead: //*[local-name()='identifier']
-        """
-      end
-
-      # Use :xmerl_xpath directly for runtime XPath evaluation
-      xpath_charlist = String.to_charlist(xpath)
-      raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
-
-      Logger.debug("[TestMatcher] Raw XPath result: #{inspect(raw_result)}")
-
-      # For existence checks (no expected value), just check if XPath returned anything
-      # For value checks, determine if we need to compare serialized XML or text values
-      {matched, actual_value} =
-        case expected_value do
-          nil ->
-            # Existence check - element exists if XPath returned any nodes
-            element_exists = raw_result != []
-            Logger.debug("[TestMatcher] XPath existence check: #{element_exists}")
-            {element_exists, "exists"}
-
-          expected when is_binary(expected) ->
-            # Value check - determine comparison method based on expected value
-            # If expected value looks like XML, serialize and compare XML
-            # Otherwise extract text and compare text values
-            is_xml_comparison = String.starts_with?(expected, ["<?xml", "<"])
-
-            if is_xml_comparison do
-              Logger.debug("[TestMatcher] XPath XML comparison mode")
-
-              # Serialize matched elements and compare
-              serialized_results =
-                raw_result
-                |> Enum.map(&serialize_xml_element/1)
-                |> Enum.reject(&is_nil/1)
-
-              Logger.debug("[TestMatcher] Serialized #{length(serialized_results)} elements")
-
-              is_match =
-                Enum.any?(serialized_results, fn serialized ->
-                  match_xml_value?(serialized, expected)
-                end)
-
-              {is_match, List.first(serialized_results)}
-            else
-              # Text comparison mode
-              normalized_result =
-                raw_result
-                |> Enum.map(&extract_xml_node_value/1)
-                |> Enum.reject(&(&1 == nil || &1 == ""))
-
-              Logger.debug("[TestMatcher] XPath extracted values: #{inspect(normalized_result)}")
-
-              is_match =
-                case normalized_result do
-                  [] ->
-                    false
-
-                  results ->
-                    Enum.any?(results, fn actual ->
-                      match_xml_value?(actual, expected)
-                    end)
-                end
-
-              {is_match, normalized_result}
-            end
-        end
-
-      if matched do
-        {:match,
-         %{
-           xpath: xpath,
-           expected: expected_value,
-           actual: actual_value,
-           operator: operator
-         }}
-      else
-        :no_match
-      end
-    rescue
-      error ->
-        Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
-        :no_match
-    catch
-      :exit, error ->
-        Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
-        :no_match
+    # Check for unsupported namespace wildcard syntax and provide helpful error
+    if String.contains?(xpath, "*:") do
+      raise ArgumentError, """
+      Namespace wildcard syntax (e.g., //*:identifier) is not supported.
+      Use local-name() function instead: //*[local-name()='identifier']
+      """
     end
+
+    # Use :xmerl_xpath directly for runtime XPath evaluation
+    xpath_charlist = String.to_charlist(xpath)
+    raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+
+    Logger.debug("[TestMatcher] Raw XPath result: #{inspect(raw_result)}")
+
+    # For existence checks (no expected value), just check if XPath returned anything
+    # For value checks, determine if we need to compare serialized XML or text values
+    {matched, actual_value} =
+      case expected_value do
+        nil ->
+          # Existence check - element exists if XPath returned any nodes
+          element_exists = raw_result != []
+          Logger.debug("[TestMatcher] XPath existence check: #{element_exists}")
+          {element_exists, "exists"}
+
+        expected when is_binary(expected) ->
+          # Value check - determine comparison method based on expected value
+          # If expected value looks like XML, serialize and compare XML
+          # Otherwise extract text and compare text values
+          is_xml_comparison = String.starts_with?(expected, ["<?xml", "<"])
+
+          if is_xml_comparison do
+            Logger.debug("[TestMatcher] XPath XML comparison mode")
+
+            # Serialize matched elements and compare
+            serialized_results =
+              raw_result
+              |> Enum.map(&serialize_xml_element/1)
+              |> Enum.reject(&is_nil/1)
+
+            Logger.debug("[TestMatcher] Serialized #{length(serialized_results)} elements")
+
+            is_match =
+              Enum.any?(serialized_results, fn serialized ->
+                match_xml_value?(serialized, expected)
+              end)
+
+            {is_match, List.first(serialized_results)}
+          else
+            # Text comparison mode
+            normalized_result =
+              raw_result
+              |> Enum.map(&extract_xml_node_value/1)
+              |> Enum.reject(&(&1 == nil || &1 == ""))
+
+            Logger.debug("[TestMatcher] XPath extracted values: #{inspect(normalized_result)}")
+
+            is_match =
+              case normalized_result do
+                [] ->
+                  false
+
+                results ->
+                  Enum.any?(results, fn actual ->
+                    match_xml_value?(actual, expected)
+                  end)
+              end
+
+            {is_match, normalized_result}
+          end
+      end
+
+    if matched do
+      {:match,
+       %{
+         xpath: xpath,
+         expected: expected_value,
+         actual: actual_value,
+         operator: operator
+       }}
+    else
+      :no_match
+    end
+  rescue
+    error ->
+      Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
+      :no_match
+  catch
+    :exit, error ->
+      Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
+      :no_match
   end
 
   # Extract value from different XML node types returned by :xmerl_xpath

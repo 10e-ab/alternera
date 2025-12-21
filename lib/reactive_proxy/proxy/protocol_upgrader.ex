@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
   @doc """
   Handles HTTP/2 upgrade via Upgrade header (h2c).
   """
-  def create_h2c_upgrade_headers() do
+  def create_h2c_upgrade_headers do
     [
       {"connection", "Upgrade, HTTP2-Settings"},
       {"upgrade", "h2c"},
@@ -101,7 +101,7 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
   @doc """
   Creates HTTP/2 client preface for connection establishment.
   """
-  def client_preface() do
+  def client_preface do
     # HTTP/2 connection preface
     "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   end
@@ -109,7 +109,7 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
   @doc """
   Creates initial SETTINGS frame for HTTP/2 connection.
   """
-  def initial_settings() do
+  def initial_settings do
     %{
       header_table_size: 4096,
       # Disable server push by default
@@ -197,7 +197,7 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
   defp alpn_to_protocol("http/1.1"), do: :http1
   defp alpn_to_protocol(_), do: :http1
 
-  defp encode_http2_settings() do
+  defp encode_http2_settings do
     # Encode SETTINGS frame payload as base64url
     settings = initial_settings()
 

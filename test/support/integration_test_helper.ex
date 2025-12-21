@@ -45,11 +45,11 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
       end)
     end
 
-    def get_all() do
+    def get_all do
       Agent.get(__MODULE__, & &1)
     end
 
-    def clear() do
+    def clear do
       Agent.update(__MODULE__, fn _ ->
         %{tenants: [], proxy_users: [], api_keys: []}
       end)
@@ -353,7 +353,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   @doc """
   Clean up all tracked test resources.
   """
-  def cleanup_all_tracked_resources() do
+  def cleanup_all_tracked_resources do
     resources = ResourceTracker.get_all()
 
     Logger.info("Cleaning up all tracked test resources...")
@@ -389,7 +389,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   @doc """
   Find and clean up any abandoned test data (emergency cleanup).
   """
-  def cleanup_abandoned_test_data() do
+  def cleanup_abandoned_test_data do
     Logger.info("Looking for abandoned test data...")
 
     # Find all test tenants (with test_ prefix)
@@ -412,7 +412,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
 
   # Utility functions
 
-  defp generate_test_id() do
+  defp generate_test_id do
     :crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)
   end
 
@@ -443,7 +443,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   @doc """
   Verify that required services are running.
   """
-  def verify_services_running() do
+  def verify_services_running do
     # Check proxy on port 8888
     proxy_running =
       case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do

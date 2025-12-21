@@ -33,7 +33,7 @@ defmodule ReactiveProxy.DataRedactor do
   This permanently replaces sensitive header values with [REDACTED].
 
   ## Examples
-      
+
       iex> headers = %{"authorization" => "Bearer token123", "user-agent" => "Chrome"}
       iex> ReactiveProxy.DataRedactor.redact_headers(headers)
       %{"authorization" => "[REDACTED]", "user-agent" => "Chrome"}
@@ -67,7 +67,7 @@ defmodule ReactiveProxy.DataRedactor do
   This permanently replaces sensitive query parameter values with [REDACTED].
 
   ## Examples
-      
+
       iex> query_params = %{"token" => "abc123", "search" => "elixir"}
       iex> ReactiveProxy.DataRedactor.redact_query_params(query_params)
       %{"token" => "[REDACTED]", "search" => "elixir"}
@@ -90,7 +90,7 @@ defmodule ReactiveProxy.DataRedactor do
   This permanently replaces sensitive data with [REDACTED].
 
   ## Examples
-      
+
       iex> body = "grant_type=client_credentials&client_secret=abc123&scope=read"
       iex> ReactiveProxy.DataRedactor.redact_body(body)
       "grant_type=client_credentials&client_secret=[REDACTED]&scope=read"

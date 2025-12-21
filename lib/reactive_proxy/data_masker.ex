@@ -11,7 +11,7 @@ defmodule ReactiveProxy.DataMasker do
   Mask headers based on current settings.
 
   ## Examples
-      
+
       iex> headers = %{"authorization" => "Bearer token123", "user-agent" => "Chrome"}
       iex> ReactiveProxy.DataMasker.mask_headers(headers)
       %{"authorization" => "**********", "user-agent" => "Chrome"}
@@ -29,7 +29,7 @@ defmodule ReactiveProxy.DataMasker do
   Mask query parameters based on current settings.
 
   ## Examples
-      
+
       iex> query_params = %{"token" => "abc123", "search" => "elixir"}
       iex> ReactiveProxy.DataMasker.mask_query_params(query_params)
       %{"token" => "**********", "search" => "elixir"}
@@ -114,7 +114,7 @@ defmodule ReactiveProxy.DataMasker do
   Mask data in request/response bodies based on regex patterns.
 
   ## Examples
-      
+
       iex> body = "grant_type=client_credentials&client_secret=abc123&scope=read"
       iex> ReactiveProxy.DataMasker.mask_body(body)
       "grant_type=client_credentials&client_secret=**********&scope=read"
@@ -145,7 +145,7 @@ defmodule ReactiveProxy.DataMasker do
   This is useful when you want to use custom patterns instead of the global ones.
 
   ## Examples
-      
+
       iex> body = "{\\"password\\": \\"secret123\\", \\"username\\": \\"john\\"}"
       iex> patterns = ["\\"password\\":\\s*\\"[^\\"]*\\""]
       iex> ReactiveProxy.DataMasker.mask_body_with_patterns(body, patterns)
@@ -353,125 +353,123 @@ defmodule ReactiveProxy.DataMasker do
   def get_displayable_body_content(record, tenant_id, body_type)
 
   def get_displayable_body_content(record, tenant_id, body_type) when is_map(record) do
-    try do
-      # Determine which storage type field to check based on body_type
-      storage_type_field =
-        if body_type == "request" do
-          :request_storage_type
+    # Determine which storage type field to check based on body_type
+    storage_type_field =
+      if body_type == "request" do
+        :request_storage_type
+      else
+        :response_storage_type
+      end
+
+    # Normalize storage type to atom (handle both string and atom from database)
+    storage_type =
+      case Map.get(record, storage_type_field) do
+        value when is_binary(value) -> String.to_existing_atom(value)
+        value when is_atom(value) -> value
+        _ -> nil
+      end
+
+    case storage_type do
+      :inline_text ->
+        # Determine which text body field to use based on body_type
+        text_body =
+          if body_type == "request" do
+            Map.get(record, :request_text_body)
+          else
+            Map.get(record, :response_text_body)
+          end
+
+        if is_binary(text_body) do
+          mask_patterns = Settings.get_mask_body_patterns(tenant_id)
+          masked_body = mask_body_with_patterns(text_body, mask_patterns)
+          {:ok, :text, masked_body}
         else
-          :response_storage_type
+          {:ok, :empty, ""}
         end
 
-      # Normalize storage type to atom (handle both string and atom from database)
-      storage_type =
-        case Map.get(record, storage_type_field) do
-          value when is_binary(value) -> String.to_existing_atom(value)
-          value when is_atom(value) -> value
-          _ -> nil
-        end
-
-      case storage_type do
-        :inline_text ->
-          # Determine which text body field to use based on body_type
-          text_body =
-            if body_type == "request" do
-              Map.get(record, :request_text_body)
-            else
-              Map.get(record, :response_text_body)
-            end
-
-          if is_binary(text_body) do
-            mask_patterns = Settings.get_mask_body_patterns(tenant_id)
-            masked_body = mask_body_with_patterns(text_body, mask_patterns)
-            {:ok, :text, masked_body}
+      :inline_binary ->
+        # Determine which binary body field to use based on body_type
+        binary_body =
+          if body_type == "request" do
+            Map.get(record, :request_binary_body)
           else
-            {:ok, :empty, ""}
+            Map.get(record, :response_binary_body)
           end
 
-        :inline_binary ->
-          # Determine which binary body field to use based on body_type
-          binary_body =
-            if body_type == "request" do
-              Map.get(record, :request_binary_body)
-            else
-              Map.get(record, :response_binary_body)
-            end
-
-          if is_binary(binary_body) do
-            # Determine which content type field to use based on body_type
-            content_type_field =
-              cond do
-                body_type == "request" -> :request_content_type
-                body_type == "response" -> :response_content_type
-                # fallback
-                true -> :content_type
-              end
-
-            content_type = Map.get(record, content_type_field, "application/octet-stream")
-            preview = ReactiveProxy.BodyStorage.create_preview(binary_body, content_type)
-            {:ok, :binary, preview}
-          else
-            {:ok, :empty, ""}
-          end
-
-        :file ->
-          # Determine which file path field to use based on body_type
-          file_path_field =
+        if is_binary(binary_body) do
+          # Determine which content type field to use based on body_type
+          content_type_field =
             cond do
-              body_type == "request" -> :request_body_file_path
-              body_type == "response" -> :response_body_file_path
+              body_type == "request" -> :request_content_type
+              body_type == "response" -> :response_content_type
               # fallback
-              true -> :body_file_path
+              true -> :content_type
             end
 
-          body_file_path = Map.get(record, file_path_field)
+          content_type = Map.get(record, content_type_field, "application/octet-stream")
+          preview = ReactiveProxy.BodyStorage.create_preview(binary_body, content_type)
+          {:ok, :binary, preview}
+        else
+          {:ok, :empty, ""}
+        end
 
-          if is_binary(body_file_path) do
-            case ReactiveProxy.BodyStorage.retrieve_body(%{
-                   storage_type: :file,
-                   file_path: body_file_path
-                 }) do
-              {:ok, content} ->
-                # Use the same content type field logic as above
-                content_type_field =
-                  cond do
-                    body_type == "request" -> :request_content_type
-                    body_type == "response" -> :response_content_type
-                    # fallback
-                    true -> :content_type
-                  end
+      :file ->
+        # Determine which file path field to use based on body_type
+        file_path_field =
+          cond do
+            body_type == "request" -> :request_body_file_path
+            body_type == "response" -> :response_body_file_path
+            # fallback
+            true -> :body_file_path
+          end
 
-                content_type = Map.get(record, content_type_field, "application/octet-stream")
+        body_file_path = Map.get(record, file_path_field)
 
-                if ReactiveProxy.BodyStorage.is_binary_content?(content, content_type) do
-                  preview = ReactiveProxy.BodyStorage.create_preview(content, content_type)
-                  {:ok, :binary, preview}
-                else
-                  # For large text files, show preview only (don't mask due to performance)
-                  preview = ReactiveProxy.BodyStorage.create_preview(content, content_type)
-                  {:ok, :text, preview}
+        if is_binary(body_file_path) do
+          case ReactiveProxy.BodyStorage.retrieve_body(%{
+                 storage_type: :file,
+                 file_path: body_file_path
+               }) do
+            {:ok, content} ->
+              # Use the same content type field logic as above
+              content_type_field =
+                cond do
+                  body_type == "request" -> :request_content_type
+                  body_type == "response" -> :response_content_type
+                  # fallback
+                  true -> :content_type
                 end
 
-              {:error, reason} ->
-                {:error, reason}
-            end
-          else
-            {:ok, :empty, ""}
+              content_type = Map.get(record, content_type_field, "application/octet-stream")
+
+              if ReactiveProxy.BodyStorage.is_binary_content?(content, content_type) do
+                preview = ReactiveProxy.BodyStorage.create_preview(content, content_type)
+                {:ok, :binary, preview}
+              else
+                # For large text files, show preview only (don't mask due to performance)
+                preview = ReactiveProxy.BodyStorage.create_preview(content, content_type)
+                {:ok, :text, preview}
+              end
+
+            {:error, reason} ->
+              {:error, reason}
           end
-
-        _ ->
+        else
           {:ok, :empty, ""}
-      end
-    rescue
-      error ->
-        require Logger
+        end
 
-        Logger.error(
-          "Error displaying body content: #{inspect(error)}, record: #{inspect(record, limit: :infinity)}"
-        )
-
-        {:error, :display_error}
+      _ ->
+        {:ok, :empty, ""}
     end
+  rescue
+    error ->
+      require Logger
+
+      Logger.error(
+        "Error displaying body content: #{inspect(error)}, record: #{inspect(record, limit: :infinity)}"
+      )
+
+      {:error, :display_error}
   end
 
   def get_displayable_body_content(_, _, _), do: {:ok, :empty, ""}

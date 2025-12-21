@@ -1398,7 +1398,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                            Map.has_key?(assigns.record, :response_binary_body)) ->
                 "probe"
 
-              # Has ONLY response fields (not both)  
+              # Has ONLY response fields (not both)
               (Map.has_key?(assigns.record, :response_text_body) or
                  Map.has_key?(assigns.record, :response_binary_body)) and
                   not (Map.has_key?(assigns.record, :request_text_body) or

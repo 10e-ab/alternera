@@ -6019,7 +6019,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # UNUSED:           %ProxyResponse{} = resp -> resp
   # UNUSED:           _ -> nil
   # UNUSED:         end
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:       %{
   # UNUSED:         id: request.id,
   # UNUSED:         request: request,
@@ -6849,7 +6849,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             abs(actual_size - target_size) <= 512 * 1024
 
           :gb ->
-            # For GB, tolerance is ±512MB  
+            # For GB, tolerance is ±512MB
             abs(actual_size - target_size) <= 512 * 1024 * 1024
 
           _ ->

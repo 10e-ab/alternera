@@ -19,27 +19,25 @@ defmodule ReactiveProxyWeb.XmlFormatter do
       :error
   """
   def prettify_xml(content) when is_binary(content) do
-    try do
-      # Parse the XML
-      charlist_content = String.to_charlist(content)
+    # Parse the XML
+    charlist_content = String.to_charlist(content)
 
-      case :xmerl_scan.string(charlist_content, quiet: true) do
-        {xml_element, _rest} ->
-          # Export with pretty printing using xmerl's formatting
-          # Note: :xmerl_xml doesn't support direct indentation,
-          # so we'll manually format the output
-          formatted = format_xml_element(xml_element, 0)
-          prettified = "<?xml version=\"1.0\"?>\n#{formatted}"
-          {:ok, prettified}
+    case :xmerl_scan.string(charlist_content, quiet: true) do
+      {xml_element, _rest} ->
+        # Export with pretty printing using xmerl's formatting
+        # Note: :xmerl_xml doesn't support direct indentation,
+        # so we'll manually format the output
+        formatted = format_xml_element(xml_element, 0)
+        prettified = "<?xml version=\"1.0\"?>\n#{formatted}"
+        {:ok, prettified}
 
-        _ ->
-          :error
-      end
-    rescue
-      _ -> :error
-    catch
-      :exit, _ -> :error
+      _ ->
+        :error
     end
+  rescue
+    _ -> :error
+  catch
+    :exit, _ -> :error
   end
 
   def prettify_xml(_), do: :error
@@ -77,18 +75,16 @@ defmodule ReactiveProxyWeb.XmlFormatter do
   # Private functions
 
   defp validate_xml_structure(content) do
-    try do
-      charlist_content = String.to_charlist(content)
+    charlist_content = String.to_charlist(content)
 
-      case :xmerl_scan.string(charlist_content, quiet: true) do
-        {_xml_element, _rest} -> true
-        _ -> false
-      end
-    rescue
+    case :xmerl_scan.string(charlist_content, quiet: true) do
+      {_xml_element, _rest} -> true
       _ -> false
-    catch
-      :exit, _ -> false
     end
+  rescue
+    _ -> false
+  catch
+    :exit, _ -> false
   end
 
   # Format an XML element with indentation

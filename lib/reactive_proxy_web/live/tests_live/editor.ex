@@ -111,16 +111,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Serialize an XML element to a string
   defp serialize_xml_element(xml_element) do
-    try do
-      # Use xmerl to export the element to an iolist, then convert to string
-      [xml_element]
-      |> :xmerl.export_simple(:xmerl_xml)
-      |> IO.iodata_to_binary()
-    rescue
-      error ->
-        Logger.warning("[TestEditor] Failed to serialize XML element: #{inspect(error)}")
-        nil
-    end
+    # Use xmerl to export the element to an iolist, then convert to string
+    [xml_element]
+    |> :xmerl.export_simple(:xmerl_xml)
+    |> IO.iodata_to_binary()
+  rescue
+    error ->
+      Logger.warning("[TestEditor] Failed to serialize XML element: #{inspect(error)}")
+      nil
   end
 
   # Evaluate a single condition against the source request
@@ -147,137 +145,133 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Get request and response data from the linked exchange
   defp get_exchange_data(test, tenant_id, current_user) do
-    try do
-      test_type = Map.get(test, :type)
-      exchange_id = Map.get(test, :created_from_request_id)
+    test_type = Map.get(test, :type)
+    exchange_id = Map.get(test, :created_from_request_id)
 
-      # For Request tests, always use the test's stored response_text_body for JSONPath evaluation
-      # because that's the expected response we're validating assertions against
-      test_response_body = Map.get(test, :response_text_body, "") || ""
-      test_request_body = Map.get(test, :request_text_body, "") || ""
+    # For Request tests, always use the test's stored response_text_body for JSONPath evaluation
+    # because that's the expected response we're validating assertions against
+    test_response_body = Map.get(test, :response_text_body, "") || ""
+    test_request_body = Map.get(test, :request_text_body, "") || ""
 
-      if exchange_id do
-        case Ash.get(HttpExchange, exchange_id,
-               actor: current_user,
-               authorize?: false,
-               tenant: tenant_id
-             ) do
-          {:ok, exchange} ->
-            request_headers = Map.get(exchange, :request_headers) || %{}
-            response_headers = Map.get(exchange, :response_headers) || %{}
-            query_params = Map.get(exchange, :query_params) || %{}
+    if exchange_id do
+      case Ash.get(HttpExchange, exchange_id,
+             actor: current_user,
+             authorize?: false,
+             tenant: tenant_id
+           ) do
+        {:ok, exchange} ->
+          request_headers = Map.get(exchange, :request_headers) || %{}
+          response_headers = Map.get(exchange, :response_headers) || %{}
+          query_params = Map.get(exchange, :query_params) || %{}
 
-            # Extract path, host, scheme, and port from URL if not available
-            {path, host, scheme, port} =
-              case Map.get(exchange, :url) do
-                nil ->
-                  {Map.get(exchange, :path, ""), "", "https", nil}
+          # Extract path, host, scheme, and port from URL if not available
+          {path, host, scheme, port} =
+            case Map.get(exchange, :url) do
+              nil ->
+                {Map.get(exchange, :path, ""), "", "https", nil}
 
-                url ->
-                  case URI.parse(url) do
-                    %URI{path: p, host: h, scheme: s, port: port} ->
-                      {p || "/", h || "", s || "https", port}
+              url ->
+                case URI.parse(url) do
+                  %URI{path: p, host: h, scheme: s, port: port} ->
+                    {p || "/", h || "", s || "https", port}
 
-                    _ ->
-                      {Map.get(exchange, :path, ""), "", "https", nil}
-                  end
-              end
+                  _ ->
+                    {Map.get(exchange, :path, ""), "", "https", nil}
+                end
+            end
 
-            # For request tests, prefer test's response body; for others use exchange's
-            response_body =
-              if test_type == :probe and test_response_body != "" do
-                test_response_body
-              else
-                Map.get(exchange, :response_text_body) || ""
-              end
+          # For request tests, prefer test's response body; for others use exchange's
+          response_body =
+            if test_type == :probe and test_response_body != "" do
+              test_response_body
+            else
+              Map.get(exchange, :response_text_body) || ""
+            end
 
-            %{
-              request_body: Map.get(exchange, :request_text_body) || "",
-              response_body: response_body,
-              status_code: Map.get(exchange, :status_code),
-              method: Map.get(exchange, :method),
-              path: path,
-              host: host,
-              scheme: scheme,
-              port: port,
-              response_time_ms: Map.get(exchange, :response_time_ms),
-              request_headers: request_headers,
-              response_headers: response_headers,
-              query_params: query_params,
-              # Autocomplete options
-              request_header_names: Map.keys(request_headers),
-              response_header_names: Map.keys(response_headers),
-              query_param_names: Map.keys(query_params)
-            }
+          %{
+            request_body: Map.get(exchange, :request_text_body) || "",
+            response_body: response_body,
+            status_code: Map.get(exchange, :status_code),
+            method: Map.get(exchange, :method),
+            path: path,
+            host: host,
+            scheme: scheme,
+            port: port,
+            response_time_ms: Map.get(exchange, :response_time_ms),
+            request_headers: request_headers,
+            response_headers: response_headers,
+            query_params: query_params,
+            # Autocomplete options
+            request_header_names: Map.keys(request_headers),
+            response_header_names: Map.keys(response_headers),
+            query_param_names: Map.keys(query_params)
+          }
 
-          error ->
-            Logger.warning(
-              "[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}"
-            )
+        error ->
+          Logger.warning("[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}")
 
-            # Fall back to test's stored data
-            %{
-              request_body: test_request_body,
-              response_body: test_response_body,
-              status_code: Map.get(test, :status_code),
-              method: Map.get(test, :target_method),
-              path: "",
-              host: "",
-              scheme: "https",
-              port: nil,
-              response_time_ms: nil,
-              request_headers: Map.get(test, :request_headers, %{}) || %{},
-              response_headers: Map.get(test, :response_headers, %{}) || %{},
-              query_params: %{},
-              request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
-              response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
-              query_param_names: []
-            }
-        end
-      else
-        Logger.debug("[TestEditor] No created_from_request_id on test")
-
-        # Use the test's stored data for JSONPath evaluation
-        %{
-          request_body: test_request_body,
-          response_body: test_response_body,
-          status_code: Map.get(test, :status_code),
-          method: Map.get(test, :target_method),
-          path: "",
-          host: "",
-          scheme: "https",
-          port: nil,
-          response_time_ms: nil,
-          request_headers: Map.get(test, :request_headers, %{}) || %{},
-          response_headers: Map.get(test, :response_headers, %{}) || %{},
-          query_params: %{},
-          request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
-          response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
-          query_param_names: []
-        }
+          # Fall back to test's stored data
+          %{
+            request_body: test_request_body,
+            response_body: test_response_body,
+            status_code: Map.get(test, :status_code),
+            method: Map.get(test, :target_method),
+            path: "",
+            host: "",
+            scheme: "https",
+            port: nil,
+            response_time_ms: nil,
+            request_headers: Map.get(test, :request_headers, %{}) || %{},
+            response_headers: Map.get(test, :response_headers, %{}) || %{},
+            query_params: %{},
+            request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
+            response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
+            query_param_names: []
+          }
       end
-    rescue
-      e ->
-        Logger.error("[TestEditor] Error fetching exchange data: #{inspect(e)}")
+    else
+      Logger.debug("[TestEditor] No created_from_request_id on test")
 
-        %{
-          request_body: "",
-          response_body: "",
-          status_code: nil,
-          method: nil,
-          path: "",
-          host: "",
-          scheme: "https",
-          port: nil,
-          response_time_ms: nil,
-          request_headers: %{},
-          response_headers: %{},
-          query_params: %{},
-          request_header_names: [],
-          response_header_names: [],
-          query_param_names: []
-        }
+      # Use the test's stored data for JSONPath evaluation
+      %{
+        request_body: test_request_body,
+        response_body: test_response_body,
+        status_code: Map.get(test, :status_code),
+        method: Map.get(test, :target_method),
+        path: "",
+        host: "",
+        scheme: "https",
+        port: nil,
+        response_time_ms: nil,
+        request_headers: Map.get(test, :request_headers, %{}) || %{},
+        response_headers: Map.get(test, :response_headers, %{}) || %{},
+        query_params: %{},
+        request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
+        response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
+        query_param_names: []
+      }
     end
+  rescue
+    e ->
+      Logger.error("[TestEditor] Error fetching exchange data: #{inspect(e)}")
+
+      %{
+        request_body: "",
+        response_body: "",
+        status_code: nil,
+        method: nil,
+        path: "",
+        host: "",
+        scheme: "https",
+        port: nil,
+        response_time_ms: nil,
+        request_headers: %{},
+        response_headers: %{},
+        query_params: %{},
+        request_header_names: [],
+        response_header_names: [],
+        query_param_names: []
+      }
   end
 
   # Convert list to map for UI editing
@@ -1228,9 +1222,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.info("[TestEditor] update_condition params: #{inspect(params)}")
 
     # Extract parameters - handle multiple patterns:
-    # 1. phx-value-* pattern (from blur/keyup events): %{"key" => "...", "field" => "...", "value" => "..."}
-    # 2. Select change with phx-value-key/field: %{"_target" => ["operator"], "operator" => "value", "key" => "...", "field" => "..."}
-    # 3. Select with name attribute: %{"_target" => ["condition-item_3-operator"], "condition-item_3-operator" => "value"}
+    # 1. phx-value-* pattern (from blur/keyup events):
+    #    %{"key" => "...", "field" => "...", "value" => "..."}
+    # 2. Select change with phx-value-key/field:
+    #    %{"_target" => ["operator"], "operator" => "value", "key" => "...", "field" => "..."}
+    # 3. Select with name attribute:
+    #    %{"_target" => ["condition-item_3-operator"], "condition-item_3-operator" => "value"}
     {key, field, value} =
       cond do
         # Pattern 1: Direct key/field/value from phx-value-*

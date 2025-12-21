@@ -525,7 +525,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("expand_nested_json", params, socket) do
-    # Handle both formats  
+    # Handle both formats
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
     record_type = params["record_type"] || params["record-type"]

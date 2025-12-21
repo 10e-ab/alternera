@@ -199,7 +199,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:     case Registry.lookup(ReactiveProxy.LiveViewRegistry, "proxy_monitor") do
   # UNUSED:       [] ->
   # UNUSED:         false
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:       listeners ->
   # UNUSED:         Enum.any?(listeners, fn {_pid, %{paused: paused}} -> !paused end)
   # UNUSED:     end
@@ -666,7 +666,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, headers}
 
       {:ok, {:http_error, data}} ->
-        # This can happen if the client sends malformed headers or 
+        # This can happen if the client sends malformed headers or
         # if we're trying to read HTTP headers from a PROXY protocol stream
         Logger.warning("[Conn #{connection_id}] HTTP parsing error: #{inspect(data)}")
         {:error, {:http_error, data}}
@@ -1600,7 +1600,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                             )
                         end
 
-                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, CONNECT, TRACE)
+                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD,
+                      # OPTIONS, PATCH, CONNECT, TRACE)
                       first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
                         Logger.info(
                           "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
@@ -1779,7 +1780,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                             )
                         end
 
-                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, CONNECT, TRACE)
+                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD,
+                      # OPTIONS, PATCH, CONNECT, TRACE)
                       first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
                         Logger.info(
                           "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
@@ -4638,48 +4640,48 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:   defp record_request(request_data, url, user_id \\ nil, auth_info \\ %{}) do
   # UNUSED:     # Extract query parameters from URL and get clean URL
   # UNUSED:     {query_params, clean_url} = extract_query_params_and_clean_url(url)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:     # Apply redaction to headers and query params before storage
   # UNUSED:     redacted_headers = ReactiveProxy.DataRedactor.redact_headers(request_data.headers)
   # UNUSED:     redacted_query_params = ReactiveProxy.DataRedactor.redact_query_params(query_params)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:     # Create a unique record ID for body storage
   # UNUSED:     record_id = Ecto.UUID.generate()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:     # Handle body storage using the new system
   # UNUSED:     body_storage_result =
   # UNUSED:       case request_data.body do
   # UNUSED:         nil ->
   # UNUSED:           create_empty_body_storage_result()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         "" ->
   # UNUSED:           create_empty_body_storage_result()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         body when is_binary(body) ->
   # UNUSED:           # Apply redaction to body before storage
   # UNUSED:           redacted_body = ReactiveProxy.DataRedactor.redact_body(body)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:           content_type =
   # UNUSED:             ReactiveProxy.ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:           ReactiveProxy.BodyStorage.store_body(
   # UNUSED:             redacted_body,
   # UNUSED:             content_type,
   # UNUSED:             record_id,
   # UNUSED:             redacted_headers
   # UNUSED:           )
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         other ->
   # UNUSED:           # Convert other types to string
   # UNUSED:           body_string = inspect(other)
   # UNUSED:           ReactiveProxy.BodyStorage.store_body(body_string, "text/plain", record_id, %{})
   # UNUSED:       end
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:     attrs =
   # UNUSED:       case body_storage_result do
   # UNUSED:         {:ok, storage_result} ->
   # UNUSED:           storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:           %{
   # UNUSED:             method: request_data.method,
   # UNUSED:             url: clean_url,
@@ -4693,11 +4695,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:             auth_ip: Map.get(auth_info, :ip)
   # UNUSED:           }
   # UNUSED:           |> Map.merge(storage_attrs)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         {:error, reason} ->
   # UNUSED:           # Fallback to empty body if storage fails
   # UNUSED:           Logger.error("Body storage failed for request: #{inspect(reason)}")
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:           %{
   # UNUSED:             method: request_data.method,
   # UNUSED:             url: clean_url,
@@ -4718,7 +4720,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:             auth_ip: Map.get(auth_info, :ip)
   # UNUSED:           }
   # UNUSED:       end
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:     case ReactiveProxy.Proxy.HttpExchange.create(attrs) do
   # UNUSED:       {:ok, request} ->
   # UNUSED:         # Broadcast only the fields needed for table display
@@ -4732,15 +4734,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:           storage_type: Map.get(request, :storage_type),
   # UNUSED:           is_truncated: Map.get(request, :is_truncated, false)
   # UNUSED:         }
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         Phoenix.PubSub.broadcast(
   # UNUSED:           ReactiveProxy.PubSub,
   # UNUSED:           "proxy:requests",
   # UNUSED:           {:new_request, request_for_broadcast}
   # UNUSED:         )
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         {:ok, request}
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:       error ->
   # UNUSED:         error
   # UNUSED:     end
@@ -4760,7 +4762,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:       try do
   # UNUSED:         # Create a unique record ID for body storage
   # UNUSED:         record_id = Ecto.UUID.generate()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         # Use the formatted body if provided, otherwise fall back to plain text
   # UNUSED:         {body_to_store, content_type_to_store} =
   # UNUSED:           if formatted_body && content_type do
@@ -4768,24 +4770,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:           else
   # UNUSED:             # Fallback to plain text error message
   # UNUSED:             formatted_reason = format_error_reason(error_reason)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             error_message = """
   # UNUSED:             Bad Gateway
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             The proxy server encountered an error while processing your request.
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             #{formatted_reason}
   # UNUSED:             """
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             {error_message, "text/plain"}
   # UNUSED:           end
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         # Store error message using new body storage system
   # UNUSED:         {:ok, storage_result} =
   # UNUSED:           ReactiveProxy.BodyStorage.store_body(body_to_store, content_type_to_store, record_id, %{})
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         attrs =
   # UNUSED:           %{
   # UNUSED:             request_id: request_id,
@@ -4798,18 +4800,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:             responded_at: DateTime.utc_now()
   # UNUSED:           }
   # UNUSED:           |> Map.merge(storage_attrs)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         case ReactiveProxy.Proxy.ProxyResponse.create(attrs) do
   # UNUSED:           {:ok, response} ->
   # UNUSED:             Logger.debug("Failed response recorded successfully: #{response.id}")
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             # Broadcast the failed response with request data to update the UI
   # UNUSED:             Phoenix.PubSub.broadcast(
   # UNUSED:               ReactiveProxy.PubSub,
   # UNUSED:               "proxy:responses",
   # UNUSED:               {:new_response, request_id, request_data, response, user_id}
   # UNUSED:             )
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:           {:error, reason} ->
   # UNUSED:             Logger.error("Failed to record failed response: #{inspect(reason)}")
   # UNUSED:         end
@@ -4832,69 +4834,69 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:       try do
   # UNUSED:         # Create a unique record ID for body storage
   # UNUSED:         record_id = Ecto.UUID.generate()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         # Normalize headers - keep Set-Cookie headers as separate entries
   # UNUSED:         normalized_headers =
   # UNUSED:           Map.new(response.headers, fn
   # UNUSED:             {"set-cookie", values} when is_list(values) ->
   # UNUSED:               # For Set-Cookie, keep as list - each cookie must be a separate header
   # UNUSED:               {"set-cookie", values}
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             {key, value} when is_list(value) ->
   # UNUSED:               # For other headers, join with comma (standard HTTP header combining)
   # UNUSED:               {key, Enum.join(value, ", ")}
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             {key, value} ->
   # UNUSED:               {key, to_string(value)}
   # UNUSED:           end)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         # Apply redaction to headers before storage
   # UNUSED:         redacted_headers = ReactiveProxy.DataRedactor.redact_headers(normalized_headers)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         # Handle body storage using the new system
   # UNUSED:         body_storage_result =
   # UNUSED:           case response.body do
   # UNUSED:             nil ->
   # UNUSED:               create_empty_body_storage_result()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             "" ->
   # UNUSED:               create_empty_body_storage_result()
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             body when is_binary(body) ->
   # UNUSED:               # Apply redaction to body before storage
   # UNUSED:               redacted_body = ReactiveProxy.DataRedactor.redact_body(body)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:               content_type =
   # UNUSED:                 ReactiveProxy.ContentTypeDetector.detect_content_type(
   # UNUSED:                   redacted_headers,
   # UNUSED:                   redacted_body
   # UNUSED:                 )
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:               ReactiveProxy.BodyStorage.store_body(
   # UNUSED:                 redacted_body,
   # UNUSED:                 content_type,
   # UNUSED:                 record_id,
   # UNUSED:                 redacted_headers
   # UNUSED:               )
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             body when is_map(body) or is_list(body) ->
   # UNUSED:               json_body = Jason.encode!(body)
   # UNUSED:               # Apply redaction to JSON body
   # UNUSED:               redacted_json = ReactiveProxy.DataRedactor.redact_body(json_body)
   # UNUSED:               ReactiveProxy.BodyStorage.store_body(redacted_json, "application/json", record_id, %{})
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             body ->
   # UNUSED:               body_string = to_string(body)
   # UNUSED:               # Apply redaction to string body
   # UNUSED:               redacted_string = ReactiveProxy.DataRedactor.redact_body(body_string)
   # UNUSED:               ReactiveProxy.BodyStorage.store_body(redacted_string, "text/plain", record_id, %{})
   # UNUSED:           end
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         attrs =
   # UNUSED:           case body_storage_result do
   # UNUSED:             {:ok, storage_result} ->
   # UNUSED:               storage_attrs = convert_storage_result_to_db_attrs(storage_result)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:               %{
   # UNUSED:                 request_id: request_id,
   # UNUSED:                 status_code: response.status,
@@ -4905,11 +4907,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:                 user_id: user_id
   # UNUSED:               }
   # UNUSED:               |> Map.merge(storage_attrs)
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             {:error, reason} ->
   # UNUSED:               # Fallback to empty body if storage fails
   # UNUSED:               Logger.error("Body storage failed for response: #{inspect(reason)}")
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:               %{
   # UNUSED:                 request_id: request_id,
   # UNUSED:                 status_code: response.status,
@@ -4927,18 +4929,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:                 user_id: user_id
   # UNUSED:               }
   # UNUSED:           end
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:         case ReactiveProxy.Proxy.ProxyResponse.create(attrs) do
   # UNUSED:           {:ok, response} ->
   # UNUSED:             Logger.debug("Response recorded successfully: #{response.id}")
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:             # Broadcast the response with request data to avoid database queries
   # UNUSED:             Phoenix.PubSub.broadcast(
   # UNUSED:               ReactiveProxy.PubSub,
   # UNUSED:               "proxy:responses",
   # UNUSED:               {:new_response, request_id, request_data, response, user_id}
   # UNUSED:             )
-  # UNUSED: 
+  # UNUSED:
   # UNUSED:           {:error, reason} ->
   # UNUSED:             Logger.error("Failed to record response: #{inspect(reason)}")
   # UNUSED:         end
