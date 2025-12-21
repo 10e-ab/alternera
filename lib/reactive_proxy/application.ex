@@ -6,6 +6,12 @@ defmodule ReactiveProxy.Application do
   use Application
   require Logger
 
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.WebSocketSessionCleanup
+  alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.Telemetry.PassthroughMetrics
+  alias ReactiveProxy.Telemetry.RoutingRulesHandler
+
   @impl true
   def start(_type, _args) do
     # SSL debugging can be enabled via environment variable if needed
@@ -16,10 +22,10 @@ defmodule ReactiveProxy.Application do
     end
 
     # Initialize SSL certificate manager
-    ReactiveProxy.SSL.CertificateManager.init()
+    CertificateManager.init()
 
     # Initialize proxy authentication cache
-    ReactiveProxy.Proxy.Authenticator.init_cache()
+    Authenticator.init_cache()
 
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
@@ -59,14 +65,14 @@ defmodule ReactiveProxy.Application do
         # Clean up stale WebSocket sessions from previous server runs
         Task.start(fn ->
           # Use 0 minutes to close any "connected"/"connecting" sessions immediately
-          ReactiveProxy.Proxy.WebSocketSessionCleanup.cleanup_stale_sessions(
+          WebSocketSessionCleanup.cleanup_stale_sessions(
             stale_after_minutes: 0
           )
         end)
 
         # Attach telemetry handlers after supervisor starts
-        ReactiveProxy.Telemetry.PassthroughMetrics.attach_handlers()
-        ReactiveProxy.Telemetry.RoutingRulesHandler.setup()
+        PassthroughMetrics.attach_handlers()
+        RoutingRulesHandler.setup()
         result
 
       error ->

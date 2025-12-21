@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   # HTTP/2 Frame Types (RFC 7540)
   # Currently used frame types:
@@ -1244,7 +1246,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             # Apply routing rules if tenant_id is available
             request_data_with_rules =
               if tenant_id do
-                case ReactiveProxy.Proxy.RoutingRuleEngine.apply_rules(
+                case RoutingRuleEngine.apply_rules(
                        Map.put(request_data, :host, stream.authority),
                        tenant_id
                      ) do
@@ -1282,15 +1284,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             # 2. Routing rules compiler options (record_exchanges flag)
             # 3. Rate limiting settings
             is_host_ignored =
-              ReactiveProxy.Proxy.HttpProxyServer.should_ignore_host?(stream.authority, tenant_id)
+              HttpProxyServer.should_ignore_host?(stream.authority, tenant_id)
 
             should_record =
               not is_host_ignored &&
-                ReactiveProxy.Proxy.HttpProxyServer.should_record_exchange(
+                HttpProxyServer.should_record_exchange(
                   request_data_with_rules,
                   tenant_id
                 ) &&
-                ReactiveProxy.Proxy.HttpProxyServer.should_record_based_on_rate_limit(tenant_id)
+                HttpProxyServer.should_record_based_on_rate_limit(tenant_id)
 
             # Broadcast request and prepare for recording only if recording is enabled
             prepared_request =

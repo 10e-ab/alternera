@@ -8,8 +8,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RoutingRule, Storage}
+  alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
 
   @impl true
   def mount(params, session, socket) do
@@ -460,7 +462,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         Task.async(fn ->
           # In test environment, allow the task to access the database sandbox
           if Application.get_env(:reactive_proxy, :sql_sandbox) do
-            Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+            Ecto.Adapters.SQL.Sandbox.allow(Repo, parent, self())
           end
 
           # Pass the options to the compilation supervisor
@@ -620,7 +622,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
               # Load the compiled module if switching to a compiled version
               if active_version do
-                case ReactiveProxy.RoutingRules.Runtime.load_module(tenant_id, active_version) do
+                case Runtime.load_module(tenant_id, active_version) do
                   :ok ->
                     Logger.info(
                       "Successfully loaded compiled module for version #{active_version}"
@@ -1049,7 +1051,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp tenant_admin?(user, tenant_id) do
     # Check user's role in the tenant using the by_user_and_tenant query
-    case ReactiveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user.id, tenant_id,
+    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id,
            authorize?: false
          ) do
       {:ok, [membership | _]} ->

@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   use ReactiveProxyWeb, :live_view
   require Logger
   require Ash.Query
-  alias ReactiveProxy.SSL.{CertificateHelper, TenantCertificate}
+  alias ReactiveProxy.SSL.{CertificateHelper, CertificateManager, TenantCertificate}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -190,7 +190,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
               # Update the filesystem and clear cache
               # This function handles removing old symlink and creating new one
-              case ReactiveProxy.SSL.CertificateManager.activate_tenant_certificate(
+              case CertificateManager.activate_tenant_certificate(
                      tenant_id,
                      cert.id
                    ) do
@@ -268,7 +268,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       case TenantCertificate.deactivate(cert, authorize?: false) do
         {:ok, _} ->
           # Clean up certificate files and cache for this tenant
-          ReactiveProxy.SSL.CertificateManager.deactivate_tenant_certificate(
+          CertificateManager.deactivate_tenant_certificate(
             socket.assigns.current_tenant.id
           )
 
@@ -306,7 +306,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       case TenantCertificate.destroy(cert, authorize?: false) do
         {:ok, _} ->
           # Clean up certificate files from disk
-          ReactiveProxy.SSL.CertificateManager.delete_tenant_certificate(
+          CertificateManager.delete_tenant_certificate(
             socket.assigns.current_tenant.id,
             cert.id
           )

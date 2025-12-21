@@ -7,6 +7,8 @@ defmodule Mix.Tasks.TestSsl do
   use Mix.Task
   require Logger
 
+  alias CertificateManager
+
   @shortdoc "Test SSL connections to debug handshake issues"
 
   def run(args) do
@@ -46,18 +48,18 @@ defmodule Mix.Tasks.TestSsl do
 
   defp test_certificate_generation(host) do
     # Initialize certificate manager
-    case ReactiveProxy.SSL.CertificateManager.init() do
+    case CertificateManager.init() do
       :ok -> IO.puts("   ✓ Certificate manager initialized")
       error -> IO.puts("   ✗ Failed to init cert manager: #{inspect(error)}")
     end
 
     # Get certificate for the host
-    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host) do
+    case CertificateManager.get_certificate_for_domain(host) do
       {:ok, {_private_key, _certificate}} ->
         IO.puts("   ✓ Successfully generated/loaded certificate for #{host}")
 
         # Check the actual certificate files
-        cert_name = ReactiveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
+        cert_name = CertificateManager.get_cert_name_for_host(host)
         cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
         key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
 
@@ -131,13 +133,13 @@ defmodule Mix.Tasks.TestSsl do
 
   defp test_ssl_server_handshake(host) do
     # This mimics what the proxy does when acting as SSL server
-    cert_name = ReactiveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
+    cert_name = CertificateManager.get_cert_name_for_host(host)
     cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
     key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
 
     unless File.exists?(cert_file) and File.exists?(key_file) do
       IO.puts("   ✗ Certificate files don't exist, generating...")
-      ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host)
+      CertificateManager.get_certificate_for_domain(host)
     end
 
     # Create a test server socket
