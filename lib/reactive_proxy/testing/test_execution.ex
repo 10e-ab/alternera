@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :tenant_id,
         :test_id,
         :http_exchange_id,
+        :scenario_execution_id,
         :match_type,
         :matched_conditions,
         :execution_type,
@@ -229,6 +230,10 @@ defmodule ReactiveProxy.Testing.TestExecution do
 
     belongs_to :http_exchange, ReactiveProxy.Proxy.HttpExchange do
       description "The HTTP exchange this execution relates to"
+    end
+
+    belongs_to :scenario_execution, ReactiveProxy.Testing.ScenarioExecution do
+      description "The scenario execution this test execution was part of (if any)"
     end
   end
 

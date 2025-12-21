@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
   code_interface do
     domain ReactiveProxy.Testing
     define :create
+    define :update
     define :read
     define :destroy
     define :list_by_scenario, args: [:scenario_id]
@@ -62,6 +63,22 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       argument :limit, :integer, default: 100
       prepare build(sort: [inserted_at: :desc], limit: arg(:limit))
     end
+
+    update :update do
+      primary? true
+
+      accept [
+        :execution_result,
+        :completed_at,
+        :duration_ms,
+        :step_results,
+        :steps_total,
+        :steps_passed,
+        :steps_failed,
+        :steps_skipped,
+        :failure_reason
+      ]
+    end
   end
 
   policies do
@@ -97,7 +114,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
 
     attribute :execution_result, :atom do
       allow_nil? false
-      constraints one_of: [:success, :failure, :error, :partial_success, :cancelled]
+      constraints one_of: [:running, :success, :failure, :error, :partial_success, :cancelled]
       public? true
       description "Overall result of the scenario execution"
     end
@@ -191,6 +208,11 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
     belongs_to :scenario, ReactiveProxy.Testing.Scenario do
       allow_nil? false
       public? true
+    end
+
+    has_many :test_executions, ReactiveProxy.Testing.TestExecution do
+      public? true
+      description "Test executions that were triggered during this scenario execution"
     end
   end
 end

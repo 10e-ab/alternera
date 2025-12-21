@@ -8,9 +8,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
 
-  # Header names (we'll normalize to uppercase for comparison)
+  # Header name for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
-  @mock_header "REACTIVE-PROXY-MOCK-ID"
 
   @doc """
   Checks if a request has a test/mock header.
@@ -23,10 +22,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       |> Enum.map(fn {k, v} -> {String.upcase(k), v} end)
       |> Map.new()
 
-    # Check for test ID headers (both test and mock variants)
-    test_id =
-      Map.get(normalized_headers, @test_header) ||
-        Map.get(normalized_headers, @mock_header)
+    # Check for test ID header
+    test_id = Map.get(normalized_headers, @test_header)
 
     if test_id do
       {:test_id, test_id}

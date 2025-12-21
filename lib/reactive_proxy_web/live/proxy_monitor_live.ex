@@ -4883,14 +4883,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                 }
               }
 
-              # For mocks, add a default REACTIVE-PROXY-MOCK-ID header condition
+              # For mocks, add a default REACTIVE-PROXY-TEST-ID header condition
               base_conditions =
                 if test_type == :mock do
                   mock_id = Ash.UUID.generate()
 
                   Map.put(base_conditions, "2", %{
                     "type" => "header",
-                    "field" => "REACTIVE-PROXY-MOCK-ID",
+                    "field" => "REACTIVE-PROXY-TEST-ID",
                     "operator" => "equals",
                     "value" => mock_id
                   })

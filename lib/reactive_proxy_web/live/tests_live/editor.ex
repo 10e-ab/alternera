@@ -565,13 +565,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # Convert lists to maps for UI if needed
         conditions = list_to_map_for_ui(test.conditions)
 
-        # For new mocks, add default REACTIVE-PROXY-MOCK-ID header condition with generated UUID
+        # For new mocks, add default REACTIVE-PROXY-TEST-ID header condition with generated UUID
         conditions =
           if is_nil(Map.get(test, :id)) && test.type == :mock && map_size(conditions) == 0 do
             %{
               "item_0" => %{
                 "type" => "header",
-                "field" => "REACTIVE-PROXY-MOCK-ID",
+                "field" => "REACTIVE-PROXY-TEST-ID",
                 "operator" => "equals",
                 "value" => Ecto.UUID.generate()
               }

@@ -22,12 +22,14 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   Options:
   - :triggered_by - :manual (default) or :scheduled
   - :actor - the actor performing the operation (for Ash)
+  - :scenario_execution_id - ID of the scenario execution (if run as part of scenario)
 
   Returns {:ok, test_execution} on success, {:error, reason} on failure.
   """
   def execute(%Test{} = test, tenant_id, opts \\ []) do
     triggered_by = Keyword.get(opts, :triggered_by, :manual)
     actor = Keyword.get(opts, :actor)
+    scenario_execution_id = Keyword.get(opts, :scenario_execution_id)
     timeout = test.timeout_ms || @default_timeout
 
     Logger.info(
@@ -39,7 +41,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
     result =
       try do
-        execute_request(test, tenant_id, timeout)
+        execute_request(test, tenant_id, timeout, scenario_execution_id)
       catch
         kind, reason ->
           Logger.error("[ProbeExecutor] Request failed with #{kind}: #{inspect(reason)}")
@@ -66,6 +68,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     execution_attrs = %{
       tenant_id: tenant_id,
       test_id: test.id,
+      scenario_execution_id: scenario_execution_id,
       match_type: :conditions,
       matched_conditions: %{},
       execution_type: :probe,
@@ -85,6 +88,16 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         # Update the test's last execution info
         update_test_execution_status(test, execution_result, actor)
 
+        # Link any mock executions that happened during this probe to the scenario
+        if scenario_execution_id do
+          link_mock_executions_to_scenario(
+            tenant_id,
+            scenario_execution_id,
+            request_sent_at,
+            response_received_at
+          )
+        end
+
         # Broadcast execution result to LiveView
         Phoenix.PubSub.broadcast(
           ReactiveProxy.PubSub,
@@ -100,15 +113,57 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     end
   end
 
-  defp execute_request(test, tenant_id, timeout) do
+  # Link mock executions that happened during the probe window to the scenario execution
+  defp link_mock_executions_to_scenario(tenant_id, scenario_execution_id, start_time, end_time) do
+    import Ecto.Query
+
+    # Find mock test executions without a scenario_execution_id that happened during the probe
+    query =
+      from te in "test_executions",
+        where: te.tenant_id == ^tenant_id,
+        where: te.execution_type == "mock",
+        where: is_nil(te.scenario_execution_id),
+        where: te.inserted_at >= ^start_time,
+        where: te.inserted_at <= ^end_time,
+        select: te.id
+
+    case ReactiveProxy.Repo.all(query) do
+      [] ->
+        :ok
+
+      execution_ids ->
+        Logger.info(
+          "[ProbeExecutor] Linking #{length(execution_ids)} mock executions to scenario #{scenario_execution_id}"
+        )
+
+        from(te in "test_executions", where: te.id in ^execution_ids)
+        |> ReactiveProxy.Repo.update_all(set: [scenario_execution_id: scenario_execution_id])
+
+        :ok
+    end
+  rescue
+    error ->
+      Logger.error("[ProbeExecutor] Failed to link mock executions: #{inspect(error)}")
+      :ok
+  end
+
+  defp execute_request(test, tenant_id, timeout, scenario_execution_id) do
     url = test.target_url
     method = String.downcase(test.target_method || "GET") |> String.to_existing_atom()
 
     # Build headers with identification
-    headers =
+    base_headers =
       (test.request_headers || %{})
       |> Map.put("REACTIVE-PROXY-REQUEST-TEST-ID", test.id)
       |> Map.put("REACTIVE-PROXY-REQUEST-TEST-TENANT", tenant_id)
+
+    # Add scenario execution ID if present (to link mock executions)
+    headers =
+      if scenario_execution_id do
+        Map.put(base_headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID", scenario_execution_id)
+      else
+        base_headers
+      end
       |> Enum.map(fn {k, v} -> {to_string(k), to_string(v)} end)
 
     # Build request body

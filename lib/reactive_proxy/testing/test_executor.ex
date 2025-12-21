@@ -600,10 +600,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
          tenant_id
        ) do
     Task.start(fn ->
+      # Extract scenario_execution_id from headers if present (when triggered by scenario)
+      headers = request[:headers] || %{}
+      scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+
       execution_data = %{
         tenant_id: tenant_id,
         test_id: test.id,
         http_exchange_id: request[:id],
+        scenario_execution_id: scenario_execution_id,
         match_type: match_info.match_type,
         matched_conditions: match_info.matched_conditions,
         execution_type: test.type,
@@ -678,10 +683,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         _ -> "error"
       end
 
+    # Extract scenario_execution_id from headers if present (when triggered by scenario)
+    headers = request[:headers] || %{}
+    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+
     execution_data = %{
       tenant_id: tenant_id,
       test_id: test.id,
       http_exchange_id: request[:id],
+      scenario_execution_id: scenario_execution_id,
       match_type: :conditions,
       matched_conditions: %{},
       execution_type: :mock,

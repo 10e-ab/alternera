@@ -48,57 +48,85 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     # Sort steps by order
     steps = Enum.sort_by(scenario.steps, & &1["order"])
 
-    # Execute each step
-    {step_results, final_status} =
-      execute_steps(steps, tenant_id, actor, scenario.failure_mode, [], started_at)
-
-    # Calculate metrics
-    completed_at = DateTime.utc_now()
-    duration_ms = System.monotonic_time(:millisecond) - start_time
-
-    steps_passed = Enum.count(step_results, &(&1.result == :success))
-    steps_failed = Enum.count(step_results, &(&1.result in [:failure, :error]))
-    steps_skipped = Enum.count(step_results, &(&1.result == :skipped))
-
-    execution_result = determine_execution_result(final_status, steps_passed, steps_failed)
-
-    failure_reason =
-      case execution_result do
-        :success -> nil
-        :partial_success -> "Some steps failed but execution continued"
-        _ -> find_first_failure_reason(step_results)
-      end
-
-    # Create execution record
-    execution_attrs = %{
+    # Create execution record at START with :running status
+    # This gives us an ID to pass through to probe/mock executions
+    initial_attrs = %{
       tenant_id: tenant_id,
       scenario_id: scenario.id,
-      execution_result: execution_result,
+      execution_result: :running,
       triggered_by: triggered_by,
       started_at: started_at,
-      completed_at: completed_at,
-      duration_ms: duration_ms,
-      step_results: step_results,
-      steps_total: length(steps),
-      steps_passed: steps_passed,
-      steps_failed: steps_failed,
-      steps_skipped: steps_skipped,
-      failure_reason: failure_reason
+      steps_total: length(steps)
     }
 
-    case Ash.create(ScenarioExecution, execution_attrs, tenant: tenant_id, authorize?: false) do
+    case Ash.create(ScenarioExecution, initial_attrs, tenant: tenant_id, authorize?: false) do
       {:ok, execution} ->
-        Logger.info("[ScenarioExecutor] Scenario #{scenario.id} completed: #{execution_result}")
-        update_scenario_execution_status(scenario, execution_result, completed_at, actor)
+        # Execute steps, passing the scenario_execution_id
+        {step_results, final_status} =
+          execute_steps(
+            steps,
+            tenant_id,
+            actor,
+            scenario.failure_mode,
+            [],
+            started_at,
+            execution.id
+          )
 
-        # Broadcast execution result to LiveView
-        Phoenix.PubSub.broadcast(
-          ReactiveProxy.PubSub,
-          "tenant:#{tenant_id}:scenarios",
-          {:scenario_execution, execution.scenario_id, execution.execution_result}
-        )
+        # Calculate final metrics
+        completed_at = DateTime.utc_now()
+        duration_ms = System.monotonic_time(:millisecond) - start_time
 
-        {:ok, execution}
+        steps_passed = Enum.count(step_results, &(&1.result == :success))
+        steps_failed = Enum.count(step_results, &(&1.result in [:failure, :error]))
+        steps_skipped = Enum.count(step_results, &(&1.result == :skipped))
+
+        execution_result = determine_execution_result(final_status, steps_passed, steps_failed)
+
+        failure_reason =
+          case execution_result do
+            :success -> nil
+            :partial_success -> "Some steps failed but execution continued"
+            _ -> find_first_failure_reason(step_results)
+          end
+
+        # Update execution record with final results
+        update_attrs = %{
+          execution_result: execution_result,
+          completed_at: completed_at,
+          duration_ms: duration_ms,
+          step_results: step_results,
+          steps_passed: steps_passed,
+          steps_failed: steps_failed,
+          steps_skipped: steps_skipped,
+          failure_reason: failure_reason
+        }
+
+        case Ash.update(execution, update_attrs, tenant: tenant_id, authorize?: false) do
+          {:ok, updated_execution} ->
+            Logger.info(
+              "[ScenarioExecutor] Scenario #{scenario.id} completed: #{execution_result}"
+            )
+
+            update_scenario_execution_status(scenario, execution_result, completed_at, actor)
+
+            # Broadcast execution result to LiveView
+            Phoenix.PubSub.broadcast(
+              ReactiveProxy.PubSub,
+              "tenant:#{tenant_id}:scenarios",
+              {:scenario_execution, updated_execution.scenario_id,
+               updated_execution.execution_result}
+            )
+
+            {:ok, updated_execution}
+
+          {:error, error} ->
+            Logger.error(
+              "[ScenarioExecutor] Failed to update execution record: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
 
       {:error, error} ->
         Logger.error("[ScenarioExecutor] Failed to create execution record: #{inspect(error)}")
@@ -106,14 +134,23 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     end
   end
 
-  defp execute_steps(steps, tenant_id, actor, failure_mode, _enabled_mocks, scenario_started_at) do
+  defp execute_steps(
+         steps,
+         tenant_id,
+         actor,
+         failure_mode,
+         _enabled_mocks,
+         scenario_started_at,
+         scenario_execution_id
+       ) do
     initial_state = {[], :success}
 
     Enum.reduce_while(steps, initial_state, fn step, {results, status} ->
       step_start = DateTime.utc_now()
       step_start_mono = System.monotonic_time(:millisecond)
 
-      step_result = execute_step(step, tenant_id, actor, scenario_started_at)
+      step_result =
+        execute_step(step, tenant_id, actor, scenario_started_at, scenario_execution_id)
 
       step_end = DateTime.utc_now()
       step_duration = System.monotonic_time(:millisecond) - step_start_mono
@@ -172,7 +209,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          %{"step_type" => "enable_mock", "test_id" => test_id},
          tenant_id,
          actor,
-         _scenario_started_at
+         _scenario_started_at,
+         _scenario_execution_id
        ) do
     Logger.debug("[ScenarioExecutor] Enabling mock #{test_id}")
 
@@ -202,7 +240,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          %{"step_type" => "disable_mock", "test_id" => test_id},
          tenant_id,
          actor,
-         _scenario_started_at
+         _scenario_started_at,
+         _scenario_execution_id
        ) do
     Logger.debug("[ScenarioExecutor] Disabling mock #{test_id}")
 
@@ -232,11 +271,12 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          %{"step_type" => "run_request", "test_id" => test_id},
          tenant_id,
          actor,
-         _scenario_started_at
+         _scenario_started_at,
+         scenario_execution_id
        ) do
     Logger.debug("[ScenarioExecutor] Running request test #{test_id}")
 
-    case run_request_test(test_id, tenant_id, actor) do
+    case run_request_test(test_id, tenant_id, actor, scenario_execution_id) do
       {:ok, execution, test_info} ->
         # Extract response info from request_snapshot (which actually contains response data)
         snapshot = execution.request_snapshot || %{}
@@ -301,7 +341,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          %{"step_type" => "verify_assert", "test_id" => test_id} = step,
          tenant_id,
          _actor,
-         scenario_started_at
+         scenario_started_at,
+         _scenario_execution_id
        ) do
     Logger.debug("[ScenarioExecutor] Verifying assert #{test_id}")
 
@@ -332,7 +373,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          %{"step_type" => "wait_ms", "config" => %{"duration_ms" => duration}},
          _tenant_id,
          _actor,
-         _scenario_started_at
+         _scenario_started_at,
+         _scenario_execution_id
        )
        when is_integer(duration) and duration > 0 do
     Logger.debug("[ScenarioExecutor] Waiting #{duration}ms")
@@ -340,12 +382,18 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     %{result: :success, details: %{waited_ms: duration}, error_message: nil}
   end
 
-  defp execute_step(%{"step_type" => "wait_ms"} = step, _tenant_id, _actor, _scenario_started_at) do
+  defp execute_step(
+         %{"step_type" => "wait_ms"} = step,
+         _tenant_id,
+         _actor,
+         _scenario_started_at,
+         _scenario_execution_id
+       ) do
     Logger.error("[ScenarioExecutor] Invalid wait_ms step: #{inspect(step)}")
     %{result: :error, details: %{}, error_message: "Invalid duration_ms configuration"}
   end
 
-  defp execute_step(step, _tenant_id, _actor, _scenario_started_at) do
+  defp execute_step(step, _tenant_id, _actor, _scenario_started_at, _scenario_execution_id) do
     Logger.error("[ScenarioExecutor] Unknown step type: #{inspect(step)}")
     %{result: :error, details: %{}, error_message: "Unknown step type: #{step["step_type"]}"}
   end
@@ -398,7 +446,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     end
   end
 
-  defp run_request_test(test_id, tenant_id, actor) do
+  defp run_request_test(test_id, tenant_id, actor, scenario_execution_id) do
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
       {:ok, test} when test.type == :probe ->
         test_info = %{
@@ -410,7 +458,11 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
           query_params: test.query_params
         }
 
-        case ProbeExecutor.execute(test, tenant_id, triggered_by: :manual, actor: actor) do
+        case ProbeExecutor.execute(test, tenant_id,
+               triggered_by: :manual,
+               actor: actor,
+               scenario_execution_id: scenario_execution_id
+             ) do
           {:ok, execution} -> {:ok, execution, test_info}
           {:error, reason} -> {:error, reason}
         end
