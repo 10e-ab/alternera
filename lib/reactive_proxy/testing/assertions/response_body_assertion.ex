@@ -548,69 +548,67 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   # JSON Schema validation helpers
 
   defp validate_against_schema(json_data, schema) do
-    try do
-      Logger.debug("Validating JSON data against schema. Schema type: #{inspect(schema)}")
+    Logger.debug("Validating JSON data against schema. Schema type: #{inspect(schema)}")
 
-      # Remove unsupported $schema field if present
-      # JsonXema supports draft-04, draft-06, and draft-07
-      # If $schema is present and is draft 2019-09 or 2020-12, remove it
-      cleaned_schema =
-        case Map.get(schema, "$schema") do
-          nil ->
+    # Remove unsupported $schema field if present
+    # JsonXema supports draft-04, draft-06, and draft-07
+    # If $schema is present and is draft 2019-09 or 2020-12, remove it
+    cleaned_schema =
+      case Map.get(schema, "$schema") do
+        nil ->
+          schema
+
+        schema_uri when is_binary(schema_uri) ->
+          if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
+            Logger.debug(
+              "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
+            )
+
+            Map.delete(schema, "$schema")
+          else
             schema
+          end
 
-          schema_uri when is_binary(schema_uri) ->
-            if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
-              Logger.debug(
-                "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
-              )
+        _ ->
+          schema
+      end
 
-              Map.delete(schema, "$schema")
+    # Convert schema map to JSON Schema using JsonXema
+    # JsonXema.new returns a JsonXema struct, not a tuple
+    xema_schema = JsonXema.new(cleaned_schema)
+
+    # Validate the data against the schema
+    case JsonXema.validate(xema_schema, json_data) do
+      :ok ->
+        {:ok, :valid}
+
+      {:error, errors} ->
+        {:error, :schema_validation_failed, errors}
+    end
+  rescue
+    e ->
+      Logger.error("JSON Schema validation exception: #{inspect(e)}")
+      Logger.error("Schema was: #{inspect(schema)}")
+      Logger.error("JSON data was: #{inspect(json_data)}")
+      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+
+      # Provide a more helpful error message for common issues
+      error_msg =
+        case e do
+          %JsonXema.SchemaError{message: msg} ->
+            msg_str = if is_binary(msg), do: msg, else: inspect(msg)
+
+            if String.contains?(msg_str, "$schema") do
+              "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07. Please remove the $schema field or use a supported draft version."
             else
-              schema
+              "Schema error: #{msg_str}"
             end
 
           _ ->
-            schema
+            "Schema validation error: #{inspect(e)}"
         end
 
-      # Convert schema map to JSON Schema using JsonXema
-      # JsonXema.new returns a JsonXema struct, not a tuple
-      xema_schema = JsonXema.new(cleaned_schema)
-
-      # Validate the data against the schema
-      case JsonXema.validate(xema_schema, json_data) do
-        :ok ->
-          {:ok, :valid}
-
-        {:error, errors} ->
-          {:error, :schema_validation_failed, errors}
-      end
-    rescue
-      e ->
-        Logger.error("JSON Schema validation exception: #{inspect(e)}")
-        Logger.error("Schema was: #{inspect(schema)}")
-        Logger.error("JSON data was: #{inspect(json_data)}")
-        Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
-
-        # Provide a more helpful error message for common issues
-        error_msg =
-          case e do
-            %JsonXema.SchemaError{message: msg} ->
-              msg_str = if is_binary(msg), do: msg, else: inspect(msg)
-
-              if String.contains?(msg_str, "$schema") do
-                "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07. Please remove the $schema field or use a supported draft version."
-              else
-                "Schema error: #{msg_str}"
-              end
-
-            _ ->
-              "Schema validation error: #{inspect(e)}"
-          end
-
-        {:error, error_msg}
-    end
+      {:error, error_msg}
   end
 
   defp format_schema_errors(errors) when is_list(errors) do

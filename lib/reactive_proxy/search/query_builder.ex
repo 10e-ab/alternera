@@ -22,31 +22,29 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   def build_query(base_query, query_structure) when is_map(query_structure) do
-    try do
-      Logger.debug(
-        "[QueryBuilder] Starting build_query with structure: #{inspect(query_structure)}"
-      )
+    Logger.debug(
+      "[QueryBuilder] Starting build_query with structure: #{inspect(query_structure)}"
+    )
 
-      case validate_query(query_structure) do
-        {:ok, :valid} ->
-          Logger.debug("[QueryBuilder] Query structure validated")
-          # Ensure we have an Ash.Query struct
-          query = ensure_query(base_query)
-          Logger.debug("[QueryBuilder] Base query created, applying conditions...")
-          # Apply conditions sequentially based on combinator
-          query = apply_conditions(query, query_structure)
-          Logger.debug("[QueryBuilder] Conditions applied, returning query")
-          {:ok, query}
+    case validate_query(query_structure) do
+      {:ok, :valid} ->
+        Logger.debug("[QueryBuilder] Query structure validated")
+        # Ensure we have an Ash.Query struct
+        query = ensure_query(base_query)
+        Logger.debug("[QueryBuilder] Base query created, applying conditions...")
+        # Apply conditions sequentially based on combinator
+        query = apply_conditions(query, query_structure)
+        Logger.debug("[QueryBuilder] Conditions applied, returning query")
+        {:ok, query}
 
-        {:error, errors} ->
-          Logger.error("[QueryBuilder] Validation failed: #{inspect(errors)}")
-          {:error, "Validation failed: #{inspect(errors)}"}
-      end
-    rescue
-      e ->
-        Logger.error("Failed to build query: #{inspect(e)}")
-        {:error, "Failed to build query: #{Exception.message(e)}"}
+      {:error, errors} ->
+        Logger.error("[QueryBuilder] Validation failed: #{inspect(errors)}")
+        {:error, "Validation failed: #{inspect(errors)}"}
     end
+  rescue
+    e ->
+      Logger.error("Failed to build query: #{inspect(e)}")
+      {:error, "Failed to build query: #{Exception.message(e)}"}
   end
 
   # Helper to ensure we have an Ash.Query struct

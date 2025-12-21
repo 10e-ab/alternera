@@ -1107,20 +1107,18 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp parse_xml_body(body) when is_binary(body) do
     # SweetXml.parse can throw or exit on invalid XML
-    try do
-      import SweetXml, only: [parse: 1]
-      doc = parse(body)
-      {:ok, doc}
-    rescue
-      error ->
-        {:error, "XML parse error: #{inspect(error)}"}
-    catch
-      :exit, reason ->
-        {:error, "XML parse error: #{inspect(reason)}"}
+    import SweetXml, only: [parse: 1]
+    doc = parse(body)
+    {:ok, doc}
+  rescue
+    error ->
+      {:error, "XML parse error: #{inspect(error)}"}
+  catch
+    :exit, reason ->
+      {:error, "XML parse error: #{inspect(reason)}"}
 
-      :throw, reason ->
-        {:error, "XML parse error: #{inspect(reason)}"}
-    end
+    :throw, reason ->
+      {:error, "XML parse error: #{inspect(reason)}"}
   end
 
   defp parse_xml_body(_body) do
@@ -1252,13 +1250,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   # Serialize an XML element to a string for comparison
   defp serialize_xml_element({:xmlElement, _, _, _, _, _, _, _, _, _, _, _} = element) do
-    try do
-      [element]
-      |> :xmerl.export_simple(:xmerl_xml)
-      |> IO.iodata_to_binary()
-    rescue
-      _error -> nil
-    end
+    [element]
+    |> :xmerl.export_simple(:xmerl_xml)
+    |> IO.iodata_to_binary()
+  rescue
+    _error -> nil
   end
 
   defp serialize_xml_element(_), do: nil

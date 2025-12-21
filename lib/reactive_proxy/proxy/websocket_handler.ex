@@ -534,12 +534,10 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
   defp parse_frame_simple(data) do
     # Simple frame parsing implementation for basic frames
-    try do
-      <<_fin::1, _rsv::3, _opcode::4, _rest::binary>> = data
-      {:ok, {:text, data}, <<>>}
-    rescue
-      _ -> {:error, :invalid_frame}
-    end
+    <<_fin::1, _rsv::3, _opcode::4, _rest::binary>> = data
+    {:ok, {:text, data}, <<>>}
+  rescue
+    _ -> {:error, :invalid_frame}
   end
 
   defp frame_to_message(frame) do

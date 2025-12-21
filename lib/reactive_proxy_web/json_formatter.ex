@@ -20,20 +20,18 @@ defmodule ReactiveProxyWeb.JsonFormatter do
       :error
   """
   def prettify_json(content) when is_binary(content) do
-    try do
-      case Jason.decode(content) do
-        {:ok, json} ->
-          case Jason.encode(json, pretty: true) do
-            {:ok, prettified} -> {:ok, prettified}
-            {:error, _} -> :error
-          end
+    case Jason.decode(content) do
+      {:ok, json} ->
+        case Jason.encode(json, pretty: true) do
+          {:ok, prettified} -> {:ok, prettified}
+          {:error, _} -> :error
+        end
 
-        {:error, _} ->
-          :error
-      end
-    rescue
-      _ -> :error
+      {:error, _} ->
+        :error
     end
+  rescue
+    _ -> :error
   end
 
   def prettify_json(_), do: :error
@@ -98,26 +96,24 @@ defmodule ReactiveProxyWeb.JsonFormatter do
   def prettify_json_with_nested(content, expand_nested \\ false)
 
   def prettify_json_with_nested(content, expand_nested) when is_binary(content) do
-    try do
-      case Jason.decode(content) do
-        {:ok, json} ->
-          # Optionally expand nested JSON strings
-          processed_json = if expand_nested, do: expand_nested_json(json), else: json
+    case Jason.decode(content) do
+      {:ok, json} ->
+        # Optionally expand nested JSON strings
+        processed_json = if expand_nested, do: expand_nested_json(json), else: json
 
-          case Jason.encode(processed_json, pretty: true) do
-            {:ok, prettified} ->
-              {:ok, prettified}
+        case Jason.encode(processed_json, pretty: true) do
+          {:ok, prettified} ->
+            {:ok, prettified}
 
-            {:error, _} ->
-              :error
-          end
+          {:error, _} ->
+            :error
+        end
 
-        {:error, _} ->
-          :error
-      end
-    rescue
-      _ -> :error
+      {:error, _} ->
+        :error
     end
+  rescue
+    _ -> :error
   end
 
   def prettify_json_with_nested(_, _), do: :error

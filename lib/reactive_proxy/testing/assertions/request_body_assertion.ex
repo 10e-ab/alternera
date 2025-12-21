@@ -264,73 +264,71 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
 
   # Validate body against JSON Schema
   defp validate_against_schema(body, schema) do
-    try do
-      case Jason.decode(body) do
-        {:ok, json_body} ->
-          # Remove unsupported $schema field if present
-          # JsonXema supports draft-04, draft-06, and draft-07
-          cleaned_schema =
-            case Map.get(schema, "$schema") do
-              nil ->
-                schema
+    case Jason.decode(body) do
+      {:ok, json_body} ->
+        # Remove unsupported $schema field if present
+        # JsonXema supports draft-04, draft-06, and draft-07
+        cleaned_schema =
+          case Map.get(schema, "$schema") do
+            nil ->
+              schema
 
-              schema_uri when is_binary(schema_uri) ->
-                if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
-                  Logger.debug(
-                    "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
-                  )
+            schema_uri when is_binary(schema_uri) ->
+              if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
+                Logger.debug(
+                  "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
+                )
 
-                  Map.delete(schema, "$schema")
-                else
-                  schema
-                end
-
-              _ ->
-                schema
-            end
-
-          # Create JsonXema schema struct
-          xema_schema = JsonXema.new(cleaned_schema)
-
-          # Validate the data against the schema
-          case JsonXema.validate(xema_schema, json_body) do
-            :ok ->
-              {:ok, "Request body validates against JSON Schema"}
-
-            {:error, errors} ->
-              error_messages = format_schema_errors(errors)
-              {:error, "Schema validation failed: #{error_messages}"}
-          end
-
-        {:error, %Jason.DecodeError{}} ->
-          {:error, "Request body is not valid JSON"}
-
-        {:error, reason} ->
-          {:error, "JSON parsing error: #{inspect(reason)}"}
-      end
-    rescue
-      e ->
-        Logger.error("JSON Schema validation exception: #{inspect(e)}")
-        Logger.error("Schema was: #{inspect(schema)}")
-        Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
-
-        error_msg =
-          case e do
-            %JsonXema.SchemaError{message: msg} ->
-              msg_str = if is_binary(msg), do: msg, else: inspect(msg)
-
-              if String.contains?(msg_str, "$schema") do
-                "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07."
+                Map.delete(schema, "$schema")
               else
-                "Schema error: #{msg_str}"
+                schema
               end
 
             _ ->
-              "Schema validation error: #{Exception.message(e)}"
+              schema
           end
 
-        {:error, error_msg}
+        # Create JsonXema schema struct
+        xema_schema = JsonXema.new(cleaned_schema)
+
+        # Validate the data against the schema
+        case JsonXema.validate(xema_schema, json_body) do
+          :ok ->
+            {:ok, "Request body validates against JSON Schema"}
+
+          {:error, errors} ->
+            error_messages = format_schema_errors(errors)
+            {:error, "Schema validation failed: #{error_messages}"}
+        end
+
+      {:error, %Jason.DecodeError{}} ->
+        {:error, "Request body is not valid JSON"}
+
+      {:error, reason} ->
+        {:error, "JSON parsing error: #{inspect(reason)}"}
     end
+  rescue
+    e ->
+      Logger.error("JSON Schema validation exception: #{inspect(e)}")
+      Logger.error("Schema was: #{inspect(schema)}")
+      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+
+      error_msg =
+        case e do
+          %JsonXema.SchemaError{message: msg} ->
+            msg_str = if is_binary(msg), do: msg, else: inspect(msg)
+
+            if String.contains?(msg_str, "$schema") do
+              "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07."
+            else
+              "Schema error: #{msg_str}"
+            end
+
+          _ ->
+            "Schema validation error: #{Exception.message(e)}"
+        end
+
+      {:error, error_msg}
   end
 
   # Format schema validation errors into human-readable messages

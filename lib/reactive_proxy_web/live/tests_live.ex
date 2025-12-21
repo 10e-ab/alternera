@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
 
   @page_size 20
   @tabs [
@@ -68,6 +69,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:skipped_headers, MapSet.new())
       |> assign(:sort_field, :priority)
       |> assign(:sort_direction, :asc)
+      |> assign(:selected_execution, nil)
       |> assign(:active_tab, "mocks")
       |> assign(:tabs, @tabs)
       |> assign(:url_params, %{})
@@ -521,51 +523,49 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    try do
-      alias ReactiveProxy.Testing.TestUpdateCandidate
-      alias ReactiveProxy.Proxy.HttpExchange
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+    alias ReactiveProxy.Proxy.HttpExchange
 
-      # Load the candidate with all diff data
-      candidate =
-        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+    # Load the candidate with all diff data
+    candidate =
+      Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
 
-      # Load the test
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+    # Load the test
+    test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
-      # Load the exchange to get the new status code (if status code changed)
-      candidate =
-        if candidate.status_code_changed do
-          case Ash.get(HttpExchange, candidate.exchange_id, tenant: tenant_id, authorize?: false) do
-            {:ok, exchange} ->
-              # Add computed status code values to candidate map
-              candidate
-              |> Map.put(:status_code_old, test.status_code)
-              |> Map.put(:status_code_new, exchange.status_code)
+    # Load the exchange to get the new status code (if status code changed)
+    candidate =
+      if candidate.status_code_changed do
+        case Ash.get(HttpExchange, candidate.exchange_id, tenant: tenant_id, authorize?: false) do
+          {:ok, exchange} ->
+            # Add computed status code values to candidate map
+            candidate
+            |> Map.put(:status_code_old, test.status_code)
+            |> Map.put(:status_code_new, exchange.status_code)
 
-            {:error, _} ->
-              # Exchange not found, just show "Changed" without values
-              candidate
-              |> Map.put(:status_code_old, test.status_code)
-              |> Map.put(:status_code_new, nil)
-          end
-        else
-          candidate
+          {:error, _} ->
+            # Exchange not found, just show "Changed" without values
+            candidate
+            |> Map.put(:status_code_old, test.status_code)
+            |> Map.put(:status_code_new, nil)
         end
+      else
+        candidate
+      end
 
-      socket =
-        socket
-        |> assign(:show_diff_modal, true)
-        |> assign(:diff_candidate, candidate)
-        |> assign(:diff_test, test)
-        |> assign(:skipped_headers, MapSet.new())
+    socket =
+      socket
+      |> assign(:show_diff_modal, true)
+      |> assign(:diff_candidate, candidate)
+      |> assign(:diff_test, test)
+      |> assign(:skipped_headers, MapSet.new())
 
+    {:noreply, socket}
+  rescue
+    error ->
+      Logger.error("Failed to load diff data: #{inspect(error)}")
+      socket = notify_error(socket, "Failed to load diff data")
       {:noreply, socket}
-    rescue
-      error ->
-        Logger.error("Failed to load diff data: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to load diff data")
-        {:noreply, socket}
-    end
   end
 
   def handle_event("close_diff_modal", _, socket) do
@@ -1290,6 +1290,28 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
+  def handle_event("show_execution_details", %{"execution-id" => execution_id}, socket) do
+    Logger.debug("[Tests] show_execution_details: execution_id=#{execution_id}")
+
+    # Find the execution in test_executions
+    execution =
+      socket.assigns.test_executions
+      |> Map.values()
+      |> List.flatten()
+      |> Enum.find(&(&1.id == execution_id))
+
+    if execution do
+      {:noreply, assign(socket, :selected_execution, execution)}
+    else
+      Logger.warning("[Tests] Execution not found: #{execution_id}")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_execution_details", _params, socket) do
+    {:noreply, assign(socket, :selected_execution, nil)}
+  end
+
   def handle_event("stop_propagation", _params, socket) do
     {:noreply, socket}
   end
@@ -1869,6 +1891,59 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def format_condition(_), do: "Invalid condition"
+
+  @doc """
+  Formats match type for display.
+  """
+  def format_match_type(:header), do: "Header Match"
+  def format_match_type(:conditions), do: "Conditions Match"
+  def format_match_type(_), do: "Unknown"
+
+  @doc """
+  Prettifies body content for display based on content type.
+  """
+  def prettify_body(content, headers \\ nil)
+  def prettify_body(nil, _), do: nil
+  def prettify_body("", _), do: ""
+
+  def prettify_body(content, headers) when is_binary(content) do
+    content_type = get_content_type(headers) || ""
+
+    cond do
+      JsonFormatter.json_content?(content_type, content) ->
+        case JsonFormatter.prettify_json(content) do
+          {:ok, prettified} -> prettified
+          _ -> content
+        end
+
+      XmlFormatter.xml_content?(content_type, content) ->
+        case XmlFormatter.prettify_xml(content) do
+          {:ok, prettified} -> prettified
+          _ -> content
+        end
+
+      true ->
+        content
+    end
+  end
+
+  def prettify_body(content, _), do: content
+
+  @doc """
+  Extracts content-type from headers map.
+  """
+  def get_content_type(nil), do: nil
+
+  def get_content_type(headers) when is_map(headers) do
+    headers
+    |> Enum.find(fn {k, _v} -> String.downcase(to_string(k)) == "content-type" end)
+    |> case do
+      {_, v} -> v
+      nil -> nil
+    end
+  end
+
+  def get_content_type(_), do: nil
 
   # Get the return path from socket assigns, defaulting to /tests
   defp get_return_path(socket) do

@@ -254,11 +254,9 @@ defmodule ReactiveProxy.DataMasker do
   defp apply_regex_pattern_with_empty_replacement(body, _pattern), do: body
 
   defp compile_regex_pattern(pattern) when is_binary(pattern) do
-    try do
-      {:ok, Regex.compile!(pattern)}
-    rescue
-      _error -> {:error, :invalid_regex}
-    end
+    {:ok, Regex.compile!(pattern)}
+  rescue
+    _error -> {:error, :invalid_regex}
   end
 
   @doc """

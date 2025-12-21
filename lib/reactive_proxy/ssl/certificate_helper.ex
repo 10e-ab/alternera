@@ -390,35 +390,33 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   defp parse_openssl_date(date_str) do
     # Parse format like "Jan  1 00:00:00 2024 GMT"
     # This is simplified - you might want to use a proper date parsing library
-    try do
-      [month_str, day, time, year, _tz] = String.split(date_str, " ", trim: true)
+    [month_str, day, time, year, _tz] = String.split(date_str, " ", trim: true)
 
-      month =
-        case month_str do
-          "Jan" -> 1
-          "Feb" -> 2
-          "Mar" -> 3
-          "Apr" -> 4
-          "May" -> 5
-          "Jun" -> 6
-          "Jul" -> 7
-          "Aug" -> 8
-          "Sep" -> 9
-          "Oct" -> 10
-          "Nov" -> 11
-          "Dec" -> 12
-        end
+    month =
+      case month_str do
+        "Jan" -> 1
+        "Feb" -> 2
+        "Mar" -> 3
+        "Apr" -> 4
+        "May" -> 5
+        "Jun" -> 6
+        "Jul" -> 7
+        "Aug" -> 8
+        "Sep" -> 9
+        "Oct" -> 10
+        "Nov" -> 11
+        "Dec" -> 12
+      end
 
-      [hour, minute, second] = String.split(time, ":")
+    [hour, minute, second] = String.split(time, ":")
 
-      DateTime.new!(
-        Date.new!(String.to_integer(year), month, String.to_integer(day)),
-        Time.new!(String.to_integer(hour), String.to_integer(minute), String.to_integer(second))
-      )
-      |> then(&{:ok, &1})
-    rescue
-      _ -> {:error, "Invalid date format"}
-    end
+    DateTime.new!(
+      Date.new!(String.to_integer(year), month, String.to_integer(day)),
+      Time.new!(String.to_integer(hour), String.to_integer(minute), String.to_integer(second))
+    )
+    |> then(&{:ok, &1})
+  rescue
+    _ -> {:error, "Invalid date format"}
   end
 
   defp parse_fingerprint(output) do

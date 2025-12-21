@@ -8248,119 +8248,117 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp do_load_websocket_messages(socket, filters, current_user, tenant_id) do
-    try do
-      # Get pagination parameters
-      page = socket.assigns[:ws_messages_page] || 1
-      per_page = socket.assigns[:ws_messages_per_page] || 20
+    # Get pagination parameters
+    page = socket.assigns[:ws_messages_page] || 1
+    per_page = socket.assigns[:ws_messages_per_page] || 20
 
-      # Get time range from filters to limit sessions (handle custom date range)
-      {cutoff, time_range_desc} =
-        case filters["time_range"] do
-          "custom" ->
-            # Use custom date range from filters or socket assigns
-            date_from = filters["date_from"] || socket.assigns[:date_from]
-            date_to = filters["date_to"] || socket.assigns[:date_to]
+    # Get time range from filters to limit sessions (handle custom date range)
+    {cutoff, time_range_desc} =
+      case filters["time_range"] do
+        "custom" ->
+          # Use custom date range from filters or socket assigns
+          date_from = filters["date_from"] || socket.assigns[:date_from]
+          date_to = filters["date_to"] || socket.assigns[:date_to]
 
-            {from_date, _to_date} =
-              calculate_date_range(
-                :custom,
-                date_from,
-                date_to,
-                socket.assigns[:timezone] || "UTC"
-              )
-
-            {from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second), "custom"}
-
-          time_range when is_binary(time_range) and time_range != "" ->
-            minutes = String.to_integer(time_range)
-            {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes"}
-
-          _ ->
-            minutes = socket.assigns[:time_range] || 1440
-
-            if is_integer(minutes) do
-              {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes"}
-            else
-              {DateTime.add(DateTime.utc_now(), -1440 * 60, :second), "1440 minutes (default)"}
-            end
-        end
-
-      # Get timezone for date filtering
-      timezone = socket.assigns[:timezone] || "UTC"
-
-      # Build base query using JOIN instead of IN clause with session IDs
-      # Filter messages by joining with sessions table and applying time range filter there
-      count_query =
-        ReactiveProxy.Proxy.WebSocketMessage
-        |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
-
-      # Apply message filters to count query
-      count_query = apply_ws_message_filters(count_query, filters, timezone)
-
-      # Get total count
-      total_count =
-        Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
-
-      Logger.info(
-        "[WS Messages] Found #{total_count} messages for tenant #{tenant_id} within last #{time_range_desc}"
-      )
-
-      # If no messages, return empty result
-      if total_count == 0 do
-        Logger.warning("[WS Messages] No messages found for tenant, returning empty")
-
-        socket
-        |> assign(:ws_messages_total_count, 0)
-        |> assign(:ws_messages_displayed_count, 0)
-        |> stream(:ws_messages_stream, [], reset: true)
-      else
-        # Calculate offset for pagination
-        offset = (page - 1) * per_page
-
-        # Build paginated query with JOIN
-        query =
-          ReactiveProxy.Proxy.WebSocketMessage
-          |> Ash.Query.sort(timestamp: :desc)
-          |> Ash.Query.limit(per_page)
-          |> Ash.Query.offset(offset)
-          |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
-          |> Ash.Query.load(:session)
-
-        # Apply message filters
-        query = apply_ws_message_filters(query, filters, timezone)
-
-        Logger.info(
-          "[WS Messages] Executing query with filters: #{inspect(filters)}, page: #{page}, per_page: #{per_page}"
-        )
-
-        # Execute query
-        case Ash.read(query, actor: current_user, authorize?: false, tenant: tenant_id) do
-          {:ok, messages} ->
-            Logger.info(
-              "[WS Messages] Loaded #{length(messages)} messages (page #{page} of #{ceil(total_count / per_page)})"
+          {from_date, _to_date} =
+            calculate_date_range(
+              :custom,
+              date_from,
+              date_to,
+              socket.assigns[:timezone] || "UTC"
             )
 
-            # Add expanded flag to each message
-            messages_with_state =
-              Enum.map(messages, fn msg ->
-                Map.put(msg, :expanded, false)
-              end)
+          {from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second), "custom"}
 
-            socket
-            |> assign(:ws_messages_total_count, total_count)
-            |> assign(:ws_messages_displayed_count, length(messages))
-            |> stream(:ws_messages_stream, messages_with_state, reset: true)
+        time_range when is_binary(time_range) and time_range != "" ->
+          minutes = String.to_integer(time_range)
+          {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes"}
 
-          {:error, error} ->
-            Logger.error("Failed to load WebSocket messages: #{inspect(error)}")
-            socket
-        end
+        _ ->
+          minutes = socket.assigns[:time_range] || 1440
+
+          if is_integer(minutes) do
+            {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes"}
+          else
+            {DateTime.add(DateTime.utc_now(), -1440 * 60, :second), "1440 minutes (default)"}
+          end
       end
-    rescue
-      e ->
-        Logger.error("Failed to load WebSocket messages: #{inspect(e)}")
-        socket
+
+    # Get timezone for date filtering
+    timezone = socket.assigns[:timezone] || "UTC"
+
+    # Build base query using JOIN instead of IN clause with session IDs
+    # Filter messages by joining with sessions table and applying time range filter there
+    count_query =
+      ReactiveProxy.Proxy.WebSocketMessage
+      |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+
+    # Apply message filters to count query
+    count_query = apply_ws_message_filters(count_query, filters, timezone)
+
+    # Get total count
+    total_count =
+      Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
+
+    Logger.info(
+      "[WS Messages] Found #{total_count} messages for tenant #{tenant_id} within last #{time_range_desc}"
+    )
+
+    # If no messages, return empty result
+    if total_count == 0 do
+      Logger.warning("[WS Messages] No messages found for tenant, returning empty")
+
+      socket
+      |> assign(:ws_messages_total_count, 0)
+      |> assign(:ws_messages_displayed_count, 0)
+      |> stream(:ws_messages_stream, [], reset: true)
+    else
+      # Calculate offset for pagination
+      offset = (page - 1) * per_page
+
+      # Build paginated query with JOIN
+      query =
+        ReactiveProxy.Proxy.WebSocketMessage
+        |> Ash.Query.sort(timestamp: :desc)
+        |> Ash.Query.limit(per_page)
+        |> Ash.Query.offset(offset)
+        |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+        |> Ash.Query.load(:session)
+
+      # Apply message filters
+      query = apply_ws_message_filters(query, filters, timezone)
+
+      Logger.info(
+        "[WS Messages] Executing query with filters: #{inspect(filters)}, page: #{page}, per_page: #{per_page}"
+      )
+
+      # Execute query
+      case Ash.read(query, actor: current_user, authorize?: false, tenant: tenant_id) do
+        {:ok, messages} ->
+          Logger.info(
+            "[WS Messages] Loaded #{length(messages)} messages (page #{page} of #{ceil(total_count / per_page)})"
+          )
+
+          # Add expanded flag to each message
+          messages_with_state =
+            Enum.map(messages, fn msg ->
+              Map.put(msg, :expanded, false)
+            end)
+
+          socket
+          |> assign(:ws_messages_total_count, total_count)
+          |> assign(:ws_messages_displayed_count, length(messages))
+          |> stream(:ws_messages_stream, messages_with_state, reset: true)
+
+        {:error, error} ->
+          Logger.error("Failed to load WebSocket messages: #{inspect(error)}")
+          socket
+      end
     end
+  rescue
+    e ->
+      Logger.error("Failed to load WebSocket messages: #{inspect(e)}")
+      socket
   end
 
   # Apply filters to WebSocket message query

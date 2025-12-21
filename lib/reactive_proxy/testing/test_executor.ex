@@ -620,48 +620,46 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # Create a TestExecution record for mock tests with request assertions
   defp create_mock_test_execution(test, request, tenant_id, assertion_results, status) do
-    try do
-      # Convert status atom to string
-      execution_result =
-        case status do
-          :success -> "success"
-          :failed -> "failure"
-          :failure -> "failure"
-          :error -> "error"
-          _ -> "error"
-        end
+    # Convert status atom to string
+    execution_result =
+      case status do
+        :success -> "success"
+        :failed -> "failure"
+        :failure -> "failure"
+        :error -> "error"
+        _ -> "error"
+      end
 
-      execution_data = %{
-        tenant_id: tenant_id,
-        test_id: test.id,
-        http_exchange_id: request[:id],
-        match_type: :conditions,
-        matched_conditions: %{},
-        execution_type: :mock,
-        execution_result: execution_result,
-        assertion_results: format_assertion_results(assertion_results),
-        matching_duration_ms: 0,
-        execution_duration_ms: 0,
-        request_snapshot: build_request_snapshot(request)
-      }
+    execution_data = %{
+      tenant_id: tenant_id,
+      test_id: test.id,
+      http_exchange_id: request[:id],
+      match_type: :conditions,
+      matched_conditions: %{},
+      execution_type: :mock,
+      execution_result: execution_result,
+      assertion_results: format_assertion_results(assertion_results),
+      matching_duration_ms: 0,
+      execution_duration_ms: 0,
+      request_snapshot: build_request_snapshot(request)
+    }
 
-      execution =
-        TestExecution.create!(execution_data,
-          actor: :system,
-          authorize?: false,
-          tenant: tenant_id
-        )
-
-      Logger.debug(
-        "[TestExecutor] Created mock test execution: #{execution.id} with #{length(assertion_results)} assertion results"
+    execution =
+      TestExecution.create!(execution_data,
+        actor: :system,
+        authorize?: false,
+        tenant: tenant_id
       )
 
-      execution.id
-    rescue
-      error ->
-        Logger.error("[TestExecutor] Failed to create mock test execution: #{inspect(error)}")
-        nil
-    end
+    Logger.debug(
+      "[TestExecutor] Created mock test execution: #{execution.id} with #{length(assertion_results)} assertion results"
+    )
+
+    execution.id
+  rescue
+    error ->
+      Logger.error("[TestExecutor] Failed to create mock test execution: #{inspect(error)}")
+      nil
   end
 
   # Format assertion results for storage

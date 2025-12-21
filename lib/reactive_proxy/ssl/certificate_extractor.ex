@@ -26,23 +26,21 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
       }}
   """
   def extract_from_pem(pem_data) when is_binary(pem_data) do
-    try do
-      # Decode PEM to DER
-      case :public_key.pem_decode(pem_data) do
-        [{:Certificate, cert_der, :not_encrypted}] ->
-          parse_certificate(cert_der)
+    # Decode PEM to DER
+    case :public_key.pem_decode(pem_data) do
+      [{:Certificate, cert_der, :not_encrypted}] ->
+        parse_certificate(cert_der)
 
-        [] ->
-          {:error, "No certificate found in PEM data"}
+      [] ->
+        {:error, "No certificate found in PEM data"}
 
-        _ ->
-          {:error, "Invalid PEM format"}
-      end
-    rescue
-      error ->
-        Logger.error("Failed to decode PEM certificate: #{inspect(error)}")
-        {:error, "Failed to decode PEM certificate"}
+      _ ->
+        {:error, "Invalid PEM format"}
     end
+  rescue
+    error ->
+      Logger.error("Failed to decode PEM certificate: #{inspect(error)}")
+      {:error, "Failed to decode PEM certificate"}
   end
 
   @doc """
@@ -108,42 +106,40 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
 
   # Parse DER certificate and extract information
   defp parse_certificate(cert_der) do
-    try do
-      cert = :public_key.pkix_decode_cert(cert_der, :otp)
-      pem = :public_key.pem_encode([{:Certificate, cert_der, :not_encrypted}])
+    cert = :public_key.pkix_decode_cert(cert_der, :otp)
+    pem = :public_key.pem_encode([{:Certificate, cert_der, :not_encrypted}])
 
-      tbs_cert = elem(cert, 1)
-      issuer = extract_issuer(tbs_cert)
-      validity = elem(tbs_cert, 5)
-      subject = extract_subject(tbs_cert)
-      {valid_from, valid_until} = extract_validity(validity)
+    tbs_cert = elem(cert, 1)
+    issuer = extract_issuer(tbs_cert)
+    validity = elem(tbs_cert, 5)
+    subject = extract_subject(tbs_cert)
+    {valid_from, valid_until} = extract_validity(validity)
 
-      # Extract serial number
-      serial_number = elem(tbs_cert, 2) |> Integer.to_string()
+    # Extract serial number
+    serial_number = elem(tbs_cert, 2) |> Integer.to_string()
 
-      # Calculate SHA256 fingerprint
-      fingerprint = :crypto.hash(:sha256, cert_der) |> Base.encode16(case: :lower)
+    # Calculate SHA256 fingerprint
+    fingerprint = :crypto.hash(:sha256, cert_der) |> Base.encode16(case: :lower)
 
-      # Extract public key information
-      public_key_info = elem(tbs_cert, 7)
-      {key_type, key_size} = extract_key_info(public_key_info)
+    # Extract public key information
+    public_key_info = elem(tbs_cert, 7)
+    {key_type, key_size} = extract_key_info(public_key_info)
 
-      {:ok,
-       %{
-         pem: pem,
-         subject: subject,
-         issuer: issuer,
-         valid_from: valid_from,
-         valid_until: valid_until,
-         serial_number: serial_number,
-         fingerprint_sha256: fingerprint,
-         key_type: key_type,
-         key_size: key_size
-       }}
-    rescue
-      error ->
-        {:error, error}
-    end
+    {:ok,
+     %{
+       pem: pem,
+       subject: subject,
+       issuer: issuer,
+       valid_from: valid_from,
+       valid_until: valid_until,
+       serial_number: serial_number,
+       fingerprint_sha256: fingerprint,
+       key_type: key_type,
+       key_size: key_size
+     }}
+  rescue
+    error ->
+      {:error, error}
   end
 
   # Extract public key type and size

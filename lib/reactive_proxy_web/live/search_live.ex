@@ -241,37 +241,35 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def handle_event("search", _params, socket) do
-    try do
-      Logger.info("[Search] Search triggered, mode: #{socket.assigns.search_mode}")
+    Logger.info("[Search] Search triggered, mode: #{socket.assigns.search_mode}")
 
-      filters = socket.assigns.filters
-      # Use url_params to preserve non-search params like tab and search_tab
-      url_params = Map.put(socket.assigns.url_params, "search_tab", socket.assigns.search_mode)
-      path = build_uri_with_all_params("/search", url_params, filters)
+    filters = socket.assigns.filters
+    # Use url_params to preserve non-search params like tab and search_tab
+    url_params = Map.put(socket.assigns.url_params, "search_tab", socket.assigns.search_mode)
+    path = build_uri_with_all_params("/search", url_params, filters)
+
+    socket =
+      socket
+      # Clear expanded rows and reset to page 1 on new search
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:current_page, 1)
+      |> assign(:current_uri, path)
+      |> assign(:filter_form, to_form(filters))
+      |> load_and_filter_data()
+      |> push_patch(to: path, replace: true)
+
+    Logger.info("[Search] Search completed, displayed: #{socket.assigns.displayed_count}")
+    {:noreply, socket}
+  rescue
+    e ->
+      Logger.error("[Search] Error during search: #{inspect(e)}")
+      Logger.error("[Search] Stacktrace: #{inspect(__STACKTRACE__)}")
 
       socket =
         socket
-        # Clear expanded rows and reset to page 1 on new search
-        |> assign(:expanded_rows, MapSet.new())
-        |> assign(:current_page, 1)
-        |> assign(:current_uri, path)
-        |> assign(:filter_form, to_form(filters))
-        |> load_and_filter_data()
-        |> push_patch(to: path, replace: true)
+        |> notify_error("An error occurred during search. Please try again.")
 
-      Logger.info("[Search] Search completed, displayed: #{socket.assigns.displayed_count}")
       {:noreply, socket}
-    rescue
-      e ->
-        Logger.error("[Search] Error during search: #{inspect(e)}")
-        Logger.error("[Search] Stacktrace: #{inspect(__STACKTRACE__)}")
-
-        socket =
-          socket
-          |> notify_error("An error occurred during search. Please try again.")
-
-        {:noreply, socket}
-    end
   end
 
   def handle_event("update_filters", %{"filters" => filters}, socket) do

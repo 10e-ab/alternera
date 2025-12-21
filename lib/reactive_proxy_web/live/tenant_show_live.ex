@@ -2372,124 +2372,120 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   # Helper function to count data older than retention policy and total count
   defp count_data_stats(tenant) do
-    try do
-      stats = %{
-        http_exchanges:
-          count_resource_stats(
-            ReactiveProxy.Proxy.HttpExchange,
-            tenant,
-            tenant.retention_http_exchanges_days,
-            :requested_at
-          ),
-        websocket_sessions:
-          count_resource_stats(
-            ReactiveProxy.Proxy.WebSocketSession,
-            tenant,
-            tenant.retention_websocket_sessions_days,
-            :connected_at
-          ),
-        websocket_messages:
-          count_resource_stats(
-            ReactiveProxy.Proxy.WebSocketMessage,
-            tenant,
-            tenant.retention_websocket_sessions_days,
-            :timestamp
-          ),
-        rule_executions:
-          count_resource_stats(
-            ReactiveProxy.Proxy.RuleExecution,
-            tenant,
-            tenant.retention_rule_executions_days,
-            :inserted_at
-          ),
-        passthrough_stats:
-          count_resource_stats(
-            ReactiveProxy.Proxy.PassthroughStats,
-            tenant,
-            tenant.retention_passthrough_stats_days,
-            :period_start
-          ),
-        certificate_errors:
-          count_resource_stats(
-            ReactiveProxy.SSL.CertificateError,
-            tenant,
-            tenant.retention_certificate_errors_days,
-            :occurred_at
-          )
-      }
+    stats = %{
+      http_exchanges:
+        count_resource_stats(
+          ReactiveProxy.Proxy.HttpExchange,
+          tenant,
+          tenant.retention_http_exchanges_days,
+          :requested_at
+        ),
+      websocket_sessions:
+        count_resource_stats(
+          ReactiveProxy.Proxy.WebSocketSession,
+          tenant,
+          tenant.retention_websocket_sessions_days,
+          :connected_at
+        ),
+      websocket_messages:
+        count_resource_stats(
+          ReactiveProxy.Proxy.WebSocketMessage,
+          tenant,
+          tenant.retention_websocket_sessions_days,
+          :timestamp
+        ),
+      rule_executions:
+        count_resource_stats(
+          ReactiveProxy.Proxy.RuleExecution,
+          tenant,
+          tenant.retention_rule_executions_days,
+          :inserted_at
+        ),
+      passthrough_stats:
+        count_resource_stats(
+          ReactiveProxy.Proxy.PassthroughStats,
+          tenant,
+          tenant.retention_passthrough_stats_days,
+          :period_start
+        ),
+      certificate_errors:
+        count_resource_stats(
+          ReactiveProxy.SSL.CertificateError,
+          tenant,
+          tenant.retention_certificate_errors_days,
+          :occurred_at
+        )
+    }
 
-      {:ok, stats}
-    rescue
-      error ->
-        Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
-        {:error, error}
-    end
+    {:ok, stats}
+  rescue
+    error ->
+      Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
+      {:error, error}
   end
 
   defp count_resource_stats(resource_module, tenant, retention_days, timestamp_field) do
-    try do
-      # Special handling for WebSocketMessage which doesn't have tenant_id
-      # It needs to filter through the session relationship
-      is_websocket_message = resource_module == ReactiveProxy.Proxy.WebSocketMessage
+    # Special handling for WebSocketMessage which doesn't have tenant_id
+    # It needs to filter through the session relationship
+    is_websocket_message = resource_module == ReactiveProxy.Proxy.WebSocketMessage
 
-      # Count total records
-      total_query =
-        if is_websocket_message do
-          resource_module
-          |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
-        else
-          resource_module |> Ash.Query.new()
-        end
+    # Count total records
+    total_query =
+      if is_websocket_message do
+        resource_module
+        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
+      else
+        resource_module |> Ash.Query.new()
+      end
 
-      total_count =
-        if is_websocket_message do
-          Ash.count!(total_query, authorize?: false)
-        else
-          Ash.count!(total_query, authorize?: false, tenant: tenant.id)
-        end
+    total_count =
+      if is_websocket_message do
+        Ash.count!(total_query, authorize?: false)
+      else
+        Ash.count!(total_query, authorize?: false, tenant: tenant.id)
+      end
 
-      # Count old records if retention policy is set
-      old_count =
-        if is_nil(retention_days) || retention_days == 0 do
-          0
-        else
-          # Use midnight cutoff to match cleanup worker behavior
-          cutoff_date =
-            Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+    # Count old records if retention policy is set
+    old_count =
+      if is_nil(retention_days) || retention_days == 0 do
+        0
+      else
+        # Use midnight cutoff to match cleanup worker behavior
+        cutoff_date =
+          Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-          old_query =
-            if is_websocket_message do
-              resource_module
-              |> Ash.Query.filter(
-                expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
-              )
-            else
-              resource_module
-              |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
-            end
-
+        old_query =
           if is_websocket_message do
-            Ash.count!(old_query, authorize?: false)
+            resource_module
+            |> Ash.Query.filter(
+              expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
+            )
           else
-            Ash.count!(old_query, authorize?: false, tenant: tenant.id)
+            resource_module
+            |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
           end
+
+        if is_websocket_message do
+          Ash.count!(old_query, authorize?: false)
+        else
+          Ash.count!(old_query, authorize?: false, tenant: tenant.id)
         end
+      end
 
-      result = %{total: total_count, old: old_count, retention_days: retention_days}
+    result = %{total: total_count, old: old_count, retention_days: retention_days}
 
-      Logger.debug(
-        "Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}"
+    Logger.debug(
+      "Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}"
+    )
+
+    result
+  rescue
+    error ->
+      Logger.warning(
+        "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
       )
 
-      result
-    rescue
-      error ->
-        Logger.warning(
-          "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
-        )
-
-        %{total: 0, old: 0, retention_days: retention_days}
-    end
+      %{total: 0, old: 0, retention_days: retention_days}
   end
 
   # Helper function to extract query string from current_uri for use in navigation links

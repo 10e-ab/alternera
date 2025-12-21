@@ -254,15 +254,13 @@ defmodule ReactiveProxy.Proxy.ProtocolUpgrader do
 
   defp cache_protocol_info(host, info) do
     # In production, this would use ETS or similar
-    try do
+    :ets.insert(:protocol_cache, {host, info})
+    :ok
+  rescue
+    ArgumentError ->
+      # Create table if it doesn't exist
+      :ets.new(:protocol_cache, [:set, :public, :named_table])
       :ets.insert(:protocol_cache, {host, info})
       :ok
-    rescue
-      ArgumentError ->
-        # Create table if it doesn't exist
-        :ets.new(:protocol_cache, [:set, :public, :named_table])
-        :ets.insert(:protocol_cache, {host, info})
-        :ok
-    end
   end
 end

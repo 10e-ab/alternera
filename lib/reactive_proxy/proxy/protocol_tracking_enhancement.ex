@@ -68,58 +68,56 @@ defmodule ReactiveProxy.Proxy.ProtocolTrackingEnhancement do
   Gets aggregated protocol statistics for monitoring dashboard.
   """
   def get_protocol_statistics do
-    try do
-      stats = :ets.tab2list(:protocol_stats)
+    stats = :ets.tab2list(:protocol_stats)
 
-      # Aggregate by protocol
-      aggregated =
-        Enum.reduce(stats, %{}, fn {{_host, protocol}, host_stats}, acc ->
-          proto_key = protocol_to_string(protocol)
+    # Aggregate by protocol
+    aggregated =
+      Enum.reduce(stats, %{}, fn {{_host, protocol}, host_stats}, acc ->
+        proto_key = protocol_to_string(protocol)
 
-          current =
-            Map.get(acc, proto_key, %{
-              total_requests: 0,
-              successful: 0,
-              failed: 0,
-              unique_hosts: 0,
-              hosts: []
-            })
+        current =
+          Map.get(acc, proto_key, %{
+            total_requests: 0,
+            successful: 0,
+            failed: 0,
+            unique_hosts: 0,
+            hosts: []
+          })
 
-          updated = %{
-            total_requests: current.total_requests + host_stats.total_requests,
-            successful: current.successful + host_stats.successful,
-            failed: current.failed + host_stats.failed,
-            unique_hosts: current.unique_hosts + 1,
-            hosts: [host_stats.host | current.hosts] |> Enum.uniq()
-          }
+        updated = %{
+          total_requests: current.total_requests + host_stats.total_requests,
+          successful: current.successful + host_stats.successful,
+          failed: current.failed + host_stats.failed,
+          unique_hosts: current.unique_hosts + 1,
+          hosts: [host_stats.host | current.hosts] |> Enum.uniq()
+        }
 
-          Map.put(acc, proto_key, updated)
-        end)
+        Map.put(acc, proto_key, updated)
+      end)
 
-      # Add percentages
-      total_all =
-        aggregated
-        |> Map.values()
-        |> Enum.map(& &1.total_requests)
-        |> Enum.sum()
+    # Add percentages
+    total_all =
+      aggregated
+      |> Map.values()
+      |> Enum.map(& &1.total_requests)
+      |> Enum.sum()
 
-      if total_all > 0 do
-        Enum.map(aggregated, fn {protocol, stats} ->
-          percentage = Float.round(stats.total_requests * 100.0 / total_all, 1)
+    if total_all > 0 do
+      Enum.map(aggregated, fn {protocol, stats} ->
+        percentage = Float.round(stats.total_requests * 100.0 / total_all, 1)
 
-          {protocol,
-           Map.merge(stats, %{
-             percentage: percentage,
-             success_rate: calculate_success_rate(stats)
-           })}
-        end)
-        |> Map.new()
-      else
-        %{}
-      end
-    rescue
-      _ -> %{}
+        {protocol,
+         Map.merge(stats, %{
+           percentage: percentage,
+           success_rate: calculate_success_rate(stats)
+         })}
+      end)
+      |> Map.new()
+    else
+      %{}
     end
+  rescue
+    _ -> %{}
   end
 
   @doc """

@@ -19,21 +19,19 @@ defmodule ReactiveProxyWeb.HtmlFormatter do
       :error
   """
   def prettify_html(content) when is_binary(content) do
-    try do
-      # Basic validation - check if it looks like HTML
-      trimmed = String.trim(content)
+    # Basic validation - check if it looks like HTML
+    trimmed = String.trim(content)
 
-      if String.starts_with?(trimmed, "<") and String.contains?(trimmed, ">") do
-        prettified = format_html(content)
-        {:ok, prettified}
-      else
-        :error
-      end
-    rescue
-      _ -> :error
-    catch
-      :exit, _ -> :error
+    if String.starts_with?(trimmed, "<") and String.contains?(trimmed, ">") do
+      prettified = format_html(content)
+      {:ok, prettified}
+    else
+      :error
     end
+  rescue
+    _ -> :error
+  catch
+    :exit, _ -> :error
   end
 
   def prettify_html(_), do: :error

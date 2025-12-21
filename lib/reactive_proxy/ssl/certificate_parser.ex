@@ -35,37 +35,35 @@ defmodule ReactiveProxy.SSL.CertificateParser do
   """
   @spec parse_pem(binary()) :: {:ok, map()} | {:error, String.t()}
   def parse_pem(pem) when is_binary(pem) do
-    try do
-      # Decode PEM to DER
-      case :public_key.pem_decode(pem) do
-        [] ->
-          {:error, "no certificates found"}
+    # Decode PEM to DER
+    case :public_key.pem_decode(pem) do
+      [] ->
+        {:error, "no certificates found"}
 
-        [{:Certificate, der_cert, :not_encrypted} | _] ->
-          # Decode DER to OTP certificate record
-          cert = :public_key.pkix_decode_cert(der_cert, :otp)
+      [{:Certificate, der_cert, :not_encrypted} | _] ->
+        # Decode DER to OTP certificate record
+        cert = :public_key.pkix_decode_cert(der_cert, :otp)
 
-          # Extract metadata
-          metadata = %{
-            subject: extract_subject(cert),
-            issuer: extract_issuer(cert),
-            valid_from: extract_not_before(cert),
-            valid_until: extract_not_after(cert),
-            fingerprint_sha256: calculate_fingerprint(der_cert),
-            serial_number: extract_serial(cert),
-            key_type: extract_key_type(cert),
-            key_size: extract_key_size(cert)
-          }
+        # Extract metadata
+        metadata = %{
+          subject: extract_subject(cert),
+          issuer: extract_issuer(cert),
+          valid_from: extract_not_before(cert),
+          valid_until: extract_not_after(cert),
+          fingerprint_sha256: calculate_fingerprint(der_cert),
+          serial_number: extract_serial(cert),
+          key_type: extract_key_type(cert),
+          key_size: extract_key_size(cert)
+        }
 
-          {:ok, metadata}
+        {:ok, metadata}
 
-        _ ->
-          {:error, "invalid PEM format or encrypted certificate"}
-      end
-    rescue
-      e ->
-        {:error, "failed to parse certificate: #{Exception.message(e)}"}
+      _ ->
+        {:error, "invalid PEM format or encrypted certificate"}
     end
+  rescue
+    e ->
+      {:error, "failed to parse certificate: #{Exception.message(e)}"}
   end
 
   def parse_pem(_), do: {:error, "invalid input: expected binary"}
