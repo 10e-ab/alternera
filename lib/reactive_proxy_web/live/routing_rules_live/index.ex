@@ -1148,7 +1148,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               Configure request routing and transformation rules
             </p>
           </div>
-          
+
     <!-- Compilation Status Bar -->
           <div
             :if={has_compile_permission?(@current_user, @tenant_id)}
@@ -1197,7 +1197,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     <.icon name="hero-cpu-chip" class="h-4 w-4 mr-2" /> Compile Rules
                   <% end %>
                 </button>
-                
+
     <!-- Version Selector -->
                 <form
                   phx-change="select_version"
@@ -1266,7 +1266,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     <span class="ml-1">Source</span>
                   </button>
                 <% end %>
-                
+
     <!-- Status Indicator and Compiler Options for Selected Version -->
                 <div class="flex flex-wrap items-center gap-2">
                   <%= cond do %>
@@ -1354,7 +1354,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                       <% end %>
                   <% end %>
                 </div>
-                
+
     <!-- Last Compiled Info -->
                 <%= if @compilation_status && @compilation_status.compiled_at do %>
                   <div class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
@@ -1364,7 +1364,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               </div>
             </div>
           </div>
-          
+
     <!-- Compilation Progress -->
           <div
             :if={@compiling}
@@ -1691,7 +1691,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             next_event="next_page"
             goto_event="goto_page"
           />
-          
+
     <!-- Editor Modal -->
           <%= if @show_editor do %>
             <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
@@ -1709,7 +1709,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               </div>
             </div>
           <% end %>
-          
+
     <!-- Test Modal -->
           <%= if @show_test do %>
             <div
@@ -1731,7 +1731,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             </div>
           <% end %>
         </div>
-        
+
     <!-- Compilation Options Modal -->
         <%= if @show_compile_modal do %>
           <div
@@ -1747,7 +1747,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 phx-click="close_compile_modal"
               >
               </div>
-              
+
     <!-- Modal panel -->
               <div class="relative inline-block align-middle bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:max-w-lg sm:w-full">
                 <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
@@ -1804,7 +1804,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                             Give this version a descriptive name to identify it later
                           </p>
                         </div>
-                        
+
     <!-- Record Rule Execution Metrics -->
                         <div class="flex items-start">
                           <div class="flex items-center h-5">
@@ -1829,7 +1829,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                             </p>
                           </div>
                         </div>
-                        
+
     <!-- Record HTTP Exchanges -->
                         <div class="flex items-start">
                           <div class="flex items-center h-5">
@@ -1854,7 +1854,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                             </p>
                           </div>
                         </div>
-                        
+
     <!-- Debug Mode -->
                         <div class="flex items-start">
                           <div class="flex items-center h-5">

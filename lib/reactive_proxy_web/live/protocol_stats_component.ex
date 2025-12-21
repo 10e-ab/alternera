@@ -58,7 +58,7 @@ defmodule ReactiveProxyWeb.Live.ProtocolStatsComponent do
                   </span>
                 </div>
               </div>
-              
+
     <!-- Progress bar showing usage -->
               <div class="mt-3">
                 <div class="w-full bg-gray-200 dark:bg-gray-600 rounded-full h-2">
@@ -72,7 +72,7 @@ defmodule ReactiveProxyWeb.Live.ProtocolStatsComponent do
             </div>
           <% end %>
         </div>
-        
+
     <!-- HTTP/2 specific features if available -->
         <%= if @http2_features do %>
           <div class="border-t dark:border-gray-600 pt-4">
@@ -119,7 +119,7 @@ defmodule ReactiveProxyWeb.Live.ProtocolStatsComponent do
             </div>
           </div>
         <% end %>
-        
+
     <!-- Protocol fallback statistics -->
         <%= if @fallback_stats do %>
           <div class="border-t dark:border-gray-600 pt-4 mt-4">

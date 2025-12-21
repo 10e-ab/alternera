@@ -515,7 +515,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     />
                   </div>
                 </div>
-                
+
     <!-- Expanded details (render based on server state) -->
                 <div
                   class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
@@ -782,7 +782,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               tenant_id={@tenant_id}
               return_to={@return_to}
             />
-            
+
     <!-- Applied Rules Section with Metrics -->
             <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
             applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
@@ -1045,7 +1045,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </div>
           </div>
         </div>
-        
+
     <!-- Response Details -->
         <div class="space-y-4">
           <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
@@ -3231,7 +3231,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       </span>
                     </div>
                   </div>
-                  
+
     <!-- Expanded details (render based on server state) -->
                   <div
                     class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
