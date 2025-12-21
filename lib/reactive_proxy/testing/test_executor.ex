@@ -786,7 +786,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     original_headers =
       test_response.headers
       |> normalize_headers_from_db()
-      |> (fn h -> h || %{} end).()
+      |> Kernel.||(%{})
 
     # Add test metadata headers
     metadata_headers = %{
