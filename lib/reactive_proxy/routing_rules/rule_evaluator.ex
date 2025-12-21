@@ -78,7 +78,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
     try do
       # Call the compiled module's evaluate function
-      case apply(module_name, :evaluate, [request]) do
+      case module_name.evaluate(request) do
         nil ->
           # No rule matched
           evaluation_time = System.monotonic_time(:microsecond) - start_time

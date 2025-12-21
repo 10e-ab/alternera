@@ -116,6 +116,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   def execute_mock(test, request, tenant_id) do
     Logger.info("[TestExecutor] Executing mock test: #{test.name || test.id}")
 
+    # Build response snapshot BEFORE creating execution
+    # This captures what the mock will return at this point in time
+    response_snapshot = build_response_snapshot(test)
+
     # Check for request assertions (for validation/logging only)
     # Request assertions are stored at test.assertions["request"]
     assertions_map = Map.get(test, :assertions, %{})
@@ -132,7 +136,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           # Create TestExecution record if we have assertions
           test_execution_id =
             if results != [] do
-              create_mock_test_execution(test, request, tenant_id, results, :success)
+              create_mock_test_execution(
+                test,
+                request,
+                tenant_id,
+                results,
+                :success,
+                response_snapshot
+              )
             else
               nil
             end
@@ -153,7 +164,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
           # Create TestExecution record for failed assertions
           test_execution_id =
-            create_mock_test_execution(test, request, tenant_id, failed_assertions, :failed)
+            create_mock_test_execution(
+              test,
+              request,
+              tenant_id,
+              failed_assertions,
+              :failed,
+              response_snapshot
+            )
 
           {true, format_assertion_results(failed_assertions), test_execution_id}
       end
@@ -321,7 +339,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   def record_assertion_execution(
         _test,
         request,
-        _response,
+        response,
         status,
         assertion_results,
         evaluation_duration,
@@ -337,6 +355,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       Logger.warning("[TestExecutor] No test_id found in request for spy execution")
       nil
     else
+      # Build response snapshot from actual response received
+      response_snapshot = build_actual_response_snapshot(response)
+
       execution_data = %{
         tenant_id: tenant_id,
         test_id: test_id,
@@ -348,7 +369,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         assertion_results: assertion_results,
         matching_duration_ms: 0,
         execution_duration_ms: evaluation_duration,
-        request_snapshot: request_snapshot
+        request_snapshot: request_snapshot,
+        response_snapshot: response_snapshot
       }
 
       try do
@@ -534,7 +556,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
          }}
 
       module ->
-        case apply(module, :evaluate, [assertion, request, %{}]) do
+        case module.evaluate(assertion, request, %{}) do
           {:ok, message} ->
             {:passed,
              %{
@@ -581,6 +603,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         request_snapshot: build_request_snapshot(request)
       }
 
+      # Add response snapshot for mock tests
+      execution_data =
+        if test.type == :mock do
+          Map.put(execution_data, :response_snapshot, build_response_snapshot(test))
+        else
+          execution_data
+        end
+
       # Add assertion results if this was a spy
       execution_data =
         case result do
@@ -619,7 +649,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   # Create a TestExecution record for mock tests with request assertions
-  defp create_mock_test_execution(test, request, tenant_id, assertion_results, status) do
+  defp create_mock_test_execution(
+         test,
+         request,
+         tenant_id,
+         assertion_results,
+         status,
+         response_snapshot
+       ) do
     # Convert status atom to string
     execution_result =
       case status do
@@ -641,7 +678,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       assertion_results: format_assertion_results(assertion_results),
       matching_duration_ms: 0,
       execution_duration_ms: 0,
-      request_snapshot: build_request_snapshot(request)
+      request_snapshot: build_request_snapshot(request),
+      response_snapshot: response_snapshot
     }
 
     execution =
@@ -730,12 +768,16 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   defp format_assertion_results(_), do: %{}
 
   defp build_request_snapshot(request) do
+    body = request[:body]
+
     %{
       method: request[:method],
       path: request[:path],
       host: request[:host],
       query_string: request[:query_string],
       headers: sanitize_headers(request[:headers] || %{}),
+      body: truncate_body_for_snapshot(body),
+      body_truncated: is_binary(body) && byte_size(body) > 10_000,
       timestamp: DateTime.utc_now()
     }
   end
@@ -746,6 +788,79 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     |> Map.drop(["authorization", "Authorization", "cookie", "Cookie"])
     |> Map.take(["user-agent", "User-Agent", "content-type", "Content-Type", "accept", "Accept"])
   end
+
+  # Build a snapshot of the mock response at execution time
+  defp build_response_snapshot(test) do
+    # Retrieve body for snapshot
+    body =
+      case retrieve_response_body(test) do
+        {:ok, body} -> truncate_body_for_snapshot(body)
+        {:error, _} -> nil
+      end
+
+    %{
+      status_code: test.status_code || 200,
+      headers: normalize_headers_from_db(test.response_headers || %{}),
+      body: body,
+      body_truncated: body_needs_truncation?(test),
+      timestamp: DateTime.utc_now()
+    }
+  end
+
+  # Truncate body for snapshot storage (limit to 10KB for readability)
+  defp truncate_body_for_snapshot(nil), do: nil
+  defp truncate_body_for_snapshot(""), do: ""
+
+  defp truncate_body_for_snapshot(body) when is_binary(body) do
+    max_size = 10_000
+
+    if byte_size(body) > max_size do
+      String.slice(body, 0, max_size) <> "\n... [truncated]"
+    else
+      body
+    end
+  end
+
+  defp body_needs_truncation?(test) do
+    case retrieve_response_body(test) do
+      {:ok, body} when is_binary(body) -> byte_size(body) > 10_000
+      _ -> false
+    end
+  end
+
+  # Build a snapshot of the actual response received from target server (for spy/probe tests)
+  defp build_actual_response_snapshot(nil), do: %{}
+
+  defp build_actual_response_snapshot(response) when is_map(response) do
+    body = Map.get(response, :body) || Map.get(response, "body")
+    headers = Map.get(response, :headers) || Map.get(response, "headers") || %{}
+
+    status_code =
+      Map.get(response, :status_code) || Map.get(response, "status_code") ||
+        Map.get(response, :status) || Map.get(response, "status")
+
+    %{
+      status_code: status_code,
+      headers: normalize_response_headers(headers),
+      body: truncate_body_for_snapshot(body),
+      body_truncated: is_binary(body) && byte_size(body) > 10_000,
+      response_time_ms:
+        Map.get(response, :response_time_ms) || Map.get(response, "response_time_ms"),
+      timestamp: DateTime.utc_now()
+    }
+  end
+
+  # Normalize headers for storage - handles different header formats
+  defp normalize_response_headers(headers) when is_map(headers), do: headers
+
+  defp normalize_response_headers(headers) when is_list(headers) do
+    Enum.into(headers, %{}, fn
+      {k, v} when is_list(v) -> {to_string(k), Enum.join(v, ", ")}
+      {k, v} -> {to_string(k), to_string(v)}
+    end)
+  end
+
+  defp normalize_response_headers(_), do: %{}
 
   @doc """
   Creates a Req.Response struct from the test response data.

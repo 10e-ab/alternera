@@ -76,7 +76,7 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
       module_name ->
         try do
           # Execute compiled rule
-          apply(module_name, :match_rule, [method, path, headers])
+          module_name.match_rule(method, path, headers)
         rescue
           error ->
             Logger.error(
