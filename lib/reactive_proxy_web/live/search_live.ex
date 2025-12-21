@@ -2176,7 +2176,8 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     params = %{
       "search_tab" => socket.assigns.search_mode,
-      "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed)
+      "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed),
+      "search_filters_collapsed" => to_string(socket.assigns.search_filters_collapsed)
     }
 
     # Add advanced query structure if in advanced mode

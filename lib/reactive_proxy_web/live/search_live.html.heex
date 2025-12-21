@@ -37,21 +37,40 @@
       ]}>
         <%= if @search_filters_collapsed do %>
           <%!-- Collapsed State --%>
-          <div class="flex items-center gap-2" phx-click="toggle_simple_search">
-            <div class="flex items-center gap-1.5 flex-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1">
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              phx-click="toggle_simple_search"
+              class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+              aria-label="Expand search"
+            >
               <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
                 <.icon name="hero-chevron-right" class="w-4 h-4" />
               </div>
               <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
                 Search
               </h3>
-            </div>
+              <span
+                :if={@active_filter_count > 0}
+                class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+              >
+                {@active_filter_count}
+              </span>
+            </button>
+            <button
+              :if={@active_filter_count > 0}
+              type="button"
+              phx-click="clear_filters"
+              class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+              title="Clear all filters"
+            >
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+            </button>
             <button
               type="button"
               phx-click="search"
               class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
               aria-label="Search"
-              onclick="event.stopPropagation()"
             >
               <.icon name="hero-magnifying-glass" class="w-4 h-4" />
             </button>
@@ -310,21 +329,43 @@
       ]}>
         <%= if @search_filters_collapsed do %>
           <%!-- Collapsed State --%>
-          <div class="flex items-center gap-2" phx-click="toggle_advanced_search">
-            <div class="flex items-center gap-1.5 flex-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1">
+          <% advanced_condition_count =
+            length(Map.get(@query_structure, "conditions", [])) +
+              length(Map.get(@query_structure, "groups", [])) %>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              phx-click="toggle_advanced_search"
+              class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+              aria-label="Expand advanced search"
+            >
               <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
                 <.icon name="hero-chevron-right" class="w-4 h-4" />
               </div>
               <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
                 Advanced Search
               </h3>
-            </div>
+              <span
+                :if={advanced_condition_count > 0}
+                class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+              >
+                {advanced_condition_count}
+              </span>
+            </button>
+            <button
+              :if={advanced_condition_count > 0}
+              type="button"
+              phx-click="clear_advanced_query"
+              class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+              title="Clear all conditions"
+            >
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+            </button>
             <button
               type="button"
               phx-click="advanced_search"
               class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
               aria-label="Search"
-              onclick="event.stopPropagation()"
             >
               <.icon name="hero-magnifying-glass" class="w-4 h-4" />
             </button>

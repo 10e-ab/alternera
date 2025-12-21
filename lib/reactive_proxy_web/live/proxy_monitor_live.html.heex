@@ -199,20 +199,36 @@
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}
     >
-      <button
-        :if={@filters_collapsed}
-        type="button"
-        phx-click="toggle_filters"
-        class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand filters"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
-        </div>
-        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-          Filters
-        </h3>
-      </button>
+      <div :if={@filters_collapsed} class="flex items-center gap-2">
+        <button
+          type="button"
+          phx-click="toggle_filters"
+          class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Expand filters"
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon name="hero-chevron-right" class="w-4 h-4" />
+          </div>
+          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+            Filters
+          </h3>
+          <span
+            :if={@active_filter_count > 0}
+            class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+          >
+            {@active_filter_count}
+          </span>
+        </button>
+        <button
+          :if={@active_filter_count > 0}
+          type="button"
+          phx-click="clear_filters"
+          class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+          title="Clear all filters"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
 
       <button
         :if={!@filters_collapsed}
@@ -683,20 +699,36 @@
         "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
-        <button
-          :if={@filters_collapsed}
-          type="button"
-          phx-click="toggle_filters"
-          class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand filters"
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-right" class="w-4 h-4" />
-          </div>
-          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-            Filters
-          </h3>
-        </button>
+        <div :if={@filters_collapsed} class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Expand filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            </div>
+            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+              Filters
+            </h3>
+            <span
+              :if={@ws_session_active_filter_count > 0}
+              class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+            >
+              {@ws_session_active_filter_count}
+            </span>
+          </button>
+          <button
+            :if={@ws_session_active_filter_count > 0}
+            type="button"
+            phx-click="clear_ws_session_filters"
+            class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+            title="Clear all filters"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+        </div>
 
         <button
           :if={!@filters_collapsed}
@@ -1360,20 +1392,36 @@
         "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
-        <button
-          :if={@filters_collapsed}
-          type="button"
-          phx-click="toggle_filters"
-          class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand filters"
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-right" class="w-4 h-4" />
-          </div>
-          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-            Filters
-          </h3>
-        </button>
+        <div :if={@filters_collapsed} class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Expand filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            </div>
+            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+              Filters
+            </h3>
+            <span
+              :if={@ws_active_filter_count > 0}
+              class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+            >
+              {@ws_active_filter_count}
+            </span>
+          </button>
+          <button
+            :if={@ws_active_filter_count > 0}
+            type="button"
+            phx-click="clear_ws_message_filters"
+            class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+            title="Clear all filters"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+        </div>
 
         <button
           :if={!@filters_collapsed}
@@ -1715,20 +1763,36 @@
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
         <%!-- Collapsed State --%>
-        <button
-          :if={@filters_collapsed}
-          type="button"
-          phx-click="toggle_filters"
-          class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand filters"
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-right" class="w-4 h-4" />
-          </div>
-          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-            Filters
-          </h3>
-        </button>
+        <div :if={@filters_collapsed} class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="toggle_filters"
+            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label="Expand filters"
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            </div>
+            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+              Filters
+            </h3>
+            <span
+              :if={@errors_active_filter_count > 0}
+              class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+            >
+              {@errors_active_filter_count}
+            </span>
+          </button>
+          <button
+            :if={@errors_active_filter_count > 0}
+            type="button"
+            phx-click="clear_error_filters"
+            class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+            title="Clear all filters"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+        </div>
 
         <%!-- Expanded State --%>
         <button

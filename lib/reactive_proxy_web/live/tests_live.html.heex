@@ -32,23 +32,39 @@
     "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
     if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
   ]}>
-    <button
-      :if={@filters_collapsed}
-      type="button"
-      phx-click="toggle_filters"
-      class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-      aria-label="Expand filters"
-    >
-      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-        <.icon name="hero-chevron-right" class="w-4 h-4" />
-      </div>
-      <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-        Filters
-      </h3>
-      <span class="text-sm text-gray-500 dark:text-gray-400">
-        Showing {@displayed_count} of {@total_count} tests
-      </span>
-    </button>
+    <div :if={@filters_collapsed} class="flex items-center gap-2">
+      <button
+        type="button"
+        phx-click="toggle_filters"
+        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand filters"
+      >
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
+        </div>
+        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+          Filters
+        </h3>
+        <span
+          :if={@active_filter_count > 0}
+          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+        >
+          {@active_filter_count}
+        </span>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          Showing {@displayed_count} of {@total_count} tests
+        </span>
+      </button>
+      <button
+        :if={@active_filter_count > 0}
+        type="button"
+        phx-click="clear_filters"
+        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        title="Clear all filters"
+      >
+        <.icon name="hero-x-mark" class="w-4 h-4" />
+      </button>
+    </div>
 
     <button
       :if={!@filters_collapsed}
@@ -2207,13 +2223,22 @@
                     <% end %>
                     <div class="flex items-center gap-2 ml-auto">
                       <% # Calculate date range: 1 hour before and after execution (UTC -> local timezone)
-                      exec_time_utc = DateTime.from_naive!(@selected_execution.inserted_at, "Etc/UTC")
+                      exec_time_utc =
+                        DateTime.from_naive!(@selected_execution.inserted_at, "Etc/UTC")
+
                       timezone = @current_scope.timezone || "Etc/UTC"
                       exec_time_local = DateTime.shift_zone!(exec_time_utc, timezone)
-                      date_from = DateTime.add(exec_time_local, -3600, :second) |> Calendar.strftime("%Y-%m-%dT%H:%M")
-                      date_to = DateTime.add(exec_time_local, 3600, :second) |> Calendar.strftime("%Y-%m-%dT%H:%M")
-                      search_url = "/search?id=#{@selected_execution.http_exchange.id}&search_tab=simple&time_range=custom&date_from=#{date_from}&date_to=#{date_to}"
-                      %>
+
+                      date_from =
+                        DateTime.add(exec_time_local, -3600, :second)
+                        |> Calendar.strftime("%Y-%m-%dT%H:%M")
+
+                      date_to =
+                        DateTime.add(exec_time_local, 3600, :second)
+                        |> Calendar.strftime("%Y-%m-%dT%H:%M")
+
+                      search_url =
+                        "/search?id=#{@selected_execution.http_exchange.id}&search_tab=simple&time_range=custom&date_from=#{date_from}&date_to=#{date_to}" %>
                       <.link
                         navigate={search_url}
                         class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 flex items-center gap-1"
@@ -2615,16 +2640,21 @@
             assertions_list = Map.get(assertion_results, "assertions", [])
             is_mock = @selected_execution.execution_type == :mock
             test = @selected_execution.test
+
             has_configured_assertions =
               test &&
-                Map.get(test, :assertions, %{}) |> Map.get("request", %{}) |> Map.get("assertions", []) |> length() >
+                Map.get(test, :assertions, %{})
+                |> Map.get("request", %{})
+                |> Map.get("assertions", [])
+                |> length() >
                   0 %>
             <%= if assertions_list != [] do %>
               <div class="mb-6">
                 <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2">
                   <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
-                  Assertion Results ({length(assertions_list)})
-                  <% passed = assertion_results["passed_count"] || 0
+                  Assertion Results ({length(assertions_list)}) <% passed =
+                    assertion_results["passed_count"] || 0
+
                   failed = assertion_results["failed_count"] || 0 %>
                   <span class="text-xs font-normal">
                     <span class="text-green-600 dark:text-green-400">{passed} passed</span>
@@ -2642,7 +2672,8 @@
                     <div class={[
                       "p-3 rounded-lg border",
                       if(assertion_passed,
-                        do: "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800",
+                        do:
+                          "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800",
                         else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
                       )
                     ]}>
@@ -2660,7 +2691,10 @@
                           <%!-- Assertion Type Header --%>
                           <div class="flex items-center gap-2 flex-wrap">
                             <span class="font-medium text-gray-900 dark:text-white text-sm">
-                              {assertion_type |> to_string() |> String.replace("_", " ") |> String.capitalize()}
+                              {assertion_type
+                              |> to_string()
+                              |> String.replace("_", " ")
+                              |> String.capitalize()}
                             </span>
                             <%= if details["path"] do %>
                               <code class="text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded text-blue-600 dark:text-blue-400">
@@ -2673,7 +2707,9 @@
                               </code>
                             <% end %>
                             <%= if details["contains"] do %>
-                              <span class="text-xs text-gray-500 dark:text-gray-400">contains</span>
+                              <span class="text-xs text-gray-500 dark:text-gray-400">
+                                contains
+                              </span>
                               <code class="text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
                                 {details["contains"]}
                               </code>
@@ -2692,11 +2728,19 @@
                             <div class="mt-2 grid grid-cols-2 gap-2 text-xs">
                               <div>
                                 <span class="text-gray-500 dark:text-gray-400">Expected:</span>
-                                <span class="ml-1 font-mono font-medium">{details["expected"]}</span>
+                                <span class="ml-1 font-mono font-medium">
+                                  {details["expected"]}
+                                </span>
                               </div>
                               <div>
                                 <span class="text-gray-500 dark:text-gray-400">Actual:</span>
-                                <span class={["ml-1 font-mono font-medium", if(assertion_passed, do: "text-green-600 dark:text-green-400", else: "text-red-600 dark:text-red-400")]}>
+                                <span class={[
+                                  "ml-1 font-mono font-medium",
+                                  if(assertion_passed,
+                                    do: "text-green-600 dark:text-green-400",
+                                    else: "text-red-600 dark:text-red-400"
+                                  )
+                                ]}>
                                   {details["actual"]}
                                 </span>
                               </div>
@@ -2709,14 +2753,19 @@
                               <%= if details["ignored_fields"] do %>
                                 <div class="text-xs text-gray-500 dark:text-gray-400">
                                   <span class="font-medium">Ignored:</span>
-                                  <code class="ml-1 bg-gray-200 dark:bg-gray-700 px-1 rounded">{details["ignored_fields"]}</code>
+                                  <code class="ml-1 bg-gray-200 dark:bg-gray-700 px-1 rounded">
+                                    {details["ignored_fields"]}
+                                  </code>
                                 </div>
                               <% end %>
                               <%= if details["expected"] do %>
                                 <details class="group">
                                   <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
                                     Expected Value
-                                    <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                    <.icon
+                                      name="hero-chevron-right"
+                                      class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                                    />
                                   </summary>
                                   <pre class="mt-1 p-2 bg-white dark:bg-gray-800 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-32 overflow-y-auto whitespace-pre-wrap break-all">{prettify_body(details["expected"], nil)}</pre>
                                 </details>
@@ -2725,7 +2774,10 @@
                                 <details class="group">
                                   <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
                                     Actual Value
-                                    <.icon name="hero-chevron-right" class="inline w-3 h-3 group-open:rotate-90 transition-transform" />
+                                    <.icon
+                                      name="hero-chevron-right"
+                                      class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                                    />
                                   </summary>
                                   <pre class="mt-1 p-2 bg-white dark:bg-gray-800 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-32 overflow-y-auto whitespace-pre-wrap break-all">{prettify_body(details["actual"], nil)}</pre>
                                 </details>
@@ -2745,7 +2797,13 @@
                               <%= if details["actual"] do %>
                                 <div>
                                   <span class="text-gray-500 dark:text-gray-400">Actual:</span>
-                                  <code class={["ml-1 font-mono", if(assertion_passed, do: "text-green-600 dark:text-green-400", else: "text-red-600 dark:text-red-400")]}>
+                                  <code class={[
+                                    "ml-1 font-mono",
+                                    if(assertion_passed,
+                                      do: "text-green-600 dark:text-green-400",
+                                      else: "text-red-600 dark:text-red-400"
+                                    )
+                                  ]}>
                                     {details["actual"]}
                                   </code>
                                 </div>

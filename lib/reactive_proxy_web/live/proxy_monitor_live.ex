@@ -2169,7 +2169,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "row_limit" => "500"
     }
 
-    # Preserve tab and time_range parameters when clearing filters
+    # Preserve tab, time_range, and filters_collapsed state when clearing filters
     # Also preserve date_from/date_to if time_range is custom
     preserved_params =
       socket.assigns.url_params
@@ -2179,7 +2179,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         "settings_tab",
         "time_range",
         "date_from",
-        "date_to"
+        "date_to",
+        "monitor_filters_collapsed"
       ])
 
     # Build URL with only preserved parameters (no filters or defaults)
