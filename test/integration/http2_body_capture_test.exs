@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Integration.Http2BodyCaptureTest do
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.Repo
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Repo
 
   import Ecto.Query
 

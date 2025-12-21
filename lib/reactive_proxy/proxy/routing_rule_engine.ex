@@ -7,11 +7,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
-  alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
 
   # Cache TTL: 10 minutes by default, configurable via environment variable
   @cache_ttl_ms System.get_env("ROUTING_RULES_CACHE_TTL_MS", "600000") |> String.to_integer()

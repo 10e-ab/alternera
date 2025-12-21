@@ -6,10 +6,10 @@ defmodule ReactiveProxyWeb.AuthOverrides do
 
   alias AshAuthentication.Phoenix.{
     Components,
-    SignInLive,
-    ResetLive,
     ConfirmLive,
-    MagicSignInLive
+    MagicSignInLive,
+    ResetLive,
+    SignInLive
   }
 
   # Root container with light/dark mode support

@@ -5,8 +5,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp
 
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Proxy.HttpExchange
   require Ash.Query
 
   # MCP protocol limit - keep under 1MB

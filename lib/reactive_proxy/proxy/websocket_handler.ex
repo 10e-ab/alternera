@@ -5,8 +5,8 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   """
   require Logger
 
-  alias Mint.WebSocket
   alias Mint.HTTP
+  alias Mint.WebSocket
   alias ReactiveProxy.Proxy.WebSocketRecorder
 
   @type conn :: Mint.HTTP.t()

@@ -11,8 +11,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
   use GenServer
   require Logger
-  alias ReactiveProxy.Proxy.PassthroughStats
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.PassthroughStats
 
   @aggregation_interval :timer.hours(1)
   @minute_retention_hours 24

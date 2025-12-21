@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Search.TimelineTest do
   use ReactiveProxy.DataCase, async: true
 
-  alias ReactiveProxy.Search.Timeline
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Search.Timeline
 
   describe "bucket_duration_seconds/1" do
     test "returns correct duration for each resolution" do

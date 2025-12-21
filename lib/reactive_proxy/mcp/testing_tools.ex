@@ -5,12 +5,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp
 
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.ScenarioExecution
   alias ReactiveProxy.Testing.ScenarioExecutor
-  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecution
   require Ash.Query
   require Logger
 

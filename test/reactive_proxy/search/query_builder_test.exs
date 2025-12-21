@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Search.QueryBuilderTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Search.QueryBuilder
 
   describe "validate_query/1" do
     test "validates a simple valid query" do

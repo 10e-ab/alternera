@@ -5,9 +5,9 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
   """
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.RoutingRules.RoutingRule
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Accounts
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.RoutingRule
 
   setup do
     # Create a tenant with a unique name

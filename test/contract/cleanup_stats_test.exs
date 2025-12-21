@@ -15,8 +15,8 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
   require Ash.Query
   import Ash.Expr
 
-  alias ReactiveProxy.Monitoring.CleanupStats
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Monitoring.CleanupStats
 
   describe "CleanupStats resource" do
     setup do

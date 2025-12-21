@@ -9,8 +9,8 @@ defmodule ReactiveProxy.Integration.WebSocketProxyTest do
   # TODO: Fix these tests - they need to be updated to work with Ash policies
   @moduletag :skip
 
-  alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
   alias ReactiveProxy.Accounts
+  alias ReactiveProxy.Proxy.{WebSocketMessage, WebSocketSession}
 
   @proxy_host "localhost"
   @proxy_port 8888

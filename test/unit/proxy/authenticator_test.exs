@@ -8,8 +8,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   import ReactiveProxy.TestHelpers
   import Ash.Query
 
-  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Accounts.ProxyIpAddress
+  alias ReactiveProxy.Proxy.Authenticator
 
   setup do
     # Initialize cache tables for testing

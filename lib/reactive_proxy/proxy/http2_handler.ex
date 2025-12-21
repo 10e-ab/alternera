@@ -10,9 +10,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   use GenServer
   require Logger
   import Bitwise
-  alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpClientAdapter
+  alias ReactiveProxy.Proxy.HttpExchangeRecorder
 
   # HTTP/2 Frame Types (RFC 7540)
   # Currently used frame types:

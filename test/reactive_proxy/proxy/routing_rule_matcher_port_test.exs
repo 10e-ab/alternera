@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
   use ExUnit.Case
-  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RoutingRuleMatcher
 
   describe "host matching with ports" do
     test "matches HTTPS request without explicit port against rule with :443" do

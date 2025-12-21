@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.SSL.CertificateVerifierTest do
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.SSL.CertificateVerifier
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   setup do
     # Create a test tenant

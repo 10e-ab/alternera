@@ -23,7 +23,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
 
   require Logger
-  alias ReactiveProxy.RoutingRules.{CompiledModule, CompilationStatus}
+  alias ReactiveProxy.RoutingRules.{CompilationStatus, CompiledModule}
 
   @doc """
   Stores compiled bytecode and metadata in the database.

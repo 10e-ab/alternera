@@ -3,8 +3,8 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.TenantCertificate
 
   # Helper function to update recorded hosts and refresh the cache
   defp update_recorded_hosts(tenant_id, hosts) do

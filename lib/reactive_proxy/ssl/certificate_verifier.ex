@@ -21,9 +21,9 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{HostnameMatcher, UpstreamCaCertificate}
   alias UpstreamCaCertificate, as: CaCertificate
-  alias ReactiveProxy.Settings
 
   @doc """
   Get SSL options for making an HTTPS connection to the given hostname.

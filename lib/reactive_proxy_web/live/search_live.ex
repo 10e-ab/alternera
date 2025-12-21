@@ -6,8 +6,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   use ReactiveProxyWeb, :live_view
   require Logger
   require Ash.Query
-  alias ReactiveProxy.Settings
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
+  alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.AdvancedSearch

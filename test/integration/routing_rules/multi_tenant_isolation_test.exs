@@ -3,8 +3,8 @@ defmodule ReactiveProxy.Integration.RoutingRules.MultiTenantIsolationTest do
   @moduletag :integration
   import ReactiveProxy.RoutingRuleFactory
 
-  alias ReactiveProxy.RoutingRules.Compiler
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.Compiler
 
   describe "multi-tenant routing rule compilation isolation" do
     setup do

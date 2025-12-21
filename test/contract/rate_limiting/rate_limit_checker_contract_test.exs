@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.RateLimiting.RateLimitChecker
 
   describe "check_http_limit/1 - contract validation" do
     setup do

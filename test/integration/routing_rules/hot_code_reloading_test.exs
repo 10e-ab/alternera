@@ -3,8 +3,8 @@ defmodule ReactiveProxy.Integration.RoutingRules.HotCodeReloadingTest do
   @moduletag :integration
   import ReactiveProxy.RoutingRuleFactory
 
-  alias ReactiveProxy.RoutingRules.Compiler
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.Compiler
 
   describe "hot code reloading for routing rules" do
     setup do

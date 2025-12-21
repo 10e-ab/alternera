@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Proxy.CertificateErrorTest do
   use ReactiveProxy.DataCase, async: true
 
-  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.CertificateError
 
   describe "classify_ssl_error/1" do
     test "classifies TLS alert for unknown CA" do

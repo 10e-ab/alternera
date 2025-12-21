@@ -523,8 +523,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    alias ReactiveProxy.Testing.TestUpdateCandidate
     alias ReactiveProxy.Proxy.HttpExchange
+    alias ReactiveProxy.Testing.TestUpdateCandidate
 
     # Load the candidate with all diff data
     candidate =

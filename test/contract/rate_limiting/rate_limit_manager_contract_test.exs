@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.RateLimiting.RateLimitManager
 
   setup do
     # Ensure RateLimitManager is running

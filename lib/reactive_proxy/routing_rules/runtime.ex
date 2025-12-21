@@ -24,7 +24,7 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.RoutingRules.{Storage, RulesCompiler}
+  alias ReactiveProxy.RoutingRules.{RulesCompiler, Storage}
 
   # Client API
 
