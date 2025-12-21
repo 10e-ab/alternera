@@ -3486,118 +3486,101 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def test_execution_list(assigns) do
     ~H"""
     <div class="space-y-2">
-      <div :for={execution <- @executions} class="space-y-1">
-        <div class="execution-row border border-gray-200 dark:border-gray-700 rounded p-3 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
-          <%!-- Header row with main info --%>
-          <div class="flex items-center gap-3 mb-2">
-            <%!-- Timestamp --%>
-            <span class="text-gray-600 dark:text-gray-400 text-xs w-20 flex-shrink-0">
-              {format_relative_time(execution.inserted_at, @timezone)}
-            </span>
-            <%!-- Test Type Badge --%>
-            <%= if execution.test do %>
-              <%= cond do %>
-                <% execution.test.type == :mock && execution.assertion_results && map_size(execution.assertion_results) > 0 -> %>
-                  <%!-- Mock test with assertion evaluation --%>
-                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                    Assert
-                  </span>
-                <% execution.test.type == :mock -> %>
-                  <%!-- Mock response execution --%>
-                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                    Mock
-                  </span>
-                <% execution.test.type == :spy -> %>
-                  <%!-- Spy test execution --%>
-                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                    Spy
-                  </span>
-                <% true -> %>
-                  <%!-- Fallback --%>
-                  <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0 bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                    {String.capitalize(to_string(execution.test.type))}
-                  </span>
-              <% end %>
-            <% end %>
-            <%!-- Result Badge --%>
-            <span class={[
-              "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0",
-              result_badge_class(execution.execution_result)
-            ]}>
-              <.icon name={badge_icon(execution.execution_result)} class="w-3 h-3 mr-1" />
-              {String.capitalize(to_string(execution.execution_result))}
-            </span>
-            <%!-- Match Type --%>
-            <span class="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
-              {format_match_type(execution.match_type)}
-            </span>
-            <%!-- Duration --%>
-            <%= if execution.execution_duration_ms do %>
-              <span class="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
-                {execution.execution_duration_ms}ms
+      <%= for execution <- @executions do %>
+        <div class="bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600 hover:border-blue-400 dark:hover:border-blue-500 transition-colors">
+          <%!-- Clickable Header Row --%>
+          <button
+            type="button"
+            phx-click="show_execution_details"
+            phx-value-execution-id={execution.id}
+            class="w-full flex items-center justify-between p-3 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer text-left rounded-t-md"
+          >
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <%!-- Result Badge --%>
+              <span class={[
+                "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0",
+                result_badge_class(execution.execution_result)
+              ]}>
+                <.icon name={badge_icon(execution.execution_result)} class="w-3 h-3 mr-1" />
+                {String.capitalize(to_string(execution.execution_result))}
               </span>
-            <% end %>
-            <%!-- Link to Exchange (if available) --%>
-            <%= if execution.http_exchange do %>
-              <.link
-                navigate={~p"/monitor?id=#{execution.http_exchange.id}"}
-                class="text-xs text-blue-600 dark:text-blue-400 hover:underline ml-auto flex-shrink-0"
-              >
-                View Exchange →
-              </.link>
-            <% end %>
-          </div>
 
-          <%!-- Details row with HTTP exchange info --%>
-          <%= if execution.http_exchange do %>
-            <div class="text-xs text-gray-600 dark:text-gray-400 space-y-1 pl-2 border-l-2 border-gray-300 dark:border-gray-600">
-              <div class="flex items-center gap-2">
-                <span class="font-medium">{execution.http_exchange.method}</span>
-                <span class="text-gray-400">→</span>
-                <span class="truncate">{execution.http_exchange.url}</span>
-              </div>
-              <%= if execution.http_exchange.status_code do %>
-                <div>
-                  <span class="font-medium">Status:</span>
+              <%!-- Test Type Badge --%>
+              <%= if execution.test do %>
+                <span class={[
+                  "inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0",
+                  case execution.test.type do
+                    :mock -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+                    :spy -> "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                    :probe -> "bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+                    _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+                  end
+                ]}>
+                  {String.capitalize(to_string(execution.test.type))}
+                </span>
+              <% end %>
+
+              <%!-- HTTP Exchange Summary (truncated) --%>
+              <%= if execution.http_exchange do %>
+                <div class="flex items-center gap-2 min-w-0 text-xs text-gray-600 dark:text-gray-400">
                   <span class={[
-                    execution.http_exchange.status_code >= 200 &&
-                      execution.http_exchange.status_code < 300 &&
-                      "text-green-600 dark:text-green-400",
-                    execution.http_exchange.status_code >= 400 && "text-red-600 dark:text-red-400"
+                    "font-medium flex-shrink-0",
+                    case to_string(execution.http_exchange.method) |> String.upcase() do
+                      "GET" -> "text-green-600 dark:text-green-400"
+                      "POST" -> "text-blue-600 dark:text-blue-400"
+                      "PUT" -> "text-yellow-600 dark:text-yellow-400"
+                      "PATCH" -> "text-orange-600 dark:text-orange-400"
+                      "DELETE" -> "text-red-600 dark:text-red-400"
+                      _ -> "text-gray-600 dark:text-gray-400"
+                    end
                   ]}>
-                    {execution.http_exchange.status_code}
+                    {execution.http_exchange.method}
                   </span>
-                  <%= if execution.http_exchange.response_time_ms do %>
-                    <span class="ml-2">
-                      ({execution.http_exchange.response_time_ms}ms)
+                  <span class="truncate max-w-[200px] lg:max-w-[400px]">
+                    {execution.http_exchange.url}
+                  </span>
+                  <%= if execution.http_exchange.status_code do %>
+                    <span class={[
+                      "font-mono flex-shrink-0",
+                      cond do
+                        execution.http_exchange.status_code >= 200 and
+                            execution.http_exchange.status_code < 300 ->
+                          "text-green-600 dark:text-green-400"
+
+                        execution.http_exchange.status_code >= 400 ->
+                          "text-red-600 dark:text-red-400"
+
+                        true ->
+                          "text-gray-600 dark:text-gray-400"
+                      end
+                    ]}>
+                      {execution.http_exchange.status_code}
                     </span>
                   <% end %>
                 </div>
               <% end %>
-              <div class="flex items-center gap-1">
-                <span class="font-medium">Exchange ID:</span>
-                <span class="font-mono text-gray-900 dark:text-white">
-                  {execution.http_exchange.id}
-                </span>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-execution-exchange-id-#{execution.id}"}
-                  data-copy-text={execution.http_exchange.id}
-                  class="inline-flex items-center p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy exchange ID to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-3 h-3" />
-                </button>
-              </div>
             </div>
-          <% end %>
 
-          <%!-- Assertion details (show all assertions from test) --%>
-          <% # Extract assertion list from test.assertions structure
-          # For request assertions: test.assertions["probe"]["assertions"]
-          # For response assertions: test.assertions["assertions"]
-          test_assertions =
+            <div class="flex items-center gap-3 flex-shrink-0">
+              <div class="text-right">
+                <div class="text-xs text-gray-500 dark:text-gray-400">
+                  {format_relative_time(execution.inserted_at, @timezone)}
+                </div>
+                <div class="text-xs text-gray-400 dark:text-gray-500">
+                  <%= if execution.execution_duration_ms do %>
+                    {execution.execution_duration_ms}ms
+                  <% end %>
+                  <%= if execution.http_exchange && execution.http_exchange.response_time_ms do %>
+                    · {execution.http_exchange.response_time_ms}ms resp
+                  <% end %>
+                </div>
+              </div>
+              <.icon name="hero-chevron-right" class="w-4 h-4 text-gray-400" />
+            </div>
+          </button>
+
+          <%!-- Assertion Details (shown below the clickable header) --%>
+          <% test_assertions =
             cond do
               execution.test && execution.test.assertions && is_map(execution.test.assertions) ->
                 request_assertions =
@@ -3610,91 +3593,87 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 []
             end %>
           <%= if length(test_assertions) > 0 do %>
-            <div class="mt-2 pl-2 border-l-2 border-gray-300 dark:border-gray-600 text-xs">
-              <div class="font-medium mb-1 text-gray-700 dark:text-gray-300">Assertion Rules:</div>
-              <ul class="space-y-1">
-                <%= for test_assertion <- test_assertions do %>
-                  <% # Find if this assertion was evaluated in execution_results
-                  assertion_type = test_assertion["type"]
+            <div class="px-3 pb-3 pt-0 border-t border-gray-100 dark:border-gray-600">
+              <div class="mt-2 pl-2 border-l-2 border-gray-300 dark:border-gray-600 text-xs">
+                <div class="font-medium mb-1 text-gray-700 dark:text-gray-300">Assertions:</div>
+                <ul class="space-y-1">
+                  <%= for test_assertion <- test_assertions do %>
+                    <% assertion_type = test_assertion["type"]
 
-                  # Get all assertion results from execution
-                  all_assertion_results =
-                    if execution.assertion_results && is_map(execution.assertion_results) do
-                      Map.get(execution.assertion_results, "assertions", [])
-                    else
-                      []
-                    end
+                    all_assertion_results =
+                      if execution.assertion_results && is_map(execution.assertion_results) do
+                        Map.get(execution.assertion_results, "assertions", [])
+                      else
+                        []
+                      end
 
-                  execution_result =
-                    Enum.find(all_assertion_results, fn a ->
-                      Map.get(a, "assertion_type") == assertion_type
-                    end)
+                    execution_result =
+                      Enum.find(all_assertion_results, fn a ->
+                        Map.get(a, "assertion_type") == assertion_type
+                      end)
 
-                  # Determine pass/fail status:
-                  # - If we have a specific result for this assertion, use it
-                  # - If no results at all and execution failed/errored, show as unknown (gray)
-                  # - If no results but execution succeeded, show as passed
-                  {passed, unknown} =
-                    cond do
-                      execution_result != nil ->
-                        {Map.get(execution_result, "passed", false), false}
+                    {passed, unknown} =
+                      cond do
+                        execution_result != nil ->
+                          {Map.get(execution_result, "passed", false), false}
 
-                      all_assertion_results == [] and execution.execution_result in [:error, :failure] ->
-                        {false, true}
+                        all_assertion_results == [] and
+                            execution.execution_result in [:error, :failure] ->
+                          {false, true}
 
-                      true ->
-                        {true, false}
-                    end %>
-                  <li class={[
-                    "flex items-start gap-2",
-                    passed && !unknown && "text-green-600 dark:text-green-400",
-                    !passed && !unknown && "text-red-600 dark:text-red-400",
-                    unknown && "text-gray-500 dark:text-gray-400"
-                  ]}>
-                    <span class="flex-shrink-0">
-                      <%= cond do %>
-                        <% unknown -> %>
-                          ?
-                        <% passed -> %>
-                          ✓
-                        <% true -> %>
-                          ✗
-                      <% end %>
-                    </span>
-                    <span>
-                      <span class="font-medium">{test_assertion["type"]}</span>
-                      <% # Format value - truncate body assertions to 100 chars
-                      raw_value = test_assertion["value"] || test_assertion["expected"] || ""
-                      value_str = if is_binary(raw_value), do: raw_value, else: inspect(raw_value)
-
-                      display_value =
-                        if String.contains?(test_assertion["type"] || "", "body") &&
-                             String.length(value_str) > 100 do
-                          String.slice(value_str, 0, 100) <> "..."
-                        else
-                          value_str
-                        end %>
-                      <span class="text-gray-600 dark:text-gray-400">
-                        {test_assertion["operator"] || ""} {display_value}
-                      </span>
-                      <%= if !passed && execution_result do %>
-                        <span class="text-gray-600 dark:text-gray-400">
-                          - {Map.get(execution_result, "reason", "failed")}
-                        </span>
-                        <%= if actual_value = Map.get(execution_result, "actual") do %>
-                          <span class="text-gray-500 dark:text-gray-500">
-                            (actual: {inspect(actual_value)})
-                          </span>
+                        true ->
+                          {true, false}
+                      end %>
+                    <li class={[
+                      "flex items-start gap-2",
+                      passed && !unknown && "text-green-600 dark:text-green-400",
+                      !passed && !unknown && "text-red-600 dark:text-red-400",
+                      unknown && "text-gray-500 dark:text-gray-400"
+                    ]}>
+                      <span class="flex-shrink-0">
+                        <%= cond do %>
+                          <% unknown -> %>
+                            ?
+                          <% passed -> %>
+                            ✓
+                          <% true -> %>
+                            ✗
                         <% end %>
-                      <% end %>
-                    </span>
-                  </li>
-                <% end %>
-              </ul>
+                      </span>
+                      <span>
+                        <span class="font-medium">{test_assertion["type"]}</span>
+                        <% raw_value = test_assertion["value"] || test_assertion["expected"] || ""
+                        value_str = if is_binary(raw_value), do: raw_value, else: inspect(raw_value)
+
+                        display_value =
+                          if String.contains?(test_assertion["type"] || "", "body") &&
+                               String.length(value_str) > 100 do
+                            String.slice(value_str, 0, 100) <> "..."
+                          else
+                            value_str
+                          end %>
+                        <span class="text-gray-600 dark:text-gray-400">
+                          {test_assertion["operator"] || ""} {display_value}
+                        </span>
+                        <%= if !passed && execution_result do %>
+                          <span class="text-gray-600 dark:text-gray-400">
+                            - {Map.get(execution_result, "reason", "failed")}
+                          </span>
+                          <%= if actual_value = Map.get(execution_result, "actual") do %>
+                            <span class="text-gray-500 dark:text-gray-500">
+                              (actual: {inspect(actual_value)})
+                            </span>
+                          <% end %>
+                        <% end %>
+                      </span>
+                    </li>
+                  <% end %>
+                </ul>
+              </div>
             </div>
           <% end %>
         </div>
-      </div>
+      <% end %>
     </div>
     """
   end
@@ -3740,8 +3719,4 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp badge_icon(:failure), do: "hero-x-circle"
   defp badge_icon(:error), do: "hero-exclamation-circle"
   defp badge_icon(_), do: "hero-question-mark-circle"
-
-  defp format_match_type(:header), do: "Header Match"
-  defp format_match_type(:conditions), do: "Conditions Match"
-  defp format_match_type(_), do: "Unknown"
 end

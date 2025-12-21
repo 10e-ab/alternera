@@ -11,7 +11,7 @@
         Manage your personal preferences and organization settings
       </p>
     </div>
-    
+
 <!-- Tenant Switcher (if user has multiple tenants) -->
     <%= if length(@user_tenants) > 1 do %>
       <div class="mb-6 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
@@ -30,7 +30,7 @@
         </div>
       </div>
     <% end %>
-    
+
 <!-- Tab Navigation -->
     <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
       <nav class="-mb-px flex space-x-8">
@@ -82,7 +82,7 @@
           </.reactive_button>
         </div>
       </div>
-      
+
 <!-- Generate Certificate Form -->
       <%= if @show_generate_form do %>
         <div class="mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
@@ -205,7 +205,7 @@
           </.form>
         </div>
       <% end %>
-      
+
 <!-- Upload Certificate Form -->
       <%= if @show_upload_form do %>
         <div class="mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
@@ -274,7 +274,7 @@
           </.form>
         </div>
       <% end %>
-      
+
 <!-- Certificates List -->
       <%= if @has_certificates do %>
         <div class="space-y-4">
@@ -395,7 +395,7 @@
         />
       <% end %>
     </div>
-    
+
 <!-- Certificate Details Modal -->
     <%= if @selected_certificate do %>
       <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">

@@ -1,9 +1,19 @@
 defmodule Mix.Tasks.TestLiveviewLoad do
+  @shortdoc "Test LiveView under heavy load"
+  @moduledoc """
+  Mix task to test LiveView behavior under heavy request load.
+
+  Generates multiple concurrent HTTP requests through the proxy and monitors
+  LiveView process health, memory usage, and database request counts.
+
+  ## Usage
+
+      mix test_liveview_load
+
+  """
   use Mix.Task
   require Logger
   import Ecto.Query
-
-  @shortdoc "Test LiveView under heavy load"
 
   def run(_args) do
     Mix.Task.run("app.start")

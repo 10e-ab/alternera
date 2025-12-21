@@ -426,7 +426,7 @@
                   </button>
                 </div>
               </div>
-              
+
 <!-- Expanded details (render based on server state) -->
               <div
                 class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
@@ -1922,6 +1922,554 @@
             <button
               type="button"
               phx-click="close_diff_modal"
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Execution Details Modal --%>
+  <%= if @selected_execution do %>
+    <div
+      class="fixed inset-0 z-50 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="flex min-h-screen items-center justify-center p-4">
+        <%!-- Backdrop --%>
+        <div
+          class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75 transition-opacity"
+          phx-click="close_execution_details"
+        >
+        </div>
+
+        <%!-- Modal Panel --%>
+        <div class="relative w-full max-w-4xl max-h-[90vh] bg-white dark:bg-gray-800 rounded-lg shadow-xl flex flex-col">
+          <%!-- Header --%>
+          <div class="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+            <div class="flex items-center gap-3">
+              <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+                Execution Details
+              </h3>
+              <span class={[
+                "px-2 py-1 text-xs font-semibold rounded-full",
+                case @selected_execution.execution_result do
+                  :success ->
+                    "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+                  :failure ->
+                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+                  :error ->
+                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+                  :timeout ->
+                    "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+
+                  _ ->
+                    "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                end
+              ]}>
+                {@selected_execution.execution_result}
+              </span>
+              <span class={[
+                "px-2 py-1 text-xs font-semibold rounded-full",
+                case @selected_execution.execution_type do
+                  :mock ->
+                    "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+
+                  :spy ->
+                    "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+
+                  :probe ->
+                    "bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+
+                  _ ->
+                    "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                end
+              ]}>
+                {String.capitalize(to_string(@selected_execution.execution_type))}
+              </span>
+            </div>
+            <button
+              type="button"
+              phx-click="close_execution_details"
+              class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+            >
+              <.icon name="hero-x-mark" class="w-6 h-6" />
+            </button>
+          </div>
+
+          <%!-- Content --%>
+          <div class="flex-1 overflow-y-auto p-6">
+            <%!-- Summary Stats --%>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+                <div class="text-xl font-bold text-gray-900 dark:text-white">
+                  {format_match_type(@selected_execution.match_type)}
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Match Type</div>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+                <div class="text-xl font-bold text-gray-900 dark:text-white">
+                  {@selected_execution.matching_duration_ms || 0}ms
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Match Duration</div>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+                <div class="text-xl font-bold text-gray-900 dark:text-white">
+                  {@selected_execution.execution_duration_ms || 0}ms
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Execution Duration</div>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+                <div class="text-xl font-bold text-gray-900 dark:text-white">
+                  {@selected_execution.response_time_ms || 0}ms
+                </div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">Response Time</div>
+              </div>
+            </div>
+
+            <%!-- Meta Info --%>
+            <div class="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-400 mb-6 pb-4 border-b border-gray-200 dark:border-gray-700">
+              <%= if @selected_execution.test do %>
+                <div>
+                  <span class="font-medium">Test:</span>
+                  <span class="ml-1">{@selected_execution.test.name}</span>
+                </div>
+              <% end %>
+              <%= if @selected_execution.triggered_by do %>
+                <div>
+                  <span class="font-medium">Triggered by:</span>
+                  <span class="ml-1">{@selected_execution.triggered_by}</span>
+                </div>
+              <% end %>
+              <div>
+                <span class="font-medium">Executed at:</span>
+                <span class="ml-1">
+                  {Calendar.strftime(@selected_execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                </span>
+              </div>
+              <%= if @selected_execution.request_sent_at do %>
+                <div>
+                  <span class="font-medium">Request sent:</span>
+                  <span class="ml-1">
+                    {Calendar.strftime(@selected_execution.request_sent_at, "%Y-%m-%d %H:%M:%S")}
+                  </span>
+                </div>
+              <% end %>
+              <%= if @selected_execution.response_received_at do %>
+                <div>
+                  <span class="font-medium">Response received:</span>
+                  <span class="ml-1">
+                    {Calendar.strftime(
+                      @selected_execution.response_received_at,
+                      "%Y-%m-%d %H:%M:%S"
+                    )}
+                  </span>
+                </div>
+              <% end %>
+            </div>
+
+            <%!-- Failure Reason (if any) --%>
+            <%= if @selected_execution.failure_reason do %>
+              <div class="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg">
+                <div class="flex items-start gap-2">
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5"
+                  />
+                  <div>
+                    <div class="font-medium text-red-800 dark:text-red-200">Failure Reason</div>
+                    <div class="text-sm text-red-700 dark:text-red-300 mt-1">
+                      {@selected_execution.failure_reason}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- HTTP Exchange Details --%>
+            <%= if @selected_execution.http_exchange do %>
+              <div class="mb-6">
+                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2">
+                  <.icon name="hero-arrow-path-rounded-square" class="w-4 h-4" /> HTTP Exchange
+                </h4>
+                <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 space-y-3">
+                  <%!-- Request Info --%>
+                  <div class="flex flex-wrap items-center gap-3 pb-3 border-b border-gray-200 dark:border-gray-600">
+                    <span class={[
+                      "px-2 py-0.5 text-xs font-bold rounded",
+                      case to_string(@selected_execution.http_exchange.method)
+                           |> String.upcase() do
+                        "GET" ->
+                          "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+
+                        "POST" ->
+                          "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+
+                        "PUT" ->
+                          "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+
+                        "PATCH" ->
+                          "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+
+                        "DELETE" ->
+                          "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+
+                        _ ->
+                          "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                      end
+                    ]}>
+                      {to_string(@selected_execution.http_exchange.method) |> String.upcase()}
+                    </span>
+                    <span class="font-mono text-sm text-gray-700 dark:text-gray-300 break-all">
+                      {@selected_execution.http_exchange.url}
+                    </span>
+                  </div>
+
+                  <%!-- Response Stats --%>
+                  <div class="flex flex-wrap items-center gap-4 text-sm">
+                    <%= if @selected_execution.http_exchange.status_code do %>
+                      <div class="flex items-center gap-2">
+                        <span class="text-gray-500 dark:text-gray-400">Status:</span>
+                        <span class={[
+                          "font-mono font-bold px-2 py-0.5 rounded",
+                          cond do
+                            @selected_execution.http_exchange.status_code >= 200 and
+                                @selected_execution.http_exchange.status_code < 300 ->
+                              "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+
+                            @selected_execution.http_exchange.status_code >= 300 and
+                                @selected_execution.http_exchange.status_code < 400 ->
+                              "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+
+                            @selected_execution.http_exchange.status_code >= 400 and
+                                @selected_execution.http_exchange.status_code < 500 ->
+                              "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+
+                            @selected_execution.http_exchange.status_code >= 500 ->
+                              "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+
+                            true ->
+                              "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                          end
+                        ]}>
+                          {@selected_execution.http_exchange.status_code}
+                        </span>
+                      </div>
+                    <% end %>
+                    <%= if @selected_execution.http_exchange.response_time_ms do %>
+                      <div class="flex items-center gap-2">
+                        <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
+                        <span class="font-mono text-gray-700 dark:text-gray-300">
+                          {@selected_execution.http_exchange.response_time_ms}ms
+                        </span>
+                      </div>
+                    <% end %>
+                    <div class="flex items-center gap-2 ml-auto">
+                      <.link
+                        navigate={~p"/search?request_id=#{@selected_execution.http_exchange.id}"}
+                        class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 flex items-center gap-1"
+                      >
+                        <.icon name="hero-arrow-top-right-on-square" class="w-3 h-3" />
+                        View Full Exchange
+                      </.link>
+                    </div>
+                  </div>
+
+                  <%!-- Exchange ID --%>
+                  <div class="flex items-center gap-2 text-xs">
+                    <span class="text-gray-500 dark:text-gray-400">Exchange ID:</span>
+                    <code class="font-mono text-gray-700 dark:text-gray-300">
+                      {@selected_execution.http_exchange.id}
+                    </code>
+                    <button
+                      type="button"
+                      phx-hook="CopyContent"
+                      id={"copy-exec-detail-exchange-id-#{@selected_execution.id}"}
+                      data-copy-text={@selected_execution.http_exchange.id}
+                      class="inline-flex items-center p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                      title="Copy exchange ID to clipboard"
+                    >
+                      <.icon name="hero-clipboard-document" class="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Matched Conditions --%>
+            <%= if @selected_execution.matched_conditions && map_size(@selected_execution.matched_conditions) > 0 do %>
+              <div class="mb-6">
+                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2">
+                  <.icon name="hero-funnel" class="w-4 h-4" /> Matched Conditions
+                </h4>
+                <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+                  <div class="space-y-2">
+                    <%= for {key, value} <- @selected_execution.matched_conditions do %>
+                      <div class="flex items-start gap-3">
+                        <div class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center flex-shrink-0">
+                          <.icon name="hero-check" class="w-4 h-4 text-white" />
+                        </div>
+                        <div class="flex-1">
+                          <div class="text-sm font-medium text-gray-900 dark:text-white capitalize">
+                            {String.replace(to_string(key), "_", " ")}
+                          </div>
+                          <div class="text-xs text-gray-600 dark:text-gray-400 mt-0.5">
+                            <%= cond do %>
+                              <% is_map(value) && Map.has_key?(value, "type") -> %>
+                                <span class="font-medium">{value["type"]}</span>
+                                <%= if value["operator"] do %>
+                                  <span class="mx-1">{value["operator"]}</span>
+                                <% end %>
+                                <%= if value["value"] do %>
+                                  <code class="font-mono bg-gray-200 dark:bg-gray-600 px-1 rounded">
+                                    {value["value"]}
+                                  </code>
+                                <% end %>
+                                <%= if value["pattern"] do %>
+                                  <code class="font-mono bg-gray-200 dark:bg-gray-600 px-1 rounded">
+                                    {value["pattern"]}
+                                  </code>
+                                <% end %>
+                              <% is_map(value) -> %>
+                                <%= for {k, v} <- value do %>
+                                  <span class="mr-2">
+                                    <span class="font-medium">{k}:</span>
+                                    <code class="font-mono">
+                                      {if is_binary(v), do: v, else: inspect(v)}
+                                    </code>
+                                  </span>
+                                <% end %>
+                              <% is_list(value) -> %>
+                                <code class="font-mono">{Enum.join(value, ", ")}</code>
+                              <% true -> %>
+                                <code class="font-mono">{to_string(value)}</code>
+                            <% end %>
+                          </div>
+                        </div>
+                      </div>
+                    <% end %>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Request Snapshot --%>
+            <%= if @selected_execution.request_snapshot && map_size(@selected_execution.request_snapshot) > 0 do %>
+              <% snapshot = @selected_execution.request_snapshot %>
+              <div class="mb-6">
+                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2">
+                  <.icon name="hero-camera" class="w-4 h-4" /> Request Snapshot
+                </h4>
+                <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 space-y-4">
+                  <%!-- Method & URL --%>
+                  <%= if snapshot["method"] || snapshot["url"] do %>
+                    <div class="flex flex-wrap items-center gap-3">
+                      <%= if snapshot["method"] do %>
+                        <span class={[
+                          "px-2 py-0.5 text-xs font-bold rounded",
+                          case to_string(snapshot["method"]) |> String.upcase() do
+                            "GET" ->
+                              "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+
+                            "POST" ->
+                              "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+
+                            "PUT" ->
+                              "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
+
+                            "PATCH" ->
+                              "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+
+                            "DELETE" ->
+                              "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+
+                            _ ->
+                              "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                          end
+                        ]}>
+                          {to_string(snapshot["method"]) |> String.upcase()}
+                        </span>
+                      <% end %>
+                      <%= if snapshot["url"] do %>
+                        <span class="font-mono text-sm text-gray-700 dark:text-gray-300 break-all">
+                          {snapshot["url"]}
+                        </span>
+                      <% end %>
+                    </div>
+                  <% end %>
+
+                  <%!-- Query Parameters --%>
+                  <%= if snapshot["query_params"] && is_map(snapshot["query_params"]) && map_size(snapshot["query_params"]) > 0 do %>
+                    <details class="group">
+                      <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
+                        Query Parameters ({map_size(snapshot["query_params"])})
+                        <.icon
+                          name="hero-chevron-right"
+                          class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                        />
+                      </summary>
+                      <div class="mt-2 p-2 bg-white dark:bg-gray-800 rounded text-xs font-mono">
+                        <%= for {key, value} <- snapshot["query_params"] do %>
+                          <div class="flex gap-2">
+                            <span class="text-purple-600 dark:text-purple-400">{key}:</span>
+                            <span class="text-gray-700 dark:text-gray-300">{value}</span>
+                          </div>
+                        <% end %>
+                      </div>
+                    </details>
+                  <% end %>
+
+                  <%!-- Headers --%>
+                  <%= if snapshot["headers"] && is_map(snapshot["headers"]) && map_size(snapshot["headers"]) > 0 do %>
+                    <details class="group">
+                      <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
+                        Headers ({map_size(snapshot["headers"])})
+                        <.icon
+                          name="hero-chevron-right"
+                          class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                        />
+                      </summary>
+                      <div class="mt-2 p-2 bg-white dark:bg-gray-800 rounded text-xs font-mono">
+                        <%= for {key, value} <- snapshot["headers"] do %>
+                          <div class="flex gap-2">
+                            <span class="text-green-600 dark:text-green-400">{key}:</span>
+                            <span class="text-gray-700 dark:text-gray-300 break-all">
+                              {value}
+                            </span>
+                          </div>
+                        <% end %>
+                      </div>
+                    </details>
+                  <% end %>
+
+                  <%!-- Body --%>
+                  <%= if snapshot["body"] && snapshot["body"] != "" do %>
+                    <% body_content_type = get_content_type(snapshot["headers"]) || ""
+                    body = snapshot["body"]
+                    is_json = JsonFormatter.json_content?(body_content_type, body)
+                    is_xml = XmlFormatter.xml_content?(body_content_type, body)
+                    prettified = prettify_body(body, snapshot["headers"]) %>
+                    <div>
+                      <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                        Request Body:
+                      </div>
+                      <pre
+                        id={"exec-snapshot-body-#{@selected_execution.id}"}
+                        class="p-2 bg-white dark:bg-gray-800 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
+                        phx-hook="BodyDisplay"
+                        phx-update="ignore"
+                        data-is-prettified="true"
+                        data-is-json={to_string(is_json)}
+                        data-is-xml={to_string(is_xml)}
+                        data-is-html="false"
+                      >{prettified}</pre>
+                    </div>
+                  <% end %>
+
+                  <%!-- Other fields (fallback for any unhandled keys) --%>
+                  <% other_keys =
+                    Map.keys(snapshot) -- ["method", "url", "headers", "body", "query_params"] %>
+                  <%= if other_keys != [] do %>
+                    <details class="group">
+                      <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
+                        Other Details ({length(other_keys)})
+                        <.icon
+                          name="hero-chevron-right"
+                          class="inline w-3 h-3 group-open:rotate-90 transition-transform"
+                        />
+                      </summary>
+                      <div class="mt-2 p-2 bg-white dark:bg-gray-800 rounded text-xs font-mono">
+                        <%= for key <- other_keys do %>
+                          <% value = snapshot[key] %>
+                          <div class="flex gap-2 mb-1">
+                            <span class="text-blue-600 dark:text-blue-400 font-medium">
+                              {key}:
+                            </span>
+                            <span class="text-gray-700 dark:text-gray-300 break-all">
+                              {if is_map(value) or is_list(value),
+                                do: Jason.encode!(value),
+                                else: to_string(value)}
+                            </span>
+                          </div>
+                        <% end %>
+                      </div>
+                    </details>
+                  <% end %>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Assertion Results --%>
+            <% assertion_results = @selected_execution.assertion_results || %{}
+            assertions_list = Map.get(assertion_results, "assertions", []) %>
+            <%= if assertions_list != [] do %>
+              <div class="mb-6">
+                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2">
+                  <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
+                  Assertion Results ({length(assertions_list)})
+                </h4>
+                <div class="space-y-2">
+                  <%= for assertion <- assertions_list do %>
+                    <% assertion_passed = assertion["passed"] == true %>
+                    <div class={[
+                      "flex flex-wrap items-center gap-3 p-3 rounded-lg border",
+                      if(assertion_passed,
+                        do:
+                          "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800",
+                        else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
+                      )
+                    ]}>
+                      <%= if assertion_passed do %>
+                        <div class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center flex-shrink-0">
+                          <.icon name="hero-check" class="w-4 h-4 text-white" />
+                        </div>
+                      <% else %>
+                        <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center flex-shrink-0">
+                          <.icon name="hero-x-mark" class="w-4 h-4 text-white" />
+                        </div>
+                      <% end %>
+                      <div class="flex-1">
+                        <div class="font-medium text-gray-900 dark:text-white text-sm">
+                          {assertion["assertion_type"] || assertion["type"]}
+                        </div>
+                        <%= if assertion["expected"] do %>
+                          <div class="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                            <span class="font-medium">Expected:</span>
+                            <span class="font-mono ml-1">{assertion["expected"]}</span>
+                          </div>
+                        <% end %>
+                        <%= if assertion["actual"] do %>
+                          <div class="text-xs text-gray-600 dark:text-gray-400">
+                            <span class="font-medium">Actual:</span>
+                            <span class="font-mono ml-1">{assertion["actual"]}</span>
+                          </div>
+                        <% end %>
+                        <%= if assertion["error"] do %>
+                          <div class="text-xs text-red-600 dark:text-red-400 mt-1">
+                            <span class="font-medium">Error:</span>
+                            <span class="ml-1">{assertion["error"]}</span>
+                          </div>
+                        <% end %>
+                      </div>
+                    </div>
+                  <% end %>
+                </div>
+              </div>
+            <% end %>
+          </div>
+
+          <%!-- Footer --%>
+          <div class="flex justify-end px-6 py-4 border-t border-gray-200 dark:border-gray-700">
+            <button
+              type="button"
+              phx-click="close_execution_details"
               class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600"
             >
               Close
