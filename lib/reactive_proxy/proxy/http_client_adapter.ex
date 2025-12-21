@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   """
 
   require Logger
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Settings
 
   @doc """
@@ -53,7 +54,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         Keyword.put(opts_with_protocol, :retry_policy, retry_policy)
       end
 
-    case ReactiveProxy.Proxy.MintPoolHttpClient.request(
+    case MintPoolHttpClient.request(
            method,
            url,
            headers,
@@ -76,6 +77,6 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   Get pool statistics for monitoring.
   """
   def get_pool_stats(_host, _port) do
-    ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    MintPoolHttpClient.get_stats()
   end
 end

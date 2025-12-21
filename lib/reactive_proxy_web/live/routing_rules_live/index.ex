@@ -9,9 +9,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias PubSub
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
+  alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
 
   @impl true
   def mount(params, session, socket) do
@@ -21,7 +22,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
     if connected?(socket) && tenant_id do
       # Subscribe to routing rule updates
-      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
+      Phoenix.PubSub.subscribe(PubSub, "routing_rules:#{tenant_id}")
     end
 
     # Build current_uri from params to preserve query params from other pages
@@ -192,7 +193,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Direct database update using Ash API
     try do
       # Get a fresh copy from the database - don't use cached state
-      fresh_rule = ReactiveProxy.RoutingRules.get_rule!(id, actor: actor)
+      fresh_rule = RoutingRules.get_rule!(id, actor: actor)
 
       # Toggle based on the fresh database state
       new_enabled = !fresh_rule.enabled

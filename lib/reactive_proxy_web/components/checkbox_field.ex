@@ -94,7 +94,7 @@ defmodule ReactiveProxyWeb.Components.CheckboxField do
     end)
     |> assign_new(:value, fn -> field.value end)
     |> assign_new(:checked, fn ->
-      Phoenix.HTML.Form.normalize_value("checkbox", assigns[:value])
+      Form.normalize_value("checkbox", assigns[:value])
     end)
     |> checkbox_field()
   end

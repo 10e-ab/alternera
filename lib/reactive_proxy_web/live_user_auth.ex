@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   use ReactiveProxyWeb, :verified_routes
   require Ash.Query
 
+  alias ReactiveProxy.Accounts.UserTenantMembership
+
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
   # on_mount {ReactiveProxyWeb.LiveUserAuth, :current_user}
@@ -44,7 +46,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
           user_id = user.id
 
           query =
-            ReactiveProxy.Accounts.UserTenantMembership
+            UserTenantMembership
             |> Ash.Query.filter(user_id: user_id)
 
           case Ash.read(query, authorize?: false) do

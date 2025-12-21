@@ -7,6 +7,9 @@ defmodule ReactiveProxy.SettingsCache do
   require Logger
   require Ash.Query
 
+  alias Tenant
+  alias ReactiveProxy.SSL.TenantCertificate
+
   # Refresh cache every 5 minutes as a safety measure
   @refresh_interval :timer.minutes(5)
 
@@ -186,7 +189,7 @@ defmodule ReactiveProxy.SettingsCache do
   # Private Functions
 
   defp load_tenant_settings do
-    query = ReactiveProxy.Accounts.Tenant
+    query = Tenant
 
     case Ash.read(query, authorize?: false) do
       {:ok, tenants} ->
@@ -263,7 +266,7 @@ defmodule ReactiveProxy.SettingsCache do
 
   # Helper function to get active certificate ID from database for a specific tenant
   defp get_active_certificate_id_for_tenant(tenant_id) do
-    case ReactiveProxy.SSL.TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
            authorize?: false
          ) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->

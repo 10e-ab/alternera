@@ -21,6 +21,8 @@ defmodule ReactiveProxy.Settings do
 
   """
 
+  alias ReactiveProxy.Accounts.Tenant
+
   # Delegate cache operations to internal SettingsCache GenServer
   defdelegate get_settings(tenant_id \\ nil), to: ReactiveProxy.SettingsCache
   defdelegate get_ignored_hosts(tenant_id \\ nil), to: ReactiveProxy.SettingsCache
@@ -350,7 +352,7 @@ defmodule ReactiveProxy.Settings do
   defp extract_host_from_input(_), do: nil
 
   defp add_to_ignore_list(tenant_id, host_or_domain, actor) do
-    case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
+    case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
       {:ok, tenant} ->
         current_hosts = tenant.ignored_hosts || []
 
@@ -359,7 +361,7 @@ defmodule ReactiveProxy.Settings do
         else
           updated_hosts = [host_or_domain | current_hosts]
 
-          case ReactiveProxy.Accounts.Tenant.update(
+          case Tenant.update(
                  tenant,
                  %{ignored_hosts: updated_hosts},
                  actor: actor

@@ -10,6 +10,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
 
   @doc """
@@ -237,7 +239,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
 
-          ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(
+          RoutingRuleEngine.save_rule_executions(
             prepared_request.matching_rules,
             exchange.id,
             tenant_id
@@ -335,7 +337,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
 
-          ReactiveProxy.Proxy.RoutingRuleEngine.save_rule_executions(
+          RoutingRuleEngine.save_rule_executions(
             prepared_request.matching_rules,
             exchange.id,
             tenant_id
@@ -375,7 +377,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       {:stream, _size_or_chunked, _socket, _collector, _result_pid} = streaming_tuple ->
         # Streaming upload with body capture - extract captured body from Agent
         {body_or_storage, original_body_size} =
-          ReactiveProxy.Proxy.HttpProxyServer.prepare_body_for_recording(streaming_tuple)
+          HttpProxyServer.prepare_body_for_recording(streaming_tuple)
 
         # If we got a storage result map (file-based storage), use it directly
         case body_or_storage do

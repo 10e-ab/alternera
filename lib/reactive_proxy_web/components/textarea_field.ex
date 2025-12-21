@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.Components.TextareaField do
   """
 
   use Phoenix.Component
+  alias Phoenix.HTML.Form
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
   @doc """
@@ -163,7 +164,7 @@ defmodule ReactiveProxyWeb.Components.TextareaField do
           ]}
           placeholder=" "
           {@rest}
-        >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
+        >{Form.normalize_value("textarea", @value)}</textarea>
 
         <label
           class={[
@@ -222,7 +223,7 @@ defmodule ReactiveProxyWeb.Components.TextareaField do
             @textarea_class
           ]}
           {@rest}
-        >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
+        >{Form.normalize_value("textarea", @value)}</textarea>
       </div>
 
       <.error :for={msg <- @errors} icon={@error_icon}>{msg}</.error>

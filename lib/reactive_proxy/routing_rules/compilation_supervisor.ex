@@ -32,6 +32,9 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   use GenServer
   require Logger
 
+  alias PubSub
+  alias ReactiveProxy.Repo
+  alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
 
   @compilation_timeout 60_000
@@ -234,7 +237,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
         spawn_monitor(fn ->
           # In test environment, allow the spawned process to access the database sandbox
           if Application.get_env(:reactive_proxy, :sql_sandbox) do
-            Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+            Ecto.Adapters.SQL.Sandbox.allow(Repo, parent, self())
           end
 
           case do_compile_tenant(tenant_id, load_after_compile, compiler_options) do
@@ -279,7 +282,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
       # Broadcast compilation success
       Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
+        PubSub,
         "routing_rules:#{tenant_id}",
         {:compilation_completed, %{tenant_id: tenant_id, version: version, status: :success}}
       )
@@ -292,7 +295,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
         # Broadcast compilation failure
         Phoenix.PubSub.broadcast(
-          ReactiveProxy.PubSub,
+          PubSub,
           "routing_rules:#{tenant_id}",
           {:compilation_completed, %{tenant_id: tenant_id, status: :failed, error: reason}}
         )
@@ -302,7 +305,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   end
 
   defp fetch_tenant_rules(tenant_id) do
-    case ReactiveProxy.RoutingRules.list_enabled_rules_by_tenant(tenant_id,
+    case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
            authorize?: false,
            tenant: tenant_id
          ) do
@@ -353,7 +356,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
       Task.async(fn ->
         # In test environment, allow the task to access the database sandbox
         if Application.get_env(:reactive_proxy, :sql_sandbox) do
-          Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, parent, self())
+          Ecto.Adapters.SQL.Sandbox.allow(Repo, parent, self())
         end
 
         # Include compiler options in the compilation

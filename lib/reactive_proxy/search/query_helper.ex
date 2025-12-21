@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Search.QueryHelper do
   - Navigating query structure paths
   """
 
+  alias ReactiveProxy.Search.QueryBuilder
+
   @doc """
   Returns a default empty query structure.
   """
@@ -295,7 +297,7 @@ defmodule ReactiveProxy.Search.QueryHelper do
 
   # Get default operator for a field type
   defp default_operator_for_field(field) do
-    fields = ReactiveProxy.Search.QueryBuilder.supported_fields()
+    fields = QueryBuilder.supported_fields()
     field_config = Map.get(fields, field, %{})
     operators = Map.get(field_config, :operators, [:contains])
     operators |> List.first() |> to_string()

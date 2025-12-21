@@ -15,6 +15,10 @@ defmodule Mix.Tasks.TestLiveviewLoad do
   require Logger
   import Ecto.Query
 
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Repo
+
   def run(_args) do
     Mix.Task.run("app.start")
 
@@ -121,15 +125,15 @@ defmodule Mix.Tasks.TestLiveviewLoad do
     IO.puts("\n3. Checking database...")
 
     recent_count =
-      ReactiveProxy.Repo.one(
-        from r in ReactiveProxy.Proxy.HttpExchange,
+      Repo.one(
+        from r in HttpExchange,
           where: r.requested_at > ago(1, "minute"),
           select: count(r.id)
       )
 
     total_count =
-      ReactiveProxy.Repo.one(
-        from r in ReactiveProxy.Proxy.HttpExchange,
+      Repo.one(
+        from r in HttpExchange,
           select: count(r.id)
       )
 
@@ -182,7 +186,7 @@ defmodule Mix.Tasks.TestLiveviewLoad do
     end
 
     # Check proxy server status
-    status = ReactiveProxy.Proxy.HttpProxyServer.get_status()
+    status = HttpProxyServer.get_status()
     IO.puts("\nProxy Server Status:")
     IO.puts("  #{inspect(status)}")
   end

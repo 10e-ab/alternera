@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication]
 
+  alias ReactiveProxy.Settings.Defaults
+
   authentication do
     strategies do
       api_key :api_key do
@@ -96,7 +98,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
       # Apply default settings from configuration for any fields not explicitly provided
       change fn changeset, _context ->
-        defaults = ReactiveProxy.Settings.Defaults.all()
+        defaults = Defaults.all()
 
         # Get the attributes that were explicitly provided in params
         # params contains the raw input before processing (keys can be atoms or strings)

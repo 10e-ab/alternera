@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Accounts.User do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication]
 
+  alias ReactiveProxy.Accounts.UserTenantMembership
+
   authentication do
     add_ons do
       log_out_everywhere do
@@ -131,9 +133,7 @@ defmodule ReactiveProxy.Accounts.User do
         user_id = changeset.data.id
 
         # Check if user has membership in this tenant
-        case ReactiveProxy.Accounts.UserTenantMembership.by_user_and_tenant(user_id, tenant_id,
-               authorize?: false
-             ) do
+        case UserTenantMembership.by_user_and_tenant(user_id, tenant_id, authorize?: false) do
           {:ok, [_membership | _]} ->
             :ok
 

@@ -7,7 +7,7 @@ defmodule Mix.Tasks.TestSsl do
   use Mix.Task
   require Logger
 
-  alias CertificateManager
+  alias ReactiveProxy.SSL.CertificateManager
 
   @shortdoc "Test SSL connections to debug handshake issues"
 

@@ -5,7 +5,9 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Testing
+  alias ReactiveProxy.Testing.TestMatcher
 
   setup do
     # Create test tenant and user using helpers
@@ -14,7 +16,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
 
     # Create user membership
     _membership =
-      ReactiveProxy.Accounts.UserTenantMembership
+      UserTenantMembership
       |> Ash.Changeset.for_create(:create, %{
         user_id: user.id,
         tenant_id: tenant.id,
@@ -70,7 +72,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"action": "admin_action", "user_id": 123})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, request)
+      assert TestMatcher.matches?(test, request)
 
       # Test with non-matching request
       non_matching_request = %{
@@ -79,7 +81,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"action": "user_action", "user_id": 123})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
 
     test "matches mock with exact body match", %{tenant_id: tenant_id, user: user} do
@@ -118,7 +120,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: exact_body
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test non-exact match
       non_matching_request = %{
@@ -127,7 +129,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"exact":"no_match"})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
 
     test "matches mock with regex pattern", %{tenant_id: tenant_id, user: user} do
@@ -164,7 +166,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user_id": "user_123"})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test non-match
       non_matching_request = %{
@@ -173,7 +175,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user_id": "admin"})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
   end
 
@@ -220,7 +222,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"role": "admin", "name": "John"}})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test non-matching request (different role)
       non_matching_request = %{
@@ -229,7 +231,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"role": "user", "name": "John"}})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
 
     test "matches mock based on JSON path existence", %{tenant_id: tenant_id, user: user} do
@@ -267,7 +269,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"email": "test@example.com", "name": "John"}})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test when email doesn't exist
       non_matching_request = %{
@@ -276,7 +278,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"name": "John"}})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
 
     test "matches mock with nested JSON path", %{tenant_id: tenant_id, user: user} do
@@ -314,7 +316,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"data": {"profile": {"subscription": "premium", "user": "john"}}})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test non-matching value
       non_matching_request = %{
@@ -323,7 +325,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"data": {"profile": {"subscription": "free", "user": "john"}}})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
 
     test "matches mock with array element JSON path", %{tenant_id: tenant_id, user: user} do
@@ -361,7 +363,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"items": [{"category": "electronics", "price": 100}]})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test non-matching category
       non_matching_request = %{
@@ -370,7 +372,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"items": [{"category": "books", "price": 20}]})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, non_matching_request)
+      refute TestMatcher.matches?(test, non_matching_request)
     end
   end
 
@@ -419,7 +421,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"role": "admin"}})
       }
 
-      assert ReactiveProxy.Testing.TestMatcher.matches?(test, matching_request)
+      assert TestMatcher.matches?(test, matching_request)
 
       # Test when path matches but body doesn't
       path_only_match = %{
@@ -428,7 +430,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"role": "user"}})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, path_only_match)
+      refute TestMatcher.matches?(test, path_only_match)
 
       # Test when body matches but path doesn't
       body_only_match = %{
@@ -437,7 +439,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: ~s({"user": {"role": "admin"}})
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, body_only_match)
+      refute TestMatcher.matches?(test, body_only_match)
     end
   end
 
@@ -477,7 +479,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         body: "invalid json {"
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, invalid_json_request)
+      refute TestMatcher.matches?(test, invalid_json_request)
     end
 
     test "handles empty body gracefully", %{tenant_id: tenant_id, user: user} do
@@ -513,7 +515,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         path: "/api/data"
       }
 
-      refute ReactiveProxy.Testing.TestMatcher.matches?(test, no_body_request)
+      refute TestMatcher.matches?(test, no_body_request)
     end
   end
 end

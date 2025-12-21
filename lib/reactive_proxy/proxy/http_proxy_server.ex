@@ -5,14 +5,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   use GenServer
   require Logger
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Proxy.ConnectionProtocolDetector
+  alias ReactiveProxy.Proxy.Http2Handler
+  alias ReactiveProxy.Proxy.HttpClientAdapter
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.WebSocketHandler
   alias ReactiveProxy.Proxy.WebSocketRecorder
+  alias ReactiveProxy.RateLimiting.RateLimitChecker
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecutor
+  alias ReactiveProxy.Testing.TestMatcher
 
   @default_port 8888
   @default_backlog 1024
@@ -320,7 +332,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           end
 
         # Detect the protocol being used by the client
-        case ReactiveProxy.Proxy.ConnectionProtocolDetector.detect_protocol(socket, connection_id) do
+        case ConnectionProtocolDetector.detect_protocol(socket, connection_id) do
           {:ok, :http2_cleartext, initial_data} ->
             handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
 
@@ -355,7 +367,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.info("[Conn #{connection_id}] HTTP/2 cleartext connection detected")
 
     # Validate the HTTP/2 preface
-    case ReactiveProxy.Proxy.ConnectionProtocolDetector.validate_http2_preface(
+    case ConnectionProtocolDetector.validate_http2_preface(
            socket,
            initial_data
          ) do
@@ -366,7 +378,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         user_id = nil
         auth_info = %{}
 
-        ReactiveProxy.Proxy.Http2Handler.handle_connection(
+        Http2Handler.handle_connection(
           socket,
           remaining_data,
           connection_id,
@@ -1205,7 +1217,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "[Conn #{connection_id}] Client IP: #{request_data.client_ip}, checking authentication..."
     )
 
-    case ReactiveProxy.Proxy.Authenticator.authenticate(
+    case Authenticator.authenticate(
            request_data.headers,
            request_data.client_ip
          ) do
@@ -1275,7 +1287,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         # Send 407 Proxy Authentication Required
-        response = ReactiveProxy.Proxy.Authenticator.build_auth_required_response()
+        response = Authenticator.build_auth_required_response()
         send_to_socket(socket, response)
         close_socket(socket)
     end
@@ -1345,7 +1357,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     # Check for test header in CONNECT request
-    case ReactiveProxy.Testing.TestMatcher.check_test_header(request_data.headers) do
+    case TestMatcher.check_test_header(request_data.headers) do
       {:test_id, test_id} ->
         Logger.info("[CONNECT] 🎭 TEST CONNECT detected for test ID: #{test_id}")
 
@@ -1374,7 +1386,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # IMPORTANT: If compiled rules are active, we can't know which hosts they handle
             # without evaluating them, so we must intercept to be safe
             has_possible_rules =
-              case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
+              case RuleEvaluator.get_evaluation_mode(tenant_id) do
                 {:compiled, _module, _version} ->
                   # Compiled rules active - must intercept to check if they match
                   true
@@ -1514,7 +1526,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.info("[CONNECT] Getting certificate for #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host, tenant_id) do
+    case CertificateManager.get_certificate_for_domain(host, tenant_id) do
       {:ok, cert_file, key_file} ->
         # Handle the 2-tuple format (just file paths)
         Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
@@ -1912,7 +1924,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.info("[CONNECT] Getting certificate for mocked #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    case ReactiveProxy.SSL.CertificateManager.get_certificate_for_domain(host, tenant_id) do
+    case CertificateManager.get_certificate_for_domain(host, tenant_id) do
       {:ok, {_private_key, _certificate}} ->
         Logger.info(
           "[CONNECT] Got certificate for #{host}, setting up SSL termination for mocked requests"
@@ -1931,7 +1943,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :gen_tcp.controlling_process(socket, self())
 
             # Get certificate files
-            cert_name = ReactiveProxy.SSL.CertificateManager.get_cert_name_for_host(host)
+            cert_name = CertificateManager.get_cert_name_for_host(host)
 
             certs_dir =
               Application.get_env(:reactive_proxy, :storage_paths, [])[:ssl_certs_dir] ||
@@ -2112,7 +2124,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.info("[SSL] HTTP/2 preface validated for #{host}, starting handler")
             connection_id = :erlang.unique_integer([:positive])
 
-            ReactiveProxy.Proxy.Http2Handler.handle_connection(
+            Http2Handler.handle_connection(
               ssl_socket,
               # No additional data after preface
               <<>>,
@@ -2176,11 +2188,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # This is the primary mechanism for test matching, not the Mock-ID header
             start_time = System.monotonic_time(:millisecond)
 
-            case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
+            case TestExecutor.execute(request_data, tenant_id) do
               {:ok, mock_response} ->
                 # Found a matching test based on conditions
                 response_time_ms = System.monotonic_time(:millisecond) - start_time
-                response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+                response = TestExecutor.create_response(mock_response)
 
                 Logger.info(
                   "✅ Test matched by conditions! Returning mocked HTTPS response: #{response.status}"
@@ -2308,10 +2320,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Get tenant_id from process dictionary (set during connection handling)
     tenant_id = Process.get(:tenant_id)
 
-    case ReactiveProxy.Testing.TestExecutor.get_test_response(test_id, tenant_id) do
+    case TestExecutor.get_test_response(test_id, tenant_id) do
       {:ok, test_response} ->
         # Create a Req.Response from the test data
-        response = ReactiveProxy.Testing.TestExecutor.create_response(test_response)
+        response = TestExecutor.create_response(test_response)
 
         Logger.info(
           "✅ Returning test HTTPS response: #{response.status} (no upstream connection)"
@@ -2327,7 +2339,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.warning("❌ Test failed - request not found: #{test_id}")
 
         error_response =
-          ReactiveProxy.Testing.TestExecutor.create_error_response(404, message, test_id)
+          TestExecutor.create_error_response(404, message, test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2338,7 +2350,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.warning("❌ Test failed - test disabled: #{test_id}")
 
         error_response =
-          ReactiveProxy.Testing.TestExecutor.create_error_response(404, message, test_id)
+          TestExecutor.create_error_response(404, message, test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2349,7 +2361,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.warning("❌ Test not found: #{test_id}")
 
         error_response =
-          ReactiveProxy.Testing.TestExecutor.create_error_response(404, "Test not found", test_id)
+          TestExecutor.create_error_response(404, "Test not found", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2360,7 +2372,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.error("❌ Test failed with error: #{message}")
 
         error_response =
-          ReactiveProxy.Testing.TestExecutor.create_error_response(500, message, test_id)
+          TestExecutor.create_error_response(500, message, test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2411,11 +2423,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Try condition-based test matching first
     start_time = System.monotonic_time(:millisecond)
 
-    case ReactiveProxy.Testing.TestExecutor.execute(request_data, tenant_id) do
+    case TestExecutor.execute(request_data, tenant_id) do
       {:ok, mock_response} ->
         # Found a matching test based on conditions
         response_time_ms = System.monotonic_time(:millisecond) - start_time
-        response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+        response = TestExecutor.create_response(mock_response)
 
         Logger.info("✅ Test matched by conditions! Returning mocked response: #{response.status}")
 
@@ -2712,7 +2724,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       if should_record do
         if spy_test_info = Map.get(request_data_with_rules, :spy_test_info) do
           case Ash.get(
-                 ReactiveProxy.Testing.Test,
+                 Test,
                  spy_test_info.test_id,
                  actor: :system,
                  authorize?: false,
@@ -2722,7 +2734,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               # Evaluate assertions synchronously to get result for headers
               {status, assertion_results, _evaluation_duration, _test, _request, _response,
                _tenant_id} =
-                ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+                TestExecutor.evaluate_assertions_post_response(
                   test,
                   prepared_request,
                   final_response,
@@ -2955,7 +2967,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       auth_info = Map.get(request_data, :auth_info, %{})
       tenant_id = Map.get(auth_info, :tenant_id)
 
-      if ReactiveProxy.Proxy.ProtocolDetector.has_h2c_upgrade?(request_data.headers) do
+      if ProtocolDetector.has_h2c_upgrade?(request_data.headers) do
         handle_h2c_upgrade_request(socket, request_data, tenant_id)
       else
         handle_regular_http_request(socket, request_data)
@@ -3189,7 +3201,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             if should_record do
               if spy_test_info = Map.get(request_data, :spy_test_info) do
                 case Ash.get(
-                       ReactiveProxy.Testing.Test,
+                       Test,
                        spy_test_info.test_id,
                        actor: :system,
                        authorize?: false,
@@ -3199,7 +3211,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     # Evaluate assertions synchronously to get result for headers
                     {status, assertion_results, _evaluation_duration, _test, _request, _response,
                      _tenant_id} =
-                      ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+                      TestExecutor.evaluate_assertions_post_response(
                         test,
                         prepared_request,
                         final_response,
@@ -3653,7 +3665,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         }
       }
 
-      case ReactiveProxy.Proxy.WebSocketRecorder.record_session(session_attrs) do
+      case WebSocketRecorder.record_session(session_attrs) do
         {:ok, session} ->
           # Attempt WebSocket upgrade
           case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
@@ -3668,7 +3680,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               # Convert headers list to map for Ash
               headers_map = Map.new(request_data.headers)
 
-              ReactiveProxy.Proxy.WebSocketRecorder.record_connection(
+              WebSocketRecorder.record_connection(
                 session.session_id,
                 headers_map
               )
@@ -4170,7 +4182,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Use the adapter to switch between Req and Mint with tenant isolation
     result =
-      case ReactiveProxy.Proxy.HttpClientAdapter.request(
+      case HttpClientAdapter.request(
              String.to_atom(method),
              url,
              headers,
@@ -4725,7 +4737,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:           }
   # UNUSED:       end
   # UNUSED:
-  # UNUSED:     case ReactiveProxy.Proxy.HttpExchange.create(attrs) do
+  # UNUSED:     case HttpExchange.create(attrs) do
   # UNUSED:       {:ok, request} ->
   # UNUSED:         # Broadcast only the fields needed for table display
   # UNUSED:         # Avoid broadcasting the full request to prevent association loading
@@ -6460,7 +6472,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         byte_size(response_body || "")
 
     # Record to passthrough stats
-    ReactiveProxy.Proxy.PassthroughStatsCollector.record_passthrough_request(
+    PassthroughStatsCollector.record_passthrough_request(
       tenant_id,
       %{
         type: :http_passthrough,
@@ -6578,7 +6590,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Helper to check if exchange recording is enabled based on compiler options
   def should_record_exchange(_request_data, tenant_id) do
     # First check what evaluation mode we're in
-    case ReactiveProxy.RoutingRules.RuleEvaluator.get_evaluation_mode(tenant_id) do
+    case RuleEvaluator.get_evaluation_mode(tenant_id) do
       {:compiled, _module_name, version} ->
         # We're using compiled rules, check the compiler options
         case get_compiler_options_for_version(tenant_id, version) do
@@ -6602,7 +6614,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   def should_record_based_on_rate_limit(tenant_id) do
     # Check rate limit - returns true if recording is allowed, false if rate limited
-    case ReactiveProxy.RateLimiting.RateLimitChecker.check_http_limit(tenant_id) do
+    case RateLimitChecker.check_http_limit(tenant_id) do
       {:ok, :record} -> true
       {:error, :rate_limited, _reason} -> false
     end
@@ -6647,7 +6659,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     request = Map.put(base_request, :port, HttpUtils.extract_port_from_request(base_request))
 
     # Apply routing rules through the engine
-    case ReactiveProxy.Proxy.RoutingRuleEngine.apply_rules(request, tenant_id) do
+    case RoutingRuleEngine.apply_rules(request, tenant_id) do
       {:ok, transformed, matching_rules} ->
         # Extract configuration overrides from first matching rule
         rule_overrides = extract_rule_overrides(matching_rules)
@@ -6930,7 +6942,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         }
 
         # Create the exchange record
-        case ReactiveProxy.Proxy.HttpExchange.create(exchange_data,
+        case HttpExchange.create(exchange_data,
                actor: :system,
                authorize?: false,
                tenant: tenant_id
@@ -7005,7 +7017,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if query_string == "" do
       %{}
     else
-      ReactiveProxy.Proxy.HttpUtils.parse_query_string(query_string)
+      HttpUtils.parse_query_string(query_string)
     end
   end
 

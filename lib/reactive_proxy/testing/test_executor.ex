@@ -6,6 +6,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   require Logger
   alias ReactiveProxy.BodyStorage
+
+  alias ReactiveProxy.Testing.Assertions.{
+    Evaluator,
+    RequestBodyAssertion,
+    RequestHeaderAssertion,
+    RequestMethodAssertion,
+    RequestQueryAssertion
+  }
+
   alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher}
 
   # Broadcast test execution result to LiveView
@@ -310,7 +319,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     # Evaluate all assertions using the Evaluator
     {status, assertion_results} =
-      ReactiveProxy.Testing.Assertions.Evaluator.evaluate(
+      Evaluator.evaluate(
         test.assertions,
         request,
         response_with_body
@@ -541,16 +550,16 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     evaluator_module =
       case assertion_type do
         "request_header" ->
-          ReactiveProxy.Testing.Assertions.RequestHeaderAssertion
+          RequestHeaderAssertion
 
         "request_body" ->
-          ReactiveProxy.Testing.Assertions.RequestBodyAssertion
+          RequestBodyAssertion
 
         "request_method" ->
-          ReactiveProxy.Testing.Assertions.RequestMethodAssertion
+          RequestMethodAssertion
 
         "request_query" ->
-          ReactiveProxy.Testing.Assertions.RequestQueryAssertion
+          RequestQueryAssertion
 
         _ ->
           nil

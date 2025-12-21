@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
 
   @page_size 20
@@ -500,7 +501,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       }
 
       # Run the worker's perform function
-      case ReactiveProxy.Workers.TestStalenessChecker.perform(fake_job) do
+      case TestStalenessChecker.perform(fake_job) do
         {:ok, result} ->
           Logger.info("[Tests] Staleness check completed: #{inspect(result)}")
           # Send message back to LiveView to update the UI

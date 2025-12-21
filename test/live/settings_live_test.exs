@@ -11,6 +11,8 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.SSL.TenantCertificate
+
   setup do
     # Create test tenant
     tenant =
@@ -597,7 +599,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
     } do
       # Create a tenant certificate
       {:ok, cert} =
-        ReactiveProxy.SSL.TenantCertificate.create(
+        TenantCertificate.create(
           %{
             tenant_id: tenant.id,
             name: "Test CA Certificate",
@@ -621,7 +623,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
 
       # Activate the certificate
       {:ok, _cert} =
-        ReactiveProxy.SSL.TenantCertificate.activate(cert, authorize?: false)
+        TenantCertificate.activate(cert, authorize?: false)
 
       conn = log_in_user(conn, user)
 
@@ -643,7 +645,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
     } do
       # Create an active tenant certificate
       {:ok, cert} =
-        ReactiveProxy.SSL.TenantCertificate.create(
+        TenantCertificate.create(
           %{
             tenant_id: tenant.id,
             name: "Active Tenant CA",
@@ -659,7 +661,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
 
       # Activate the certificate
       {:ok, _cert} =
-        ReactiveProxy.SSL.TenantCertificate.activate(cert, authorize?: false)
+        TenantCertificate.activate(cert, authorize?: false)
 
       conn = log_in_user(conn, user)
 

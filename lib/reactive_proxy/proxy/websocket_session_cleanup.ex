@@ -7,7 +7,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
   require Logger
   require Ash.Query
+  alias ReactiveProxy.PubSub
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.Repo
 
   @doc """
   Clean up stale WebSocket sessions.
@@ -37,7 +39,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   defp cleanup_all_tenants(stale_after_minutes) do
     # Get all distinct tenant_ids from websocket_sessions
     case Ecto.Adapters.SQL.query(
-           ReactiveProxy.Repo,
+           Repo,
            "SELECT DISTINCT tenant_id FROM websocket_sessions WHERE tenant_id IS NOT NULL",
            []
          ) do
@@ -105,7 +107,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
                 {:ok, updated_session} ->
                   # Broadcast session update to LiveView subscribers
                   Phoenix.PubSub.broadcast(
-                    ReactiveProxy.PubSub,
+                    PubSub,
                     "proxy:#{updated_session.tenant_id}:websocket_sessions",
                     {:websocket_session_updated, updated_session}
                   )

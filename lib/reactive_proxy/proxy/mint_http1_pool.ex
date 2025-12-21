@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   require Logger
 
+  alias ReactiveProxy.SSL.CertificateVerifier
+
   defmodule State do
     @moduledoc false
     defstruct [:name, :opts]
@@ -393,7 +395,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     # Get SSL options from CertificateVerifier
     # Settings are cached in SettingsCache GenServer, shared across all processes
     ssl_opts =
-      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+      case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
         {:ok, opts} ->
           opts
 

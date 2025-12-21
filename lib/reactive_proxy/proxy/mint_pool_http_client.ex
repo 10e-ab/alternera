@@ -12,6 +12,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.MintHttp1Pool
+  alias ReactiveProxy.Proxy.MintHttp2Pool
+  alias ReactiveProxy.Proxy.ProtocolCache
+  alias ReactiveProxy.Proxy.ProtocolDetector
+
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
   @default_pool_size 25
@@ -77,7 +82,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     path = if uri.query, do: "#{path}?#{uri.query}", else: path
 
     # Detect client preference from headers or use configured preference
-    client_preference = ReactiveProxy.Proxy.ProtocolDetector.detect_client_preference(headers)
+    client_preference = ProtocolDetector.detect_client_preference(headers)
     protocol_pref = Keyword.get(opts, :protocol_preference, client_preference)
 
     Logger.debug("MintPoolHttpClient.request for #{url}")
@@ -88,7 +93,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
     else
       # Use protocol detection to determine the best protocol
-      protocol = ReactiveProxy.Proxy.ProtocolCache.get_protocol(scheme, host, port, tenant_id)
+      protocol = ProtocolCache.get_protocol(scheme, host, port, tenant_id)
 
       case protocol do
         :http1 ->
@@ -123,7 +128,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     retry_policy = Keyword.get(opts, :retry_policy, :safe)
 
     try do
-      case ReactiveProxy.Proxy.MintHttp1Pool.request(
+      case MintHttp1Pool.request(
              pool_name,
              scheme,
              host,
@@ -144,7 +149,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             Logger.info("Retrying #{method} request to #{host}:#{port} after connection closed")
 
             # Retry once with a fresh connection
-            case ReactiveProxy.Proxy.MintHttp1Pool.request(
+            case MintHttp1Pool.request(
                    pool_name,
                    scheme,
                    host,
@@ -188,7 +193,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         # Retry once with fresh pool
         pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
 
-        case ReactiveProxy.Proxy.MintHttp1Pool.request(
+        case MintHttp1Pool.request(
                pool_name,
                scheme,
                host,
@@ -228,7 +233,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           "HTTP/2 failed for #{host}:#{port} with error: #{inspect(error)}, blacklisting and using HTTP/1.1"
         )
 
-        ReactiveProxy.Proxy.ProtocolCache.blacklist_http2(host, port)
+        ProtocolCache.blacklist_http2(host, port)
         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
       {:ok, response} ->
@@ -265,7 +270,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       _pid ->
         # Pool exists, try to use it
         try do
-          ReactiveProxy.Proxy.MintHttp2Pool.request(
+          MintHttp2Pool.request(
             pool_name,
             scheme,
             host,
@@ -389,7 +394,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
               conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, 10_000)
             ]
 
-            child_spec = ReactiveProxy.Proxy.MintHttp1Pool.child_spec(pool_opts)
+            child_spec = MintHttp1Pool.child_spec(pool_opts)
 
             case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
               {:ok, _pid} ->
@@ -442,7 +447,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
               max_concurrent_streams: Keyword.get(opts, :max_concurrent_streams, 100)
             ]
 
-            child_spec = ReactiveProxy.Proxy.MintHttp2Pool.child_spec(pool_opts)
+            child_spec = MintHttp2Pool.child_spec(pool_opts)
 
             case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
               {:ok, _pid} ->

@@ -12,6 +12,9 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
 
   require Logger
 
+  alias ReactiveProxy.PubSub
+  alias ReactiveProxy.SSL.CertificateParser
+
   postgres do
     table "ca_certificates"
     repo ReactiveProxy.Repo
@@ -46,7 +49,7 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
         tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
         # Parse certificate to extract metadata
-        case ReactiveProxy.SSL.CertificateParser.parse_pem(pem) do
+        case CertificateParser.parse_pem(pem) do
           {:ok, metadata} ->
             # Generate file path
             cert_id = Ash.UUID.generate()
@@ -118,7 +121,7 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
           tenant_id = result.tenant_id
 
           Phoenix.PubSub.broadcast(
-            ReactiveProxy.PubSub,
+            PubSub,
             "tenant:#{tenant_id}",
             {:ssl_settings_updated, tenant_id}
           )
@@ -283,7 +286,7 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
 
     Ash.Changeset.after_action(changeset, fn _changeset, result ->
       Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
+        PubSub,
         "tenant:#{tenant_id}",
         {:ssl_settings_updated, tenant_id}
       )

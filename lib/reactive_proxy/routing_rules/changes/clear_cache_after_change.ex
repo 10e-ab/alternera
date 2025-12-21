@@ -7,6 +7,9 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
   use Ash.Resource.Change
   require Logger
 
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias PubSub
+
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn changeset, record ->
@@ -26,7 +29,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
           end
 
         Phoenix.PubSub.broadcast(
-          ReactiveProxy.PubSub,
+          PubSub,
           "routing_rules:changes",
           {event_type, tenant_id}
         )
@@ -34,7 +37,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
         # Clear the cache for this specific tenant
         # The RoutingRuleEngine will handle this via the PubSub message,
         # but we also call it directly for backward compatibility
-        ReactiveProxy.Proxy.RoutingRuleEngine.clear_cache(tenant_id)
+        RoutingRuleEngine.clear_cache(tenant_id)
 
         # Also clear from the ETS cache if it exists
         try do

@@ -8,6 +8,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   require Logger
   use GenServer
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.CertificateHelper
+  alias ReactiveProxy.SSL.TenantCertificate
 
   # Storage path helper functions
   defp storage_paths do
@@ -455,7 +457,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     Logger.info("Activating certificate #{certificate_id} for tenant #{tenant_id}")
 
     # First, get the certificate from the database to write its files
-    case ReactiveProxy.SSL.TenantCertificate.get_by_id(%{id: certificate_id}, authorize?: false) do
+    case TenantCertificate.get_by_id(%{id: certificate_id}, authorize?: false) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         # Ensure certificate directory exists and write files
         File.mkdir_p!(cert_dir)
@@ -471,7 +473,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         tenant_iding = tenant_id
 
         {:ok, decrypted_key} =
-          ReactiveProxy.SSL.CertificateHelper.decrypt_private_key(
+          CertificateHelper.decrypt_private_key(
             tenant_cert.ca_key_pem_encrypted,
             tenant_iding
           )

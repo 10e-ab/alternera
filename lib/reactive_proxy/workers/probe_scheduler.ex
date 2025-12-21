@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
   require Logger
 
   alias ReactiveProxy.Testing.ProbeExecutor
+  alias Test
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
@@ -56,7 +57,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
     import Ash.Query
 
     query =
-      ReactiveProxy.Testing.Test
+      Test
       |> filter(type == :probe and schedule_enabled == true and not is_nil(cron_schedule))
 
     Ash.read(query, authorize?: false)
@@ -98,7 +99,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
   defp execute_test(test_id, tenant_id) do
     Logger.info("[ProbeScheduler] Executing scheduled test #{test_id}")
 
-    case Ash.get(ReactiveProxy.Testing.Test, test_id, authorize?: false) do
+    case Ash.get(Test, test_id, authorize?: false) do
       {:ok, nil} ->
         Logger.warning("[ProbeScheduler] Test #{test_id} not found")
         {:error, :not_found}

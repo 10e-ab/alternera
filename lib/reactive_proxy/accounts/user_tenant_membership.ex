@@ -10,6 +10,9 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Accounts.User
+
   postgres do
     table "user_tenant_memberships"
     repo ReactiveProxy.Repo
@@ -116,7 +119,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       calculation fn records, _opts ->
         user_ids = Enum.map(records, & &1.user_id) |> Enum.uniq()
 
-        case ReactiveProxy.Accounts.User.read(filter: [id: user_ids], authorize?: false) do
+        case User.read(filter: [id: user_ids], authorize?: false) do
           {:ok, users} ->
             user_map = Map.new(users, fn user -> {user.id, user.email} end)
 
@@ -134,7 +137,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       calculation fn records, _opts ->
         tenant_ids = Enum.map(records, & &1.tenant_id) |> Enum.uniq()
 
-        case ReactiveProxy.Accounts.Tenant.read(filter: [id: tenant_ids], authorize?: false) do
+        case Tenant.read(filter: [id: tenant_ids], authorize?: false) do
           {:ok, tenants} ->
             tenant_map = Map.new(tenants, fn tenant -> {tenant.id, tenant.name} end)
 

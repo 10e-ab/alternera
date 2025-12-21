@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   require Logger
 
+  alias ReactiveProxy.SSL.CertificateVerifier
+
   defstruct [
     :name,
     :conn,
@@ -341,7 +343,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
        when is_binary(tenant_id) and is_binary(hostname) do
     # Get SSL options from CertificateVerifier
     ssl_opts =
-      case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+      case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
         {:ok, opts} ->
           opts
 

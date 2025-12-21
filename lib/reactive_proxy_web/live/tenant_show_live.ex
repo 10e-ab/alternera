@@ -7,8 +7,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   use ReactiveProxyWeb, :live_view
   require Logger
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.ProxyIpAddress
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, User, UserTenantMembership}
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.PassthroughStats
+  alias ReactiveProxy.Proxy.RuleExecution
+  alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SSL.CertificateError
+  alias ReactiveProxy.SSL.CertificateManager
 
   alias ReactiveProxy.SSL.{
     CertificateExtractor,
@@ -16,6 +26,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     TenantCertificate,
     UpstreamCaCertificate
   }
+
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Workers.DataCleanupWorker
 
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
@@ -68,7 +81,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         query_string = get_query_string(current_uri)
 
         # Load default placeholders for form fields
-        defaults = ReactiveProxy.Settings.Defaults.all()
+        defaults = Defaults.all()
 
         socket =
           socket
@@ -742,7 +755,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     if String.trim(ip_address) == "" do
       {:noreply, assign(socket, :ip_error, "Please enter an IP address")}
     else
-      case ReactiveProxy.Accounts.ProxyIpAddress.create(
+      case ProxyIpAddress.create(
              %{
                proxy_user_id: proxy_user_id,
                tenant_id: socket.assigns.tenant.id,
@@ -1011,7 +1024,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     # Enqueue cleanup job for this specific tenant
     # Add manual_trigger flag to bypass uniqueness constraint for manual triggers
-    case ReactiveProxy.Workers.DataCleanupWorker.new(
+    case DataCleanupWorker.new(
            %{tenant_id: tenant.id, manual_trigger: true},
            unique: [period: 60]
          )
@@ -1160,7 +1173,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           # Remove all connection pools for this tenant to force recreation with new preference
           # Note: Protocol detection cache remains global since server capabilities don't change per tenant
           # What changes is how each tenant chooses to connect based on their preference
-          ReactiveProxy.Proxy.MintPoolHttpClient.remove_pools(tenant.id)
+          MintPoolHttpClient.remove_pools(tenant.id)
 
           reason =
             cond do
@@ -1248,7 +1261,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_event("load_defaults", %{"section" => section}, socket) do
-    defaults = ReactiveProxy.Settings.Defaults.section(String.to_atom(section))
+    defaults = Defaults.section(String.to_atom(section))
     tenant = socket.assigns.tenant
 
     # Update form data to reflect the loaded defaults (without saving to database)
@@ -1335,7 +1348,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     if current_user.is_super_admin do
       # Delete all exchanges for this tenant
       query =
-        ReactiveProxy.Proxy.HttpExchange
+        HttpExchange
         |> Ash.Query.new()
 
       Logger.debug("Executing bulk_destroy for tenant #{tenant.id}")
@@ -1372,7 +1385,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     # Count the exchanges for this tenant
     query =
-      ReactiveProxy.Proxy.HttpExchange
+      HttpExchange
       |> Ash.Query.new()
 
     case Ash.count(query, tenant: tenant.id, authorize?: false) do
@@ -1405,7 +1418,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     if current_user.is_super_admin do
       # Delete all exchanges for this tenant
       query =
-        ReactiveProxy.Proxy.HttpExchange
+        HttpExchange
         |> Ash.Query.new()
 
       Logger.debug("Executing bulk_destroy for tenant #{tenant.id}")
@@ -1568,7 +1581,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       case TenantCertificate.activate(cert, authorize?: false) do
         {:ok, _} ->
           # Update filesystem and clear cache
-          ReactiveProxy.SSL.CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
+          CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
 
           socket =
             socket
@@ -1594,9 +1607,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       case TenantCertificate.deactivate(cert, authorize?: false) do
         {:ok, _} ->
           # Clean up certificate files and cache
-          ReactiveProxy.SSL.CertificateManager.deactivate_tenant_certificate(
-            socket.assigns.tenant.id
-          )
+          CertificateManager.deactivate_tenant_certificate(socket.assigns.tenant.id)
 
           socket =
             socket
@@ -1622,7 +1633,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       case TenantCertificate.destroy(cert, authorize?: false) do
         {:ok, _} ->
           # Clean up certificate files from disk
-          ReactiveProxy.SSL.CertificateManager.delete_tenant_certificate(
+          CertificateManager.delete_tenant_certificate(
             socket.assigns.tenant.id,
             cert.id
           )
@@ -1949,7 +1960,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # Count HTTP exchanges for this tenant
     exchange_count =
       try do
-        ReactiveProxy.Proxy.HttpExchange
+        HttpExchange
         |> Ash.Query.new()
         |> Ash.count!(authorize?: false, tenant: tenant.id)
       rescue
@@ -1959,7 +1970,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # Count tests (mocks/asserts) for this tenant
     mock_count =
       try do
-        ReactiveProxy.Testing.Test
+        Test
         |> Ash.Query.new()
         |> Ash.count!(authorize?: false, tenant: tenant.id)
       rescue
@@ -2022,7 +2033,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     Logger.info("Loading API keys for tenant: #{tenant.id}")
 
     query =
-      ReactiveProxy.Accounts.ApiKey
+      ApiKey
       |> Ash.Query.filter(tenant_id == ^tenant.id)
       |> Ash.Query.load([:user])
       |> Ash.Query.sort(inserted_at: :desc)
@@ -2075,7 +2086,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp format_changeset_errors(_), do: "Unknown error"
 
   defp find_or_create_user(email) do
-    alias ReactiveProxy.Accounts.User
+    alias User
     require Ash.Query
 
     # Try to find existing user by email using proper Ash query
@@ -2122,7 +2133,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp resend_user_invitation(user) do
     # Get the confirmation strategy
-    strategy = AshAuthentication.Info.strategy!(ReactiveProxy.Accounts.User, :confirm_new_user)
+    strategy = AshAuthentication.Info.strategy!(User, :confirm_new_user)
 
     # Create a token manually
     claims = %{
@@ -2194,7 +2205,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:error, :not_found}
 
       ip_address ->
-        ReactiveProxy.Accounts.ProxyIpAddress.update(
+        ProxyIpAddress.update(
           ip_address,
           %{active: !ip_address.active},
           authorize?: false,
@@ -2209,7 +2220,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {:error, :not_found}
 
       ip_address ->
-        case ReactiveProxy.Accounts.ProxyIpAddress.destroy(
+        case ProxyIpAddress.destroy(
                ip_address,
                authorize?: false,
                tenant: ip_address.tenant_id
@@ -2375,42 +2386,42 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     stats = %{
       http_exchanges:
         count_resource_stats(
-          ReactiveProxy.Proxy.HttpExchange,
+          HttpExchange,
           tenant,
           tenant.retention_http_exchanges_days,
           :requested_at
         ),
       websocket_sessions:
         count_resource_stats(
-          ReactiveProxy.Proxy.WebSocketSession,
+          WebSocketSession,
           tenant,
           tenant.retention_websocket_sessions_days,
           :connected_at
         ),
       websocket_messages:
         count_resource_stats(
-          ReactiveProxy.Proxy.WebSocketMessage,
+          WebSocketMessage,
           tenant,
           tenant.retention_websocket_sessions_days,
           :timestamp
         ),
       rule_executions:
         count_resource_stats(
-          ReactiveProxy.Proxy.RuleExecution,
+          RuleExecution,
           tenant,
           tenant.retention_rule_executions_days,
           :inserted_at
         ),
       passthrough_stats:
         count_resource_stats(
-          ReactiveProxy.Proxy.PassthroughStats,
+          PassthroughStats,
           tenant,
           tenant.retention_passthrough_stats_days,
           :period_start
         ),
       certificate_errors:
         count_resource_stats(
-          ReactiveProxy.SSL.CertificateError,
+          CertificateError,
           tenant,
           tenant.retention_certificate_errors_days,
           :occurred_at
@@ -2427,7 +2438,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp count_resource_stats(resource_module, tenant, retention_days, timestamp_field) do
     # Special handling for WebSocketMessage which doesn't have tenant_id
     # It needs to filter through the session relationship
-    is_websocket_message = resource_module == ReactiveProxy.Proxy.WebSocketMessage
+    is_websocket_message = resource_module == WebSocketMessage
 
     # Count total records
     total_query =

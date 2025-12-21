@@ -13,8 +13,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.RateLimiting.RateLimitChecker
+  alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.CertificateExtractor
+  alias ReactiveProxy.SSL.UpstreamCaCertificate
+  alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
@@ -62,15 +69,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     rate_limit_stats =
       if tenant_id do
         http_stats =
-          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :http)
+          RateLimitChecker.get_current_stats(tenant_id, :http)
 
         websocket_stats =
-          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :websocket)
+          RateLimitChecker.get_current_stats(tenant_id, :websocket)
 
-        http_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :http)
+        http_mode = RateLimitManager.get_mode(tenant_id, :http)
 
         websocket_mode =
-          ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :websocket)
+          RateLimitManager.get_mode(tenant_id, :websocket)
 
         %{
           http: http_stats,
@@ -1704,7 +1711,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                !has_date_filter do
             # IMPORTANT: Load with tenant context to verify message belongs to current tenant
             # If message belongs to different tenant, Ash.get will fail and we skip it
-            case ReactiveProxy.Proxy.WebSocketMessage
+            case WebSocketMessage
                  |> Ash.get(message.id,
                    tenant: socket.assigns.current_tenant_id,
                    authorize?: false,
@@ -1867,15 +1874,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     rate_limit_stats =
       if tenant_id do
         http_stats =
-          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :http)
+          RateLimitChecker.get_current_stats(tenant_id, :http)
 
         websocket_stats =
-          ReactiveProxy.RateLimiting.RateLimitChecker.get_current_stats(tenant_id, :websocket)
+          RateLimitChecker.get_current_stats(tenant_id, :websocket)
 
-        http_mode = ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :http)
+        http_mode = RateLimitManager.get_mode(tenant_id, :http)
 
         websocket_mode =
-          ReactiveProxy.RateLimiting.RateLimitManager.get_mode(tenant_id, :websocket)
+          RateLimitManager.get_mode(tenant_id, :websocket)
 
         %{
           http: http_stats,
@@ -3321,9 +3328,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         {:ok, error_record} ->
           if error_record.server_certificate_pem do
             # Use CertificateExtractor to parse the certificate
-            case ReactiveProxy.SSL.CertificateExtractor.extract_from_pem(
-                   error_record.server_certificate_pem
-                 ) do
+            case CertificateExtractor.extract_from_pem(error_record.server_certificate_pem) do
               {:ok, cert_info} ->
                 # Create UpstreamCaCertificate
                 attrs = %{
@@ -3341,7 +3346,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
                   key_size: cert_info.key_size
                 }
 
-                case ReactiveProxy.SSL.UpstreamCaCertificate.create(attrs, authorize?: false) do
+                case UpstreamCaCertificate.create(attrs, authorize?: false) do
                   {:ok, _ca_cert} ->
                     # Delete the error record
                     case CertificateError.destroy(error_record,
@@ -3434,7 +3439,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       # Use CertificateExtractor to extract the certificate
       port_int = String.to_integer(port)
 
-      case ReactiveProxy.SSL.CertificateExtractor.extract_from_host(host, port_int) do
+      case CertificateExtractor.extract_from_host(host, port_int) do
         {:ok, cert_info} ->
           # Create UpstreamCaCertificate
           attrs = %{
@@ -3452,7 +3457,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             key_size: cert_info.key_size
           }
 
-          case ReactiveProxy.SSL.UpstreamCaCertificate.create(attrs, authorize?: false) do
+          case UpstreamCaCertificate.create(attrs, authorize?: false) do
             {:ok, _ca_cert} ->
               # Delete the error record
               case Ash.get(CertificateError, error_id,
@@ -3842,7 +3847,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       if current_user && current_user.current_tenant_id do
         # Get tenant settings
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
                actor: current_user
              ) do
           {:ok, tenant} ->
@@ -3863,7 +3868,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               # Add the new host to the skip list
               updated_hostnames = [host | current_hostnames]
 
-              case ReactiveProxy.Accounts.Tenant.update(
+              case Tenant.update(
                      tenant,
                      %{ssl_skip_verification_hostnames: updated_hostnames},
                      actor: current_user
@@ -3949,7 +3954,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       if current_user && current_user.current_tenant_id do
         # Get tenant settings
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
                actor: current_user
              ) do
           {:ok, tenant} ->
@@ -3973,7 +3978,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               # Add the wildcard pattern to the skip list
               updated_hostnames = [pattern | current_hostnames]
 
-              case ReactiveProxy.Accounts.Tenant.update(
+              case Tenant.update(
                      tenant,
                      %{ssl_skip_verification_hostnames: updated_hostnames},
                      actor: current_user
@@ -4051,7 +4056,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       current_user = socket.assigns[:current_user]
 
       if current_user && current_user.current_tenant_id do
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
                actor: current_user
              ) do
           {:ok, tenant} ->
@@ -4070,9 +4075,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             else
               updated_hosts = [host | current_hosts]
 
-              case ReactiveProxy.Accounts.Tenant.update(tenant, %{recorded_hosts: updated_hosts},
-                     actor: current_user
-                   ) do
+              case Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user) do
                 {:ok, updated_tenant} ->
                   Settings.update_tenant_settings(tenant.id, updated_tenant)
 
@@ -4142,7 +4145,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       current_user = socket.assigns[:current_user]
 
       if current_user && current_user.current_tenant_id do
-        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: current_user.current_tenant_id},
+        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
                actor: current_user
              ) do
           {:ok, tenant} ->
@@ -4161,9 +4164,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             else
               updated_hosts = [domain | current_hosts]
 
-              case ReactiveProxy.Accounts.Tenant.update(tenant, %{recorded_hosts: updated_hosts},
-                     actor: current_user
-                   ) do
+              case Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user) do
                 {:ok, updated_tenant} ->
                   Settings.update_tenant_settings(tenant.id, updated_tenant)
 
@@ -4491,7 +4492,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.current_tenant_id
 
-    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+    case Ash.get(HttpExchange, exchange_id,
            actor: current_user,
            tenant: tenant_id
          ) do
@@ -4789,7 +4790,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
     # Load the exchange with all its data
-    case ReactiveProxy.Proxy.HttpExchange
+    case HttpExchange
          |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
         # Check if the exchange has a response (status_code present)
@@ -4863,7 +4864,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               base_test_params
             end
 
-          case Ash.create(ReactiveProxy.Testing.Test, test_params,
+          case Ash.create(Test, test_params,
                  actor: current_user,
                  tenant: tenant_id,
                  authorize?: true
@@ -7841,7 +7842,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
 
-    case Ash.get(ReactiveProxy.Proxy.WebSocketMessage, record_id, opts) do
+    case Ash.get(WebSocketMessage, record_id, opts) do
       {:ok, message} ->
         # Return message in a format compatible with body display
         %{
@@ -8026,7 +8027,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       try do
         # Use the minutes-based action for better granularity
         query =
-          ReactiveProxy.RoutingRules.RuleExecution
+          RuleExecution
           |> Ash.Query.for_read(:recent_executions_minutes, %{
             tenant_id: tenant_id,
             minutes: time_range_minutes
@@ -8291,7 +8292,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Build base query using JOIN instead of IN clause with session IDs
     # Filter messages by joining with sessions table and applying time range filter there
     count_query =
-      ReactiveProxy.Proxy.WebSocketMessage
+      WebSocketMessage
       |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
 
     # Apply message filters to count query
@@ -8319,7 +8320,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
       # Build paginated query with JOIN
       query =
-        ReactiveProxy.Proxy.WebSocketMessage
+        WebSocketMessage
         |> Ash.Query.sort(timestamp: :desc)
         |> Ash.Query.limit(per_page)
         |> Ash.Query.offset(offset)

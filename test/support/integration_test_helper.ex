@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ProxySettings, as: ProxySettings
+  alias ReactiveProxy.Test.EchoServer
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -178,12 +180,12 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   """
   def update_test_tenant_settings(tenant, settings) do
     # Get existing settings or create new ones
-    case ReactiveProxy.Proxy.Settings
+    case ProxySettings
          |> Ash.Query.filter(tenant_id == ^tenant.id)
          |> Ash.read(authorize?: false, tenant: tenant.id) do
       {:ok, [existing_settings]} ->
         {:ok, updated} =
-          ReactiveProxy.Proxy.Settings.update(
+          ProxySettings.update(
             existing_settings,
             settings,
             authorize?: false,
@@ -201,7 +203,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
         settings_with_tenant = Map.put(settings, :tenant_id, tenant.id)
 
         {:ok, created} =
-          ReactiveProxy.Proxy.Settings.create(
+          ProxySettings.create(
             settings_with_tenant,
             authorize?: false,
             tenant: tenant.id
@@ -336,7 +338,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
 
     # Delete settings
     {:ok, _} =
-      ReactiveProxy.Proxy.Settings
+      ProxySettings
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
         authorize?: false,
@@ -425,7 +427,7 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
   Start the echo server for testing.
   """
   def start_echo_server(port \\ 9999) do
-    case ReactiveProxy.Test.EchoServer.start_link(port: port) do
+    case EchoServer.start_link(port: port) do
       {:ok, pid} ->
         Logger.info("Echo server started on port #{port}")
         {:ok, pid}
