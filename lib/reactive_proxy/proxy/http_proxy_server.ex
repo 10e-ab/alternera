@@ -5,13 +5,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   use GenServer
   require Logger
+  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.WebSocketHandler
   alias ReactiveProxy.Proxy.WebSocketRecorder
-  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Settings
 
   @default_port 8888
@@ -2765,7 +2765,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Record the exchange with headers included
     if should_record do
-      # Add assertion evaluation results to prepared_request for the recorder
+      # Add assertion evaluation results and response snapshot to prepared_request for the recorder
       prepared_request_with_assertion =
         if assertion_result do
           Map.update(prepared_request, :spy_test_info, nil, fn info ->
@@ -2773,7 +2773,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               Map.merge(info, %{
                 assertion_status: assertion_result.status,
                 assertion_results: assertion_result.assertion_results,
-                evaluation_duration: 0
+                evaluation_duration: 0,
+                response_snapshot: build_response_snapshot_for_spy(response_to_record, response_time)
               })
             else
               info
@@ -3239,7 +3240,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           # Record the exchange with headers included
           if should_record do
-            # Add assertion evaluation results to prepared_request for the recorder
+            # Add assertion evaluation results and response snapshot to prepared_request for the recorder
             prepared_request_with_assertion =
               if assertion_result do
                 Map.update(prepared_request, :spy_test_info, nil, fn info ->
@@ -3247,7 +3248,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     Map.merge(info, %{
                       assertion_status: assertion_result.status,
                       assertion_results: assertion_result.assertion_results,
-                      evaluation_duration: 0
+                      evaluation_duration: 0,
+                      response_snapshot: build_response_snapshot_for_spy(response_to_record, response_time)
                     })
                   else
                     info
@@ -7064,4 +7066,54 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp extract_content_type([first | _]), do: first
   defp extract_content_type(value) when is_binary(value), do: value
   defp extract_content_type(_), do: nil
+
+  # Build a snapshot of the response for spy test executions
+  defp build_response_snapshot_for_spy(response, response_time_ms) when is_map(response) do
+    body = Map.get(response, :body) || Map.get(response, "body")
+    headers = Map.get(response, :headers) || Map.get(response, "headers") || %{}
+
+    status_code =
+      Map.get(response, :status_code) || Map.get(response, "status_code") ||
+        Map.get(response, :status) || Map.get(response, "status")
+
+    # Truncate body for snapshot (limit to 10KB)
+    truncated_body = truncate_body_for_snapshot(body)
+
+    %{
+      status_code: status_code,
+      headers: normalize_headers_for_snapshot(headers),
+      body: truncated_body,
+      body_truncated: is_binary(body) && byte_size(body) > 10_000,
+      response_time_ms: response_time_ms,
+      timestamp: DateTime.utc_now()
+    }
+  end
+
+  defp build_response_snapshot_for_spy(_, _), do: %{}
+
+  defp truncate_body_for_snapshot(nil), do: nil
+  defp truncate_body_for_snapshot(""), do: ""
+
+  defp truncate_body_for_snapshot(body) when is_binary(body) do
+    max_size = 10_000
+
+    if byte_size(body) > max_size do
+      String.slice(body, 0, max_size) <> "\n... [truncated]"
+    else
+      body
+    end
+  end
+
+  defp truncate_body_for_snapshot(_), do: nil
+
+  defp normalize_headers_for_snapshot(headers) when is_map(headers), do: headers
+
+  defp normalize_headers_for_snapshot(headers) when is_list(headers) do
+    Enum.into(headers, %{}, fn
+      {k, v} when is_list(v) -> {to_string(k), Enum.join(v, ", ")}
+      {k, v} -> {to_string(k), to_string(v)}
+    end)
+  end
+
+  defp normalize_headers_for_snapshot(_), do: %{}
 end

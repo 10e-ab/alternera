@@ -6,10 +6,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   """
 
   require Logger
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.DataRedactor
-  alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.ContentTypeDetector
+  alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
 
   @doc """
@@ -908,7 +908,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           assertion_results: spy_test_info[:assertion_results],
           matching_duration_ms: 0,
           execution_duration_ms: spy_test_info[:evaluation_duration] || 0,
-          request_snapshot: spy_test_info[:request_snapshot]
+          request_snapshot: spy_test_info[:request_snapshot],
+          response_snapshot: spy_test_info[:response_snapshot] || %{}
         }
 
         try do

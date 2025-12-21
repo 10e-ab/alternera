@@ -56,6 +56,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :execution_duration_ms,
         :response_time_ms,
         :request_snapshot,
+        :response_snapshot,
         # Request test fields
         :triggered_by,
         :request_sent_at,
@@ -191,6 +192,12 @@ defmodule ReactiveProxy.Testing.TestExecution do
     attribute :request_snapshot, :map do
       default %{}
       description "Snapshot of key request details for debugging"
+    end
+
+    # Response snapshot (for mock executions)
+    attribute :response_snapshot, :map do
+      default %{}
+      description "Snapshot of the mock response returned at execution time"
     end
 
     # Request test execution fields
