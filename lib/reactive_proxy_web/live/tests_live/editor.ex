@@ -339,7 +339,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Ensure request assertions have the proper group structure for AssertionBuilder
   defp ensure_request_assertions_structure(test) do
     assertions_map = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions_map, "probe", [])
+    request_assertions = Map.get(assertions_map, "request", [])
 
     # Convert list to AssertionBuilder structure
     cond do
@@ -686,10 +686,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               |> normalize_request_assertion()
             end)
 
-          # Update test with new request assertions
+          # Update test with new request assertions under "request" key
+          # Wrap in the expected structure: %{"assertions" => [...]}
           test = socket.assigns.test
           assertions = Map.get(test, :assertions, %{})
-          updated_assertions = Map.put(assertions, "probe", request_assertions)
+          request_assertions_structure = %{"assertions" => request_assertions}
+          updated_assertions = Map.put(assertions, "request", request_assertions_structure)
           updated_test = Map.put(test, :assertions, updated_assertions)
 
           assign(socket, :test, updated_test)
@@ -1094,7 +1096,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions, "probe", [])
+    request_assertions =
+      case Map.get(assertions, "request") do
+        %{"assertions" => list} when is_list(list) -> list
+        list when is_list(list) -> list
+        _ -> []
+      end
 
     Logger.info("[TestEditor] Current request_assertions: #{inspect(request_assertions)}")
 
@@ -1134,7 +1141,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end
 
     updated_request_assertions = request_assertions ++ [new_assertion]
-    updated_assertions = Map.put(assertions, "probe", updated_request_assertions)
+    # Wrap in the expected structure: %{"assertions" => [...]}
+    request_assertions_structure = %{"assertions" => updated_request_assertions}
+    updated_assertions = Map.put(assertions, "request", request_assertions_structure)
     updated_test = Map.put(test, :assertions, updated_assertions)
 
     Logger.info("[TestEditor] Updated request_assertions: #{inspect(updated_request_assertions)}")
@@ -1156,11 +1165,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     index = String.to_integer(index_str)
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
-    request_assertions = Map.get(assertions, "probe", [])
+    request_assertions =
+      case Map.get(assertions, "request") do
+        %{"assertions" => list} when is_list(list) -> list
+        list when is_list(list) -> list
+        _ -> []
+      end
 
     updated_request_assertions = List.delete_at(request_assertions, index)
-    updated_assertions = Map.put(assertions, "probe", updated_request_assertions)
+    # Wrap in the expected structure: %{"assertions" => [...]}
+    request_assertions_structure = %{"assertions" => updated_request_assertions}
+    updated_assertions = Map.put(assertions, "request", request_assertions_structure)
     updated_test = Map.put(test, :assertions, updated_assertions)
+
+    # Store in process dictionary for persistence across updates
+    Process.put({__MODULE__, :local_test}, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2021,9 +2040,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def handle_event("update_assertion_value", params, socket) do
     Logger.debug("[TestEditor.update_assertion_value] params: #{inspect(params)}")
 
-    # Extract path and index from form params
-    path = params["path"] || ""
-    index_str = params["index"]
+    # Try to extract path and index from params directly first
+    # If not present, try to extract from field name (for select elements)
+    {path, index_str, value} =
+      case {params["path"], params["index"], params["value"]} do
+        {p, i, v} when is_binary(p) and is_binary(i) ->
+          {p, i, v}
+
+        _ ->
+          # Look for field name like "assertion_value_{path}_{index}"
+          field_name =
+            Enum.find(Map.keys(params), fn key ->
+              String.starts_with?(key, "assertion_value_")
+            end)
+
+          if field_name do
+            # Parse: "assertion_value_{path}_{index}" -> extract path and index
+            parts = String.split(field_name, "_")
+            # Remove "assertion" and "value" prefix
+            [_assertion, _value | rest] = parts
+            # Last part is index, everything else is path
+            {idx_str, path_parts} = List.pop_at(rest, -1)
+            extracted_path = Enum.join(path_parts, "_")
+            {extracted_path, idx_str, params[field_name]}
+          else
+            {"", nil, params["value"]}
+          end
+      end
 
     if index_str do
       index = String.to_integer(index_str)
@@ -2037,10 +2080,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       current_assertions = Map.get(group, "assertions", [])
       assertion = Enum.at(current_assertions, index)
 
-      Logger.debug("[TestEditor.update_assertion_value] current assertion: #{inspect(assertion)}")
+      Logger.debug("[TestEditor.update_assertion_value] path=#{path}, index=#{index}")
 
       # Parse the value based on assertion type and operator
-      value =
+      # Use the extracted value variable (may come from params["value"] or encoded field name)
+      parsed_value =
         cond do
           # Status code with in_range operator - expects min and max fields
           assertion["type"] == "status_code" && assertion["operator"] == "in_range" ->
@@ -2050,7 +2094,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           # Status code with one_of operator - expects comma-separated values
           assertion["type"] == "status_code" && assertion["operator"] == "one_of" ->
-            value_str = params["value"] || ""
+            value_str = value || ""
 
             value_str
             |> String.split(",")
@@ -2060,16 +2104,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           # Response time or status code with numeric operators
           assertion["type"] in ["response_time", "status_code"] ->
-            String.to_integer(params["value"] || "0")
+            String.to_integer(value || "0")
 
-          # Everything else (headers, etc.)
+          # Everything else (headers, request_method, etc.)
           true ->
-            params["value"] || ""
+            value || ""
         end
 
-      Logger.debug("[TestEditor.update_assertion_value] parsed value: #{inspect(value)}")
+      Logger.debug("[TestEditor.update_assertion_value] parsed value: #{inspect(parsed_value)}")
 
-      updated_assertion = Map.put(assertion, "value", value)
+      updated_assertion = Map.put(assertion, "value", parsed_value)
       updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
       updated_group = Map.put(group, "assertions", updated_assertions_list)
 
@@ -2498,7 +2542,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if request_assertion_path?(path) do
       # Request assertions - get from test.assertions.request
       assertions_map = Map.get(test, :assertions, %{})
-      Map.get(assertions_map, "probe", %{})
+      Map.get(assertions_map, "request", %{})
     else
       # Response assertions - get from test.assertions
       Map.get(test, :assertions, %{})
@@ -2509,7 +2553,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if request_assertion_path?(path) do
       # Request assertions - save to test.assertions.request
       assertions_map = Map.get(test, :assertions, %{})
-      updated_assertions_map = Map.put(assertions_map, "probe", updated_assertions)
+      updated_assertions_map = Map.put(assertions_map, "request", updated_assertions)
       Map.put(test, :assertions, updated_assertions_map)
     else
       # Response assertions - save to test.assertions
@@ -2843,12 +2887,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <%= if Map.get(@test, :id) do %>
                 {case to_string(Map.get(@test, :type)) do
                   "probe" -> "Edit Probe"
+                  "spy" -> "Edit Spy"
                   "assert" -> "Edit Assert"
                   _ -> "Edit Mock"
                 end}
               <% else %>
                 {case to_string(Map.get(@test, :type)) do
                   "probe" -> "Create New Probe"
+                  "spy" -> "Create New Spy"
                   "assert" -> "Create New Assert"
                   _ -> "Create New Mock"
                 end}
@@ -4051,9 +4097,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               </div>
             </div>
 
-            <%!-- Assert and Request test fields: Response Assertions --%>
+            <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
             <div
-              :if={to_string(Map.get(@test, :type)) in ["assert", "probe"]}
+              :if={to_string(Map.get(@test, :type)) in ["assert", "spy", "probe"]}
               class="space-y-4"
             >
               <%!-- Assertion Builder Component --%>

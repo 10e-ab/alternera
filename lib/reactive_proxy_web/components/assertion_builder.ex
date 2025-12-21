@@ -809,11 +809,10 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     ~H"""
     <%= cond do %>
       <% @operator == "equals" -> %>
+        <%!-- Encode path and index in name like: assertion_value_{path}_{index} --%>
         <select
-          name="value"
+          name={"assertion_value_#{@path}_#{@index}"}
           phx-change="update_assertion_value"
-          phx-value-path={@path}
-          phx-value-index={@index}
           phx-target={@target}
           class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
