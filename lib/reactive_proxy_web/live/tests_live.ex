@@ -7,9 +7,9 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxy.Testing.ProbeExecutor
 
   @page_size 20
   @tabs [

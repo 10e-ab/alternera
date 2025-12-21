@@ -9,7 +9,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.{RoutingRule, CompilationSupervisor, Storage}
+  alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RoutingRule, Storage}
 
   @impl true
   def mount(params, session, socket) do

@@ -3,8 +3,8 @@ defmodule ReactiveProxy.Integration.RoutingRules.CompilationSuccessTest do
   @moduletag :integration
   import ReactiveProxy.RoutingRuleFactory
 
-  alias ReactiveProxy.RoutingRules.Compiler
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.Compiler
 
   describe "successful routing rule compilation" do
     setup do

@@ -6,15 +6,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   use ReactiveProxyWeb, :live_view
   require Logger
-  alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership, ProxyUser}
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.{ProxyUser, Tenant, User, UserTenantMembership}
   alias ReactiveProxy.Settings
 
   alias ReactiveProxy.SSL.{
-    TenantCertificate,
+    CertificateExtractor,
     CertificateHelper,
-    UpstreamCaCertificate,
-    CertificateExtractor
+    TenantCertificate,
+    UpstreamCaCertificate
   }
 
   import ReactiveProxyWeb.NotificationHelpers

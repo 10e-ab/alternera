@@ -44,11 +44,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   alias ReactiveProxy.Accounts.Tenant
 
   alias ReactiveProxy.Testing.{
-    Test,
-    TestUpdateCandidate,
-    SimilarityMatcher,
+    IgnoreRuleMatcher,
     ResponseDiffer,
-    IgnoreRuleMatcher
+    SimilarityMatcher,
+    Test,
+    TestUpdateCandidate
   }
 
   @batch_size 50

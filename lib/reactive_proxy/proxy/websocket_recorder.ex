@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   """
   require Logger
 
-  alias ReactiveProxy.Proxy.{WebSocketSession, WebSocketMessage}
+  alias ReactiveProxy.Proxy.{WebSocketMessage, WebSocketSession}
   alias ReactiveProxy.RateLimiting.RateLimitChecker
 
   use GenServer

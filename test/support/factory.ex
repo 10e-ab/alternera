@@ -4,9 +4,9 @@ defmodule ReactiveProxy.Factory do
   """
   use ExMachina.Ecto, repo: ReactiveProxy.Repo
 
-  alias ReactiveProxy.Accounts.{User, Tenant, ProxyUser, ApiKey}
-  alias ReactiveProxy.SSL.TenantCertificate
+  alias ReactiveProxy.Accounts.{ApiKey, ProxyUser, Tenant, User}
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SSL.TenantCertificate
 
   def user_factory do
     %User{

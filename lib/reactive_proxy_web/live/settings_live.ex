@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateBundleBuilder}
+  alias ReactiveProxy.SSL.{CertificateBundleBuilder, TenantCertificate}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 

@@ -3,9 +3,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   require Logger
 
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.TestMatcher
-  alias ReactiveProxy.Proxy.HttpExchange
 
   # Helper functions for JSONPath and XPath extraction
 

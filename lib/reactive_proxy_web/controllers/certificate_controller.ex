@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.CertificateController do
   use ReactiveProxyWeb, :controller
   require Logger
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateBundleBuilder}
+  alias ReactiveProxy.SSL.{CertificateBundleBuilder, TenantCertificate}
 
   @doc """
   Downloads the application's default CA certificate.

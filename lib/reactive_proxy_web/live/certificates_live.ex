@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   use ReactiveProxyWeb, :live_view
   require Logger
   require Ash.Query
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateHelper}
+  alias ReactiveProxy.SSL.{CertificateHelper, TenantCertificate}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 

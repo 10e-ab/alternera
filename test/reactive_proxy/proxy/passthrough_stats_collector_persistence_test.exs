@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorPersistenceTest do
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.Proxy.{PassthroughStatsCollector, PassthroughStats}
+  alias ReactiveProxy.Proxy.{PassthroughStats, PassthroughStatsCollector}
 
   describe "periodic database flush with tenant isolation" do
     @describetag :skip

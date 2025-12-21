@@ -32,7 +32,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.RoutingRules.{RulesCompiler, Storage, Runtime}
+  alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
 
   @compilation_timeout 60_000
 

@@ -25,14 +25,14 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   alias ReactiveProxy.Monitoring.CleanupStats
 
   alias ReactiveProxy.Proxy.{
+    CertificateError,
     HttpExchange,
-    WebSocketSession,
+    PassthroughStats,
     WebSocketMessage,
-    CertificateError
+    WebSocketSession
   }
 
   alias ReactiveProxy.RoutingRules.RuleExecution
-  alias ReactiveProxy.Proxy.PassthroughStats
 
   @doc """
   Main entry point for Oban jobs.

@@ -5,8 +5,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   """
 
   require Logger
-  alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher}
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher}
 
   @doc """
   Main entry point for test execution.

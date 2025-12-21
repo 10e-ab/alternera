@@ -14,8 +14,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   require Logger
 
   import Ecto.Query
-  alias ReactiveProxy.Repo
   alias ReactiveProxy.RateLimiting.RateLimitCounter
+  alias ReactiveProxy.Repo
 
   @table_name :rate_limit_counters
   @mode_table :rate_limit_modes

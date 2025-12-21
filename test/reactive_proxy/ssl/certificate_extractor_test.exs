@@ -4,7 +4,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractorTest do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.SSL.{CertificateExtractor, CaCertificate}
+  alias ReactiveProxy.SSL.{CaCertificate, CertificateExtractor}
 
   @moduletag :integration
 

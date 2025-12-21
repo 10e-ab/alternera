@@ -2,8 +2,8 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager}
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager}
 
   @test_ca_dir "test/tmp/ssl_bundle_test"
   @test_ca_cert Path.join(@test_ca_dir, "ca-cert.pem")

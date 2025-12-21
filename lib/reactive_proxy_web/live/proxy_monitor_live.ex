@@ -8,14 +8,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   require Logger
   require Ash.Query
 
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Settings
+  alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
-  alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
   import ReactiveProxyWeb.CertificateErrorComponents

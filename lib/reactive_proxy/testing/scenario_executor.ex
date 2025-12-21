@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
   require Logger
 
-  alias ReactiveProxy.Testing.{Scenario, ScenarioExecution, Test, ProbeExecutor, TestExecution}
+  alias ReactiveProxy.Testing.{ProbeExecutor, Scenario, ScenarioExecution, Test, TestExecution}
 
   @doc """
   Executes a scenario and records the results.

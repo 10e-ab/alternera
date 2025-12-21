@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   require Logger
   require Ash.Query
 
-  alias ReactiveProxy.Accounts.{User, Tenant, UserTenantMembership}
+  alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 

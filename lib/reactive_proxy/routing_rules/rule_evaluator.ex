@@ -5,9 +5,9 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   """
 
   require Logger
-  alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.{Runtime, RulesCompiler, Storage}
   alias ReactiveProxy.Proxy.{RoutingRuleMatcher, RoutingRuleTransformer}
+  alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
 
   @doc """
   Evaluates routing rules for a request, using compiled modules when available.
