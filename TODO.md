@@ -10,6 +10,7 @@
 - [ ] Remove priority for Probe
 - [ ] HTTP Method is duplicated in then Probe form
 - [ ] Indicate in the tests tables it the last execution failed or succeeded
+- [ ] We need support for sensitive headers in the Tests page when creating mocks and asserts
 
 ### High Priority
 

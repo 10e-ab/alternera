@@ -23,7 +23,7 @@
         <:tab :for={tab <- @tabs} id={tab.id} label={tab.label} />
       </.reactive_tabs>
     </div>
-
+    
 <!-- Tab Content -->
     <div class="space-y-6">
       <!-- User Settings Tab -->
@@ -92,7 +92,7 @@
           </div>
         </div>
       <% end %>
-
+      
 <!-- Security Tab -->
       <%= if @active_tab == "security" do %>
         <div class="space-y-6">
@@ -163,7 +163,7 @@
               </.reactive_button>
             </.form>
           </div>
-
+          
 <!-- SSL Certificate Download -->
           <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
             <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
@@ -185,12 +185,12 @@
           </div>
         </div>
       <% end %>
-
+      
 <!-- API & Integration Tab -->
       <%= if @active_tab == "api" do %>
         <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
           <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">API Keys</h2>
-
+          
 <!-- Create new API key -->
           <div class="mb-6">
             <div class="flex flex-col sm:flex-row gap-2">
@@ -212,7 +212,7 @@
               </.reactive_button>
             </div>
           </div>
-
+          
 <!-- New API key display -->
           <%= if @new_api_key do %>
             <div class="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
@@ -244,7 +244,7 @@
               </div>
             </div>
           <% end %>
-
+          
 <!-- Existing API keys list -->
           <div class="space-y-2">
             <div class="flex items-center justify-between mb-2">

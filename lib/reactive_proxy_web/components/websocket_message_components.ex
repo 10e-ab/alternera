@@ -117,7 +117,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                     {format_payload_preview(message.payload_preview)}
                   </div>
                 </div>
-
+                
     <!-- Expanded details section (shown when expanded) -->
                 <div
                   class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
@@ -349,7 +349,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                         </div>
                       </div>
                     </div>
-
+                    
     <!-- Right Column: Payload -->
                     <div class="space-y-4 w-full min-w-0">
                       <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
@@ -393,7 +393,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                           ><%= format_full_payload(message) %></pre>
                         </div>
                       </div>
-
+                      
     <!-- Metadata if present -->
                       <div :if={message.metadata && map_size(message.metadata) > 0}>
                         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -413,7 +413,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
           </tbody>
         </table>
       </div>
-
+      
     <!-- Empty State -->
       <div :if={@displayed_count == 0} class="px-6 py-12 text-center">
         <p class="text-gray-500 dark:text-gray-400">

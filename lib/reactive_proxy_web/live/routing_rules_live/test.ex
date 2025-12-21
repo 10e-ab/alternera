@@ -382,7 +382,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
           </button>
         </div>
       </form>
-
+      
     <!-- Test Results -->
       <div
         :if={@test_result}

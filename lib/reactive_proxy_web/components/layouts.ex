@@ -85,7 +85,7 @@ defmodule ReactiveProxyWeb.Layouts do
           </span>
         </.link>
       </div>
-
+      
     <!-- Navigation -->
       <nav class="flex-1 flex items-center justify-end gap-1 flex-wrap">
         <%= if @current_user && @current_user.current_tenant_id do %>
