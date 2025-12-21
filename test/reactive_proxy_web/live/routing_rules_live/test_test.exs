@@ -49,7 +49,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open the test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       html = render(view)
@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open the test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       # Run the test - use general button selector
@@ -96,7 +96,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open the test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       html = render(view)
@@ -119,7 +119,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open the test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       html = render(view)
@@ -157,7 +157,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open test dialog for second rule
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule2.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule2.id}"]))
       |> render_click()
 
       html = render(view)
@@ -172,7 +172,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open the test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       # Run the test
@@ -222,7 +222,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       # Run test
@@ -285,7 +285,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       # Run test
@@ -329,7 +329,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Open test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       html = render(view)
@@ -375,7 +375,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
       # Ensure the new rule appears and open its test dialog
       view
-      |> element("[phx-click=\"test_rule\"][phx-value-id=\"#{rule.id}\"]")
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
       |> render_click()
 
       html = render(view)

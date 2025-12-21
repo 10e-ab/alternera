@@ -7,7 +7,7 @@ defmodule ReactiveProxy.SettingsCache do
   require Logger
   require Ash.Query
 
-  alias Tenant
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.SSL.TenantCertificate
 
   # Refresh cache every 5 minutes as a safety measure

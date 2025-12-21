@@ -13,8 +13,10 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
 
   require Logger
 
+  alias Crontab.CronExpression.Parser
+  alias Crontab.DateChecker
   alias ReactiveProxy.Testing.ProbeExecutor
-  alias Test
+  alias ReactiveProxy.Testing.Test
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
@@ -64,9 +66,9 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
   end
 
   defp test_due?(test, now) do
-    case Crontab.CronExpression.Parser.parse(test.cron_schedule) do
+    case Parser.parse(test.cron_schedule) do
       {:ok, cron_expr} ->
-        Crontab.DateChecker.matches_date?(cron_expr, now)
+        DateChecker.matches_date?(cron_expr, now)
 
       {:error, reason} ->
         Logger.warning(

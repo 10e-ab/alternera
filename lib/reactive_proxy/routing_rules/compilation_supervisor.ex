@@ -32,6 +32,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   use GenServer
   require Logger
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias PubSub
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
@@ -237,7 +238,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
         spawn_monitor(fn ->
           # In test environment, allow the spawned process to access the database sandbox
           if Application.get_env(:reactive_proxy, :sql_sandbox) do
-            Ecto.Adapters.SQL.Sandbox.allow(Repo, parent, self())
+            Sandbox.allow(Repo, parent, self())
           end
 
           case do_compile_tenant(tenant_id, load_after_compile, compiler_options) do
@@ -356,7 +357,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
       Task.async(fn ->
         # In test environment, allow the task to access the database sandbox
         if Application.get_env(:reactive_proxy, :sql_sandbox) do
-          Ecto.Adapters.SQL.Sandbox.allow(Repo, parent, self())
+          Sandbox.allow(Repo, parent, self())
         end
 
         # Include compiler options in the compilation

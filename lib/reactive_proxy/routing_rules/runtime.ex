@@ -189,24 +189,22 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   end
 
   defp load_module_safe(module_name, bytecode) do
-    try do
-      case :code.load_binary(module_name, ~c"", bytecode) do
-        {:module, ^module_name} ->
-          :ok
+    case :code.load_binary(module_name, ~c"", bytecode) do
+      {:module, ^module_name} ->
+        :ok
 
-        {:error, reason} ->
-          {:error, reason}
-      end
-    rescue
-      error ->
-        {:error, error}
-    catch
-      :exit, reason ->
-        {:error, {:exit, reason}}
-
-      kind, reason ->
-        {:error, {kind, reason}}
+      {:error, reason} ->
+        {:error, reason}
     end
+  rescue
+    error ->
+      {:error, error}
+  catch
+    :exit, reason ->
+      {:error, {:exit, reason}}
+
+    kind, reason ->
+      {:error, {kind, reason}}
   end
 
   defp execute_interpreted_match(tenant_id, _method, _path, _headers) do

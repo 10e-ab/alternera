@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
 
   require Logger
 
+  alias Crontab.CronExpression.Parser
+  alias Crontab.DateChecker
   alias ReactiveProxy.Testing.{Scenario, ScenarioExecutor}
 
   @impl Oban.Worker
@@ -62,9 +64,9 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
   end
 
   defp scenario_due?(scenario, now) do
-    case Crontab.CronExpression.Parser.parse(scenario.cron_schedule) do
+    case Parser.parse(scenario.cron_schedule) do
       {:ok, cron_expr} ->
-        Crontab.DateChecker.matches_date?(cron_expr, now)
+        DateChecker.matches_date?(cron_expr, now)
 
       {:error, reason} ->
         Logger.warning(

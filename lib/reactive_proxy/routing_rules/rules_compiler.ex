@@ -129,13 +129,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
   defp generate_pattern_match_functions(rules_by_host) do
     # Generate the main match_rule function with pattern matching
-    main_function = """
-    @doc \"\"\"
+    main_function = ~S'''
+    @doc """
     Matches incoming requests against compiled routing rules.
     Returns the first matching rule or nil if no match found.
-    \"\"\"
-    def match_rule(method, path, host, headers \\\\ %{}, scheme \\\\ "https")
     """
+    def match_rule(method, path, host, headers \\ %{}, scheme \\ "https")
+    '''
 
     # Generate function clauses for each host pattern group
     clauses =
@@ -338,11 +338,11 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   end
 
   defp generate_evaluate_function do
-    """
-    @doc \"\"\"
+    ~S'''
+    @doc """
     Evaluates a request against compiled routing rules.
     Returns the matching rule ID and transformed request.
-    \"\"\"
+    """
     def evaluate(request) do
       method = request[:method] || "GET"
       path = request[:path] || "/"
@@ -353,7 +353,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       port = request[:port]
 
       host_with_port = if port do
-        "\#{host}:\#{port}"
+        "#{host}:#{port}"
       else
         host
       end
@@ -365,7 +365,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
           {rule.rule_id, transformed_request}
       end
     end
-    """
+    '''
   end
 
   defp generate_transformation_functions do

@@ -8,10 +8,10 @@ defmodule ReactiveProxy.Test.IntegrationTestHelper do
 
   require Logger
   require Ash.Query
+  alias ProxySettings, as: ProxySettings
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ProxySettings, as: ProxySettings
   alias ReactiveProxy.Test.EchoServer
 
   @test_prefix "test_"

@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Integration.Http1CompatibilityTest do
   # Run with: DISABLE_PROXY_SERVER=false mix test test/integration/http1_compatibility_test.exs
   @moduletag :integration
 
+  alias Ecto.Adapters.SQL.Sandbox
+
   @proxy_port 8888
   @proxy_url "http://localhost:#{@proxy_port}"
 
@@ -22,7 +24,7 @@ defmodule ReactiveProxy.Integration.Http1CompatibilityTest do
 
     # Set Ecto sandbox to shared mode for integration tests
     # This allows the proxy server process to access the test database
-    :ok = Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :shared)
+    :ok = Sandbox.mode(ReactiveProxy.Repo, :shared)
 
     # Mint client is now always enabled (no feature flag needed)
     # Give the proxy time to start if needed
@@ -30,7 +32,7 @@ defmodule ReactiveProxy.Integration.Http1CompatibilityTest do
 
     on_exit(fn ->
       # Reset sandbox mode
-      :ok = Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :manual)
+      :ok = Sandbox.mode(ReactiveProxy.Repo, :manual)
     end)
 
     :ok

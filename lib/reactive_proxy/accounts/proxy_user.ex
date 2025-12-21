@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias Ecto.Adapters.SQL
   alias ReactiveProxy.Repo
 
   postgres do
@@ -268,7 +269,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
             GROUP BY proxy_user_id
             """
 
-            case Ecto.Adapters.SQL.query(Repo, query, [proxy_user_ids]) do
+            case SQL.query(Repo, query, [proxy_user_ids]) do
               {:ok, %{rows: rows}} ->
                 counts =
                   Map.new(rows, fn [proxy_user_id, count] ->
@@ -312,7 +313,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
             GROUP BY proxy_user_id
             """
 
-            case Ecto.Adapters.SQL.query(Repo, query, [proxy_user_ids]) do
+            case SQL.query(Repo, query, [proxy_user_ids]) do
               {:ok, %{rows: rows}} ->
                 last_used_map =
                   Map.new(rows, fn [proxy_user_id, last_used] ->

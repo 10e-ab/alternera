@@ -1655,124 +1655,122 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Assertion event handlers
 
   def handle_event("add_assertion", %{"path" => path}, socket) do
-    try do
-      Logger.debug("[TestEditor] ===== ADD ASSERTION START =====")
-      Logger.debug("[TestEditor] Adding assertion at path: #{path}")
+    Logger.debug("[TestEditor] ===== ADD ASSERTION START =====")
+    Logger.debug("[TestEditor] Adding assertion at path: #{path}")
 
-      test = socket.assigns.test
+    test = socket.assigns.test
 
-      Logger.debug(
-        "[TestEditor] Current test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
-      )
+    Logger.debug(
+      "[TestEditor] Current test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
+    )
 
-      # Get assertions for this path (request or response)
-      assertions = get_assertions_for_path(test, path)
+    # Get assertions for this path (request or response)
+    assertions = get_assertions_for_path(test, path)
 
-      # Strip "probe" prefix if this is a request assertion
-      local_path = strip_request_prefix(path)
+    # Strip "probe" prefix if this is a request assertion
+    local_path = strip_request_prefix(path)
 
-      # Navigate to the group at the given path
-      group = get_in_path(assertions, local_path)
+    # Navigate to the group at the given path
+    group = get_in_path(assertions, local_path)
 
-      # Add new assertion with default values based on request vs response
-      # Populate with actual data from the linked request/exchange
-      exchange_data =
-        get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+    # Add new assertion with default values based on request vs response
+    # Populate with actual data from the linked request/exchange
+    exchange_data =
+      get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
 
-      Logger.debug(
-        "[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body || "")} bytes, response_body: #{String.length(exchange_data.response_body || "")} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}"
-      )
+    Logger.debug(
+      "[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body || "")} bytes, response_body: #{String.length(exchange_data.response_body || "")} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}"
+    )
 
-      new_assertion =
-        if request_assertion_path?(path) do
-          # For request assertions, prefer: body > method > header
-          cond do
-            exchange_data.request_body != "" ->
-              %{
-                "id" => Ecto.UUID.generate(),
-                "type" => "request_body",
-                "operator" => "equals",
-                "value" => exchange_data.request_body,
-                "enabled" => true,
-                "description" => ""
-              }
+    new_assertion =
+      if request_assertion_path?(path) do
+        # For request assertions, prefer: body > method > header
+        cond do
+          exchange_data.request_body != "" ->
+            %{
+              "id" => Ecto.UUID.generate(),
+              "type" => "request_body",
+              "operator" => "equals",
+              "value" => exchange_data.request_body,
+              "enabled" => true,
+              "description" => ""
+            }
 
-            exchange_data.method ->
-              %{
-                "id" => Ecto.UUID.generate(),
-                "type" => "request_method",
-                "operator" => "equals",
-                "value" => exchange_data.method,
-                "enabled" => true,
-                "description" => ""
-              }
+          exchange_data.method ->
+            %{
+              "id" => Ecto.UUID.generate(),
+              "type" => "request_method",
+              "operator" => "equals",
+              "value" => exchange_data.method,
+              "enabled" => true,
+              "description" => ""
+            }
 
-            true ->
-              %{
-                "id" => Ecto.UUID.generate(),
-                "type" => "request_header",
-                "operator" => "equals",
-                "value" => "",
-                "header_name" => "",
-                "enabled" => true,
-                "description" => ""
-              }
-          end
-        else
-          # For response assertions, prefer response body first
-          %{
-            "id" => Ecto.UUID.generate(),
-            "type" => "response_body",
-            "operator" => "equals",
-            "value" => exchange_data.response_body || "",
-            "enabled" => true,
-            "description" => ""
-          }
+          true ->
+            %{
+              "id" => Ecto.UUID.generate(),
+              "type" => "request_header",
+              "operator" => "equals",
+              "value" => "",
+              "header_name" => "",
+              "enabled" => true,
+              "description" => ""
+            }
         end
+      else
+        # For response assertions, prefer response body first
+        %{
+          "id" => Ecto.UUID.generate(),
+          "type" => "response_body",
+          "operator" => "equals",
+          "value" => exchange_data.response_body || "",
+          "enabled" => true,
+          "description" => ""
+        }
+      end
 
-      # Store exchange data in socket for later use (e.g., when user changes header name)
-      socket = assign(socket, :exchange_data, exchange_data)
+    # Store exchange data in socket for later use (e.g., when user changes header name)
+    socket = assign(socket, :exchange_data, exchange_data)
 
-      current_assertions = Map.get(group, "assertions", [])
+    current_assertions = Map.get(group, "assertions", [])
 
-      # Ensure the group has the full structure required by AssertionBuilder
-      # When adding to an empty group, we need to include all required keys
-      updated_group =
-        group
-        |> Map.put_new("combinator", "and")
-        |> Map.put_new("not", false)
-        |> Map.put_new("enabled", true)
-        |> Map.put_new("groups", [])
-        |> Map.put("assertions", current_assertions ++ [new_assertion])
+    # Ensure the group has the full structure required by AssertionBuilder
+    # When adding to an empty group, we need to include all required keys
+    updated_group =
+      group
+      |> Map.put_new("combinator", "and")
+      |> Map.put_new("not", false)
+      |> Map.put_new("enabled", true)
+      |> Map.put_new("groups", [])
+      |> Map.put("assertions", current_assertions ++ [new_assertion])
 
-      # Update the assertions structure
-      updated_assertions = put_in_path(assertions, local_path, updated_group)
-      updated_test = put_assertions_for_path(test, path, updated_assertions)
+    # Update the assertions structure
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-      Logger.debug(
-        "[TestEditor] Updated assertions structure: #{inspect(updated_assertions, pretty: true)}"
-      )
+    Logger.debug(
+      "[TestEditor] Updated assertions structure: #{inspect(updated_assertions, pretty: true)}"
+    )
 
-      # Store in process dictionary to persist across updates
-      Process.put({__MODULE__, :local_test}, updated_test)
-      Logger.debug("[TestEditor] Stored in Process dict")
+    # Store in process dictionary to persist across updates
+    Process.put({__MODULE__, :local_test}, updated_test)
+    Logger.debug("[TestEditor] Stored in Process dict")
 
-      # Notify parent to update its selected_test
-      send(self(), {:update_editor_test, updated_test})
-      Logger.debug("[TestEditor] Sent message to parent")
+    # Notify parent to update its selected_test
+    send(self(), {:update_editor_test, updated_test})
+    Logger.debug("[TestEditor] Sent message to parent")
 
-      Logger.debug("[TestEditor] Successfully added assertion")
-      Logger.debug("[TestEditor] ===== ADD ASSERTION END (returning with updated test) =====")
+    Logger.debug("[TestEditor] Successfully added assertion")
+    Logger.debug("[TestEditor] ===== ADD ASSERTION END (returning with updated test) =====")
 
-      {:noreply, assign(socket, :test, updated_test)}
-    rescue
-      e ->
-        Logger.error("[TestEditor] Error adding assertion: #{inspect(e)}")
-        Logger.error("[TestEditor] Stacktrace: #{inspect(__STACKTRACE__)}")
+    {:noreply, assign(socket, :test, updated_test)}
+  rescue
+    e ->
+      Logger.error("[TestEditor] Error adding assertion: #{inspect(e)}")
+      Logger.error("[TestEditor] Stacktrace: #{inspect(__STACKTRACE__)}")
 
-        socket = notify_error(socket, "Failed to add assertion. Please try again.")
-        {:noreply, socket}
-    end
+      socket = notify_error(socket, "Failed to add assertion. Please try again.")
+      {:noreply, socket}
   end
 
   def handle_event("remove_assertion", %{"path" => path, "index" => index_str}, socket) do

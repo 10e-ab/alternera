@@ -585,44 +585,42 @@ defmodule ReactiveProxy.BodyStorage do
   Extracts a safe filename from a URL endpoint.
   """
   def extract_endpoint_from_url(url) when is_binary(url) do
-    try do
-      # Parse the URL
-      uri = URI.parse(url)
+    # Parse the URL
+    uri = URI.parse(url)
 
-      # Get the path, default to root if empty
-      path = uri.path || "/"
+    # Get the path, default to root if empty
+    path = uri.path || "/"
 
-      # Split path and get the last segment
-      segments = String.split(path, "/", trim: true)
+    # Split path and get the last segment
+    segments = String.split(path, "/", trim: true)
 
-      last_segment =
-        case segments do
-          [] -> "root"
-          list -> List.last(list)
-        end
-
-      # Remove any file extension from the segment
-      base_name =
-        last_segment
-        |> String.split(".")
-        |> List.first()
-
-      # Sanitize for filesystem (remove special characters, limit length)
-      sanitized =
-        base_name
-        |> String.replace(~r/[^a-zA-Z0-9_-]/, "_")
-        # Limit length to prevent overly long filenames
-        |> String.slice(0, 50)
-
-      # Return sanitized name or "unknown" if empty
-      if sanitized == "" do
-        "unknown"
-      else
-        sanitized
+    last_segment =
+      case segments do
+        [] -> "root"
+        list -> List.last(list)
       end
-    rescue
-      _ -> "unknown"
+
+    # Remove any file extension from the segment
+    base_name =
+      last_segment
+      |> String.split(".")
+      |> List.first()
+
+    # Sanitize for filesystem (remove special characters, limit length)
+    sanitized =
+      base_name
+      |> String.replace(~r/[^a-zA-Z0-9_-]/, "_")
+      # Limit length to prevent overly long filenames
+      |> String.slice(0, 50)
+
+    # Return sanitized name or "unknown" if empty
+    if sanitized == "" do
+      "unknown"
+    else
+      sanitized
     end
+  rescue
+    _ -> "unknown"
   end
 
   @doc """

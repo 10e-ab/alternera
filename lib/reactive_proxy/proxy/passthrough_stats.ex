@@ -250,7 +250,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
     attribute :status_codes, :map do
       default %{}
 
-      description "Distribution of HTTP status codes as a map (e.g., %{\"200\" => 50, \"404\" => 5})"
+      description ~s(Distribution of HTTP status codes as a map (e.g., %{"200" => 50, "404" => 5}))
     end
 
     # Fallback tracking (fallback type only)

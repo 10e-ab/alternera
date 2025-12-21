@@ -619,38 +619,36 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp perform_flush do
-    try do
-      # Get current minute - we only flush COMPLETED minutes (older than current)
-      cutoff_time = get_current_minute()
+    # Get current minute - we only flush COMPLETED minutes (older than current)
+    cutoff_time = get_current_minute()
 
-      # Get only completed stats from ETS (older than current minute)
-      completed_stats =
-        :ets.tab2list(@ets_table)
-        |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
-          # Only flush entries that are older than current minute
-          DateTime.compare(period_minute, cutoff_time) == :lt
-        end)
-
-      # Group by tenant and flush each
-      completed_stats
-      |> Enum.group_by(fn {{tenant_id, _}, _} -> tenant_id end)
-      |> Enum.each(fn {tenant_id, tenant_stats} ->
-        flush_tenant_stats(tenant_id, tenant_stats)
+    # Get only completed stats from ETS (older than current minute)
+    completed_stats =
+      :ets.tab2list(@ets_table)
+      |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
+        # Only flush entries that are older than current minute
+        DateTime.compare(period_minute, cutoff_time) == :lt
       end)
 
-      # Delete the entries we just flushed
-      to_delete = Enum.map(completed_stats, fn {key, _stats} -> key end)
+    # Group by tenant and flush each
+    completed_stats
+    |> Enum.group_by(fn {{tenant_id, _}, _} -> tenant_id end)
+    |> Enum.each(fn {tenant_id, tenant_stats} ->
+      flush_tenant_stats(tenant_id, tenant_stats)
+    end)
 
-      Enum.each(to_delete, fn key ->
-        :ets.delete(@ets_table, key)
-      end)
+    # Delete the entries we just flushed
+    to_delete = Enum.map(completed_stats, fn {key, _stats} -> key end)
 
-      :ok
-    rescue
-      e ->
-        Logger.error("Error flushing stats to database: #{inspect(e)}")
-        {:error, e}
-    end
+    Enum.each(to_delete, fn key ->
+      :ets.delete(@ets_table, key)
+    end)
+
+    :ok
+  rescue
+    e ->
+      Logger.error("Error flushing stats to database: #{inspect(e)}")
+      {:error, e}
   end
 
   defp flush_tenant_stats(tenant_id, stats_list) do

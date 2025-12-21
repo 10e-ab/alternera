@@ -95,7 +95,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       # Remove the first condition
       view
-      |> element("[phx-click=\"remove_condition\"][phx-value-key=\"item_0\"]")
+      |> element(~s([phx-click="remove_condition"][phx-value-key="item_0"]))
       |> render_click()
 
       # Save the rule - use the form element without ID
@@ -125,7 +125,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       # Update the method condition from GET to POST by clicking the radio button
       view
-      |> element("input[type=\"radio\"][value=\"POST\"]")
+      |> element(~s(input[type="radio"][value="POST"]))
       |> render_click()
 
       # Submit the form

@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Accounts.ProxyCredential do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias Ecto.Adapters.SQL
   alias ReactiveProxy.Repo
 
   postgres do
@@ -179,7 +180,7 @@ defmodule ReactiveProxy.Accounts.ProxyCredential do
             GROUP BY user_id
             """
 
-            case Ecto.Adapters.SQL.query(Repo, query, [user_ids]) do
+            case SQL.query(Repo, query, [user_ids]) do
               {:ok, %{rows: rows}} ->
                 # Convert binary UUIDs back to strings for comparison
                 counts =
@@ -225,7 +226,7 @@ defmodule ReactiveProxy.Accounts.ProxyCredential do
             GROUP BY user_id
             """
 
-            case Ecto.Adapters.SQL.query(Repo, query, [user_ids]) do
+            case SQL.query(Repo, query, [user_ids]) do
               {:ok, %{rows: rows}} ->
                 # Convert binary UUIDs back to strings for comparison
                 last_used_map =

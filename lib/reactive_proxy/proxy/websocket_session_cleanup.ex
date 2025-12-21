@@ -7,8 +7,10 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
   require Logger
   require Ash.Query
-  alias ReactiveProxy.PubSub
+
+  alias Ecto.Adapters.SQL
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.PubSub
   alias ReactiveProxy.Repo
 
   @doc """
@@ -38,7 +40,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
   defp cleanup_all_tenants(stale_after_minutes) do
     # Get all distinct tenant_ids from websocket_sessions
-    case Ecto.Adapters.SQL.query(
+    case SQL.query(
            Repo,
            "SELECT DISTINCT tenant_id FROM websocket_sessions WHERE tenant_id IS NOT NULL",
            []

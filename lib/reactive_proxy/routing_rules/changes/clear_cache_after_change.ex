@@ -7,8 +7,8 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
   use Ash.Resource.Change
   require Logger
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias PubSub
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @impl true
   def change(changeset, _opts, _context) do
