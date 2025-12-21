@@ -353,6 +353,25 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     {:noreply, socket}
   end
 
+  # Track form changes to preserve values when adding steps
+  def handle_event("validate_scenario", %{"scenario" => scenario_params}, socket) do
+    selected_scenario = socket.assigns.selected_scenario
+
+    updated_scenario =
+      selected_scenario
+      |> Map.put(:name, Map.get(scenario_params, "name", selected_scenario.name))
+      |> Map.put(
+        :description,
+        Map.get(scenario_params, "description", selected_scenario.description)
+      )
+      |> Map.put(
+        :failure_mode,
+        parse_failure_mode(Map.get(scenario_params, "failure_mode", "stop_on_first_failure"))
+      )
+
+    {:noreply, assign(socket, :selected_scenario, updated_scenario)}
+  end
+
   # Step manipulation events
   def handle_event("add_step", _, socket) do
     steps = socket.assigns.editing_steps
@@ -1005,4 +1024,29 @@ defmodule ReactiveProxyWeb.ScenariosLive do
   end
 
   def prettify_body(content, _), do: content
+
+  # Format datetime as relative time (e.g., "5m ago")
+  defp format_relative_time(nil), do: "N/A"
+
+  defp format_relative_time(datetime) do
+    now = DateTime.utc_now()
+    diff_seconds = DateTime.diff(now, datetime, :second)
+
+    cond do
+      diff_seconds < 60 ->
+        "#{diff_seconds}s ago"
+
+      diff_seconds < 3600 ->
+        minutes = div(diff_seconds, 60)
+        "#{minutes}m ago"
+
+      diff_seconds < 86_400 ->
+        hours = div(diff_seconds, 3600)
+        "#{hours}h ago"
+
+      true ->
+        days = div(diff_seconds, 86_400)
+        "#{days}d ago"
+    end
+  end
 end

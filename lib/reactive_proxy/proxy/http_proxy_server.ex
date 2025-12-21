@@ -2774,7 +2774,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 assertion_status: assertion_result.status,
                 assertion_results: assertion_result.assertion_results,
                 evaluation_duration: 0,
-                response_snapshot: build_response_snapshot_for_spy(response_to_record, response_time)
+                response_snapshot:
+                  build_response_snapshot_for_spy(response_to_record, response_time)
               })
             else
               info
@@ -3249,7 +3250,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                       assertion_status: assertion_result.status,
                       assertion_results: assertion_result.assertion_results,
                       evaluation_duration: 0,
-                      response_snapshot: build_response_snapshot_for_spy(response_to_record, response_time)
+                      response_snapshot:
+                        build_response_snapshot_for_spy(response_to_record, response_time)
                     })
                   else
                     info

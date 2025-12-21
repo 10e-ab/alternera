@@ -665,6 +665,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   @impl true
   def handle_event("validate", %{"test" => test_params}, socket) do
+    test = socket.assigns.test
+
+    # Update basic form fields to preserve values during re-renders
+    updated_test =
+      test
+      |> maybe_update_field(:name, test_params["name"])
+      |> maybe_update_field(:description, test_params["description"])
+      |> maybe_update_field(:response_text_body, test_params["response_text_body"])
+      |> maybe_update_field(:request_text_body, test_params["request_text_body"])
+      |> maybe_update_field(:target_url, test_params["target_url"])
+      |> maybe_update_field(:target_method, test_params["target_method"])
+      |> maybe_update_int_field(:status_code, test_params["status_code"])
+      |> maybe_update_int_field(:response_delay_ms, test_params["response_delay_ms"])
+      |> maybe_update_int_field(:timeout_ms, test_params["timeout_ms"])
+      |> maybe_update_int_field(:priority, test_params["priority"])
+      |> maybe_update_bool_field(:enabled, test_params["enabled"])
+
+    socket = assign(socket, :test, updated_test)
+
     # Update request assertions from form if present
     socket =
       case get_in(test_params, ["assertions", "probe"]) do
@@ -688,19 +707,44 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           # Update test with new request assertions under "request" key
           # Wrap in the expected structure: %{"assertions" => [...]}
-          test = socket.assigns.test
-          assertions = Map.get(test, :assertions, %{})
+          current_test = socket.assigns.test
+          assertions = Map.get(current_test, :assertions, %{})
           request_assertions_structure = %{"assertions" => request_assertions}
           updated_assertions = Map.put(assertions, "request", request_assertions_structure)
-          updated_test = Map.put(test, :assertions, updated_assertions)
+          updated_test_with_assertions = Map.put(current_test, :assertions, updated_assertions)
 
-          assign(socket, :test, updated_test)
+          assign(socket, :test, updated_test_with_assertions)
 
         _ ->
           socket
       end
 
     {:noreply, socket}
+  end
+
+  # Helper to update a field only if value is provided
+  defp maybe_update_field(test, _key, nil), do: test
+  defp maybe_update_field(test, key, value), do: Map.put(test, key, value)
+
+  defp maybe_update_int_field(test, _key, nil), do: test
+  defp maybe_update_int_field(test, _key, ""), do: test
+
+  defp maybe_update_int_field(test, key, value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int_val, _} -> Map.put(test, key, int_val)
+      :error -> test
+    end
+  end
+
+  defp maybe_update_int_field(test, key, value) when is_integer(value) do
+    Map.put(test, key, value)
+  end
+
+  defp maybe_update_bool_field(test, _key, nil), do: test
+
+  defp maybe_update_bool_field(test, key, value) do
+    bool_val = value in ["true", true, "1", 1]
+    Map.put(test, key, bool_val)
   end
 
   # Response header event handlers

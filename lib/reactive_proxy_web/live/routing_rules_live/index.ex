@@ -1051,9 +1051,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp tenant_admin?(user, tenant_id) do
     # Check user's role in the tenant using the by_user_and_tenant query
-    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id,
-           authorize?: false
-         ) do
+    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, authorize?: false) do
       {:ok, [membership | _]} ->
         # Check if the user has tenant_admin role
         membership.role == :tenant_admin && !membership.disabled

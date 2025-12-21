@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Mcp.TestingTools do
   @moduledoc """
-  MCP tools for managing tests (mocks and assertions) via the MCP protocol.
+  MCP tools for managing tests (mocks, spies, and probes) via the MCP protocol.
   """
 
   use Ash.Resource, domain: ReactiveProxy.Mcp
@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   actions do
     action :list_tests, :map do
       description """
-      List tests (mocks and assertions) with optional filtering.
+      List tests (mocks and spies) with optional filtering.
 
       Supports filtering by:
       - type: "mock" or "spy"
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       """
 
       argument :type, :string do
-        description "Filter by test type: 'mock' or 'assert'"
+        description "Filter by test type: 'mock' or 'spy'"
       end
 
       argument :enabled, :boolean do
@@ -130,11 +130,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
     action :create_test, :map do
       description """
-      Create a new test (mock or assertion).
+      Create a new test (mock or spy).
 
       For mock tests, specify status_code and optionally response_headers, response_text_body.
-      For assertion tests, specify assertions configuration.
-      Both types can use conditions for matching.
+      For spy tests, specify assertions configuration to validate traffic.
+      Both types can use conditions for matching requests.
       """
 
       argument :name, :string do
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :type, :string do
-        description "Type of test: 'mock' or 'assert'"
+        description "Type of test: 'mock' or 'spy'"
         allow_nil? false
       end
 
@@ -166,7 +166,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :assertions, :map do
-        description "Spy configurations for assert-type tests"
+        description "Assertions configuration for spy tests"
         default %{}
       end
 
@@ -201,8 +201,9 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           type_atom =
             case input.arguments[:type] do
               "mock" -> :mock
-              "spy" -> :assert
-              other -> raise "Invalid test type: #{other}"
+              "spy" -> :spy
+              "assert" -> :spy
+              other -> raise "Invalid test type: #{other}. Use 'mock' or 'spy'"
             end
 
           # Build create attributes
@@ -263,7 +264,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :type, :string do
-        description "Updated type: 'mock' or 'assert'"
+        description "Updated type: 'mock' or 'spy'"
       end
 
       argument :enabled, :boolean do
@@ -413,7 +414,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :execution_type, :string do
-        description "Filter by type: 'mock' or 'assert'"
+        description "Filter by type: 'mock' or 'spy'"
       end
 
       argument :limit, :integer do
@@ -458,7 +459,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       Create a test from an existing HTTP exchange.
 
       This copies the request and response data from a captured HTTP exchange
-      to create a new mock or assert test. The test will be linked to the
+      to create a new mock or spy test. The test will be linked to the
       original exchange via created_from_request_id.
       """
 
@@ -468,7 +469,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :type, :string do
-        description "Type of test to create: 'mock' or 'assert'"
+        description "Type of test to create: 'mock' or 'spy'"
         allow_nil? false
       end
 
@@ -499,8 +500,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           type_atom =
             case input.arguments[:type] do
               "mock" -> :mock
-              "spy" -> :assert
-              other -> throw({:error, "Invalid test type: #{other}"})
+              "spy" -> :spy
+              # Keep "assert" as backwards-compat alias for "spy"
+              "assert" -> :spy
+              other -> throw({:error, "Invalid test type: #{other}. Use 'mock' or 'spy'"})
             end
 
           read_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
@@ -537,8 +540,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               # Filter out illegal response headers
               filtered_response_headers = filter_response_headers(exchange.response_headers)
 
-              # Build conditions based on exchange
-              base_conditions = %{
+              # Build conditions based on exchange (method + URL matching)
+              conditions = %{
                 "0" => %{
                   "type" => "method",
                   "operator" => "equals",
@@ -550,21 +553,6 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   "pattern" => exchange.url || "/"
                 }
               }
-
-              # For mocks, add a REACTIVE-PROXY-MOCK-ID header condition
-              conditions =
-                if type_atom == :mock do
-                  mock_id = Ash.UUID.generate()
-
-                  Map.put(base_conditions, "2", %{
-                    "type" => "header",
-                    "field" => "REACTIVE-PROXY-MOCK-ID",
-                    "operator" => "equals",
-                    "value" => mock_id
-                  })
-                else
-                  base_conditions
-                end
 
               # Build test params from exchange
               test_params = %{

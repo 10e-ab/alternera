@@ -65,9 +65,7 @@ defmodule ReactiveProxy.Application do
         # Clean up stale WebSocket sessions from previous server runs
         Task.start(fn ->
           # Use 0 minutes to close any "connected"/"connecting" sessions immediately
-          WebSocketSessionCleanup.cleanup_stale_sessions(
-            stale_after_minutes: 0
-          )
+          WebSocketSessionCleanup.cleanup_stale_sessions(stale_after_minutes: 0)
         end)
 
         # Attach telemetry handlers after supervisor starts

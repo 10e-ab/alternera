@@ -268,9 +268,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       case TenantCertificate.deactivate(cert, authorize?: false) do
         {:ok, _} ->
           # Clean up certificate files and cache for this tenant
-          CertificateManager.deactivate_tenant_certificate(
-            socket.assigns.current_tenant.id
-          )
+          CertificateManager.deactivate_tenant_certificate(socket.assigns.current_tenant.id)
 
           # Update certificates in assigns only - maintain original order
           updated_certificates =

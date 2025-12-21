@@ -393,7 +393,7 @@
                             <div class="flex items-center gap-2">
                               <div class="text-right">
                                 <div class="text-xs text-gray-500 dark:text-gray-400">
-                                  {Calendar.strftime(execution.started_at, "%Y-%m-%d %H:%M:%S")}
+                                  {format_relative_time(execution.started_at)}
                                 </div>
                                 <div class="text-xs text-gray-400">
                                   {execution.steps_passed}/{execution.steps_total} passed
@@ -1081,6 +1081,7 @@
             <.form
               for={%{}}
               phx-submit="save_scenario"
+              phx-change="validate_scenario"
               id="scenario-form"
               class="space-y-4"
             >
