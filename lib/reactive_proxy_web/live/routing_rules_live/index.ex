@@ -9,7 +9,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias PubSub
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
@@ -23,7 +22,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
     if connected?(socket) && tenant_id do
       # Subscribe to routing rule updates
-      Phoenix.PubSub.subscribe(PubSub, "routing_rules:#{tenant_id}")
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
     end
 
     # Build current_uri from params to preserve query params from other pages
@@ -596,71 +595,71 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     )
 
     if has_compile_permission?(current_user, tenant_id) do
-      # Parse version (might be "" for nil)
-      active_version =
-        case version do
-          "" -> nil
-          nil -> nil
-          v when is_binary(v) and v != "" -> String.to_integer(v)
-          v when is_integer(v) -> v
-        end
-
+      active_version = parse_version_param(version)
       Logger.info("Parsed active_version: #{inspect(active_version)}")
-
-      # Update active version
-      # First get the compilation status record
-      case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
-        {:ok, [status]} ->
-          Logger.info(
-            "Current status before update: active_version=#{inspect(status.active_version)}"
-          )
-
-          # Update the active version on the status record
-          case RoutingRules.update_compilation_status(status, %{active_version: active_version},
-                 authorize?: false
-               ) do
-            {:ok, updated_status} ->
-              Logger.info("Successfully updated to: #{inspect(updated_status.active_version)}")
-
-              # Load the compiled module if switching to a compiled version
-              if active_version do
-                case Runtime.load_module(tenant_id, active_version) do
-                  :ok ->
-                    Logger.info(
-                      "Successfully loaded compiled module for version #{active_version}"
-                    )
-
-                  {:error, reason} ->
-                    Logger.warning("Failed to load compiled module: #{inspect(reason)}")
-                end
-              end
-
-              socket =
-                socket
-                |> put_flash(
-                  :info,
-                  "Active version updated to #{if active_version, do: "Version #{active_version}", else: "None (Interpreted)"}"
-                )
-                |> load_compilation_status()
-
-              {:noreply, socket}
-
-            {:error, error} ->
-              Logger.error("Failed to update active version: #{inspect(error)}")
-              socket = put_flash(socket, :error, "Failed to update active version")
-              {:noreply, socket}
-          end
-
-        error ->
-          Logger.error("No compilation status found: #{inspect(error)}")
-          socket = put_flash(socket, :error, "No compilation status found")
-          {:noreply, socket}
-      end
+      {:noreply, do_set_active_version(socket, tenant_id, active_version)}
     else
-      socket = put_flash(socket, :error, "You don't have permission to change the active version")
-      {:noreply, socket}
+      {:noreply,
+       put_flash(socket, :error, "You don't have permission to change the active version")}
     end
   end
+
+  defp parse_version_param(""), do: nil
+  defp parse_version_param(nil), do: nil
+  defp parse_version_param(v) when is_binary(v) and v != "", do: String.to_integer(v)
+  defp parse_version_param(v) when is_integer(v), do: v
+
+  defp do_set_active_version(socket, tenant_id, active_version) do
+    require Logger
+
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+      {:ok, [status]} ->
+        Logger.info(
+          "Current status before update: active_version=#{inspect(status.active_version)}"
+        )
+
+        update_active_version(socket, tenant_id, status, active_version)
+
+      error ->
+        Logger.error("No compilation status found: #{inspect(error)}")
+        put_flash(socket, :error, "No compilation status found")
+    end
+  end
+
+  defp update_active_version(socket, tenant_id, status, active_version) do
+    require Logger
+
+    case RoutingRules.update_compilation_status(status, %{active_version: active_version},
+           authorize?: false
+         ) do
+      {:ok, updated_status} ->
+        Logger.info("Successfully updated to: #{inspect(updated_status.active_version)}")
+        maybe_load_compiled_module(tenant_id, active_version)
+        message = build_version_update_message(active_version)
+        socket |> put_flash(:info, message) |> load_compilation_status()
+
+      {:error, error} ->
+        Logger.error("Failed to update active version: #{inspect(error)}")
+        put_flash(socket, :error, "Failed to update active version")
+    end
+  end
+
+  defp maybe_load_compiled_module(_tenant_id, nil), do: :ok
+
+  defp maybe_load_compiled_module(tenant_id, active_version) do
+    require Logger
+
+    case Runtime.load_module(tenant_id, active_version) do
+      :ok ->
+        Logger.info("Successfully loaded compiled module for version #{active_version}")
+
+      {:error, reason} ->
+        Logger.warning("Failed to load compiled module: #{inspect(reason)}")
+    end
+  end
+
+  defp build_version_update_message(nil), do: "Active version updated to None (Interpreted)"
+  defp build_version_update_message(version), do: "Active version updated to Version #{version}"
 
   @impl true
   def handle_info(:check_compilation_progress, socket) do
@@ -860,83 +859,98 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     tenant_id = socket.assigns.tenant_id
 
     if tenant_id do
-      filters = socket.assigns.filters
-      page = socket.assigns.current_page
-      per_page = socket.assigns.per_page
-      sort_field = socket.assigns.sort_field
-      sort_direction = socket.assigns.sort_direction
-      current_user = socket.assigns.current_user
-      offset = (page - 1) * per_page
-
-      # Build base query with tenant filter
-      base_query =
-        RoutingRule
-        |> Ash.Query.filter(tenant_id == ^tenant_id)
-
-      # Apply filters at the database level
-      filtered_query = apply_query_filters(base_query, filters)
-
-      # Get total count of filtered results
-      total_count =
-        case Ash.count(filtered_query, actor: current_user, authorize?: false) do
-          {:ok, count} -> count
-          _ -> 0
-        end
-
-      # Apply sorting and pagination
-      paginated_query =
-        filtered_query
-        |> Ash.Query.sort([{sort_field, sort_direction}])
-        |> Ash.Query.offset(offset)
-        |> Ash.Query.limit(per_page)
-
-      # Fetch paginated results
-      paginated_rules =
-        case Ash.read(paginated_query, actor: current_user, authorize?: false) do
-          {:ok, rules} ->
-            rules
-
-          {:error, error} ->
-            Logger.error("Failed to load routing rules: #{inspect(error)}")
-            []
-        end
-
-      # Get enabled count (separate query for all enabled rules)
-      enabled_count =
-        case Ash.count(
-               RoutingRule
-               |> Ash.Query.filter(tenant_id == ^tenant_id and enabled == true),
-               actor: current_user,
-               authorize?: false
-             ) do
-          {:ok, count} -> count
-          _ -> 0
-        end
-
-      # Load all rules for compilation change detection (unfiltered, but we only need updated_at)
-      all_rules =
-        case Ash.read(base_query, actor: current_user, authorize?: false) do
-          {:ok, rules} -> rules
-          _ -> []
-        end
-
-      total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
-
-      socket
-      |> assign(:rules, paginated_rules)
-      |> assign(:total_count, total_count)
-      |> assign(:displayed_count, length(paginated_rules))
-      |> assign(:total_pages, total_pages)
-      |> assign(:enabled_rules_count, enabled_count)
-      |> assign(:all_rules, all_rules)
+      load_rules_for_tenant(socket, tenant_id)
     else
-      socket
-      |> assign(:rules, [])
-      |> assign(:total_count, 0)
-      |> assign(:displayed_count, 0)
-      |> assign(:total_pages, 1)
-      |> assign(:enabled_rules_count, 0)
-      |> assign(:all_rules, [])
+      assign_empty_rules(socket)
+    end
+  end
+
+  defp load_rules_for_tenant(socket, tenant_id) do
+    %{
+      filters: filters,
+      current_page: page,
+      per_page: per_page,
+      sort_field: sort_field,
+      sort_direction: sort_direction,
+      current_user: current_user
+    } = socket.assigns
+
+    offset = (page - 1) * per_page
+    base_query = Ash.Query.filter(RoutingRule, tenant_id == ^tenant_id)
+    filtered_query = apply_query_filters(base_query, filters)
+
+    total_count = fetch_count(filtered_query, current_user)
+
+    paginated_rules =
+      fetch_paginated_rules(
+        filtered_query,
+        sort_field,
+        sort_direction,
+        offset,
+        per_page,
+        current_user
+      )
+
+    enabled_count = fetch_enabled_count(tenant_id, current_user)
+    all_rules = fetch_all_rules(base_query, current_user)
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+
+    socket
+    |> assign(:rules, paginated_rules)
+    |> assign(:total_count, total_count)
+    |> assign(:displayed_count, length(paginated_rules))
+    |> assign(:total_pages, total_pages)
+    |> assign(:enabled_rules_count, enabled_count)
+    |> assign(:all_rules, all_rules)
+  end
+
+  defp assign_empty_rules(socket) do
+    socket
+    |> assign(:rules, [])
+    |> assign(:total_count, 0)
+    |> assign(:displayed_count, 0)
+    |> assign(:total_pages, 1)
+    |> assign(:enabled_rules_count, 0)
+    |> assign(:all_rules, [])
+  end
+
+  defp fetch_count(query, current_user) do
+    case Ash.count(query, actor: current_user, authorize?: false) do
+      {:ok, count} -> count
+      _ -> 0
+    end
+  end
+
+  defp fetch_paginated_rules(query, sort_field, sort_direction, offset, per_page, current_user) do
+    paginated_query =
+      query
+      |> Ash.Query.sort([{sort_field, sort_direction}])
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.limit(per_page)
+
+    case Ash.read(paginated_query, actor: current_user, authorize?: false) do
+      {:ok, rules} ->
+        rules
+
+      {:error, error} ->
+        Logger.error("Failed to load routing rules: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp fetch_enabled_count(tenant_id, current_user) do
+    query = Ash.Query.filter(RoutingRule, tenant_id == ^tenant_id and enabled == true)
+
+    case Ash.count(query, actor: current_user, authorize?: false) do
+      {:ok, count} -> count
+      _ -> 0
+    end
+  end
+
+  defp fetch_all_rules(query, current_user) do
+    case Ash.read(query, actor: current_user, authorize?: false) do
+      {:ok, rules} -> rules
+      _ -> []
     end
   end
 

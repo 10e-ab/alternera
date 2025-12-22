@@ -13,6 +13,32 @@ defmodule ReactiveProxy.BodyStorage do
   @inline_threshold 64 * 1024
   # 100MB max
   @max_body_size 100 * 1024 * 1024
+
+  # Content type to file extension mapping
+  @content_type_extensions %{
+    "application/json" => ".json",
+    "text/plain" => ".txt",
+    "text/html" => ".html",
+    "application/xml" => ".xml",
+    "text/xml" => ".xml",
+    "application/pdf" => ".pdf",
+    "image/png" => ".png",
+    "image/jpeg" => ".jpg",
+    "image/jpg" => ".jpg",
+    "image/gif" => ".gif",
+    "image/svg+xml" => ".svg",
+    "text/css" => ".css",
+    "application/javascript" => ".js",
+    "text/javascript" => ".js",
+    "application/x-www-form-urlencoded" => ".txt",
+    "application/octet-stream" => ".bin",
+    "application/zip" => ".zip",
+    "application/gzip" => ".gz",
+    "text/csv" => ".csv",
+    "application/vnd.ms-excel" => ".xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ".xlsx"
+  }
+
   # Get storage directory from configuration
   defp storage_dir do
     Application.get_env(:reactive_proxy, :storage_paths, [])[:body_storage_dir] ||
@@ -545,7 +571,6 @@ defmodule ReactiveProxy.BodyStorage do
   Maps content type to file extension.
   """
   def content_type_to_extension(content_type) when is_binary(content_type) do
-    # Extract the main type without parameters (e.g., "text/html; charset=utf-8" -> "text/html")
     main_type =
       content_type
       |> String.split(";")
@@ -553,30 +578,7 @@ defmodule ReactiveProxy.BodyStorage do
       |> String.trim()
       |> String.downcase()
 
-    case main_type do
-      "application/json" -> ".json"
-      "text/plain" -> ".txt"
-      "text/html" -> ".html"
-      "application/xml" -> ".xml"
-      "text/xml" -> ".xml"
-      "application/pdf" -> ".pdf"
-      "image/png" -> ".png"
-      "image/jpeg" -> ".jpg"
-      "image/jpg" -> ".jpg"
-      "image/gif" -> ".gif"
-      "image/svg+xml" -> ".svg"
-      "text/css" -> ".css"
-      "application/javascript" -> ".js"
-      "text/javascript" -> ".js"
-      "application/x-www-form-urlencoded" -> ".txt"
-      "application/octet-stream" -> ".bin"
-      "application/zip" -> ".zip"
-      "application/gzip" -> ".gz"
-      "text/csv" -> ".csv"
-      "application/vnd.ms-excel" -> ".xls"
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> ".xlsx"
-      _ -> ".dat"
-    end
+    Map.get(@content_type_extensions, main_type, ".dat")
   end
 
   def content_type_to_extension(_), do: ".dat"

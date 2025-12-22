@@ -158,54 +158,53 @@ defmodule ReactiveProxy.ContentTypeDetector do
     |> String.downcase()
   end
 
+  # Magic byte signatures for binary formats
+  @magic_signatures [
+    {<<0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A>>, "image/png"},
+    {<<0xFF, 0xD8, 0xFF>>, "image/jpeg"},
+    {"GIF8", "image/gif"},
+    {"%PDF", "application/pdf"},
+    {"PK", "application/zip"},
+    {<<0x1F, 0x8B>>, "application/gzip"},
+    {"BM", "image/bmp"}
+  ]
+
   defp detect_from_content(content) when is_binary(content) and byte_size(content) > 0 do
-    cond do
-      # Check for common file signatures/magic numbers
-      String.starts_with?(content, <<0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A>>) ->
-        "image/png"
-
-      String.starts_with?(content, <<0xFF, 0xD8, 0xFF>>) ->
-        "image/jpeg"
-
-      String.starts_with?(content, "GIF8") ->
-        "image/gif"
-
-      String.starts_with?(content, "%PDF") ->
-        "application/pdf"
-
-      String.starts_with?(content, "PK") ->
-        "application/zip"
-
-      String.starts_with?(content, <<0x1F, 0x8B>>) ->
-        "application/gzip"
-
-      String.starts_with?(content, "BM") ->
-        "image/bmp"
-
-      String.starts_with?(content, "RIFF") and String.contains?(content, "WEBP") ->
-        "image/webp"
-
-      # Check for text formats by content patterns
-      json_like?(content) ->
-        "application/json"
-
-      xml_like?(content) ->
-        "application/xml"
-
-      form_data_like?(content) ->
-        "application/x-www-form-urlencoded"
-
-      # Check if it's printable text
-      String.printable?(content) and not has_binary_characteristics?(content) ->
-        "text/plain"
-
-      # Default to binary if we can't determine
-      true ->
-        "application/octet-stream"
-    end
+    detect_by_magic_bytes(content) ||
+      detect_by_webp(content) ||
+      detect_by_text_pattern(content) ||
+      detect_by_printability(content) ||
+      "application/octet-stream"
   end
 
   defp detect_from_content(_), do: "application/octet-stream"
+
+  defp detect_by_magic_bytes(content) do
+    Enum.find_value(@magic_signatures, fn {magic, content_type} ->
+      if String.starts_with?(content, magic), do: content_type
+    end)
+  end
+
+  defp detect_by_webp(content) do
+    if String.starts_with?(content, "RIFF") and String.contains?(content, "WEBP") do
+      "image/webp"
+    end
+  end
+
+  defp detect_by_text_pattern(content) do
+    cond do
+      json_like?(content) -> "application/json"
+      xml_like?(content) -> "application/xml"
+      form_data_like?(content) -> "application/x-www-form-urlencoded"
+      true -> nil
+    end
+  end
+
+  defp detect_by_printability(content) do
+    if String.printable?(content) and not has_binary_characteristics?(content) do
+      "text/plain"
+    end
+  end
 
   defp json_like?(content) when is_binary(content) do
     trimmed = String.trim(content)

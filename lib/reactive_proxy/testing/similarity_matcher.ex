@@ -46,6 +46,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   """
 
   require Logger
+  require Ash.Query
+  import Ash.Expr
 
   @default_threshold 0.7
   @default_weights %{
@@ -102,23 +104,39 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     # Extract URL and method from test conditions for filtering
     test_url = get_test_url_from_conditions(test)
     test_method = get_test_method_from_conditions(test)
-
-    # Parse URL to get base URL without query params
-    test_url_without_query =
-      if test_url do
-        uri = URI.parse(test_url)
-        URI.to_string(%{uri | query: nil, fragment: nil})
-      else
-        nil
-      end
+    test_url_without_query = extract_url_without_query(test_url)
 
     Logger.info(
       "[SimilarityMatcher] Looking for exchanges matching URL: #{inspect(test_url_without_query)}, Method: #{inspect(test_method || "ANY")}"
     )
 
-    # Build base query using Ash filter expressions
-    require Ash.Query
+    query =
+      build_similarity_query(tenant_id, test_url_without_query, test_method, newer_than, limit)
 
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+      {:ok, exchanges} ->
+        filter_score_and_sort_exchanges(
+          exchanges,
+          test_url_without_query,
+          test,
+          weights,
+          threshold
+        )
+
+      {:error, error} ->
+        Logger.error("Failed to query exchanges for similarity: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp extract_url_without_query(nil), do: nil
+
+  defp extract_url_without_query(test_url) do
+    uri = URI.parse(test_url)
+    URI.to_string(%{uri | query: nil, fragment: nil})
+  end
+
+  defp build_similarity_query(tenant_id, test_url_without_query, test_method, newer_than, limit) do
     # When we have a specific URL to match, use max limit (1000)
     # since we'll filter by exact URL match in Elixir
     query_limit = if test_url_without_query, do: 1000, else: limit
@@ -128,105 +146,96 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       |> Ash.Query.for_read(:search, %{tenant_id: tenant_id, limit: query_limit})
       |> Ash.Query.sort(created_at: :desc)
 
-    # Add time filter if newer_than is provided
-    query =
-      if newer_than do
-        # Convert to naive datetime if it's a UTC datetime
-        newer_than_naive = DateTime.to_naive(newer_than)
-        Ash.Query.filter(query, created_at > ^newer_than_naive)
-      else
-        query
-      end
+    query = apply_time_filter(query, newer_than)
+    query = apply_method_filter(query, test_method)
 
-    # Filter by method if specified in test conditions
-    query =
-      if test_method do
-        Ash.Query.filter(query, method == ^String.upcase(test_method))
-      else
-        query
-      end
-
-    # IMPORTANT: Exclude exchanges that were responded to by a test/mock
-    # We only want to compare against real backend responses
-    query = Ash.Query.filter(query, test_executed == false or is_nil(test_executed))
-
-    # Execute query and filter by URL in Elixir (since URL comparison is complex)
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
-      {:ok, exchanges} ->
-        Logger.info("[SimilarityMatcher] Query returned #{length(exchanges)} total exchanges")
-
-        # Filter by URL without query params
-        matching_exchanges =
-          if test_url_without_query do
-            normalized_test_url = normalize_url_for_comparison(test_url_without_query)
-
-            Logger.info(
-              "[SimilarityMatcher] Normalized test URL: #{inspect(normalized_test_url)}"
-            )
-
-            matches =
-              exchanges
-              |> Enum.filter(fn exchange ->
-                normalized_exchange_url = normalize_url_for_comparison(exchange.url)
-                matches = normalized_exchange_url == normalized_test_url
-
-                # Log first few comparisons for debugging
-                if exchanges != [] and exchange == List.first(exchanges) do
-                  Logger.info("[SimilarityMatcher] Sample exchange URL: #{inspect(exchange.url)}")
-
-                  Logger.info(
-                    "[SimilarityMatcher] Normalized: #{inspect(normalized_exchange_url)}"
-                  )
-
-                  Logger.info("[SimilarityMatcher] Matches: #{matches}")
-                end
-
-                matches
-              end)
-
-            matches
-          else
-            exchanges
-          end
-
-        Logger.info(
-          "[SimilarityMatcher] Found #{length(matching_exchanges)} exchanges matching URL and method"
-        )
-
-        scored_exchanges =
-          matching_exchanges
-          |> Enum.map(fn exchange ->
-            score = calculate_similarity(test, exchange, weights)
-            %{exchange: exchange, score: score}
-          end)
-
-        above_threshold =
-          Enum.filter(scored_exchanges, fn %{score: score} -> score >= threshold end)
-
-        Logger.info(
-          "[SimilarityMatcher] #{length(above_threshold)} exchanges above threshold #{threshold}"
-        )
-
-        if above_threshold == [] and exchanges != [] do
-          # Log the top 3 scores for debugging
-          top_scores =
-            scored_exchanges
-            |> Enum.sort_by(fn %{score: score} -> score end, :desc)
-            |> Enum.take(3)
-            |> Enum.map(fn %{exchange: ex, score: score} ->
-              "Exchange #{ex.id}: #{score}"
-            end)
-
-          Logger.info("[SimilarityMatcher] Top scores: #{Enum.join(top_scores, ", ")}")
-        end
-
-        Enum.sort_by(above_threshold, fn %{score: score} -> score end, :desc)
-
-      {:error, error} ->
-        Logger.error("Failed to query exchanges for similarity: #{inspect(error)}")
-        []
-    end
+    # Exclude exchanges that were responded to by a test/mock
+    Ash.Query.filter(query, test_executed == false or is_nil(test_executed))
   end
+
+  defp apply_time_filter(query, nil), do: query
+
+  defp apply_time_filter(query, newer_than) do
+    newer_than_naive = DateTime.to_naive(newer_than)
+    Ash.Query.filter(query, expr(created_at > ^newer_than_naive))
+  end
+
+  defp apply_method_filter(query, nil), do: query
+
+  defp apply_method_filter(query, test_method) do
+    method_upper = String.upcase(test_method)
+    Ash.Query.filter(query, expr(method == ^method_upper))
+  end
+
+  defp filter_score_and_sort_exchanges(
+         exchanges,
+         test_url_without_query,
+         test,
+         weights,
+         threshold
+       ) do
+    Logger.info("[SimilarityMatcher] Query returned #{length(exchanges)} total exchanges")
+
+    matching_exchanges = filter_by_url(exchanges, test_url_without_query)
+
+    Logger.info(
+      "[SimilarityMatcher] Found #{length(matching_exchanges)} exchanges matching URL and method"
+    )
+
+    scored_exchanges = score_exchanges(matching_exchanges, test, weights)
+    above_threshold = Enum.filter(scored_exchanges, fn %{score: score} -> score >= threshold end)
+
+    Logger.info(
+      "[SimilarityMatcher] #{length(above_threshold)} exchanges above threshold #{threshold}"
+    )
+
+    log_top_scores_if_empty(above_threshold, scored_exchanges, exchanges)
+
+    Enum.sort_by(above_threshold, fn %{score: score} -> score end, :desc)
+  end
+
+  defp filter_by_url(exchanges, nil), do: exchanges
+
+  defp filter_by_url(exchanges, test_url_without_query) do
+    normalized_test_url = normalize_url_for_comparison(test_url_without_query)
+    Logger.info("[SimilarityMatcher] Normalized test URL: #{inspect(normalized_test_url)}")
+
+    log_first_exchange_comparison(exchanges, normalized_test_url)
+
+    Enum.filter(exchanges, fn exchange ->
+      normalize_url_for_comparison(exchange.url) == normalized_test_url
+    end)
+  end
+
+  defp log_first_exchange_comparison([], _normalized_test_url), do: :ok
+
+  defp log_first_exchange_comparison([first | _], normalized_test_url) do
+    normalized_exchange_url = normalize_url_for_comparison(first.url)
+    matches = normalized_exchange_url == normalized_test_url
+
+    Logger.info("[SimilarityMatcher] Sample exchange URL: #{inspect(first.url)}")
+    Logger.info("[SimilarityMatcher] Normalized: #{inspect(normalized_exchange_url)}")
+    Logger.info("[SimilarityMatcher] Matches: #{matches}")
+  end
+
+  defp score_exchanges(exchanges, test, weights) do
+    Enum.map(exchanges, fn exchange ->
+      score = calculate_similarity(test, exchange, weights)
+      %{exchange: exchange, score: score}
+    end)
+  end
+
+  defp log_top_scores_if_empty([], scored_exchanges, exchanges) when exchanges != [] do
+    top_scores =
+      scored_exchanges
+      |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+      |> Enum.take(3)
+      |> Enum.map(fn %{exchange: ex, score: score} -> "Exchange #{ex.id}: #{score}" end)
+
+    Logger.info("[SimilarityMatcher] Top scores: #{Enum.join(top_scores, ", ")}")
+  end
+
+  defp log_top_scores_if_empty(_above_threshold, _scored_exchanges, _exchanges), do: :ok
 
   @doc """
   Calculates the similarity score between a test and an exchange.

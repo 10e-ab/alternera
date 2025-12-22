@@ -79,32 +79,43 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseHeaderAssertion do
     operator = Map.get(config, "operator", "exists")
     expected_value = Map.get(config, "value")
 
-    cond do
-      header_name == nil or header_name == "" ->
-        {:error, "Configuration error: header_name is required"}
-
-      headers == %{} or headers == nil ->
-        {:error, "Response headers not available"}
-
-      operator == "exists" ->
-        evaluate_exists(headers, header_name)
-
-      operator == "not_exists" ->
-        evaluate_not_exists(headers, header_name)
-
-      operator == "equals" ->
-        evaluate_equals(headers, header_name, expected_value)
-
-      operator == "contains" ->
-        evaluate_contains(headers, header_name, expected_value)
-
-      operator == "matches_regex" ->
-        evaluate_matches_regex(headers, header_name, expected_value)
-
-      true ->
-        {:error, "Unknown operator: #{operator}"}
+    with :ok <- validate_header_name_present(header_name),
+         :ok <- validate_headers_available(headers) do
+      dispatch_evaluation(operator, headers, header_name, expected_value)
     end
   end
+
+  defp validate_header_name_present(nil),
+    do: {:error, "Configuration error: header_name is required"}
+
+  defp validate_header_name_present(""),
+    do: {:error, "Configuration error: header_name is required"}
+
+  defp validate_header_name_present(_), do: :ok
+
+  defp validate_headers_available(headers) when headers == %{},
+    do: {:error, "Response headers not available"}
+
+  defp validate_headers_available(nil), do: {:error, "Response headers not available"}
+  defp validate_headers_available(_headers), do: :ok
+
+  defp dispatch_evaluation("exists", headers, header_name, _value),
+    do: evaluate_exists(headers, header_name)
+
+  defp dispatch_evaluation("not_exists", headers, header_name, _value),
+    do: evaluate_not_exists(headers, header_name)
+
+  defp dispatch_evaluation("equals", headers, header_name, value),
+    do: evaluate_equals(headers, header_name, value)
+
+  defp dispatch_evaluation("contains", headers, header_name, value),
+    do: evaluate_contains(headers, header_name, value)
+
+  defp dispatch_evaluation("matches_regex", headers, header_name, value),
+    do: evaluate_matches_regex(headers, header_name, value)
+
+  defp dispatch_evaluation(operator, _headers, _header_name, _value),
+    do: {:error, "Unknown operator: #{operator}"}
 
   @impl true
   def validate_config(config) do

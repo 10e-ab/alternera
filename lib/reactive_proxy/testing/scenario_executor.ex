@@ -278,55 +278,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
     case run_request_test(test_id, tenant_id, actor, scenario_execution_id) do
       {:ok, execution, test_info} ->
-        # Extract response info from request_snapshot (which actually contains response data)
-        snapshot = execution.request_snapshot || %{}
-
-        status_code =
-          snapshot["status_code"] ||
-            extract_status_code_from_assertions(execution.assertion_results)
-
-        # Load HTTP exchange to get actual request headers and query params
-        {actual_request_headers, actual_query_params} =
-          case execution.http_exchange_id do
-            nil ->
-              {test_info.request_headers, test_info.query_params}
-
-            exchange_id ->
-              case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
-                     tenant: tenant_id,
-                     authorize?: false
-                   ) do
-                {:ok, exchange} ->
-                  {exchange.request_headers || test_info.request_headers,
-                   exchange.query_params || test_info.query_params}
-
-                _ ->
-                  {test_info.request_headers, test_info.query_params}
-              end
-          end
-
-        details = %{
-          execution_id: execution.id,
-          response_time_ms: execution.response_time_ms,
-          assertion_results: execution.assertion_results,
-          # Include test info for display
-          test_name: test_info.name,
-          target_url: test_info.target_url,
-          request_method: test_info.request_method,
-          # Request info from actual execution (or test template as fallback)
-          request_headers: actual_request_headers,
-          query_params: actual_query_params,
-          request_body: test_info.request_body,
-          # Include response info from actual execution
-          status_code: status_code,
-          response_headers: snapshot["headers"],
-          response_body: snapshot["body_preview"],
-          # Link to recorded exchange
-          http_exchange_id: execution.http_exchange_id
-        }
-
-        result = if execution.execution_result == :success, do: :success, else: :failure
-        %{result: result, details: details, error_message: execution.failure_reason}
+        build_request_step_result(execution, test_info, tenant_id)
 
       {:error, reason} ->
         Logger.error(
@@ -449,6 +401,54 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   end
 
   # Helper functions
+
+  defp build_request_step_result(execution, test_info, tenant_id) do
+    snapshot = execution.request_snapshot || %{}
+
+    status_code =
+      snapshot["status_code"] || extract_status_code_from_assertions(execution.assertion_results)
+
+    {headers, query_params} = get_request_details_from_exchange(execution, test_info, tenant_id)
+
+    details = %{
+      execution_id: execution.id,
+      response_time_ms: execution.response_time_ms,
+      assertion_results: execution.assertion_results,
+      test_name: test_info.name,
+      target_url: test_info.target_url,
+      request_method: test_info.request_method,
+      request_headers: headers,
+      query_params: query_params,
+      request_body: test_info.request_body,
+      status_code: status_code,
+      response_headers: snapshot["headers"],
+      response_body: snapshot["body_preview"],
+      http_exchange_id: execution.http_exchange_id
+    }
+
+    result = if execution.execution_result == :success, do: :success, else: :failure
+    %{result: result, details: details, error_message: execution.failure_reason}
+  end
+
+  defp get_request_details_from_exchange(execution, test_info, tenant_id) do
+    case execution.http_exchange_id do
+      nil ->
+        {test_info.request_headers, test_info.query_params}
+
+      exchange_id ->
+        case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+               tenant: tenant_id,
+               authorize?: false
+             ) do
+          {:ok, exchange} ->
+            {exchange.request_headers || test_info.request_headers,
+             exchange.query_params || test_info.query_params}
+
+          _ ->
+            {test_info.request_headers, test_info.query_params}
+        end
+    end
+  end
 
   defp enable_mock(test_id, tenant_id, actor) do
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do

@@ -119,160 +119,105 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "[QueryBuilder] apply_conditions: #{length(all_conditions)} total conditions (#{length(conditions)} enabled), #{length(all_groups)} total groups (#{length(groups)} enabled), combinator=#{combinator}, not=#{group_not}"
     )
 
-    # Apply based on combinator type
-    result_query =
-      case combinator do
-        "and" ->
-          # For AND, apply each condition sequentially (Ash chains them with AND)
-          Enum.reduce(conditions, query, fn condition, acc_query ->
-            apply_single_condition(acc_query, condition)
-          end)
+    # Apply conditions based on combinator type
+    result_query = apply_conditions_with_combinator(query, conditions, combinator)
 
-        "or" ->
-          # For OR, we need to build each condition and combine using add_to_filter with :or
-          case conditions do
-            [] ->
-              query
-
-            [single] ->
-              # Single condition, just apply it normally
-              apply_single_condition(query, single)
-
-            multiple ->
-              # Multiple conditions - build each filter separately and combine with OR
-              # Start with the first condition
-              [first | rest] = multiple
-
-              # Apply first condition to get initial query
-              initial_query = apply_single_condition(query, first)
-
-              # For remaining conditions, build filters and combine with OR
-              Enum.reduce(rest, initial_query, fn condition, acc_query ->
-                # Build a filter for this condition on a fresh query
-                temp_query = apply_single_condition(Ash.Query.new(query.resource), condition)
-
-                # Use add_to_filter with :or to combine
-                case temp_query.filter do
-                  nil ->
-                    acc_query
-
-                  false ->
-                    acc_query
-
-                  filter ->
-                    # Get the current filter and add the new filter with OR
-                    updated_filter =
-                      case acc_query.filter do
-                        nil ->
-                          filter
-
-                        false ->
-                          filter
-
-                        existing ->
-                          # add_to_filter returns {:ok, filter} or {:error, error}
-                          case Ash.Filter.add_to_filter(existing, filter, :or, %{}, %{}, %{}) do
-                            {:ok, combined} ->
-                              combined
-
-                            {:error, error} ->
-                              Logger.error(
-                                "[QueryBuilder] Failed to combine filters with OR: #{inspect(error)}"
-                              )
-
-                              existing
-                          end
-                      end
-
-                    %{acc_query | filter: updated_filter}
-                end
-              end)
-          end
-
-        _ ->
-          Logger.warning("[QueryBuilder] Unknown combinator: #{combinator}, defaulting to AND")
-
-          Enum.reduce(conditions, query, fn condition, acc_query ->
-            apply_single_condition(acc_query, condition)
-          end)
-      end
-
-    # Now apply nested groups (if any)
+    # Apply nested groups (if any)
     result_query_with_groups =
-      if groups != [] do
-        Logger.debug("[QueryBuilder] Processing #{length(groups)} nested groups")
-
-        Enum.reduce(groups, result_query, fn group, acc_query ->
-          # Recursively apply the group using apply_conditions
-          group_query = apply_conditions(Ash.Query.new(query.resource), group)
-
-          # Get the filter from the group query
-          case group_query.filter do
-            nil ->
-              acc_query
-
-            false ->
-              acc_query
-
-            group_filter ->
-              # Combine with current query using the parent combinator
-              case acc_query.filter do
-                nil ->
-                  %{acc_query | filter: group_filter}
-
-                false ->
-                  %{acc_query | filter: group_filter}
-
-                existing ->
-                  # Use the combinator (and/or) to combine the group filter
-                  combine_op =
-                    case combinator do
-                      "or" -> :or
-                      _ -> :and
-                    end
-
-                  case Ash.Filter.add_to_filter(existing, group_filter, combine_op, %{}, %{}, %{}) do
-                    {:ok, combined} ->
-                      %{acc_query | filter: combined}
-
-                    {:error, error} ->
-                      Logger.error(
-                        "[QueryBuilder] Failed to combine group filter: #{inspect(error)}"
-                      )
-
-                      acc_query
-                  end
-              end
-          end
-        end)
-      else
-        result_query
-      end
+      apply_nested_groups(result_query, groups, query.resource, combinator)
 
     # Apply NOT to the entire result if needed
-    if group_not do
-      case result_query_with_groups.filter do
-        nil ->
-          Logger.warning("[QueryBuilder] Trying to negate empty filter, skipping NOT")
-          result_query_with_groups
+    apply_group_negation(result_query_with_groups, group_not, query.resource)
+  end
 
-        false ->
-          Logger.warning("[QueryBuilder] Trying to negate false filter, skipping NOT")
-          result_query_with_groups
+  # Apply conditions using AND combinator (sequential chaining)
+  defp apply_conditions_with_combinator(query, conditions, "and") do
+    Enum.reduce(conditions, query, fn condition, acc_query ->
+      apply_single_condition(acc_query, condition)
+    end)
+  end
 
-        filter_expr ->
-          Logger.debug("[QueryBuilder] Applying NOT to filter")
-          # Replace the filter with its negation instead of adding to it
-          # Create a fresh query with the same resource and apply the NOT filter
-          Ash.Query.new(query.resource)
-          |> Ash.Query.filter(not (^filter_expr))
-      end
-    else
-      result_query_with_groups
+  # Apply conditions using OR combinator
+  defp apply_conditions_with_combinator(query, [], "or"), do: query
+
+  defp apply_conditions_with_combinator(query, [single], "or") do
+    apply_single_condition(query, single)
+  end
+
+  defp apply_conditions_with_combinator(query, [first | rest], "or") do
+    initial_query = apply_single_condition(query, first)
+
+    Enum.reduce(rest, initial_query, fn condition, acc_query ->
+      temp_query = apply_single_condition(Ash.Query.new(query.resource), condition)
+      combine_query_filters(acc_query, temp_query.filter, :or)
+    end)
+  end
+
+  # Unknown combinator defaults to AND
+  defp apply_conditions_with_combinator(query, conditions, combinator) do
+    Logger.warning("[QueryBuilder] Unknown combinator: #{combinator}, defaulting to AND")
+    apply_conditions_with_combinator(query, conditions, "and")
+  end
+
+  # Combine a new filter into a query using the specified operation
+  defp combine_query_filters(query, nil, _op), do: query
+  defp combine_query_filters(query, false, _op), do: query
+
+  defp combine_query_filters(query, new_filter, op) do
+    updated_filter = merge_filters(query.filter, new_filter, op)
+    %{query | filter: updated_filter}
+  end
+
+  # Merge two filters with the given operation
+  defp merge_filters(nil, new_filter, _op), do: new_filter
+  defp merge_filters(false, new_filter, _op), do: new_filter
+
+  defp merge_filters(existing, new_filter, op) do
+    case Ash.Filter.add_to_filter(existing, new_filter, op, %{}, %{}, %{}) do
+      {:ok, combined} ->
+        combined
+
+      {:error, error} ->
+        Logger.error("[QueryBuilder] Failed to combine filters with #{op}: #{inspect(error)}")
+        existing
     end
   end
 
-  # Apply a single condition to the query
+  # Apply nested groups to the query
+  defp apply_nested_groups(query, [], _resource, _combinator), do: query
+
+  defp apply_nested_groups(query, groups, resource, combinator) do
+    Logger.debug("[QueryBuilder] Processing #{length(groups)} nested groups")
+    combine_op = if combinator == "or", do: :or, else: :and
+
+    Enum.reduce(groups, query, fn group, acc_query ->
+      group_query = apply_conditions(Ash.Query.new(resource), group)
+      combine_query_filters(acc_query, group_query.filter, combine_op)
+    end)
+  end
+
+  # Apply NOT negation to the entire filter if needed
+  defp apply_group_negation(query, false, _resource), do: query
+
+  defp apply_group_negation(query, true, resource) do
+    case query.filter do
+      nil ->
+        Logger.warning("[QueryBuilder] Trying to negate empty filter, skipping NOT")
+        query
+
+      false ->
+        Logger.warning("[QueryBuilder] Trying to negate false filter, skipping NOT")
+        query
+
+      filter_expr ->
+        Logger.debug("[QueryBuilder] Applying NOT to filter")
+
+        Ash.Query.new(resource)
+        |> Ash.Query.filter(not (^filter_expr))
+    end
+  end
+
+  # Apply a single condition to the query - dispatches to field-specific handlers
   defp apply_single_condition(query, condition) do
     field = condition["field"]
     operator = condition["operator"]
@@ -283,226 +228,327 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "[QueryBuilder] Applying condition: field=#{field}, operator=#{operator}, value=#{inspect(value)}, negate=#{negate}"
     )
 
-    case {field, operator} do
-      {"id", "contains"} ->
-        # Use fragment to cast UUID to text for partial matching
-        if negate do
-          filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{value}%"))
-        else
-          filter(query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{value}%"))
-        end
+    apply_field_condition(query, field, operator, value, negate)
+  end
 
-      {"id", "not_contains"} ->
-        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{value}%"))
+  # Field-specific condition handlers - dispatch based on field name
+  defp apply_field_condition(query, "id", operator, value, negate),
+    do: apply_uuid_field(query, :id, operator, value, negate)
 
-      {"id", "eq"} ->
-        if negate do
-          filter(query, id != ^value)
-        else
-          filter(query, id == ^value)
-        end
+  defp apply_field_condition(query, "exchange_id", operator, value, negate),
+    do: apply_uuid_field(query, :id, operator, value, negate)
 
-      {"id", "not_eq"} ->
-        filter(query, id != ^value)
+  defp apply_field_condition(query, "proxy_user_id", operator, value, negate),
+    do: apply_uuid_field(query, :proxy_user_id, operator, value, negate)
 
-      {"url", "contains"} ->
-        if negate do
-          filter(query, not ilike(url, ^"%#{value}%"))
-        else
-          filter(query, ilike(url, ^"%#{value}%"))
-        end
+  defp apply_field_condition(query, "url", operator, value, negate),
+    do: apply_string_field(query, :url, operator, value, negate)
 
-      {"url", "not_contains"} ->
-        filter(query, not ilike(url, ^"%#{value}%"))
+  defp apply_field_condition(query, "client_ip", operator, value, negate),
+    do: apply_string_field(query, :client_ip, operator, value, negate)
 
-      {"url", "eq"} ->
-        if negate do
-          filter(query, url != ^value)
-        else
-          filter(query, url == ^value)
-        end
+  defp apply_field_condition(query, "method", operator, value, negate),
+    do: apply_enum_field(query, :method, operator, value, negate)
 
-      {"url", "not_eq"} ->
-        filter(query, url != ^value)
+  defp apply_field_condition(query, "client_protocol", operator, value, negate),
+    do: apply_enum_field(query, :client_protocol, operator, value, negate)
 
-      {"method", "eq"} ->
-        if negate do
-          filter(query, method != ^value)
-        else
-          filter(query, method == ^value)
-        end
+  defp apply_field_condition(query, "status_code", operator, value, negate),
+    do: apply_numeric_field(query, :status_code, operator, value, negate)
 
-      {"method", "not_eq"} ->
-        filter(query, method != ^value)
+  defp apply_field_condition(query, "response_time_ms", operator, value, _negate),
+    do: apply_numeric_comparison(query, :response_time_ms, operator, value)
 
-      {"method", "in"} ->
-        methods = parse_list_value(value)
+  defp apply_field_condition(query, "request_body_size", operator, value, _negate),
+    do: apply_numeric_comparison(query, :request_body_size, operator, value)
 
-        if negate do
-          filter(query, method not in ^methods)
-        else
-          filter(query, method in ^methods)
-        end
+  defp apply_field_condition(query, "response_body_size", operator, value, _negate),
+    do: apply_numeric_comparison(query, :response_body_size, operator, value)
 
-      {"method", "not_in"} ->
-        methods = parse_list_value(value)
-        filter(query, method not in ^methods)
+  defp apply_field_condition(query, "request_body", operator, value, negate),
+    do: apply_body_field(query, :request_text_body, operator, value, negate)
 
-      {"status_code", "eq"} ->
+  defp apply_field_condition(query, "response_body", operator, value, negate),
+    do: apply_body_field(query, :response_text_body, operator, value, negate)
+
+  defp apply_field_condition(query, "headers", operator, value, negate),
+    do: apply_headers_field(query, operator, value, negate)
+
+  defp apply_field_condition(query, "query_params", operator, value, negate),
+    do: apply_query_params_field(query, operator, value, negate)
+
+  defp apply_field_condition(query, field, operator, value, negate)
+       when field in ["proxy_user_name", "proxy_user"],
+       do: apply_proxy_user_field(query, operator, value, negate)
+
+  defp apply_field_condition(query, "test_executed", operator, value, negate),
+    do: apply_boolean_field(query, :test_executed, operator, value, negate)
+
+  defp apply_field_condition(query, "rules_applied", operator, value, negate),
+    do: apply_boolean_field(query, :rules_applied, operator, value, negate)
+
+  defp apply_field_condition(query, "test_result", operator, value, negate),
+    do: apply_test_result_field(query, operator, value, negate)
+
+  defp apply_field_condition(query, field, operator, _value, _negate) do
+    Logger.warning("Unknown field/operator combination: #{field} #{operator}")
+    query
+  end
+
+  # UUID field handler (id, proxy_user_id, exchange_id)
+  defp apply_uuid_field(query, field, operator, value, negate) do
+    case {operator, negate} do
+      {"contains", false} ->
+        filter(query, fragment("CAST(? AS TEXT) ILIKE ?", field(^field), ^"%#{value}%"))
+
+      {"contains", true} ->
+        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", field(^field), ^"%#{value}%"))
+
+      {"not_contains", _} ->
+        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", field(^field), ^"%#{value}%"))
+
+      {"eq", false} ->
+        filter(query, field(^field) == ^value)
+
+      {"eq", true} ->
+        filter(query, field(^field) != ^value)
+
+      {"not_eq", _} ->
+        filter(query, field(^field) != ^value)
+
+      _ ->
+        query
+    end
+  end
+
+  # String field handler (url, client_ip)
+  defp apply_string_field(query, field, operator, value, negate) do
+    case {operator, negate} do
+      {"contains", false} ->
+        filter(query, ilike(field(^field), ^"%#{value}%"))
+
+      {"contains", true} ->
+        filter(query, not ilike(field(^field), ^"%#{value}%"))
+
+      {"not_contains", _} ->
+        filter(query, not ilike(field(^field), ^"%#{value}%"))
+
+      {"eq", false} ->
+        filter(query, field(^field) == ^value)
+
+      {"eq", true} ->
+        filter(query, field(^field) != ^value)
+
+      {"not_eq", _} ->
+        filter(query, field(^field) != ^value)
+
+      _ ->
+        query
+    end
+  end
+
+  # Enum field handler (method, client_protocol)
+  defp apply_enum_field(query, field, operator, value, negate) do
+    case {operator, negate} do
+      {"eq", false} ->
+        filter(query, field(^field) == ^value)
+
+      {"eq", true} ->
+        filter(query, field(^field) != ^value)
+
+      {"not_eq", _} ->
+        filter(query, field(^field) != ^value)
+
+      {"in", false} ->
+        values = parse_list_value(value)
+        filter(query, field(^field) in ^values)
+
+      {"in", true} ->
+        values = parse_list_value(value)
+        filter(query, field(^field) not in ^values)
+
+      {"not_in", _} ->
+        values = parse_list_value(value)
+        filter(query, field(^field) not in ^values)
+
+      _ ->
+        query
+    end
+  end
+
+  # Numeric field handler with equality and list operations (status_code)
+  defp apply_numeric_field(query, field, operator, value, negate) do
+    case {operator, negate} do
+      {"eq", false} ->
         code = parse_integer(value)
+        filter(query, field(^field) == ^code)
 
-        if negate do
-          filter(query, status_code != ^code)
-        else
-          filter(query, status_code == ^code)
-        end
-
-      {"status_code", "gte"} ->
+      {"eq", true} ->
         code = parse_integer(value)
-        filter(query, status_code >= ^code)
+        filter(query, field(^field) != ^code)
 
-      {"status_code", "gt"} ->
+      {"not_eq", _} ->
         code = parse_integer(value)
-        filter(query, status_code > ^code)
+        filter(query, field(^field) != ^code)
 
-      {"status_code", "lte"} ->
-        code = parse_integer(value)
-        filter(query, status_code <= ^code)
-
-      {"status_code", "lt"} ->
-        code = parse_integer(value)
-        filter(query, status_code < ^code)
-
-      {"status_code", "not_eq"} ->
-        code = parse_integer(value)
-        filter(query, status_code != ^code)
-
-      {"status_code", "in"} ->
+      {"in", false} ->
         codes = parse_list_value(value) |> Enum.map(&parse_integer/1)
+        filter(query, field(^field) in ^codes)
 
-        if negate do
-          filter(query, status_code not in ^codes)
-        else
-          filter(query, status_code in ^codes)
-        end
-
-      {"status_code", "not_in"} ->
+      {"in", true} ->
         codes = parse_list_value(value) |> Enum.map(&parse_integer/1)
-        filter(query, status_code not in ^codes)
+        filter(query, field(^field) not in ^codes)
 
-      {"proxy_user_id", "contains"} ->
-        # Use fragment to cast UUID to text for partial matching
+      {"not_in", _} ->
+        codes = parse_list_value(value) |> Enum.map(&parse_integer/1)
+        filter(query, field(^field) not in ^codes)
+
+      {op, _} when op in ["gt", "gte", "lt", "lte"] ->
+        apply_numeric_comparison(query, field, op, value)
+
+      _ ->
+        query
+    end
+  end
+
+  # Numeric comparison handler (response_time_ms, request_body_size, response_body_size)
+  defp apply_numeric_comparison(query, field, operator, value) do
+    num = parse_integer(value)
+
+    case operator do
+      "eq" -> filter(query, field(^field) == ^num)
+      "not_eq" -> filter(query, field(^field) != ^num)
+      "gt" -> filter(query, field(^field) > ^num)
+      "gte" -> filter(query, field(^field) >= ^num)
+      "lt" -> filter(query, field(^field) < ^num)
+      "lte" -> filter(query, field(^field) <= ^num)
+      _ -> query
+    end
+  end
+
+  # Body field handler (request_body, response_body)
+  defp apply_body_field(query, field, operator, value, negate) do
+    pattern = "%#{value}%"
+
+    case {operator, negate} do
+      {"contains", false} ->
+        filter(query, ilike(field(^field), ^pattern))
+
+      {"contains", true} ->
+        filter(query, not ilike(field(^field), ^pattern))
+
+      {"not_contains", _} ->
+        filter(query, not ilike(field(^field), ^pattern))
+
+      _ ->
+        query
+    end
+  end
+
+  # Boolean field handler (test_executed, rules_applied)
+  defp apply_boolean_field(query, field, operator, value, negate) do
+    bool_value = parse_boolean(value)
+    effective_negate = if operator == "not_eq", do: true, else: negate
+
+    case {bool_value, effective_negate} do
+      {true, false} ->
+        filter(query, field(^field) == true)
+
+      {true, true} ->
+        filter(query, is_nil(field(^field)) or field(^field) == false)
+
+      {false, false} ->
+        filter(query, is_nil(field(^field)) or field(^field) == false)
+
+      {false, true} ->
+        filter(query, field(^field) == true)
+    end
+  end
+
+  # Proxy user field handler (proxy_user_name, proxy_user)
+  defp apply_proxy_user_field(query, operator, value, negate) do
+    should_negate = negate or operator in ["not_contains", "not_eq"]
+    apply_proxy_user_filter(query, operator, value, should_negate)
+  end
+
+  defp apply_proxy_user_filter(query, op, value, false) when op in ["contains", "not_contains"] do
+    filter(
+      query,
+      proxy_user.display_name |> ilike(^"%#{value}%") or
+        proxy_user.username |> ilike(^"%#{value}%")
+    )
+  end
+
+  defp apply_proxy_user_filter(query, op, value, true) when op in ["contains", "not_contains"] do
+    filter(
+      query,
+      not (proxy_user.display_name |> ilike(^"%#{value}%") or
+             proxy_user.username |> ilike(^"%#{value}%"))
+    )
+  end
+
+  defp apply_proxy_user_filter(query, op, value, false) when op in ["eq", "not_eq"] do
+    filter(query, proxy_user.display_name == ^value or proxy_user.username == ^value)
+  end
+
+  defp apply_proxy_user_filter(query, op, value, true) when op in ["eq", "not_eq"] do
+    filter(query, proxy_user.display_name != ^value and proxy_user.username != ^value)
+  end
+
+  defp apply_proxy_user_filter(query, _operator, _value, _negate), do: query
+
+  # Test result field handler
+  defp apply_test_result_field(query, operator, value, negate) do
+    case operator do
+      "eq" ->
+        result_atom = String.to_existing_atom(value)
+
         if negate do
-          filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", proxy_user_id, ^"%#{value}%"))
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result != ^result_atom)
         else
-          filter(query, fragment("CAST(? AS TEXT) ILIKE ?", proxy_user_id, ^"%#{value}%"))
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result == ^result_atom)
         end
 
-      {"proxy_user_id", "not_contains"} ->
-        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", proxy_user_id, ^"%#{value}%"))
+      "not_eq" ->
+        result_atom = String.to_existing_atom(value)
 
-      {"proxy_user_id", "eq"} ->
-        if negate do
-          filter(query, proxy_user_id != ^value)
+        query
+        |> Ash.Query.load(:test_execution)
+        |> filter(test_execution.execution_result != ^result_atom)
+
+      op when op in ["in", "not_in"] ->
+        results = parse_list_value(value)
+        result_atoms = Enum.map(results, &String.to_existing_atom/1)
+        should_negate = op == "not_in" or negate
+
+        if should_negate do
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result not in ^result_atoms)
         else
-          filter(query, proxy_user_id == ^value)
+          query
+          |> Ash.Query.load(:test_execution)
+          |> filter(test_execution.execution_result in ^result_atoms)
         end
 
-      {"proxy_user_id", "not_eq"} ->
-        filter(query, proxy_user_id != ^value)
+      _ ->
+        query
+    end
+  end
 
-      {"proxy_user_name", "contains"} ->
-        # Filter by proxy_user display_name or username
-        if negate do
-          filter(
-            query,
-            not (proxy_user.display_name |> ilike(^"%#{value}%") or
-                   proxy_user.username |> ilike(^"%#{value}%"))
-          )
-        else
-          filter(
-            query,
-            proxy_user.display_name |> ilike(^"%#{value}%") or
-              proxy_user.username |> ilike(^"%#{value}%")
-          )
-        end
-
-      {"proxy_user_name", "not_contains"} ->
-        filter(
-          query,
-          not (proxy_user.display_name |> ilike(^"%#{value}%") or
-                 proxy_user.username |> ilike(^"%#{value}%"))
-        )
-
-      {"proxy_user_name", "eq"} ->
-        if negate do
-          filter(query, proxy_user.display_name != ^value and proxy_user.username != ^value)
-        else
-          filter(query, proxy_user.display_name == ^value or proxy_user.username == ^value)
-        end
-
-      {"proxy_user_name", "not_eq"} ->
-        filter(query, proxy_user.display_name != ^value and proxy_user.username != ^value)
-
-      # Legacy "proxy_user" field - treat same as proxy_user_name
-      {"proxy_user", "contains"} ->
-        if negate do
-          filter(
-            query,
-            not (proxy_user.display_name |> ilike(^"%#{value}%") or
-                   proxy_user.username |> ilike(^"%#{value}%"))
-          )
-        else
-          filter(
-            query,
-            proxy_user.display_name |> ilike(^"%#{value}%") or
-              proxy_user.username |> ilike(^"%#{value}%")
-          )
-        end
-
-      {"proxy_user", "not_contains"} ->
-        filter(
-          query,
-          not (proxy_user.display_name |> ilike(^"%#{value}%") or
-                 proxy_user.username |> ilike(^"%#{value}%"))
-        )
-
-      {"proxy_user", "eq"} ->
-        if negate do
-          filter(query, proxy_user.display_name != ^value and proxy_user.username != ^value)
-        else
-          filter(query, proxy_user.display_name == ^value or proxy_user.username == ^value)
-        end
-
-      {"proxy_user", "not_eq"} ->
-        filter(query, proxy_user.display_name != ^value and proxy_user.username != ^value)
-
-      {"client_ip", "contains"} ->
-        if negate do
-          filter(query, not ilike(client_ip, ^"%#{value}%"))
-        else
-          filter(query, ilike(client_ip, ^"%#{value}%"))
-        end
-
-      {"client_ip", "eq"} ->
-        if negate do
-          filter(query, client_ip != ^value)
-        else
-          filter(query, client_ip == ^value)
-        end
-
-      {"client_ip", "not_eq"} ->
-        filter(query, client_ip != ^value)
-
-      {"client_ip", "not_contains"} ->
-        filter(query, not ilike(client_ip, ^"%#{value}%"))
-
-      {"headers", "contains"} ->
-        # Extract string value if it's a map (from switching from eq to contains)
+  # Headers field handler - complex JSONB operations
+  defp apply_headers_field(query, operator, value, negate) do
+    case operator do
+      op when op in ["contains", "not_contains"] ->
         string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
         pattern = "%#{String.downcase(string_value)}%"
+        should_negate = op == "not_contains" or negate
 
-        if negate do
+        if should_negate do
           filter(
             query,
             not fragment(
@@ -526,516 +572,202 @@ defmodule ReactiveProxy.Search.QueryBuilder do
           )
         end
 
-      {"headers", "not_contains"} ->
-        # Extract string value if it's a map (from switching from eq to not_contains)
-        string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
-        pattern = "%#{String.downcase(string_value)}%"
+      op when op in ["eq", "not_eq"] ->
+        should_negate = op == "not_eq" or negate
+        apply_headers_eq(query, value, should_negate)
 
-        filter(
-          query,
-          not fragment(
-            "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-            request_headers,
-            ^pattern,
-            response_headers,
-            ^pattern
-          )
+      _ ->
+        query
+    end
+  end
+
+  # Headers equality - handles key/value combinations
+  defp apply_headers_eq(query, %{"key" => key, "value" => val}, negate)
+       when is_binary(key) and key != "" and is_binary(val) and val != "" do
+    apply_headers_key_value_filter(query, String.downcase(key), val, negate)
+  end
+
+  defp apply_headers_eq(query, %{"key" => key, "value" => _}, negate)
+       when is_binary(key) and key != "" do
+    apply_headers_key_exists_filter(query, String.downcase(key), negate)
+  end
+
+  defp apply_headers_eq(query, %{"key" => _, "value" => val}, negate)
+       when is_binary(val) and val != "" do
+    apply_headers_value_search(query, val, negate)
+  end
+
+  defp apply_headers_eq(query, val, negate) when is_binary(val) and val != "" do
+    apply_headers_value_search(query, val, negate)
+  end
+
+  defp apply_headers_eq(query, _value, _negate), do: query
+
+  defp apply_headers_key_value_filter(query, key, val, true) do
+    filter(
+      query,
+      not (fragment(
+             "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+             request_headers,
+             ^key,
+             ^val
+           ) or
+             fragment(
+               "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+               response_headers,
+               ^key,
+               ^val
+             ))
+    )
+  end
+
+  defp apply_headers_key_value_filter(query, key, val, false) do
+    filter(
+      query,
+      fragment(
+        "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+        request_headers,
+        ^key,
+        ^val
+      ) or
+        fragment(
+          "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+          response_headers,
+          ^key,
+          ^val
         )
+    )
+  end
 
-      {"headers", "eq"} ->
-        case value do
-          %{"key" => key, "value" => val}
-          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
-            # Both key and value provided - exact match
-            # Note: Header keys are stored lowercase in HTTP
-            key_lower = String.downcase(key)
+  defp apply_headers_key_exists_filter(query, key, true) do
+    filter(
+      query,
+      not (fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key) or
+             fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key))
+    )
+  end
 
-            if negate do
-              filter(
-                query,
-                not (fragment(
-                       "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                       request_headers,
-                       ^key_lower,
-                       ^val
-                     ) or
-                       fragment(
-                         "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                         response_headers,
-                         ^key_lower,
-                         ^val
-                       ))
-              )
-            else
-              filter(
-                query,
-                fragment(
-                  "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                  request_headers,
-                  ^key_lower,
-                  ^val
-                ) or
-                  fragment(
-                    "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                    response_headers,
-                    ^key_lower,
-                    ^val
-                  )
-              )
-            end
+  defp apply_headers_key_exists_filter(query, key, false) do
+    filter(
+      query,
+      fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key) or
+        fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key)
+    )
+  end
 
-          %{"key" => key, "value" => _} when is_binary(key) and key != "" ->
-            # Only key provided - check if key exists
-            key_lower = String.downcase(key)
+  defp apply_headers_value_search(query, val, negate) do
+    pattern = "%#{val}%"
 
-            if negate do
-              filter(
-                query,
-                not (fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key_lower) or
-                       fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key_lower))
-              )
-            else
-              filter(
-                query,
-                fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key_lower) or
-                  fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key_lower)
-              )
-            end
+    if negate do
+      filter(
+        query,
+        not fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    else
+      filter(
+        query,
+        fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    end
+  end
 
-          %{"key" => _, "value" => val} when is_binary(val) and val != "" ->
-            # Only value provided - search in all header values
-            pattern = "%#{val}%"
-
-            if negate do
-              filter(
-                query,
-                not fragment(
-                  "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                  request_headers,
-                  ^pattern,
-                  response_headers,
-                  ^pattern
-                )
-              )
-            else
-              filter(
-                query,
-                fragment(
-                  "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                  request_headers,
-                  ^pattern,
-                  response_headers,
-                  ^pattern
-                )
-              )
-            end
-
-          # Fallback for backwards compatibility with string values (treat as value-only)
-          val when is_binary(val) and val != "" ->
-            pattern = "%#{val}%"
-
-            if negate do
-              filter(
-                query,
-                not fragment(
-                  "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                  request_headers,
-                  ^pattern,
-                  response_headers,
-                  ^pattern
-                )
-              )
-            else
-              filter(
-                query,
-                fragment(
-                  "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                  request_headers,
-                  ^pattern,
-                  response_headers,
-                  ^pattern
-                )
-              )
-            end
-
-          # Empty or invalid value - skip condition
-          _ ->
-            query
-        end
-
-      {"headers", "not_eq"} ->
-        # Reuse eq logic with negation
-        case value do
-          %{"key" => key, "value" => val}
-          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
-            key_lower = String.downcase(key)
-
-            filter(
-              query,
-              not (fragment(
-                     "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                     request_headers,
-                     ^key_lower,
-                     ^val
-                   ) or
-                     fragment(
-                       "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                       response_headers,
-                       ^key_lower,
-                       ^val
-                     ))
-            )
-
-          %{"key" => key, "value" => _} when is_binary(key) and key != "" ->
-            key_lower = String.downcase(key)
-
-            filter(
-              query,
-              not (fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key_lower) or
-                     fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key_lower))
-            )
-
-          %{"key" => _, "value" => val} when is_binary(val) and val != "" ->
-            pattern = "%#{val}%"
-
-            filter(
-              query,
-              not fragment(
-                "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                request_headers,
-                ^pattern,
-                response_headers,
-                ^pattern
-              )
-            )
-
-          val when is_binary(val) and val != "" ->
-            pattern = "%#{val}%"
-
-            filter(
-              query,
-              not fragment(
-                "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                request_headers,
-                ^pattern,
-                response_headers,
-                ^pattern
-              )
-            )
-
-          _ ->
-            query
-        end
-
-      {"query_params", "contains"} ->
-        # Extract string value if it's a map (from switching from eq to contains)
+  # Query params field handler - similar to headers but single field
+  defp apply_query_params_field(query, operator, value, negate) do
+    case operator do
+      op when op in ["contains", "not_contains"] ->
         string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
         pattern = "%#{String.downcase(string_value)}%"
+        should_negate = op == "not_contains" or negate
 
-        if negate do
+        if should_negate do
           filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
         else
           filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
         end
 
-      {"query_params", "not_contains"} ->
-        # Extract string value if it's a map (from switching from eq to not_contains)
-        string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
-        pattern = "%#{String.downcase(string_value)}%"
-        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-
-      {"query_params", "eq"} ->
-        case value do
-          %{"key" => key, "value" => val}
-          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
-            # Both key and value - exact match using JSONB contains operator
-            if negate do
-              filter(
-                query,
-                not fragment(
-                  "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                  query_params,
-                  ^key,
-                  ^val
-                )
-              )
-            else
-              filter(
-                query,
-                fragment(
-                  "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                  query_params,
-                  ^key,
-                  ^val
-                )
-              )
-            end
-
-          %{"key" => key, "value" => _} when is_binary(key) and key != "" ->
-            # Only key - check if key exists
-            if negate do
-              filter(query, not fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
-            else
-              filter(query, fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
-            end
-
-          %{"key" => _, "value" => val} when is_binary(val) and val != "" ->
-            # Only value - search in all values
-            pattern = "%#{val}%"
-
-            if negate do
-              filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-            else
-              filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-            end
-
-          # Fallback for backwards compatibility
-          val when is_binary(val) and val != "" ->
-            pattern = "%#{val}%"
-
-            if negate do
-              filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-            else
-              filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-            end
-
-          _ ->
-            query
-        end
-
-      {"query_params", "not_eq"} ->
-        case value do
-          %{"key" => key, "value" => val}
-          when is_binary(key) and key != "" and is_binary(val) and val != "" ->
-            filter(
-              query,
-              not fragment(
-                "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
-                query_params,
-                ^key,
-                ^val
-              )
-            )
-
-          %{"key" => key, "value" => _} when is_binary(key) and key != "" ->
-            filter(query, not fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
-
-          %{"key" => _, "value" => val} when is_binary(val) and val != "" ->
-            pattern = "%#{val}%"
-            filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-
-          val when is_binary(val) and val != "" ->
-            pattern = "%#{val}%"
-            filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-
-          _ ->
-            query
-        end
-
-      {"request_body", "contains"} ->
-        pattern = "%#{value}%"
-
-        if negate do
-          filter(query, not ilike(request_text_body, ^pattern))
-        else
-          filter(query, ilike(request_text_body, ^pattern))
-        end
-
-      {"request_body", "not_contains"} ->
-        pattern = "%#{value}%"
-        filter(query, not ilike(request_text_body, ^pattern))
-
-      {"response_body", "contains"} ->
-        pattern = "%#{value}%"
-
-        if negate do
-          filter(query, not ilike(response_text_body, ^pattern))
-        else
-          filter(query, ilike(response_text_body, ^pattern))
-        end
-
-      {"response_body", "not_contains"} ->
-        pattern = "%#{value}%"
-        filter(query, not ilike(response_text_body, ^pattern))
-
-      {"response_time_ms", op} when op in ["eq", "not_eq", "gt", "gte", "lt", "lte"] ->
-        ms = parse_integer(value)
-
-        case op do
-          "eq" -> filter(query, response_time_ms == ^ms)
-          "not_eq" -> filter(query, response_time_ms != ^ms)
-          "gt" -> filter(query, response_time_ms > ^ms)
-          "gte" -> filter(query, response_time_ms >= ^ms)
-          "lt" -> filter(query, response_time_ms < ^ms)
-          "lte" -> filter(query, response_time_ms <= ^ms)
-        end
-
-      {"request_body_size", op} when op in ["eq", "not_eq", "gt", "gte", "lt", "lte"] ->
-        size = parse_integer(value)
-
-        case op do
-          "eq" -> filter(query, request_body_size == ^size)
-          "not_eq" -> filter(query, request_body_size != ^size)
-          "gt" -> filter(query, request_body_size > ^size)
-          "gte" -> filter(query, request_body_size >= ^size)
-          "lt" -> filter(query, request_body_size < ^size)
-          "lte" -> filter(query, request_body_size <= ^size)
-        end
-
-      {"response_body_size", op} when op in ["eq", "not_eq", "gt", "gte", "lt", "lte"] ->
-        size = parse_integer(value)
-
-        case op do
-          "eq" -> filter(query, response_body_size == ^size)
-          "not_eq" -> filter(query, response_body_size != ^size)
-          "gt" -> filter(query, response_body_size > ^size)
-          "gte" -> filter(query, response_body_size >= ^size)
-          "lt" -> filter(query, response_body_size < ^size)
-          "lte" -> filter(query, response_body_size <= ^size)
-        end
-
-      {"client_protocol", "eq"} ->
-        if negate do
-          filter(query, client_protocol != ^value)
-        else
-          filter(query, client_protocol == ^value)
-        end
-
-      {"client_protocol", "in"} ->
-        protocols = parse_list_value(value)
-
-        if negate do
-          filter(query, client_protocol not in ^protocols)
-        else
-          filter(query, client_protocol in ^protocols)
-        end
-
-      {"exchange_id", "eq"} ->
-        if negate do
-          filter(query, id != ^value)
-        else
-          filter(query, id == ^value)
-        end
-
-      {"exchange_id", "not_eq"} ->
-        filter(query, id != ^value)
-
-      {"test_executed", "eq"} ->
-        bool_value = parse_boolean(value)
-
-        if negate do
-          if bool_value do
-            # NOT true = false or NULL
-            filter(query, is_nil(test_executed) or test_executed == false)
-          else
-            # NOT false = true
-            filter(query, test_executed == true)
-          end
-        else
-          if bool_value do
-            # true = exactly true
-            filter(query, test_executed == true)
-          else
-            # false = false or NULL (treat NULL as false)
-            filter(query, is_nil(test_executed) or test_executed == false)
-          end
-        end
-
-      {"test_executed", "not_eq"} ->
-        bool_value = parse_boolean(value)
-
-        if bool_value do
-          # NOT true = false or NULL
-          filter(query, is_nil(test_executed) or test_executed == false)
-        else
-          # NOT false = true
-          filter(query, test_executed == true)
-        end
-
-      {"test_result", "eq"} ->
-        # Convert value to atom (execution_result is stored as atom in DB)
-        result_atom = String.to_existing_atom(value)
-
-        if negate do
-          # Load test_execution relationship and filter where execution_result != value
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result != ^result_atom)
-        else
-          # Load test_execution relationship and filter where execution_result == value
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result == ^result_atom)
-        end
-
-      {"test_result", "not_eq"} ->
-        # Convert value to atom
-        result_atom = String.to_existing_atom(value)
-
-        query
-        |> Ash.Query.load(:test_execution)
-        |> filter(test_execution.execution_result != ^result_atom)
-
-      {"test_result", "in"} ->
-        # Parse list and convert to atoms
-        results = parse_list_value(value)
-        result_atoms = Enum.map(results, &String.to_existing_atom/1)
-
-        if negate do
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result not in ^result_atoms)
-        else
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result in ^result_atoms)
-        end
-
-      {"test_result", "not_in"} ->
-        # Parse list and convert to atoms
-        results = parse_list_value(value)
-        result_atoms = Enum.map(results, &String.to_existing_atom/1)
-
-        query
-        |> Ash.Query.load(:test_execution)
-        |> filter(test_execution.execution_result not in ^result_atoms)
-
-      {"rules_applied", "eq"} ->
-        bool_value = parse_boolean(value)
-
-        if negate do
-          if bool_value do
-            # NOT true = false or NULL
-            filter(query, is_nil(rules_applied) or rules_applied == false)
-          else
-            # NOT false = true
-            filter(query, rules_applied == true)
-          end
-        else
-          if bool_value do
-            # true = exactly true
-            filter(query, rules_applied == true)
-          else
-            # false = false or NULL (treat NULL as false)
-            filter(query, is_nil(rules_applied) or rules_applied == false)
-          end
-        end
-
-      {"rules_applied", "not_eq"} ->
-        bool_value = parse_boolean(value)
-
-        if bool_value do
-          # NOT true = false or NULL
-          filter(query, is_nil(rules_applied) or rules_applied == false)
-        else
-          # NOT false = true
-          filter(query, rules_applied == true)
-        end
+      op when op in ["eq", "not_eq"] ->
+        should_negate = op == "not_eq" or negate
+        apply_query_params_eq(query, value, should_negate)
 
       _ ->
-        Logger.warning("Unknown field/operator combination: #{field} #{operator}")
         query
     end
+  end
+
+  # Query params equality - handles key/value combinations
+  defp apply_query_params_eq(query, %{"key" => key, "value" => val}, negate)
+       when is_binary(key) and key != "" and is_binary(val) and val != "" do
+    apply_query_params_key_value_filter(query, key, val, negate)
+  end
+
+  defp apply_query_params_eq(query, %{"key" => key, "value" => _}, negate)
+       when is_binary(key) and key != "" do
+    apply_query_params_key_exists_filter(query, key, negate)
+  end
+
+  defp apply_query_params_eq(query, %{"key" => _, "value" => val}, negate)
+       when is_binary(val) and val != "" do
+    apply_query_params_value_search(query, val, negate)
+  end
+
+  defp apply_query_params_eq(query, val, negate) when is_binary(val) and val != "" do
+    apply_query_params_value_search(query, val, negate)
+  end
+
+  defp apply_query_params_eq(query, _value, _negate), do: query
+
+  defp apply_query_params_key_value_filter(query, key, val, true) do
+    filter(
+      query,
+      not fragment(
+        "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+        query_params,
+        ^key,
+        ^val
+      )
+    )
+  end
+
+  defp apply_query_params_key_value_filter(query, key, val, false) do
+    filter(
+      query,
+      fragment(
+        "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+        query_params,
+        ^key,
+        ^val
+      )
+    )
+  end
+
+  defp apply_query_params_key_exists_filter(query, key, true) do
+    filter(query, not fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
+  end
+
+  defp apply_query_params_key_exists_filter(query, key, false) do
+    filter(query, fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
+  end
+
+  defp apply_query_params_value_search(query, val, true) do
+    pattern = "%#{val}%"
+    filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+  end
+
+  defp apply_query_params_value_search(query, val, false) do
+    pattern = "%#{val}%"
+    filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
   end
 
   # Helper to parse boolean values
@@ -1217,24 +949,23 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     }
   end
 
+  @operator_labels %{
+    "eq" => "equals",
+    "not_eq" => "not equals",
+    "contains" => "contains",
+    "not_contains" => "does not contain",
+    "gt" => "greater than",
+    "gte" => "greater than or equal",
+    "lt" => "less than",
+    "lte" => "less than or equal",
+    "in" => "in",
+    "not_in" => "not in"
+  }
+
   @doc """
   Returns a human-readable label for an operator.
   """
-  def operator_label(operator) do
-    case operator do
-      "eq" -> "equals"
-      "not_eq" -> "not equals"
-      "contains" -> "contains"
-      "not_contains" -> "does not contain"
-      "gt" -> "greater than"
-      "gte" -> "greater than or equal"
-      "lt" -> "less than"
-      "lte" -> "less than or equal"
-      "in" -> "in"
-      "not_in" -> "not in"
-      _ -> operator
-    end
-  end
+  def operator_label(operator), do: Map.get(@operator_labels, operator, operator)
 
   # ============================================================================
   # Simple Filter Functions
@@ -1291,47 +1022,42 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_status_filter(query, nil), do: query
   def apply_status_filter(query, ""), do: query
 
+  def apply_status_filter(query, "2xx"),
+    do: filter(query, status_code >= 200 and status_code < 300)
+
+  def apply_status_filter(query, "3xx"),
+    do: filter(query, status_code >= 300 and status_code < 400)
+
+  def apply_status_filter(query, "4xx"),
+    do: filter(query, status_code >= 400 and status_code < 500)
+
+  def apply_status_filter(query, "5xx"),
+    do: filter(query, status_code >= 500 and status_code < 600)
+
   def apply_status_filter(query, status_filter) do
-    case status_filter do
-      "2xx" ->
-        filter(query, status_code >= 200 and status_code < 300)
+    status_codes = parse_status_codes(status_filter)
+    apply_status_codes_filter(query, status_codes)
+  end
 
-      "3xx" ->
-        filter(query, status_code >= 300 and status_code < 400)
+  defp parse_status_codes(status_filter) do
+    status_filter
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(&parse_single_status_code/1)
+    |> Enum.reject(&is_nil/1)
+  end
 
-      "4xx" ->
-        filter(query, status_code >= 400 and status_code < 500)
-
-      "5xx" ->
-        filter(query, status_code >= 500 and status_code < 600)
-
-      _ ->
-        # Try comma-separated exact codes
-        status_codes =
-          status_filter
-          |> String.split(",")
-          |> Enum.map(&String.trim/1)
-          |> Enum.reject(&(&1 == ""))
-          |> Enum.map(fn s ->
-            case Integer.parse(s) do
-              {code, ""} -> code
-              _ -> nil
-            end
-          end)
-          |> Enum.reject(&is_nil/1)
-
-        if Enum.empty?(status_codes) do
-          query
-        else
-          if length(status_codes) == 1 do
-            [code] = status_codes
-            filter(query, status_code == ^code)
-          else
-            filter(query, status_code in ^status_codes)
-          end
-        end
+  defp parse_single_status_code(s) do
+    case Integer.parse(s) do
+      {code, ""} -> code
+      _ -> nil
     end
   end
+
+  defp apply_status_codes_filter(query, []), do: query
+  defp apply_status_codes_filter(query, [code]), do: filter(query, status_code == ^code)
+  defp apply_status_codes_filter(query, codes), do: filter(query, status_code in ^codes)
 
   @doc """
   Filter by header content (searches both request and response headers).
@@ -1645,42 +1371,37 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       parse_body_size("<1MB")    # {:ok, :lt, 1048576}
       parse_body_size("500B")    # {:ok, :eq, 500}
   """
+  @size_multipliers %{
+    "B" => 1,
+    "KB" => 1024,
+    "MB" => 1024 * 1024,
+    "GB" => 1024 * 1024 * 1024
+  }
+
   def parse_body_size(nil), do: :error
   def parse_body_size(""), do: :error
 
   def parse_body_size(size_str) do
     case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
-      [_, op, num_str, unit] ->
-        case Float.parse(num_str) do
-          {num, _} ->
-            multiplier =
-              case String.upcase(unit || "B") do
-                "B" -> 1
-                "KB" -> 1024
-                "MB" -> 1024 * 1024
-                "GB" -> 1024 * 1024 * 1024
-                _ -> 1
-              end
+      [_, op, num_str, unit] -> parse_body_size_components(op, num_str, unit)
+      _ -> :error
+    end
+  end
 
-            size_bytes = round(num * multiplier)
-
-            operator =
-              case op do
-                ">" -> :gt
-                "<" -> :lt
-                _ -> :eq
-              end
-
-            {:ok, operator, size_bytes}
-
-          _ ->
-            :error
-        end
+  defp parse_body_size_components(op, num_str, unit) do
+    case Float.parse(num_str) do
+      {num, _} ->
+        multiplier = Map.get(@size_multipliers, String.upcase(unit || "B"), 1)
+        {:ok, parse_size_operator(op), round(num * multiplier)}
 
       _ ->
         :error
     end
   end
+
+  defp parse_size_operator(">"), do: :gt
+  defp parse_size_operator("<"), do: :lt
+  defp parse_size_operator(_), do: :eq
 
   @doc """
   Parse OR-separated search terms.

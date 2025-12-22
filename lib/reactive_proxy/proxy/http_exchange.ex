@@ -247,23 +247,23 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     defp apply_status_filter(query, nil), do: query
     defp apply_status_filter(query, ""), do: query
+    defp apply_status_filter(query, "2xx"), do: filter_status_range(query, 200, 300)
+    defp apply_status_filter(query, "3xx"), do: filter_status_range(query, 300, 400)
+    defp apply_status_filter(query, "4xx"), do: filter_status_range(query, 400, 500)
+    defp apply_status_filter(query, "5xx"), do: filter_status_range(query, 500, 600)
 
     defp apply_status_filter(query, status_filter) do
       import Ash.Query
 
       case Integer.parse(status_filter) do
-        {code, ""} ->
-          filter(query, status_code == ^code)
-
-        _ ->
-          case status_filter do
-            "2xx" -> filter(query, status_code >= 200 and status_code < 300)
-            "3xx" -> filter(query, status_code >= 300 and status_code < 400)
-            "4xx" -> filter(query, status_code >= 400 and status_code < 500)
-            "5xx" -> filter(query, status_code >= 500 and status_code < 600)
-            _ -> query
-          end
+        {code, ""} -> filter(query, status_code == ^code)
+        _ -> query
       end
+    end
+
+    defp filter_status_range(query, min, max) do
+      import Ash.Query
+      filter(query, status_code >= ^min and status_code < ^max)
     end
 
     defp apply_url_filter(query, nil), do: query
@@ -432,42 +432,37 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       end
     end
 
+    @size_multipliers %{
+      "B" => 1,
+      "KB" => 1024,
+      "MB" => 1024 * 1024,
+      "GB" => 1024 * 1024 * 1024
+    }
+
     defp parse_body_size(nil), do: :error
     defp parse_body_size(""), do: :error
 
     defp parse_body_size(size_str) do
       case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
-        [_, op, num_str, unit] ->
-          case Float.parse(num_str) do
-            {num, _} ->
-              multiplier =
-                case String.upcase(unit || "B") do
-                  "B" -> 1
-                  "KB" -> 1024
-                  "MB" -> 1024 * 1024
-                  "GB" -> 1024 * 1024 * 1024
-                  _ -> 1
-                end
+        [_, op, num_str, unit] -> parse_size_components(op, num_str, unit)
+        _ -> :error
+      end
+    end
 
-              size_bytes = round(num * multiplier)
-
-              operator =
-                case op do
-                  ">" -> :gt
-                  "<" -> :lt
-                  _ -> :eq
-                end
-
-              {:ok, operator, size_bytes}
-
-            _ ->
-              :error
-          end
+    defp parse_size_components(op, num_str, unit) do
+      case Float.parse(num_str) do
+        {num, _} ->
+          multiplier = Map.get(@size_multipliers, String.upcase(unit || "B"), 1)
+          {:ok, parse_size_operator(op), round(num * multiplier)}
 
         _ ->
           :error
       end
     end
+
+    defp parse_size_operator(">"), do: :gt
+    defp parse_size_operator("<"), do: :lt
+    defp parse_size_operator(_), do: :eq
   end
 
   policies do

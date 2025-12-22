@@ -155,64 +155,83 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   """
   @spec granular_body_changes_ignored?(map(), map()) :: boolean()
   def granular_body_changes_ignored?(body_rules, diff_summary) do
-    ignore_value_changes = body_rules["ignore_value_changes"] == true
-    ignore_structural_changes = body_rules["ignore_structural_changes"] == true
-    ignore_array_length_changes = body_rules["ignore_array_length_changes"] == true
+    ignore_opts = extract_ignore_options(body_rules)
 
-    # If no granular options are enabled, this function can't ignore anything
-    if not ignore_value_changes and not ignore_structural_changes and
-         not ignore_array_length_changes do
+    if no_ignore_options_enabled?(ignore_opts) do
       false
     else
-      # Extract change counts (try both atom and string keys for compatibility)
-      fields_added =
-        Map.get(diff_summary, :fields_added) || Map.get(diff_summary, "fields_added", 0)
-
-      fields_removed =
-        Map.get(diff_summary, :fields_removed) || Map.get(diff_summary, "fields_removed", 0)
-
-      fields_changed =
-        Map.get(diff_summary, :fields_changed) || Map.get(diff_summary, "fields_changed", 0)
-
-      array_items_added =
-        Map.get(diff_summary, :array_items_added) || Map.get(diff_summary, "array_items_added", 0)
-
-      array_items_removed =
-        Map.get(diff_summary, :array_items_removed) ||
-          Map.get(diff_summary, "array_items_removed", 0)
-
-      content_type =
-        Map.get(diff_summary, :content_type) || Map.get(diff_summary, "content_type", "unknown")
-
-      # For text content: 1 line added + 1 line removed = value change (not structural)
-      # This handles single-line text where the value changed (e.g., "11" -> "134039")
-      is_text_value_change =
-        content_type == "text" and fields_added == 1 and fields_removed == 1 and
-          fields_changed == 0
-
-      # Determine what types of changes exist
-      has_value_changes = fields_changed > 0 or is_text_value_change
-
-      has_structural_changes =
-        (fields_added > 0 or fields_removed > 0) and not is_text_value_change
-
-      has_array_length_changes = array_items_added > 0 or array_items_removed > 0
-
-      # If no changes are detected in the summary, we can't claim to cover them
-      # (the diff might still have content that we can't categorize)
-      if not has_value_changes and not has_structural_changes and not has_array_length_changes do
-        false
-      else
-        # Check if each type of change is covered
-        value_changes_covered = not has_value_changes or ignore_value_changes
-        structural_changes_covered = not has_structural_changes or ignore_structural_changes
-        array_length_changes_covered = not has_array_length_changes or ignore_array_length_changes
-
-        # All changes must be covered for the diff to be ignored
-        value_changes_covered and structural_changes_covered and array_length_changes_covered
-      end
+      change_counts = extract_change_counts(diff_summary)
+      check_granular_changes_covered(change_counts, ignore_opts)
     end
   end
+
+  defp extract_ignore_options(body_rules) do
+    %{
+      value: body_rules["ignore_value_changes"] == true,
+      structural: body_rules["ignore_structural_changes"] == true,
+      array_length: body_rules["ignore_array_length_changes"] == true
+    }
+  end
+
+  defp no_ignore_options_enabled?(%{value: false, structural: false, array_length: false}),
+    do: true
+
+  defp no_ignore_options_enabled?(_), do: false
+
+  defp extract_change_counts(diff_summary) do
+    %{
+      fields_added: get_count(diff_summary, :fields_added, "fields_added"),
+      fields_removed: get_count(diff_summary, :fields_removed, "fields_removed"),
+      fields_changed: get_count(diff_summary, :fields_changed, "fields_changed"),
+      array_items_added: get_count(diff_summary, :array_items_added, "array_items_added"),
+      array_items_removed: get_count(diff_summary, :array_items_removed, "array_items_removed"),
+      content_type:
+        Map.get(diff_summary, :content_type) || Map.get(diff_summary, "content_type", "unknown")
+    }
+  end
+
+  defp get_count(summary, atom_key, string_key) do
+    Map.get(summary, atom_key) || Map.get(summary, string_key, 0)
+  end
+
+  defp check_granular_changes_covered(counts, ignore_opts) do
+    changes = categorize_changes(counts)
+
+    if not changes.has_value and not changes.has_structural and not changes.has_array_length do
+      false
+    else
+      changes_covered?(changes, ignore_opts)
+    end
+  end
+
+  defp categorize_changes(counts) do
+    is_text_value_change = text_value_change?(counts)
+
+    %{
+      has_value: counts.fields_changed > 0 or is_text_value_change,
+      has_structural:
+        (counts.fields_added > 0 or counts.fields_removed > 0) and not is_text_value_change,
+      has_array_length: counts.array_items_added > 0 or counts.array_items_removed > 0
+    }
+  end
+
+  defp changes_covered?(changes, ignore_opts) do
+    value_covered = not changes.has_value or ignore_opts.value
+    structural_covered = not changes.has_structural or ignore_opts.structural
+    array_length_covered = not changes.has_array_length or ignore_opts.array_length
+
+    value_covered and structural_covered and array_length_covered
+  end
+
+  defp text_value_change?(%{
+         content_type: "text",
+         fields_added: 1,
+         fields_removed: 1,
+         fields_changed: 0
+       }),
+       do: true
+
+  defp text_value_change?(_), do: false
 
   @doc """
   Checks if header diff changes should be ignored.

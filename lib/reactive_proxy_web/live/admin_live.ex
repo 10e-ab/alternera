@@ -286,26 +286,8 @@ defmodule ReactiveProxyWeb.AdminLive do
 
         {:error, error} ->
           Logger.error("Failed to create tenant: #{inspect(error)}")
-
-          error_message =
-            case error do
-              %Ash.Error.Invalid{errors: errors} ->
-                errors
-                |> Enum.map_join(", ", fn
-                  %Ash.Error.Changes.InvalidAttribute{message: msg} -> msg
-                  %Ash.Error.Changes.Required{field: field} -> "#{field} is required"
-                  error -> Exception.message(error)
-                end)
-
-              _ ->
-                "Failed to create tenant"
-            end
-
-          socket =
-            socket
-            |> assign(:tenant_error, error_message)
-
-          {:noreply, socket}
+          error_message = format_ash_error(error, "Failed to create tenant")
+          {:noreply, assign(socket, :tenant_error, error_message)}
       end
     else
       {:noreply, notify_error(socket, "You must be a super admin to create tenants")}
@@ -362,60 +344,12 @@ defmodule ReactiveProxyWeb.AdminLive do
 
       case result do
         {:ok, created_user} ->
-          # If name was provided, update it separately
-          _final_user =
-            if user_params["name"] && user_params["name"] != "" do
-              case Ash.update(created_user, %{name: user_params["name"]}, authorize?: false) do
-                {:ok, updated} -> updated
-                _ -> created_user
-              end
-            else
-              created_user
-            end
-
-          socket =
-            socket
-            |> assign(:show_add_user_modal, false)
-            |> assign(:user_form, %{
-              "email" => "",
-              "name" => "",
-              "password" => "",
-              "password_confirmation" => ""
-            })
-            |> assign(:user_error, nil)
-            |> notify_success("User created successfully")
-            |> load_users()
-
-          {:noreply, socket}
+          maybe_update_user_name(created_user, user_params["name"])
+          handle_user_created_success(socket)
 
         {:error, error} ->
-          error_message =
-            case error do
-              %Ash.Error.Invalid{errors: errors} ->
-                errors
-                |> Enum.map_join(", ", fn
-                  %Ash.Error.Changes.InvalidAttribute{message: msg} ->
-                    msg
-
-                  %Ash.Error.Changes.InvalidArgument{message: msg} ->
-                    msg
-
-                  %AshAuthentication.Errors.AuthenticationFailed{} ->
-                    "Authentication setup failed"
-
-                  error ->
-                    Exception.message(error)
-                end)
-
-              _ ->
-                "Failed to create user"
-            end
-
-          socket =
-            socket
-            |> assign(:user_error, error_message)
-
-          {:noreply, socket}
+          error_message = format_user_creation_error(error)
+          {:noreply, assign(socket, :user_error, error_message)}
       end
     else
       {:noreply, notify_error(socket, "You must be a super admin to create users")}
@@ -632,4 +566,54 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :desc
+
+  defp maybe_update_user_name(user, name) when is_binary(name) and name != "" do
+    Ash.update(user, %{name: name}, authorize?: false)
+  end
+
+  defp maybe_update_user_name(user, _name), do: {:ok, user}
+
+  defp handle_user_created_success(socket) do
+    socket =
+      socket
+      |> assign(:show_add_user_modal, false)
+      |> assign(:user_form, %{
+        "email" => "",
+        "name" => "",
+        "password" => "",
+        "password_confirmation" => ""
+      })
+      |> assign(:user_error, nil)
+      |> notify_success("User created successfully")
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  defp format_ash_error(%Ash.Error.Invalid{errors: errors}, _default) do
+    Enum.map_join(errors, ", ", &format_single_ash_error/1)
+  end
+
+  defp format_ash_error(_error, default), do: default
+
+  defp format_single_ash_error(%Ash.Error.Changes.InvalidAttribute{message: msg}), do: msg
+
+  defp format_single_ash_error(%Ash.Error.Changes.Required{field: field}),
+    do: "#{field} is required"
+
+  defp format_single_ash_error(error), do: Exception.message(error)
+
+  defp format_user_creation_error(%Ash.Error.Invalid{errors: errors}) do
+    Enum.map_join(errors, ", ", &format_single_user_error/1)
+  end
+
+  defp format_user_creation_error(_error), do: "Failed to create user"
+
+  defp format_single_user_error(%Ash.Error.Changes.InvalidAttribute{message: msg}), do: msg
+  defp format_single_user_error(%Ash.Error.Changes.InvalidArgument{message: msg}), do: msg
+
+  defp format_single_user_error(%AshAuthentication.Errors.AuthenticationFailed{}),
+    do: "Authentication setup failed"
+
+  defp format_single_user_error(error), do: Exception.message(error)
 end

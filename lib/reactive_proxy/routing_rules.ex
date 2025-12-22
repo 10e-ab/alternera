@@ -256,20 +256,30 @@ defmodule ReactiveProxy.RoutingRules do
   end
 
   defp get_request_value(condition, request_attrs) do
-    case condition.type do
-      "method" -> Map.get(request_attrs, :method)
-      "path" -> Map.get(request_attrs, :path)
-      "host" -> Map.get(request_attrs, :host)
-      "scheme" -> Map.get(request_attrs, :scheme)
-      "port" -> Map.get(request_attrs, :port)
-      "user_agent" -> get_header_value(request_attrs, "user-agent")
-      "content_type" -> get_header_value(request_attrs, "content-type")
-      "header" -> get_header_value(request_attrs, condition.field)
-      "query_param" -> get_query_param_value(request_attrs, condition.field)
-      "request_size" -> Map.get(request_attrs, :content_length)
-      _ -> nil
-    end
+    get_request_value_by_type(condition.type, condition.field, request_attrs)
   end
+
+  defp get_request_value_by_type("method", _field, attrs), do: Map.get(attrs, :method)
+  defp get_request_value_by_type("path", _field, attrs), do: Map.get(attrs, :path)
+  defp get_request_value_by_type("host", _field, attrs), do: Map.get(attrs, :host)
+  defp get_request_value_by_type("scheme", _field, attrs), do: Map.get(attrs, :scheme)
+  defp get_request_value_by_type("port", _field, attrs), do: Map.get(attrs, :port)
+
+  defp get_request_value_by_type("user_agent", _field, attrs),
+    do: get_header_value(attrs, "user-agent")
+
+  defp get_request_value_by_type("content_type", _field, attrs),
+    do: get_header_value(attrs, "content-type")
+
+  defp get_request_value_by_type("header", field, attrs), do: get_header_value(attrs, field)
+
+  defp get_request_value_by_type("query_param", field, attrs),
+    do: get_query_param_value(attrs, field)
+
+  defp get_request_value_by_type("request_size", _field, attrs),
+    do: Map.get(attrs, :content_length)
+
+  defp get_request_value_by_type(_type, _field, _attrs), do: nil
 
   defp get_header_value(request_attrs, header_name) do
     headers = Map.get(request_attrs, :headers, %{})
@@ -282,22 +292,46 @@ defmodule ReactiveProxy.RoutingRules do
   end
 
   defp evaluate_condition(condition, value) do
-    case condition.operator do
-      "equals" -> compare_values(value, condition.value, condition.case_sensitive) == :eq
-      "not_equals" -> compare_values(value, condition.value, condition.case_sensitive) != :eq
-      "contains" -> string_contains?(value, condition.value, condition.case_sensitive)
-      "not_contains" -> not string_contains?(value, condition.value, condition.case_sensitive)
-      "starts_with" -> string_starts_with?(value, condition.value, condition.case_sensitive)
-      "ends_with" -> string_ends_with?(value, condition.value, condition.case_sensitive)
-      "regex_match" -> regex_matches?(value, condition.value)
-      "exists" -> not is_nil(value) and value != ""
-      "not_exists" -> is_nil(value) or value == ""
-      "greater_than" -> numeric_compare(value, condition.value) == :gt
-      "less_than" -> numeric_compare(value, condition.value) == :lt
-      "in_list" -> value_in_list?(value, condition.value, condition.case_sensitive)
-      _ -> false
-    end
+    evaluate_operator(condition.operator, value, condition.value, condition.case_sensitive)
   end
+
+  defp evaluate_operator("equals", value, expected, case_sensitive),
+    do: compare_values(value, expected, case_sensitive) == :eq
+
+  defp evaluate_operator("not_equals", value, expected, case_sensitive),
+    do: compare_values(value, expected, case_sensitive) != :eq
+
+  defp evaluate_operator("contains", value, expected, case_sensitive),
+    do: string_contains?(value, expected, case_sensitive)
+
+  defp evaluate_operator("not_contains", value, expected, case_sensitive),
+    do: not string_contains?(value, expected, case_sensitive)
+
+  defp evaluate_operator("starts_with", value, expected, case_sensitive),
+    do: string_starts_with?(value, expected, case_sensitive)
+
+  defp evaluate_operator("ends_with", value, expected, case_sensitive),
+    do: string_ends_with?(value, expected, case_sensitive)
+
+  defp evaluate_operator("regex_match", value, expected, _case_sensitive),
+    do: regex_matches?(value, expected)
+
+  defp evaluate_operator("exists", value, _expected, _case_sensitive),
+    do: not is_nil(value) and value != ""
+
+  defp evaluate_operator("not_exists", value, _expected, _case_sensitive),
+    do: is_nil(value) or value == ""
+
+  defp evaluate_operator("greater_than", value, expected, _case_sensitive),
+    do: numeric_compare(value, expected) == :gt
+
+  defp evaluate_operator("less_than", value, expected, _case_sensitive),
+    do: numeric_compare(value, expected) == :lt
+
+  defp evaluate_operator("in_list", value, expected, case_sensitive),
+    do: value_in_list?(value, expected, case_sensitive)
+
+  defp evaluate_operator(_operator, _value, _expected, _case_sensitive), do: false
 
   defp compare_values(val1, val2, case_sensitive) do
     val1 = if case_sensitive, do: val1, else: String.downcase(to_string(val1 || ""))

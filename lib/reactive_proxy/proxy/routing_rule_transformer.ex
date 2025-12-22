@@ -68,21 +68,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp apply_transformations(data, transformations, _type) when transformations == %{}, do: data
 
   defp apply_transformations(data, transformations, type) when is_list(transformations) do
-    # Handle array of transformation objects
-    Enum.reduce(transformations, data, fn transformation, acc ->
-      case transformation["type"] || transformation[:type] do
-        "url" -> apply_url_transformations(acc, transformation)
-        "headers" -> apply_header_transformations(acc, transformation, type)
-        "path" -> apply_path_transformations(acc, transformation)
-        # Handle path rewrite
-        "rewrite" -> apply_path_transformations(acc, transformation)
-        "query" -> apply_query_transformations(acc, transformation)
-        "body" -> apply_body_transformations(acc, transformation)
-        "rewrite_host" -> apply_url_transformations(acc, transformation)
-        "protocol" -> apply_protocol_transformation(acc, transformation)
-        _ -> acc
-      end
-    end)
+    apply_list_transformations(data, transformations, type)
   rescue
     error ->
       Logger.error("Error applying transformations: #{inspect(error)}")
@@ -90,13 +76,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   end
 
   defp apply_transformations(data, transformations, type) when is_map(transformations) do
-    # Handle legacy map format
-    data
-    |> apply_url_transformations(transformations["url"] || transformations[:url])
-    |> apply_header_transformations(transformations["headers"] || transformations[:headers], type)
-    |> apply_path_transformations(transformations["path"] || transformations[:path])
-    |> apply_query_transformations(transformations["query"] || transformations[:query])
-    |> apply_body_transformations(transformations["body"] || transformations[:body])
+    apply_map_transformations(data, transformations, type)
   rescue
     error ->
       Logger.error("Error applying transformations: #{inspect(error)}")
@@ -104,6 +84,52 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   end
 
   defp apply_transformations(data, _, _), do: data
+
+  defp apply_list_transformations(data, transformations, type) do
+    Enum.reduce(transformations, data, fn transformation, acc ->
+      apply_single_transformation(acc, transformation, type)
+    end)
+  end
+
+  defp apply_single_transformation(data, transformation, type) do
+    transformation_type = transformation["type"] || transformation[:type]
+    dispatch_transformation(data, transformation_type, transformation, type)
+  end
+
+  defp dispatch_transformation(data, "url", transformation, _type),
+    do: apply_url_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "headers", transformation, type),
+    do: apply_header_transformations(data, transformation, type)
+
+  defp dispatch_transformation(data, "path", transformation, _type),
+    do: apply_path_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "rewrite", transformation, _type),
+    do: apply_path_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "query", transformation, _type),
+    do: apply_query_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "body", transformation, _type),
+    do: apply_body_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "rewrite_host", transformation, _type),
+    do: apply_url_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "protocol", transformation, _type),
+    do: apply_protocol_transformation(data, transformation)
+
+  defp dispatch_transformation(data, _unknown_type, _transformation, _type), do: data
+
+  defp apply_map_transformations(data, transformations, type) do
+    data
+    |> apply_url_transformations(transformations["url"] || transformations[:url])
+    |> apply_header_transformations(transformations["headers"] || transformations[:headers], type)
+    |> apply_path_transformations(transformations["path"] || transformations[:path])
+    |> apply_query_transformations(transformations["query"] || transformations[:query])
+    |> apply_body_transformations(transformations["body"] || transformations[:body])
+  end
 
   # URL Transformations
 
@@ -149,26 +175,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp apply_protocol_transformation(request, _), do: request
 
   defp rewrite_protocol(request, target_protocol) when target_protocol in ["http", "https"] do
-    # Get current values from request
     current_host = request[:host] || HttpUtils.get_host_from_request(request)
-
-    # Extract path from URL if not present in request
     current_path = request[:path] || extract_path_from_url(request[:url]) || "/"
     current_query = request[:query_string] || extract_query_from_url(request[:url])
     current_port = request[:port] || HttpUtils.extract_port_from_request(request)
 
-    # Adjust port based on protocol if it's a default port
-    new_port =
-      cond do
-        # If switching to HTTPS and current port is 80 (HTTP default), use HTTPS default
-        target_protocol == "https" and current_port == 80 -> 443
-        # If switching to HTTP and current port is 443 (HTTPS default), use HTTP default
-        target_protocol == "http" and current_port == 443 -> 80
-        # Otherwise keep the current port
-        true -> current_port
-      end
+    new_port = adjust_port_for_protocol(target_protocol, current_port)
 
-    # Build new request with updated scheme and port
     updated_request =
       request
       |> Map.put(:scheme, target_protocol)
@@ -177,47 +190,28 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       |> Map.put(:query_string, current_query)
       |> Map.put(:host, current_host)
 
-    # Rebuild URL using HttpUtils to ensure consistency
     new_url = HttpUtils.build_url(updated_request)
     Map.put(updated_request, :url, new_url)
   end
 
   defp rewrite_protocol(request, _), do: request
 
+  defp adjust_port_for_protocol("https", 80), do: 443
+  defp adjust_port_for_protocol("http", 443), do: 80
+  defp adjust_port_for_protocol(_protocol, port), do: port
+
   defp rewrite_host(request, target_host) do
-    # Get current values from request
     current_scheme = request[:scheme] || extract_scheme_from_url(request[:url]) || "http"
     current_path = request[:path] || extract_path_from_url(request[:url]) || "/"
     current_query = request[:query_string] || extract_query_from_url(request[:url])
 
-    # Parse target host (may include port)
     {new_hostname, new_port} = HttpUtils.parse_host_port(target_host)
-
-    # Determine scheme - use HTTP for internal/local hosts unless they use HTTPS ports
-    # This is a common pattern where internal services use HTTP, but respect HTTPS ports
-    new_scheme =
-      if new_hostname == "localhost" or String.ends_with?(new_hostname, ".internal") or
-           String.ends_with?(new_hostname, ".local") do
-        # Check if the port suggests HTTPS (443 or ports commonly used for HTTPS like 8443, 9443, etc.)
-        if new_port && (new_port == 443 || (new_port > 8000 && rem(new_port, 1000) == 443)) do
-          "https"
-        else
-          "http"
-        end
-      else
-        current_scheme
-      end
-
-    # For the host field, include port if present (to match the original format)
+    new_scheme = determine_scheme_for_host(new_hostname, new_port, current_scheme)
     host_value = if new_port, do: target_host, else: new_hostname
-
-    # Update headers first so HttpUtils.build_url uses the new Host header
     updated_headers = Map.put(request[:headers] || %{}, "Host", target_host)
 
-    # Build new request with updated host and port
     updated_request =
       request
-      # Use the full host:port or just host
       |> Map.put(:host, host_value)
       |> Map.put(:port, new_port)
       |> Map.put(:scheme, new_scheme)
@@ -225,11 +219,28 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       |> Map.put(:query_string, current_query)
       |> Map.put(:headers, updated_headers)
 
-    # Rebuild URL using HttpUtils to ensure consistency
     new_url = HttpUtils.build_url(updated_request)
-
     Map.put(updated_request, :url, new_url)
   end
+
+  defp determine_scheme_for_host(hostname, port, current_scheme) do
+    if internal_host?(hostname) do
+      if https_port?(port), do: "https", else: "http"
+    else
+      current_scheme
+    end
+  end
+
+  defp internal_host?(hostname) do
+    hostname == "localhost" or
+      String.ends_with?(hostname, ".internal") or
+      String.ends_with?(hostname, ".local")
+  end
+
+  defp https_port?(nil), do: false
+  defp https_port?(443), do: true
+  defp https_port?(port) when port > 8000, do: rem(port, 1000) == 443
+  defp https_port?(_port), do: false
 
   defp rewrite_url(request, target_url) do
     uri = URI.parse(target_url)
@@ -325,7 +336,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     end)
   end
 
-  # Path Transformations
+  # Path Transformations - all clauses grouped together
 
   defp apply_path_transformations(request, nil), do: request
 
@@ -334,48 +345,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
          request,
          %{"type" => "path", "action" => action} = transformation
        ) do
-    case action do
-      "prefix" ->
-        prefix = transformation["value"] || ""
-        current_path = request[:path] || "/"
-        new_path = "#{prefix}#{current_path}"
-
-        request
-        |> Map.put(:path, new_path)
-        |> update_url_with_path(new_path)
-
-      "strip_prefix" ->
-        prefix = transformation["value"] || ""
-        current_path = request[:path] || "/"
-
-        new_path =
-          if String.starts_with?(current_path, prefix) do
-            String.replace_prefix(current_path, prefix, "") || "/"
-          else
-            current_path
-          end
-
-        request
-        |> Map.put(:path, new_path)
-        |> update_url_with_path(new_path)
-
-      "rewrite" ->
-        new_path = transformation["value"] || "/"
-        # Ensure the new path starts with /
-        normalized_new_path =
-          if String.starts_with?(new_path, "/") do
-            new_path
-          else
-            "/" <> new_path
-          end
-
-        request
-        |> Map.put(:path, normalized_new_path)
-        |> update_url_with_path(normalized_new_path)
-
-      _ ->
-        request
-    end
+    apply_path_action(request, action, transformation["value"])
   end
 
   # Legacy format for backward compatibility
@@ -426,6 +396,46 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   end
 
   defp apply_path_transformations(request, _), do: request
+
+  # Path transformation helper functions
+  defp apply_path_action(request, "prefix", value) do
+    prefix = value || ""
+    current_path = request[:path] || "/"
+    new_path = "#{prefix}#{current_path}"
+    update_request_path(request, new_path)
+  end
+
+  defp apply_path_action(request, "strip_prefix", value) do
+    prefix = value || ""
+    current_path = request[:path] || "/"
+
+    new_path =
+      if String.starts_with?(current_path, prefix) do
+        String.replace_prefix(current_path, prefix, "") || "/"
+      else
+        current_path
+      end
+
+    update_request_path(request, new_path)
+  end
+
+  defp apply_path_action(request, "rewrite", value) do
+    new_path = value || "/"
+    normalized_new_path = normalize_path(new_path)
+    update_request_path(request, normalized_new_path)
+  end
+
+  defp apply_path_action(request, _action, _value), do: request
+
+  defp normalize_path(path) when is_binary(path) do
+    if String.starts_with?(path, "/"), do: path, else: "/" <> path
+  end
+
+  defp update_request_path(request, new_path) do
+    request
+    |> Map.put(:path, new_path)
+    |> update_url_with_path(new_path)
+  end
 
   # Helper to update URL when path changes
   defp update_url_with_path(request, new_path) do

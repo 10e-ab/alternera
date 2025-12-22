@@ -61,6 +61,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   @doc """
   Initialize the certificate manager by ensuring CA certificate exists
   """
+  @impl true
   def init(_opts) do
     # Ensure SSL directories exist
     ssl_dir = Path.dirname(ca_cert_file())
@@ -113,86 +114,14 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     GenServer.call(__MODULE__, {:get_certificate, hostname, tenant_id}, 30_000)
   end
 
+  @invalid_hostname_chars ["/", "\\", ":", "?", "\"", "<", ">", "|"]
+
   # GenServer callback for certificate retrieval
+  @impl true
   def handle_call({:get_certificate, hostname, tenant_id}, _from, state)
       when is_binary(hostname) and hostname != "" do
-    # Validate hostname - must not contain invalid characters (except * for wildcards)
-    invalid_chars = ["/", "\\", ":", "?", "\"", "<", ">", "|"]
-    # Allow * only at the beginning for wildcard certificates (e.g., *.example.com)
-    is_valid =
-      if String.starts_with?(hostname, "*.") do
-        # Check the rest of the hostname after *.
-        rest = String.slice(hostname, 2..-1//1)
-        not String.contains?(rest, invalid_chars ++ ["*"])
-      else
-        not String.contains?(hostname, invalid_chars ++ ["*"])
-      end
-
-    if is_valid do
-      cert_name = get_cert_name_for_host(hostname)
-
-      # Determine certificate directory
-      cert_dir =
-        if tenant_id do
-          # Get active certificate ID from SettingsCache
-          active_cert_id =
-            case Settings.get_active_certificate_id(tenant_id) do
-              :no_active_cert ->
-                nil
-
-              cert_id when not is_nil(cert_id) ->
-                cert_id
-
-              nil ->
-                nil
-            end
-
-          if active_cert_id do
-            # Build path directly to certificate directory
-            ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-            Path.join([
-              ssl_base_dir,
-              "tenants",
-              tenant_id,
-              "certificates",
-              "cert-#{active_cert_id}",
-              "domains"
-            ])
-          else
-            # No active certificate, fall back to system cert directory
-
-            certs_dir()
-          end
-        else
-          # No tenant, use system cert directory
-          certs_dir()
-        end
-
-      # Ensure directory exists
-      File.mkdir_p!(cert_dir)
-
-      # Sanitize filename for storage
-      safe_cert_name = sanitize_filename(cert_name)
-      cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
-      key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
-
-      result =
-        if File.exists?(cert_file) and File.exists?(key_file) do
-          # Certificate exists, return just the paths
-          {:ok, cert_file, key_file}
-        else
-          # Generate new certificate - pass safe_cert_name for file operations
-          case generate_domain_certificate_for_name(hostname, safe_cert_name, tenant_id, state) do
-            {:ok, {_private_key, _cert_der, cert_path, key_path}} ->
-              # Return just the paths from the generated certificate
-              {:ok, cert_path, key_path}
-
-            error ->
-              error
-          end
-        end
-
+    if valid_hostname?(hostname) do
+      result = get_or_generate_certificate(hostname, tenant_id, state)
       {:reply, result, state}
     else
       {:reply, {:error, :invalid_hostname}, state}
@@ -204,9 +133,54 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     {:reply, {:error, :invalid_hostname}, state}
   end
 
-  # Removed cache miss handler functions - no longer needed
+  defp valid_hostname?(hostname) do
+    if String.starts_with?(hostname, "*.") do
+      rest = String.slice(hostname, 2..-1//1)
+      not String.contains?(rest, @invalid_hostname_chars ++ ["*"])
+    else
+      not String.contains?(hostname, @invalid_hostname_chars ++ ["*"])
+    end
+  end
 
-  # Handle cleanup of temporary files
+  defp get_or_generate_certificate(hostname, tenant_id, state) do
+    cert_name = get_cert_name_for_host(hostname)
+    cert_dir = determine_cert_directory(tenant_id)
+    File.mkdir_p!(cert_dir)
+
+    safe_cert_name = sanitize_filename(cert_name)
+    cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
+    key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+
+    if File.exists?(cert_file) and File.exists?(key_file) do
+      {:ok, cert_file, key_file}
+    else
+      generate_certificate_files(hostname, safe_cert_name, tenant_id, state)
+    end
+  end
+
+  defp determine_cert_directory(nil), do: certs_dir()
+
+  defp determine_cert_directory(tenant_id) do
+    case Settings.get_active_certificate_id(tenant_id) do
+      :no_active_cert -> certs_dir()
+      nil -> certs_dir()
+      cert_id -> build_tenant_cert_directory(tenant_id, cert_id)
+    end
+  end
+
+  defp build_tenant_cert_directory(tenant_id, cert_id) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+    Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{cert_id}", "domains"])
+  end
+
+  defp generate_certificate_files(hostname, safe_cert_name, tenant_id, state) do
+    case generate_domain_certificate_for_name(hostname, safe_cert_name, tenant_id, state) do
+      {:ok, {_private_key, _cert_der, cert_path, key_path}} -> {:ok, cert_path, key_path}
+      error -> error
+    end
+  end
+
+  @impl true
   def handle_info({:cleanup_temp_files, files}, state) do
     Enum.each(files, &File.rm/1)
     {:noreply, state}
@@ -694,41 +668,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
          ca_key_file_val,
          tenant_id
        ) do
-    # Store domain certificates in tenant-specific directory if tenant_id is provided
-    cert_dir =
-      if tenant_id do
-        # Get active certificate ID from SettingsCache to determine where to store domain cert
-        active_cert_id =
-          case Settings.get_active_certificate_id(tenant_id) do
-            :no_active_cert -> nil
-            cert_id -> cert_id
-          end
-
-        if active_cert_id do
-          # Store in the active certificate's domains directory
-          ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-          tenant_cert_dir =
-            Path.join([
-              ssl_base_dir,
-              "tenants",
-              tenant_id,
-              "certificates",
-              "cert-#{active_cert_id}",
-              "domains"
-            ])
-
-          File.mkdir_p!(tenant_cert_dir)
-          tenant_cert_dir
-        else
-          # No active certificate, fall back to system cert directory
-
-          certs_dir()
-        end
-      else
-        # Fall back to system cert directory if no tenant
-        certs_dir()
-      end
+    cert_dir = get_domain_cert_dir(tenant_id)
+    san_entries = build_san_entries(cert_name, hostname)
+    cn = build_cn(cert_name, hostname)
 
     # cert_name is already sanitized by caller
     key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
@@ -736,46 +678,84 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     csr_file = Path.join(cert_dir, "#{cert_name}.csr")
     config_file = Path.join(cert_dir, "#{cert_name}.conf")
 
-    # Determine the SAN entries based on cert_name
-    san_entries =
-      if String.starts_with?(cert_name, "wildcard.") do
-        # Extract base domain from wildcard cert name
-        base_domain = String.replace_prefix(cert_name, "wildcard.", "")
-        # Include wildcard, base domain, and common subdomains for better compatibility
-        # This mirrors mitmproxy's approach of including multiple SANs
-        "DNS:*.#{base_domain}, DNS:#{base_domain}, DNS:www.#{base_domain}"
-      else
-        # For non-wildcard, include the hostname and www variant if applicable
-        if String.starts_with?(hostname, "www.") do
-          "DNS:#{hostname}, DNS:#{String.replace_prefix(hostname, "www.", "")}"
-        else
-          "DNS:#{hostname}, DNS:www.#{hostname}"
-        end
-      end
+    write_cert_config(config_file, san_entries)
+    generate_private_key(key_file)
+    generate_csr(key_file, csr_file, cn)
 
-    # Determine the CN (Common Name) for the certificate
-    # mitmproxy validates CN must be < 64 chars
-    cn =
-      if String.starts_with?(cert_name, "wildcard.") do
-        base_domain = String.replace_prefix(cert_name, "wildcard.", "")
-        cn_candidate = "*.#{base_domain}"
-        # Validate CN length (must be < 64 chars per X.509 spec)
-        if String.length(cn_candidate) >= 64 do
-          # Use just the base domain if wildcard is too long
-          base_domain
-        else
-          cn_candidate
-        end
-      else
-        # Use the actual hostname for CN, truncate if too long
-        if String.length(hostname) >= 64 do
-          String.slice(hostname, 0, 63)
-        else
-          hostname
-        end
-      end
+    serial_file_path = get_serial_file_for_signing(tenant_id)
 
-    # Create config file for certificate extensions
+    sign_certificate(
+      csr_file,
+      ca_cert_file_val,
+      ca_key_file_val,
+      cert_file,
+      config_file,
+      serial_file_path
+    )
+
+    # Clean up temporary files
+    File.rm(csr_file)
+    File.rm(config_file)
+
+    load_domain_certificate(cert_name, cert_dir)
+  end
+
+  defp get_domain_cert_dir(nil), do: certs_dir()
+
+  defp get_domain_cert_dir(tenant_id) do
+    case get_tenant_active_cert_id(tenant_id) do
+      nil ->
+        certs_dir()
+
+      active_cert_id ->
+        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+
+        tenant_cert_dir =
+          Path.join([
+            ssl_base_dir,
+            "tenants",
+            tenant_id,
+            "certificates",
+            "cert-#{active_cert_id}",
+            "domains"
+          ])
+
+        File.mkdir_p!(tenant_cert_dir)
+        tenant_cert_dir
+    end
+  end
+
+  defp get_tenant_active_cert_id(tenant_id) do
+    case Settings.get_active_certificate_id(tenant_id) do
+      :no_active_cert -> nil
+      cert_id -> cert_id
+    end
+  end
+
+  defp build_san_entries("wildcard." <> base_domain, _hostname) do
+    "DNS:*.#{base_domain}, DNS:#{base_domain}, DNS:www.#{base_domain}"
+  end
+
+  defp build_san_entries(_cert_name, "www." <> rest) do
+    "DNS:www.#{rest}, DNS:#{rest}"
+  end
+
+  defp build_san_entries(_cert_name, hostname) do
+    "DNS:#{hostname}, DNS:www.#{hostname}"
+  end
+
+  defp build_cn("wildcard." <> base_domain, _hostname) do
+    cn_candidate = "*.#{base_domain}"
+    # Validate CN length (must be < 64 chars per X.509 spec)
+    if String.length(cn_candidate) >= 64, do: base_domain, else: cn_candidate
+  end
+
+  defp build_cn(_cert_name, hostname) do
+    # Use the actual hostname for CN, truncate if too long
+    if String.length(hostname) >= 64, do: String.slice(hostname, 0, 63), else: hostname
+  end
+
+  defp write_cert_config(config_file, san_entries) do
     config_content = """
     [v3_req]
     keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment
@@ -783,13 +763,14 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     subjectAltName = #{san_entries}
     """
 
-    # Try to write config file, handle errors gracefully
     File.write!(config_file, config_content)
+  end
 
-    # Generate private key
+  defp generate_private_key(key_file) do
     System.cmd("openssl", ["genrsa", "-out", key_file, "2048"])
+  end
 
-    # Generate CSR
+  defp generate_csr(key_file, csr_file, cn) do
     System.cmd("openssl", [
       "req",
       "-new",
@@ -800,120 +781,95 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       "-subj",
       "/C=US/ST=CA/L=San Francisco/O=Proxy/CN=#{cn}"
     ])
+  end
 
-    # Sign certificate with CA (with serial file protection)
-    # Use tenant-specific serial file only if tenant has an active certificate
-    serial_file_path =
-      if tenant_id do
-        # Get active certificate ID from SettingsCache
-        active_cert_id =
-          case Settings.get_active_certificate_id(tenant_id) do
-            :no_active_cert -> nil
-            cert_id -> cert_id
-          end
+  defp get_serial_file_for_signing(nil) do
+    backup_serial_file()
+    serial_file()
+  end
 
-        if active_cert_id do
-          # Use tenant-specific serial file
-          ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-          cert_dir =
-            Path.join([
-              ssl_base_dir,
-              "tenants",
-              tenant_id,
-              "certificates",
-              "cert-#{active_cert_id}"
-            ])
-
-          tenant_serial_file = Path.join(cert_dir, "ca-cert.srl")
-          # Ensure serial file exists for tenant
-          unless File.exists?(tenant_serial_file) do
-            File.write!(tenant_serial_file, "01\n")
-          end
-
-          tenant_serial_file
-        else
-          # No active certificate, use system serial
-          backup_serial_file()
-          serial_file()
-        end
-      else
-        # Use system serial file
+  defp get_serial_file_for_signing(tenant_id) do
+    case get_tenant_active_cert_id(tenant_id) do
+      nil ->
         backup_serial_file()
         serial_file()
-      end
 
+      active_cert_id ->
+        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+
+        cert_dir =
+          Path.join([
+            ssl_base_dir,
+            "tenants",
+            tenant_id,
+            "certificates",
+            "cert-#{active_cert_id}"
+          ])
+
+        tenant_serial_file = Path.join(cert_dir, "ca-cert.srl")
+        ensure_serial_file_exists(tenant_serial_file)
+        tenant_serial_file
+    end
+  end
+
+  defp ensure_serial_file_exists(file) do
+    unless File.exists?(file), do: File.write!(file, "01\n")
+  end
+
+  defp sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path) do
     serial_args = ["-CAserial", serial_file_path]
+    sign_args = build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args)
 
-    {output, exit_code} =
-      System.cmd(
-        "openssl",
-        [
-          "x509",
-          "-req",
-          "-in",
-          csr_file,
-          "-CA",
-          ca_cert_file_val,
-          "-CAkey",
-          ca_key_file_val
-        ] ++
-          serial_args ++
-          [
-            "-out",
-            cert_file,
-            "-days",
-            to_string(@cert_validity_days),
-            "-extensions",
-            "v3_req",
-            "-extfile",
-            config_file
-          ],
-        stderr_to_stdout: true
+    case System.cmd("openssl", sign_args, stderr_to_stdout: true) do
+      {_output, 0} ->
+        :ok
+
+      {output, _exit_code} ->
+        Logger.error("Certificate signing failed: #{output}")
+        recover_serial_file()
+        retry_sign_certificate(csr_file, cert_file, config_file, serial_args)
+    end
+  end
+
+  defp build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args) do
+    [
+      "x509",
+      "-req",
+      "-in",
+      csr_file,
+      "-CA",
+      ca_cert,
+      "-CAkey",
+      ca_key
+    ] ++
+      serial_args ++
+      [
+        "-out",
+        cert_file,
+        "-days",
+        to_string(@cert_validity_days),
+        "-extensions",
+        "v3_req",
+        "-extfile",
+        config_file
+      ]
+  end
+
+  defp retry_sign_certificate(csr_file, cert_file, config_file, serial_args) do
+    retry_args =
+      build_sign_args(
+        csr_file,
+        ca_cert_file(),
+        ca_key_file(),
+        cert_file,
+        config_file,
+        serial_args
       )
 
-    if exit_code != 0 do
-      Logger.error("Certificate signing failed: #{output}")
-      # Try to recover serial file and retry once
-      recover_serial_file()
-
-      {output2, exit_code2} =
-        System.cmd(
-          "openssl",
-          [
-            "x509",
-            "-req",
-            "-in",
-            csr_file,
-            "-CA",
-            ca_cert_file(),
-            "-CAkey",
-            ca_key_file()
-          ] ++
-            serial_args ++
-            [
-              "-out",
-              cert_file,
-              "-days",
-              to_string(@cert_validity_days),
-              "-extensions",
-              "v3_req",
-              "-extfile",
-              config_file
-            ],
-          stderr_to_stdout: true
-        )
-
-      if exit_code2 != 0 do
-        raise "Certificate signing failed after recovery: #{output2}"
-      end
+    case System.cmd("openssl", retry_args, stderr_to_stdout: true) do
+      {_output, 0} -> :ok
+      {output, _} -> raise "Certificate signing failed after recovery: #{output}"
     end
-
-    # Clean up temporary files
-    File.rm(csr_file)
-    File.rm(config_file)
-
-    load_domain_certificate(cert_name, cert_dir)
   end
 
   defp load_ca_certificate do

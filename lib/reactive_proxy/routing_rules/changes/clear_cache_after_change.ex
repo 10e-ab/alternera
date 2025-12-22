@@ -7,7 +7,6 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
   use Ash.Resource.Change
   require Logger
 
-  alias PubSub
   alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @impl true
@@ -29,7 +28,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
           end
 
         Phoenix.PubSub.broadcast(
-          PubSub,
+          ReactiveProxy.PubSub,
           "routing_rules:changes",
           {event_type, tenant_id}
         )

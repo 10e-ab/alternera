@@ -206,30 +206,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   @impl true
   def handle_event(
         "update_condition",
-        %{"key" => key, "field" => field, "value" => value},
-        socket
-      ) do
-    rule = socket.assigns.rule
-
-    # Get current conditions as a map
-    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
-
-    # Update the specific field of the condition
-    updated_condition =
-      Map.get(conditions, key, %{})
-      |> Map.put(field, value)
-
-    new_conditions = Map.put(conditions, key, updated_condition)
-
-    updated_rule = Map.put(rule, :conditions, new_conditions)
-    changeset = build_changeset(updated_rule)
-
-    {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
-  end
-
-  @impl true
-  def handle_event(
-        "update_condition",
         %{"key" => key, "field" => field} = params,
         socket
       )
@@ -258,51 +234,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
   @impl true
   def handle_event("update_condition_operator", params, socket) do
-    # Extract the key from the operator_key field name and the value
-    {key, value} =
-      case params do
-        %{"operator_item_0" => val} ->
-          {"item_0", val}
+    case extract_operator_key_value(params) do
+      {nil, _} ->
+        {:noreply, socket}
 
-        %{"operator_item_1" => val} ->
-          {"item_1", val}
+      {_, nil} ->
+        {:noreply, socket}
 
-        %{"operator_item_2" => val} ->
-          {"item_2", val}
-
-        %{"operator_item_3" => val} ->
-          {"item_3", val}
-
-        %{"operator_item_4" => val} ->
-          {"item_4", val}
-
-        _ ->
-          # Try to extract key from any operator_* field
-          case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
-            {field_name, val} ->
-              key = String.replace_prefix(field_name, "operator_", "")
-              {key, val}
-
-            _ ->
-              {nil, nil}
-          end
-      end
-
-    if key && value do
-      rule = socket.assigns.rule
-      conditions = list_to_map_for_ui(Map.get(rule, :conditions))
-
-      updated_condition =
-        Map.get(conditions, key, %{})
-        |> Map.put("operator", value)
-
-      new_conditions = Map.put(conditions, key, updated_condition)
-      updated_rule = Map.put(rule, :conditions, new_conditions)
-      changeset = build_changeset(updated_rule)
-
-      {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
-    else
-      {:noreply, socket}
+      {key, value} ->
+        updated_rule = update_condition_operator(socket.assigns.rule, key, value)
+        changeset = build_changeset(updated_rule)
+        {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
     end
   end
 
@@ -498,6 +440,28 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     changeset = build_changeset(updated_rule)
 
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  defp extract_operator_key_value(params) do
+    case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
+      {field_name, val} ->
+        key = String.replace_prefix(field_name, "operator_", "")
+        {key, val}
+
+      nil ->
+        {nil, nil}
+    end
+  end
+
+  defp update_condition_operator(rule, key, value) do
+    conditions = list_to_map_for_ui(Map.get(rule, :conditions))
+
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put("operator", value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+    Map.put(rule, :conditions, new_conditions)
   end
 
   defp save_rule(socket, nil, rule_params) do

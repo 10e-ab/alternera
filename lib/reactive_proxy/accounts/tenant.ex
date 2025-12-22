@@ -564,37 +564,49 @@ defmodule ReactiveProxy.Accounts.Tenant do
     identity :unique_name, [:name]
   end
 
+  @http_rate_limit_fields [
+    :rate_limit_http_per_second,
+    :rate_limit_http_per_minute,
+    :rate_limit_http_per_hour,
+    :rate_limit_http_per_day,
+    :rate_limit_http_per_week,
+    :rate_limit_http_per_month
+  ]
+
+  @websocket_rate_limit_fields [
+    :rate_limit_websocket_per_second,
+    :rate_limit_websocket_per_minute,
+    :rate_limit_websocket_per_hour,
+    :rate_limit_websocket_per_day,
+    :rate_limit_websocket_per_week,
+    :rate_limit_websocket_per_month
+  ]
+
   # Custom validation function for rate limits
   def validate_rate_limits(changeset, _context) do
-    rate_limit_enabled = Ash.Changeset.get_attribute(changeset, :rate_limit_enabled)
-
-    if rate_limit_enabled do
-      # Check if at least one limit is set
-      has_http_limit =
-        Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_second) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_minute) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_hour) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_day) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_week) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_http_per_month)
-
-      has_websocket_limit =
-        Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_second) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_minute) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_hour) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_day) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_week) ||
-          Ash.Changeset.get_attribute(changeset, :rate_limit_websocket_per_month)
-
-      if has_http_limit || has_websocket_limit do
-        :ok
-      else
-        {:error,
-         field: :rate_limit_enabled,
-         message: "At least one rate limit must be configured when rate limiting is enabled"}
-      end
+    if Ash.Changeset.get_attribute(changeset, :rate_limit_enabled) do
+      validate_has_rate_limit(changeset)
     else
       :ok
     end
+  end
+
+  defp validate_has_rate_limit(changeset) do
+    has_http = has_any_rate_limit?(changeset, @http_rate_limit_fields)
+    has_websocket = has_any_rate_limit?(changeset, @websocket_rate_limit_fields)
+
+    if has_http || has_websocket do
+      :ok
+    else
+      {:error,
+       field: :rate_limit_enabled,
+       message: "At least one rate limit must be configured when rate limiting is enabled"}
+    end
+  end
+
+  defp has_any_rate_limit?(changeset, fields) do
+    Enum.any?(fields, fn field ->
+      Ash.Changeset.get_attribute(changeset, field) != nil
+    end)
   end
 end

@@ -126,103 +126,12 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   @impl true
   def handle_cast({:record_message, session_id, direction, message_type, payload}, state) do
-    if session = get_in(state, [:sessions, session_id]) do
-      # Check rate limit BEFORE recording
-      case RateLimitChecker.check_websocket_limit(session.tenant_id) do
-        {:ok, :record} ->
-          # Get and increment message counter
-          counter = get_in(state, [:message_counters, session_id]) || 0
-          new_counter = counter + 1
-          state = put_in(state, [:message_counters, session_id], new_counter)
+    case get_in(state, [:sessions, session_id]) do
+      nil ->
+        {:noreply, state}
 
-          # Update stats
-          payload_size = byte_size(payload)
-          stats = get_in(state, [:stats, session_id]) || %{}
-
-          updated_stats =
-            case direction do
-              :client_to_server ->
-                %{
-                  stats
-                  | bytes_received: (stats[:bytes_received] || 0) + payload_size,
-                    messages_received: (stats[:messages_received] || 0) + 1
-                }
-
-              :server_to_client ->
-                %{
-                  stats
-                  | bytes_sent: (stats[:bytes_sent] || 0) + payload_size,
-                    messages_sent: (stats[:messages_sent] || 0) + 1
-                }
-
-              _ ->
-                stats
-            end
-
-          state = put_in(state, [:stats, session_id], updated_stats)
-
-          # Record message to database asynchronously
-          Task.start(fn ->
-            # Store payload based on size and settings
-            {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
-
-            create_message(
-              Map.merge(
-                %{
-                  # This is the database ID
-                  session_id: session.id,
-                  direction: to_string(direction),
-                  # message_type is used to select the action, then removed before passing to Ash
-                  _message_type: to_string(message_type),
-                  payload_size: payload_size,
-                  payload_preview: generate_preview(payload),
-                  sequence_number: new_counter,
-                  is_truncated: is_truncated
-                  # opcode and timestamp are set automatically by the Ash action
-                },
-                payload_attrs
-              ),
-              session.tenant_id
-            )
-          end)
-
-          # Periodically update session stats in database
-          if rem(new_counter, 10) == 0 do
-            Task.start(fn ->
-              update_session_stats(session, updated_stats)
-            end)
-          end
-
-          {:noreply, state}
-
-        {:error, :rate_limited, reason} ->
-          # Rate limited - don't record message
-          Logger.warning(
-            "[WebSocketRecorder] Rate limited for tenant #{session.tenant_id}: #{reason}"
-          )
-
-          # Still update in-memory stats for monitoring
-          payload_size = byte_size(payload)
-          stats = get_in(state, [:stats, session_id]) || %{}
-
-          updated_stats =
-            case direction do
-              :client_to_server ->
-                %{stats | bytes_received: (stats[:bytes_received] || 0) + payload_size}
-
-              :server_to_client ->
-                %{stats | bytes_sent: (stats[:bytes_sent] || 0) + payload_size}
-
-              _ ->
-                stats
-            end
-
-          state = put_in(state, [:stats, session_id], updated_stats)
-
-          {:noreply, state}
-      end
-    else
-      {:noreply, state}
+      session ->
+        handle_record_message(state, session_id, session, direction, message_type, payload)
     end
   end
 
@@ -282,6 +191,92 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       {:noreply, state}
     end
   end
+
+  defp handle_record_message(state, session_id, session, direction, message_type, payload) do
+    case RateLimitChecker.check_websocket_limit(session.tenant_id) do
+      {:ok, :record} ->
+        record_message_ok(state, session_id, session, direction, message_type, payload)
+
+      {:error, :rate_limited, reason} ->
+        record_message_rate_limited(state, session_id, session, direction, payload, reason)
+    end
+  end
+
+  defp record_message_ok(state, session_id, session, direction, message_type, payload) do
+    counter = get_in(state, [:message_counters, session_id]) || 0
+    new_counter = counter + 1
+    payload_size = byte_size(payload)
+    stats = get_in(state, [:stats, session_id]) || %{}
+    updated_stats = update_direction_stats(stats, direction, payload_size, true)
+
+    state =
+      state
+      |> put_in([:message_counters, session_id], new_counter)
+      |> put_in([:stats, session_id], updated_stats)
+
+    record_message_async(session, direction, message_type, payload, payload_size, new_counter)
+    maybe_update_session_stats(session, updated_stats, new_counter)
+
+    {:noreply, state}
+  end
+
+  defp record_message_rate_limited(state, session_id, session, direction, payload, reason) do
+    Logger.warning("[WebSocketRecorder] Rate limited for tenant #{session.tenant_id}: #{reason}")
+
+    payload_size = byte_size(payload)
+    stats = get_in(state, [:stats, session_id]) || %{}
+    updated_stats = update_direction_stats(stats, direction, payload_size, false)
+
+    {:noreply, put_in(state, [:stats, session_id], updated_stats)}
+  end
+
+  defp update_direction_stats(stats, :client_to_server, payload_size, count_messages?) do
+    stats
+    |> Map.put(:bytes_received, (stats[:bytes_received] || 0) + payload_size)
+    |> then(fn s ->
+      if count_messages?,
+        do: Map.put(s, :messages_received, (s[:messages_received] || 0) + 1),
+        else: s
+    end)
+  end
+
+  defp update_direction_stats(stats, :server_to_client, payload_size, count_messages?) do
+    stats
+    |> Map.put(:bytes_sent, (stats[:bytes_sent] || 0) + payload_size)
+    |> then(fn s ->
+      if count_messages?, do: Map.put(s, :messages_sent, (s[:messages_sent] || 0) + 1), else: s
+    end)
+  end
+
+  defp update_direction_stats(stats, _direction, _payload_size, _count_messages?), do: stats
+
+  defp record_message_async(session, direction, message_type, payload, payload_size, sequence) do
+    Task.start(fn ->
+      {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
+
+      create_message(
+        Map.merge(
+          %{
+            session_id: session.id,
+            direction: to_string(direction),
+            _message_type: to_string(message_type),
+            payload_size: payload_size,
+            payload_preview: generate_preview(payload),
+            sequence_number: sequence,
+            is_truncated: is_truncated
+          },
+          payload_attrs
+        ),
+        session.tenant_id
+      )
+    end)
+  end
+
+  defp maybe_update_session_stats(session, updated_stats, counter) when rem(counter, 10) == 0 do
+    Task.start(fn -> update_session_stats(session, updated_stats) end)
+  end
+
+  defp maybe_update_session_stats(_session, _stats, _counter), do: :ok
 
   # Private functions
 

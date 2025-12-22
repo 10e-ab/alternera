@@ -142,90 +142,74 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
       {:error, error}
   end
 
+  # RSA algorithm OID
+  @rsa_oid {1, 2, 840, 113_549, 1, 1, 1}
+  # EC algorithm OID
+  @ec_oid {1, 2, 840, 10_045, 2, 1}
+  # Named curve OIDs
+  @ec_curves %{
+    # P-256 (secp256r1)
+    {1, 2, 840, 10_045, 3, 1, 7} => 256,
+    # P-384 (secp384r1)
+    {1, 3, 132, 0, 34} => 384,
+    # P-521 (secp521r1)
+    {1, 3, 132, 0, 35} => 521
+  }
+
   # Extract public key type and size
   defp extract_key_info(public_key_info) do
-    # public_key_info is {:OTPSubjectPublicKeyInfo, algorithm, public_key}
     algorithm = elem(public_key_info, 1)
     public_key = elem(public_key_info, 2)
-
-    # Algorithm is {:PublicKeyAlgorithm, oid, params}
     algorithm_oid = elem(algorithm, 1)
 
-    case algorithm_oid do
-      {1, 2, 840, 113_549, 1, 1, 1} ->
-        # RSA
-        # For RSA, public_key could be a bitstring or tuple
-        public_key_binary =
-          case public_key do
-            {_, key_bits} when is_bitstring(key_bits) ->
-              # Convert bitstring to binary
-              for <<bit::1 <- key_bits>>, into: <<>>, do: <<bit::1>>
-
-            key_bits when is_bitstring(key_bits) ->
-              # Convert bitstring to binary
-              for <<bit::1 <- key_bits>>, into: <<>>, do: <<bit::1>>
-
-            key_binary when is_binary(key_binary) ->
-              key_binary
-          end
-
-        # Decode the RSA public key
-        case :public_key.der_decode(:RSAPublicKey, public_key_binary) do
-          {:RSAPublicKey, modulus, _exponent} ->
-            # Calculate key size in bits
-            key_size = modulus |> Integer.digits(2) |> length()
-            {:rsa, key_size}
-
-          _ ->
-            {:rsa, 0}
-        end
-
-      {1, 2, 840, 10_045, 2, 1} ->
-        # EC (Elliptic Curve)
-        # For EC, key size depends on the curve parameter
-        # Algorithm params: {:namedCurve, curve_oid}
-        algorithm_params = elem(algorithm, 2)
-
-        key_size =
-          case algorithm_params do
-            # P-256 (secp256r1)
-            {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}} ->
-              256
-
-            # P-384 (secp384r1)
-            {:namedCurve, {1, 3, 132, 0, 34}} ->
-              384
-
-            # P-521 (secp521r1)
-            {:namedCurve, {1, 3, 132, 0, 35}} ->
-              521
-
-            _ ->
-              # Fallback: try to determine from public key size
-              case public_key do
-                {:ECPoint, point_binary} when is_binary(point_binary) ->
-                  # EC point size can give us a hint (uncompressed format is 1 + 2*field_size_bytes)
-                  # Rough estimate
-                  byte_size(point_binary) * 4
-
-                _ ->
-                  0
-              end
-          end
-
-        {:ec, key_size}
-
-      _ ->
-        # Unknown algorithm
-        {:unknown, 0}
-    end
+    extract_key_by_algorithm(algorithm_oid, algorithm, public_key)
   rescue
     error ->
-      # Log the error for debugging
       require Logger
       Logger.debug("Failed to extract key info: #{inspect(error)}")
       {:unknown, 0}
   end
+
+  defp extract_key_by_algorithm(@rsa_oid, _algorithm, public_key) do
+    public_key_binary = normalize_public_key_binary(public_key)
+
+    case :public_key.der_decode(:RSAPublicKey, public_key_binary) do
+      {:RSAPublicKey, modulus, _exponent} ->
+        key_size = modulus |> Integer.digits(2) |> length()
+        {:rsa, key_size}
+
+      _ ->
+        {:rsa, 0}
+    end
+  end
+
+  defp extract_key_by_algorithm(@ec_oid, algorithm, public_key) do
+    algorithm_params = elem(algorithm, 2)
+    key_size = extract_ec_key_size(algorithm_params, public_key)
+    {:ec, key_size}
+  end
+
+  defp extract_key_by_algorithm(_oid, _algorithm, _public_key), do: {:unknown, 0}
+
+  defp normalize_public_key_binary({_, key_bits}) when is_bitstring(key_bits) do
+    for <<bit::1 <- key_bits>>, into: <<>>, do: <<bit::1>>
+  end
+
+  defp normalize_public_key_binary(key_bits) when is_bitstring(key_bits) do
+    for <<bit::1 <- key_bits>>, into: <<>>, do: <<bit::1>>
+  end
+
+  defp normalize_public_key_binary(key_binary) when is_binary(key_binary), do: key_binary
+
+  defp extract_ec_key_size({:namedCurve, curve_oid}, _public_key) do
+    Map.get(@ec_curves, curve_oid) || 0
+  end
+
+  defp extract_ec_key_size(_, {:ECPoint, point_binary}) when is_binary(point_binary) do
+    byte_size(point_binary) * 4
+  end
+
+  defp extract_ec_key_size(_, _), do: 0
 
   # Extract subject from certificate
   defp extract_subject(tbs_cert) do

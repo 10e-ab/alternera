@@ -464,48 +464,50 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   This allows us to correlate rule executions with the exchange ID.
   """
   def save_rule_executions(matching_rules, exchange_id, tenant_id) when is_list(matching_rules) do
-    # Process rule executions asynchronously
     Task.start(fn ->
-      Enum.each(matching_rules, fn rule ->
-        if execution_data = Map.get(rule, :execution_data) do
-          # Add the exchange_id to the execution data
-          execution_attrs = Map.put(execution_data, :exchange_id, exchange_id)
-
-          case RoutingRules.create_execution(execution_attrs,
-                 actor: %{admin: true},
-                 tenant: tenant_id
-               ) do
-            {:ok, execution} ->
-              # Broadcast for real-time updates via StreamBuffer
-              # Ensure tenant_id is a string
-              tenant_id_str =
-                case tenant_id do
-                  <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-                  str when is_binary(str) -> str
-                end
-
-              # Build tenant-specific stream type
-              stream_type = String.to_atom("rule_executions_tenant_#{tenant_id_str}")
-
-              ReactiveProxy.StreamBuffer.add_message(
-                stream_type,
-                {:rule_execution, execution},
-                %{tenant_id: tenant_id_str}
-              )
-
-              :ok
-
-            {:error, error} ->
-              Logger.warning(
-                "Failed to create execution log for exchange #{exchange_id}: #{inspect(error)}"
-              )
-          end
-        end
-      end)
+      Enum.each(matching_rules, &process_rule_execution(&1, exchange_id, tenant_id))
     end)
 
     :ok
   end
 
   def save_rule_executions(_, _, _), do: :ok
+
+  defp process_rule_execution(rule, exchange_id, tenant_id) do
+    case Map.get(rule, :execution_data) do
+      nil ->
+        :skip
+
+      execution_data ->
+        execution_attrs = Map.put(execution_data, :exchange_id, exchange_id)
+        create_and_broadcast_execution(execution_attrs, exchange_id, tenant_id)
+    end
+  end
+
+  defp create_and_broadcast_execution(execution_attrs, exchange_id, tenant_id) do
+    case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}, tenant: tenant_id) do
+      {:ok, execution} ->
+        broadcast_rule_execution(execution, tenant_id)
+        :ok
+
+      {:error, error} ->
+        Logger.warning(
+          "Failed to create execution log for exchange #{exchange_id}: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp broadcast_rule_execution(execution, tenant_id) do
+    tenant_id_str = normalize_tenant_id(tenant_id)
+    stream_type = String.to_atom("rule_executions_tenant_#{tenant_id_str}")
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:rule_execution, execution},
+      %{tenant_id: tenant_id_str}
+    )
+  end
+
+  defp normalize_tenant_id(<<_::128>> = tenant_id), do: Ecto.UUID.cast!(tenant_id)
+  defp normalize_tenant_id(str) when is_binary(str), do: str
 end

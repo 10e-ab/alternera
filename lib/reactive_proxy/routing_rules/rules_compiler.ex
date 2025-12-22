@@ -225,57 +225,55 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp build_patterns_and_guards(rule, host_pattern) do
     conditions = rule["conditions"] || []
 
-    # Extract method pattern - use exact value if specified, otherwise variable
-    method_pattern =
-      case Enum.find(conditions, &(&1["type"] == "method")) do
-        %{"value" => method} -> inspect(method)
-        _ -> "_method"
-      end
+    patterns = %{
+      method: extract_method_pattern(conditions),
+      host: extract_host_pattern(host_pattern),
+      scheme: extract_scheme_pattern(conditions)
+    }
 
-    # Extract host pattern - use exact value if not wildcard, otherwise variable
-    host_pattern_str =
-      case host_pattern do
-        "*" -> "_host"
-        ".*" -> "_host"
-        pattern when is_binary(pattern) -> inspect(pattern)
-      end
+    guard_string = build_guard_string(conditions)
+    {patterns, guard_string}
+  end
 
-    # Extract scheme pattern - use exact value if specified, otherwise variable
-    scheme_pattern =
-      case Enum.find(conditions, &(&1["type"] == "protocol")) do
-        %{"value" => protocol} -> inspect(protocol)
-        _ -> "_scheme"
-      end
+  defp extract_method_pattern(conditions) do
+    case Enum.find(conditions, &(&1["type"] == "method")) do
+      %{"value" => method} -> inspect(method)
+      _ -> "_method"
+    end
+  end
 
-    # Build guards for remaining conditions that cannot be pattern matched
-    # Exclude conditions we've already pattern matched
-    remaining_conditions =
-      Enum.reject(conditions, fn c ->
-        c["type"] == "method" or
-          c["type"] == "protocol" or
-          (c["type"] == "path" && c["operator"] in ["starts_with", "equals"])
-      end)
+  defp extract_host_pattern("*"), do: "_host"
+  defp extract_host_pattern(".*"), do: "_host"
+  defp extract_host_pattern(pattern) when is_binary(pattern), do: inspect(pattern)
+
+  defp extract_scheme_pattern(conditions) do
+    case Enum.find(conditions, &(&1["type"] == "protocol")) do
+      %{"value" => protocol} -> inspect(protocol)
+      _ -> "_scheme"
+    end
+  end
+
+  defp build_guard_string(conditions) do
+    remaining_conditions = reject_pattern_matched_conditions(conditions)
 
     guards =
       remaining_conditions
       |> Enum.map(&build_condition_guard/1)
       |> Enum.reject(&(&1 == "true"))
 
-    # Format guard string - empty if no guards, otherwise "\n    when ..."
-    guard_string =
-      if Enum.empty?(guards) do
-        ""
-      else
-        "\n    when " <> Enum.join(guards, " and ")
-      end
+    if Enum.empty?(guards) do
+      ""
+    else
+      "\n    when " <> Enum.join(guards, " and ")
+    end
+  end
 
-    patterns = %{
-      method: method_pattern,
-      host: host_pattern_str,
-      scheme: scheme_pattern
-    }
-
-    {patterns, guard_string}
+  defp reject_pattern_matched_conditions(conditions) do
+    Enum.reject(conditions, fn c ->
+      c["type"] == "method" or
+        c["type"] == "protocol" or
+        (c["type"] == "path" && c["operator"] in ["starts_with", "equals"])
+    end)
   end
 
   defp build_condition_guard(%{"type" => "method", "value" => method}) do

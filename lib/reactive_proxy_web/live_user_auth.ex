@@ -27,57 +27,8 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   def on_mount(:live_user_required, _params, _session, socket) do
     if socket.assigns[:current_user] do
-      # Ensure user has a current tenant set
-      user = socket.assigns.current_user
-
-      # Load the current_tenant relationship
-      user =
-        case Ash.load(user, [:current_tenant], authorize?: false) do
-          {:ok, loaded_user} -> loaded_user
-          _ -> user
-        end
-
-      socket =
-        if user.current_tenant_id do
-          socket
-          |> assign(:current_user, user)
-          |> assign(:current_tenant, user.current_tenant)
-        else
-          # Set the first available tenant as current if not set
-          user_id = user.id
-
-          query =
-            UserTenantMembership
-            |> Ash.Query.filter(user_id: user_id)
-
-          case Ash.read(query, authorize?: false) do
-            {:ok, [membership | _]} ->
-              case Ash.update(user, %{current_tenant_id: membership.tenant_id},
-                     action: :set_current_tenant,
-                     authorize?: false
-                   ) do
-                {:ok, updated_user} ->
-                  # Load the current_tenant relationship for the updated user
-                  updated_user =
-                    case Ash.load(updated_user, [:current_tenant], authorize?: false) do
-                      {:ok, loaded_user} -> loaded_user
-                      _ -> updated_user
-                    end
-
-                  socket
-                  |> assign(:current_user, updated_user)
-                  |> assign(:current_tenant, updated_user.current_tenant)
-
-                _ ->
-                  socket
-              end
-
-            _ ->
-              # User has no tenants, they need to be added to one
-              socket
-          end
-        end
-
+      user = load_user_with_tenant(socket.assigns.current_user)
+      socket = ensure_user_has_tenant(socket, user)
       {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
@@ -89,6 +40,48 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/")}
     else
       {:cont, assign(socket, :current_user, nil)}
+    end
+  end
+
+  defp load_user_with_tenant(user) do
+    case Ash.load(user, [:current_tenant], authorize?: false) do
+      {:ok, loaded_user} -> loaded_user
+      _ -> user
+    end
+  end
+
+  defp ensure_user_has_tenant(socket, user) when not is_nil(user.current_tenant_id) do
+    socket
+    |> assign(:current_user, user)
+    |> assign(:current_tenant, user.current_tenant)
+  end
+
+  defp ensure_user_has_tenant(socket, user) do
+    query = Ash.Query.filter(UserTenantMembership, user_id: user.id)
+
+    case Ash.read(query, authorize?: false) do
+      {:ok, [membership | _]} ->
+        set_user_tenant(socket, user, membership.tenant_id)
+
+      _ ->
+        socket
+    end
+  end
+
+  defp set_user_tenant(socket, user, tenant_id) do
+    case Ash.update(user, %{current_tenant_id: tenant_id},
+           action: :set_current_tenant,
+           authorize?: false
+         ) do
+      {:ok, updated_user} ->
+        updated_user = load_user_with_tenant(updated_user)
+
+        socket
+        |> assign(:current_user, updated_user)
+        |> assign(:current_tenant, updated_user.current_tenant)
+
+      _ ->
+        socket
     end
   end
 end

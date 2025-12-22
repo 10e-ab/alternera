@@ -14,18 +14,19 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     path = request[:path] || "/"
     query = request[:query_string]
 
-    # Include port in URL if it's non-standard
-    host_with_port =
-      cond do
-        scheme == "https" && port == 443 -> host
-        scheme == "http" && port == 80 -> host
-        port -> "#{host}:#{port}"
-        true -> host
-      end
-
+    host_with_port = format_host_with_port(scheme, host, port)
     url = "#{scheme}://#{host_with_port}#{path}"
-    if query && query != "", do: "#{url}?#{query}", else: url
+    append_query(url, query)
   end
+
+  defp format_host_with_port("https", host, 443), do: host
+  defp format_host_with_port("http", host, 80), do: host
+  defp format_host_with_port(_scheme, host, nil), do: host
+  defp format_host_with_port(_scheme, host, port), do: "#{host}:#{port}"
+
+  defp append_query(url, nil), do: url
+  defp append_query(url, ""), do: url
+  defp append_query(url, query), do: "#{url}?#{query}"
 
   @doc """
   Extracts host from various request formats with consistent priority.
@@ -140,47 +141,34 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   Returns default port based on scheme if no port is explicitly provided.
   """
   def extract_port_from_request(request) do
-    cond do
-      # Explicit port in request takes precedence
-      port = request[:port] ->
-        port
+    request[:port] ||
+      extract_port_from_headers(request) ||
+      extract_port_from_url(request[:url]) ||
+      default_port_for_scheme(request[:scheme])
+  end
 
-      # Try to extract from Host header directly (before stripping)
-      host_header = request[:headers]["Host"] || request[:headers]["host"] ->
-        case extract_port_from_host(host_header) do
-          nil ->
-            # No port in host string, use default based on scheme
-            case request[:scheme] do
-              "https" -> 443
-              "http" -> 80
-              _ -> nil
-            end
+  defp extract_port_from_headers(request) do
+    host_header = request[:headers]["Host"] || request[:headers]["host"]
 
-          port ->
-            port
-        end
-
-      # Try to extract from URL if present
-      url = request[:url] ->
-        case URI.parse(url) do
-          %URI{port: port} when is_integer(port) -> port
-          %URI{scheme: "https"} -> 443
-          %URI{scheme: "http"} -> 80
-          _ -> nil
-        end
-
-      # Last resort: check scheme for defaults
-      scheme = request[:scheme] ->
-        case scheme do
-          "https" -> 443
-          "http" -> 80
-          _ -> nil
-        end
-
-      true ->
-        nil
+    if host_header do
+      extract_port_from_host(host_header) || default_port_for_scheme(request[:scheme])
+    else
+      nil
     end
   end
+
+  defp extract_port_from_url(nil), do: nil
+
+  defp extract_port_from_url(url) do
+    case URI.parse(url) do
+      %URI{port: port} when is_integer(port) -> port
+      %URI{scheme: scheme} -> default_port_for_scheme(scheme)
+    end
+  end
+
+  defp default_port_for_scheme("https"), do: 443
+  defp default_port_for_scheme("http"), do: 80
+  defp default_port_for_scheme(_), do: nil
 
   @doc """
   Extracts port from host string (e.g., "example.com:8080" -> 8080).

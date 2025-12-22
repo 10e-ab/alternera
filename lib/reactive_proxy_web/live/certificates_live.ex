@@ -140,124 +140,20 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
   def handle_event("activate", %{"id" => id}, socket) do
     Logger.info("Activating certificate with id: #{id}")
-    tenant_id = socket.assigns.current_tenant.id
-
-    # Get all certificates from assigns
     all_certs = socket.assigns.certificates
     cert = Enum.find(all_certs, &(&1.id == id))
 
-    if cert do
-      Logger.info("Found certificate: #{cert.name}, current active status: #{cert.active}")
+    cond do
+      is_nil(cert) ->
+        Logger.error("Certificate not found with id: #{id}")
+        {:noreply, put_flash(socket, :error, "Certificate not found")}
 
-      # Check if certificate is already active
-      if cert.active do
+      cert.active ->
         Logger.info("Certificate #{cert.id} is already active")
         {:noreply, put_flash(socket, :info, "Certificate is already active")}
-      else
-        # Find any currently active certificates
-        active_certs =
-          all_certs
-          |> Enum.filter(&(&1.active && &1.id != cert.id))
 
-        Logger.info("Found #{length(active_certs)} active certificates to deactivate")
-
-        # Deactivate all currently active certificates in the database
-        deactivation_results =
-          active_certs
-          |> Enum.map(fn active_cert ->
-            Logger.info("Deactivating certificate: #{active_cert.id}")
-            result = TenantCertificate.deactivate(active_cert, authorize?: false)
-            Logger.info("Deactivation result for #{active_cert.id}: #{inspect(result)}")
-            result
-          end)
-
-        # Check if all deactivations succeeded
-        all_deactivations_succeeded =
-          Enum.all?(deactivation_results, fn
-            {:ok, _} -> true
-            _ -> false
-          end)
-
-        if all_deactivations_succeeded do
-          Logger.info("All deactivations succeeded, now activating certificate #{cert.id}")
-
-          # Activate the selected certificate in the database
-          case TenantCertificate.activate(cert, authorize?: false) do
-            {:ok, updated_cert} ->
-              Logger.info(
-                "Certificate #{cert.id} activated in database: active=#{updated_cert.active}"
-              )
-
-              # Update the filesystem and clear cache
-              # This function handles removing old symlink and creating new one
-              case CertificateManager.activate_tenant_certificate(
-                     tenant_id,
-                     cert.id
-                   ) do
-                :ok ->
-                  Logger.info(
-                    "Certificate #{cert.id} activated successfully on disk and cache cleared"
-                  )
-
-                  # Update certificates in assigns only - maintain original order
-                  updated_certificates =
-                    all_certs
-                    |> Enum.map(fn c ->
-                      cond do
-                        c.id == cert.id -> %{c | active: true}
-                        c.active -> %{c | active: false}
-                        true -> c
-                      end
-                    end)
-
-                  socket =
-                    socket
-                    |> assign(:certificates, updated_certificates)
-                    |> put_flash(:info, "Certificate activated successfully")
-
-                  {:noreply, socket}
-
-                {:error, reason} ->
-                  Logger.error("Failed to activate certificate on disk: #{inspect(reason)}")
-                  # Rollback the database change
-                  TenantCertificate.deactivate(updated_cert, authorize?: false)
-
-                  socket =
-                    put_flash(
-                      socket,
-                      :error,
-                      "Failed to activate certificate on disk: #{inspect(reason)}"
-                    )
-
-                  {:noreply, socket}
-              end
-
-            {:error, error} ->
-              Logger.error("Failed to activate certificate in database: #{inspect(error)}")
-
-              error_message =
-                case error do
-                  %Ash.Error.Invalid{errors: errors} ->
-                    Enum.map_join(errors, ", ", fn e -> Map.get(e, :message, "Unknown error") end)
-
-                  _ ->
-                    inspect(error)
-                end
-
-              socket =
-                put_flash(socket, :error, "Failed to activate certificate: #{error_message}")
-
-              {:noreply, socket}
-          end
-        else
-          Logger.error("Failed to deactivate some certificates")
-          socket = put_flash(socket, :error, "Failed to deactivate existing certificate")
-          {:noreply, socket}
-        end
-      end
-    else
-      Logger.error("Certificate not found with id: #{id}")
-      {:noreply, put_flash(socket, :error, "Certificate not found")}
+      true ->
+        activate_certificate(socket, cert, all_certs)
     end
   end
 
@@ -272,14 +168,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
           # Update certificates in assigns only - maintain original order
           updated_certificates =
-            socket.assigns.certificates
-            |> Enum.map(fn c ->
-              if c.id == cert.id do
-                %{c | active: false}
-              else
-                c
-              end
-            end)
+            Enum.map(socket.assigns.certificates, &update_cert_active(&1, cert.id, false))
 
           socket =
             socket
@@ -357,6 +246,102 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   end
 
   # Private functions
+
+  defp activate_certificate(socket, cert, all_certs) do
+    tenant_id = socket.assigns.current_tenant.id
+    active_certs = Enum.filter(all_certs, &(&1.active && &1.id != cert.id))
+
+    with :ok <- deactivate_existing_certificates(active_certs),
+         {:ok, updated_cert} <- activate_certificate_in_db(cert),
+         :ok <- activate_certificate_on_disk(tenant_id, cert, updated_cert) do
+      updated_certificates = update_certificates_activation(all_certs, cert.id)
+
+      socket =
+        socket
+        |> assign(:certificates, updated_certificates)
+        |> put_flash(:info, "Certificate activated successfully")
+
+      {:noreply, socket}
+    else
+      {:error, :deactivation_failed} ->
+        {:noreply, put_flash(socket, :error, "Failed to deactivate existing certificate")}
+
+      {:error, :db_activation_failed, message} ->
+        {:noreply, put_flash(socket, :error, "Failed to activate certificate: #{message}")}
+
+      {:error, :disk_activation_failed, reason, updated_cert} ->
+        TenantCertificate.deactivate(updated_cert, authorize?: false)
+
+        {:noreply,
+         put_flash(socket, :error, "Failed to activate certificate on disk: #{inspect(reason)}")}
+    end
+  end
+
+  defp deactivate_existing_certificates(active_certs) do
+    Logger.info("Found #{length(active_certs)} active certificates to deactivate")
+
+    results =
+      Enum.map(active_certs, fn active_cert ->
+        Logger.info("Deactivating certificate: #{active_cert.id}")
+        result = TenantCertificate.deactivate(active_cert, authorize?: false)
+        Logger.info("Deactivation result for #{active_cert.id}: #{inspect(result)}")
+        result
+      end)
+
+    if Enum.all?(results, &match?({:ok, _}, &1)) do
+      :ok
+    else
+      Logger.error("Failed to deactivate some certificates")
+      {:error, :deactivation_failed}
+    end
+  end
+
+  defp activate_certificate_in_db(cert) do
+    Logger.info("Activating certificate #{cert.id} in database")
+
+    case TenantCertificate.activate(cert, authorize?: false) do
+      {:ok, updated_cert} ->
+        Logger.info("Certificate #{cert.id} activated in database")
+        {:ok, updated_cert}
+
+      {:error, error} ->
+        Logger.error("Failed to activate certificate in database: #{inspect(error)}")
+        {:error, :db_activation_failed, format_activation_error(error)}
+    end
+  end
+
+  defp activate_certificate_on_disk(tenant_id, cert, updated_cert) do
+    case CertificateManager.activate_tenant_certificate(tenant_id, cert.id) do
+      :ok ->
+        Logger.info("Certificate #{cert.id} activated successfully on disk")
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to activate certificate on disk: #{inspect(reason)}")
+        {:error, :disk_activation_failed, reason, updated_cert}
+    end
+  end
+
+  defp format_activation_error(%Ash.Error.Invalid{errors: errors}) do
+    Enum.map_join(errors, ", ", fn e -> Map.get(e, :message, "Unknown error") end)
+  end
+
+  defp format_activation_error(error), do: inspect(error)
+
+  defp update_certificates_activation(all_certs, activated_id) do
+    Enum.map(all_certs, fn c ->
+      cond do
+        c.id == activated_id -> %{c | active: true}
+        c.active -> %{c | active: false}
+        true -> c
+      end
+    end)
+  end
+
+  defp update_cert_active(cert, target_id, active) when cert.id == target_id,
+    do: %{cert | active: active}
+
+  defp update_cert_active(cert, _target_id, _active), do: cert
 
   defp get_current_tenant(user) do
     # Check if user has current_tenant_id set

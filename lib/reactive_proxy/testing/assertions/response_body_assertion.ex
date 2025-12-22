@@ -549,35 +549,38 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
 
   defp validate_against_schema(json_data, schema) do
     Logger.debug("Validating JSON data against schema. Schema type: #{inspect(schema)}")
-
-    # Remove unsupported $schema field if present
-    # JsonXema supports draft-04, draft-06, and draft-07
-    # If $schema is present and is draft 2019-09 or 2020-12, remove it
-    cleaned_schema =
-      case Map.get(schema, "$schema") do
-        nil ->
-          schema
-
-        schema_uri when is_binary(schema_uri) ->
-          if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
-            Logger.debug(
-              "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
-            )
-
-            Map.delete(schema, "$schema")
-          else
-            schema
-          end
-
-        _ ->
-          schema
-      end
-
-    # Convert schema map to JSON Schema using JsonXema
-    # JsonXema.new returns a JsonXema struct, not a tuple
+    cleaned_schema = clean_schema_for_jsonxema(schema)
     xema_schema = JsonXema.new(cleaned_schema)
+    validate_with_xema(xema_schema, json_data)
+  rescue
+    e ->
+      stacktrace = __STACKTRACE__
+      handle_schema_validation_exception(e, schema, json_data, stacktrace)
+  end
 
-    # Validate the data against the schema
+  # Remove unsupported $schema field if present (JsonXema supports draft-04, draft-06, draft-07)
+  defp clean_schema_for_jsonxema(schema) do
+    case Map.get(schema, "$schema") do
+      nil ->
+        schema
+
+      schema_uri when is_binary(schema_uri) ->
+        if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
+          Logger.debug(
+            "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
+          )
+
+          Map.delete(schema, "$schema")
+        else
+          schema
+        end
+
+      _ ->
+        schema
+    end
+  end
+
+  defp validate_with_xema(xema_schema, json_data) do
     case JsonXema.validate(xema_schema, json_data) do
       :ok ->
         {:ok, :valid}
@@ -585,30 +588,30 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
       {:error, errors} ->
         {:error, :schema_validation_failed, errors}
     end
-  rescue
-    e ->
-      Logger.error("JSON Schema validation exception: #{inspect(e)}")
-      Logger.error("Schema was: #{inspect(schema)}")
-      Logger.error("JSON data was: #{inspect(json_data)}")
-      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+  end
 
-      # Provide a more helpful error message for common issues
-      error_msg =
-        case e do
-          %JsonXema.SchemaError{message: msg} ->
-            msg_str = if is_binary(msg), do: msg, else: inspect(msg)
+  defp handle_schema_validation_exception(e, schema, json_data, stacktrace) do
+    Logger.error("JSON Schema validation exception: #{inspect(e)}")
+    Logger.error("Schema was: #{inspect(schema)}")
+    Logger.error("JSON data was: #{inspect(json_data)}")
+    Logger.error("Stacktrace: #{Exception.format_stacktrace(stacktrace)}")
 
-            if String.contains?(msg_str, "$schema") do
-              "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07. Please remove the $schema field or use a supported draft version."
-            else
-              "Schema error: #{msg_str}"
-            end
+    error_msg = format_schema_exception(e)
+    {:error, error_msg}
+  end
 
-          _ ->
-            "Schema validation error: #{inspect(e)}"
-        end
+  defp format_schema_exception(%JsonXema.SchemaError{message: msg}) do
+    msg_str = if is_binary(msg), do: msg, else: inspect(msg)
 
-      {:error, error_msg}
+    if String.contains?(msg_str, "$schema") do
+      "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07. Please remove the $schema field or use a supported draft version."
+    else
+      "Schema error: #{msg_str}"
+    end
+  end
+
+  defp format_schema_exception(e) do
+    "Schema validation error: #{inspect(e)}"
   end
 
   defp format_schema_errors(errors) when is_list(errors) do
@@ -645,60 +648,45 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
     inspect(error)
   end
 
-  defp format_single_error(%{} = error) do
-    # JsonXema returns errors in format like:
-    # %{required: ["field"]} or %{properties: %{"field" => %{type: "...", value: "..."}}}
-    cond do
-      # Handle required field errors
-      Map.has_key?(error, :required) ->
-        fields = Map.get(error, :required) |> Enum.join(", ")
-        "Required field(s) missing: #{fields}"
-
-      # Handle properties errors (type mismatch, additional properties, etc.)
-      Map.has_key?(error, :properties) ->
-        properties = Map.get(error, :properties)
-
-        property_errors =
-          Enum.map(properties, fn {field, field_error} ->
-            cond do
-              # Type mismatch
-              Map.has_key?(field_error, :type) && Map.has_key?(field_error, :value) ->
-                expected_type = Map.get(field_error, :type)
-                actual_value = Map.get(field_error, :value)
-
-                "Field '#{field}' has wrong type (expected #{expected_type}, got #{inspect(actual_value)})"
-
-              # Additional properties not allowed
-              Map.has_key?(field_error, :additionalProperties) ->
-                "Field '#{field}' is not allowed (additional properties disabled)"
-
-              # Other property errors
-              true ->
-                "Field '#{field}': #{inspect(field_error)}"
-            end
-          end)
-
-        Enum.join(property_errors, "; ")
-
-      # Handle standard path/message format (if present)
-      Map.has_key?(error, :path) || Map.has_key?(error, :message) ->
-        path = Map.get(error, :path, [])
-        message = Map.get(error, :message, "validation error")
-
-        if path == [] do
-          message
-        else
-          path_str = Enum.join(path, ".")
-          "Property '#{path_str}': #{message}"
-        end
-
-      # Fallback for unknown error formats
-      true ->
-        inspect(error)
-    end
+  defp format_single_error(%{required: fields}) do
+    "Required field(s) missing: #{Enum.join(fields, ", ")}"
   end
 
-  defp format_single_error(error) do
-    inspect(error)
+  defp format_single_error(%{properties: properties}) do
+    Enum.map_join(properties, "; ", &format_property_error/1)
+  end
+
+  defp format_single_error(%{path: path, message: message}) do
+    format_path_message(path, message)
+  end
+
+  defp format_single_error(%{path: path}) do
+    format_path_message(path, "validation error")
+  end
+
+  defp format_single_error(%{message: message}) do
+    format_path_message([], message)
+  end
+
+  defp format_single_error(%{} = error), do: inspect(error)
+  defp format_single_error(error), do: inspect(error)
+
+  defp format_property_error({field, %{type: expected_type, value: actual_value}}) do
+    "Field '#{field}' has wrong type (expected #{expected_type}, got #{inspect(actual_value)})"
+  end
+
+  defp format_property_error({field, %{additionalProperties: _}}) do
+    "Field '#{field}' is not allowed (additional properties disabled)"
+  end
+
+  defp format_property_error({field, field_error}) do
+    "Field '#{field}': #{inspect(field_error)}"
+  end
+
+  defp format_path_message([], message), do: message
+
+  defp format_path_message(path, message) do
+    path_str = Enum.join(path, ".")
+    "Property '#{path_str}': #{message}"
   end
 end

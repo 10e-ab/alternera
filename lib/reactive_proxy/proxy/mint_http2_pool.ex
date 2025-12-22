@@ -177,108 +177,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
         state
       ) do
-    # Verify we're connected to the right host
-    if state.scheme == scheme and state.host == host and state.port == port do
-      # Check if connection is still open
-      if state.conn && Mint.HTTP.open?(state.conn) do
-        # Check if this is actually an HTTP/1.1 connection
-        if state.protocol == "HTTP/1.1" do
-          # We have an HTTP/1.1 connection, trigger fallback
-          Mint.HTTP.close(state.conn)
-          Logger.debug("HTTP/2 pool has HTTP/1.1 connection, triggering fallback")
+    request_params =
+      {scheme, host, port, path, method, headers, body, tenant_id, response_callback}
 
-          {:next_state, :disconnected, %{state | conn: nil},
-           {:reply, from,
-            {:error,
-             %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
-        else
-          # Make request on existing connection
-          case make_request(state.conn, path, method, headers, body) do
-            {:ok, conn, ref} ->
-              # Track the request with callback info and update last used time
-              request_state = %{
-                from: from,
-                meta: %{},
-                responses: [],
-                callback: response_callback,
-                bytes_received: 0
-              }
+    cond do
+      not host_matches?(state, scheme, host, port) ->
+        handle_host_mismatch(from, request_params, state)
 
-              new_state = %{
-                state
-                | conn: conn,
-                  requests: Map.put(state.requests, ref, request_state),
-                  last_used_at: System.monotonic_time()
-              }
+      not connection_open?(state) ->
+        handle_closed_connection(from, request_params, state)
 
-              {:keep_state, new_state}
+      state.protocol == "HTTP/1.1" ->
+        handle_http1_fallback(from, state)
 
-            {:error, conn, reason} ->
-              # Request failed, close connection
-              Logger.error("Request failed: #{inspect(reason)}")
-              Mint.HTTP.close(conn)
-
-              # Try to reconnect and retry
-              case establish_connection(scheme, host, port, tenant_id) do
-                {:ok, new_conn, protocol} ->
-                  case make_request(new_conn, path, method, headers, body) do
-                    {:ok, new_conn2, ref} ->
-                      request_state = %{
-                        from: from,
-                        meta: %{},
-                        responses: [],
-                        callback: response_callback,
-                        bytes_received: 0
-                      }
-
-                      new_state = %{
-                        state
-                        | conn: new_conn2,
-                          protocol: protocol,
-                          requests: %{ref => request_state},
-                          last_used_at: System.monotonic_time()
-                      }
-
-                      {:keep_state, new_state}
-
-                    {:error, _, reason2} ->
-                      Mint.HTTP.close(new_conn)
-
-                      {:next_state, :disconnected, %{state | conn: nil},
-                       [{:reply, from, {:error, reason2}}]}
-                  end
-
-                {:error, reason2} ->
-                  {:next_state, :disconnected, %{state | conn: nil},
-                   [{:reply, from, {:error, reason2}}]}
-              end
-          end
-        end
-      else
-        # Connection is closed, reconnect
-        Logger.debug("HTTP/2 connection is closed, reconnecting")
-        if state.conn, do: Mint.HTTP.close(state.conn)
-
-        new_state = %{state | conn: nil}
-
-        disconnected(
-          {:call, from},
-          {:request, scheme, host, port, path, method, headers, body, tenant_id,
-           response_callback},
-          new_state
-        )
-      end
-    else
-      # Wrong host, need to reconnect
-      if state.conn, do: Mint.HTTP.close(state.conn)
-
-      new_state = %{state | conn: nil, scheme: nil, host: nil, port: nil, protocol: nil}
-
-      disconnected(
-        {:call, from},
-        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
-        new_state
-      )
+      true ->
+        handle_http2_request(from, request_params, state)
     end
   end
 
@@ -308,6 +221,146 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       :unknown ->
         # Not a message for this connection
         :keep_state_and_data
+    end
+  end
+
+  defp host_matches?(state, scheme, host, port) do
+    state.scheme == scheme and state.host == host and state.port == port
+  end
+
+  defp connection_open?(state) do
+    state.conn && Mint.HTTP.open?(state.conn)
+  end
+
+  defp handle_http1_fallback(from, state) do
+    Mint.HTTP.close(state.conn)
+    Logger.debug("HTTP/2 pool has HTTP/1.1 connection, triggering fallback")
+
+    {:next_state, :disconnected, %{state | conn: nil},
+     {:reply, from,
+      {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
+  end
+
+  defp handle_host_mismatch(
+         from,
+         {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+         state
+       ) do
+    if state.conn, do: Mint.HTTP.close(state.conn)
+    new_state = %{state | conn: nil, scheme: nil, host: nil, port: nil, protocol: nil}
+
+    disconnected(
+      {:call, from},
+      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+      new_state
+    )
+  end
+
+  defp handle_closed_connection(
+         from,
+         {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+         state
+       ) do
+    Logger.debug("HTTP/2 connection is closed, reconnecting")
+    if state.conn, do: Mint.HTTP.close(state.conn)
+    new_state = %{state | conn: nil}
+
+    disconnected(
+      {:call, from},
+      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+      new_state
+    )
+  end
+
+  defp handle_http2_request(
+         from,
+         {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+         state
+       ) do
+    case make_request(state.conn, path, method, headers, body) do
+      {:ok, conn, ref} ->
+        new_state = track_request(state, conn, ref, from, response_callback)
+        {:keep_state, new_state}
+
+      {:error, conn, reason} ->
+        Logger.error("Request failed: #{inspect(reason)}")
+        Mint.HTTP.close(conn)
+
+        retry_with_reconnect(
+          from,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          tenant_id,
+          response_callback,
+          state
+        )
+    end
+  end
+
+  defp track_request(state, conn, ref, from, response_callback) do
+    request_state = %{
+      from: from,
+      meta: %{},
+      responses: [],
+      callback: response_callback,
+      bytes_received: 0
+    }
+
+    %{
+      state
+      | conn: conn,
+        requests: Map.put(state.requests, ref, request_state),
+        last_used_at: System.monotonic_time()
+    }
+  end
+
+  defp retry_with_reconnect(
+         from,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         tenant_id,
+         response_callback,
+         state
+       ) do
+    case establish_connection(scheme, host, port, tenant_id) do
+      {:ok, new_conn, protocol} ->
+        case make_request(new_conn, path, method, headers, body) do
+          {:ok, conn, ref} ->
+            request_state = %{
+              from: from,
+              meta: %{},
+              responses: [],
+              callback: response_callback,
+              bytes_received: 0
+            }
+
+            new_state = %{
+              state
+              | conn: conn,
+                protocol: protocol,
+                requests: %{ref => request_state},
+                last_used_at: System.monotonic_time()
+            }
+
+            {:keep_state, new_state}
+
+          {:error, _, reason} ->
+            Mint.HTTP.close(new_conn)
+            {:next_state, :disconnected, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+        end
+
+      {:error, reason} ->
+        {:next_state, :disconnected, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
     end
   end
 

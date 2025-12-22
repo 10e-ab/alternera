@@ -9,6 +9,21 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Settings
 
+  @threshold_fields %{
+    {:http, :second} => :rate_limit_http_per_second,
+    {:http, :minute} => :rate_limit_http_per_minute,
+    {:http, :hour} => :rate_limit_http_per_hour,
+    {:http, :day} => :rate_limit_http_per_day,
+    {:http, :week} => :rate_limit_http_per_week,
+    {:http, :month} => :rate_limit_http_per_month,
+    {:websocket, :second} => :rate_limit_websocket_per_second,
+    {:websocket, :minute} => :rate_limit_websocket_per_minute,
+    {:websocket, :hour} => :rate_limit_websocket_per_hour,
+    {:websocket, :day} => :rate_limit_websocket_per_day,
+    {:websocket, :week} => :rate_limit_websocket_per_week,
+    {:websocket, :month} => :rate_limit_websocket_per_month
+  }
+
   @doc """
   Check if an HTTP exchange should be recorded for a given tenant.
 
@@ -216,22 +231,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
   end
 
   defp get_threshold(tenant_id, traffic_type, window) do
-    # Will be replaced with Settings lookup in T021
-    field =
-      case {traffic_type, window} do
-        {:http, :second} -> :rate_limit_http_per_second
-        {:http, :minute} -> :rate_limit_http_per_minute
-        {:http, :hour} -> :rate_limit_http_per_hour
-        {:http, :day} -> :rate_limit_http_per_day
-        {:http, :week} -> :rate_limit_http_per_week
-        {:http, :month} -> :rate_limit_http_per_month
-        {:websocket, :second} -> :rate_limit_websocket_per_second
-        {:websocket, :minute} -> :rate_limit_websocket_per_minute
-        {:websocket, :hour} -> :rate_limit_websocket_per_hour
-        {:websocket, :day} -> :rate_limit_websocket_per_day
-        {:websocket, :week} -> :rate_limit_websocket_per_week
-        {:websocket, :month} -> :rate_limit_websocket_per_month
-      end
+    field = Map.get(@threshold_fields, {traffic_type, window})
 
     case Settings.get_tenant_setting(tenant_id, field) do
       {:ok, value} when is_integer(value) -> value

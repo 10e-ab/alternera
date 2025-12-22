@@ -1371,84 +1371,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :body_type, :string, default: nil
 
   def body_display(assigns) do
-    # Determine record type based on body_type if available
-    record_type =
-      if assigns[:body_type] do
-        # If body_type is explicitly provided, use it as record_type
-        assigns[:body_type]
-      else
-        cond do
-          # Check for struct type first
-          is_struct(assigns.record) ->
-            case assigns.record.__struct__ do
-              ReactiveProxy.Proxy.ProxyRequest -> "probe"
-              ReactiveProxy.Proxy.ProxyResponse -> "response"
-              # Can't determine without body_type
-              ReactiveProxy.Proxy.HttpExchange -> "unknown"
-              _ -> "unknown"
-            end
+    record_type = determine_body_record_type(assigns.record, assigns[:body_type])
 
-          # For plain maps with only one type of fields
-          is_map(assigns.record) ->
-            cond do
-              # Has ONLY request fields (not both)
-              (Map.has_key?(assigns.record, :request_text_body) or
-                 Map.has_key?(assigns.record, :request_binary_body)) and
-                  not (Map.has_key?(assigns.record, :response_text_body) or
-                           Map.has_key?(assigns.record, :response_binary_body)) ->
-                "probe"
-
-              # Has ONLY response fields (not both)
-              (Map.has_key?(assigns.record, :response_text_body) or
-                 Map.has_key?(assigns.record, :response_binary_body)) and
-                  not (Map.has_key?(assigns.record, :request_text_body) or
-                           Map.has_key?(assigns.record, :request_binary_body)) ->
-                "response"
-
-              # Check for text_body/binary_body (legacy fields)
-              Map.has_key?(assigns.record, :text_body) ->
-                "response"
-
-              true ->
-                "unknown"
-            end
-
-          true ->
-            "unknown"
-        end
-      end
-
-    assigns = assign(assigns, :record_type, record_type)
-
-    # Generate a unique ID for this body display
-    # Use explicit body_type if provided, otherwise try to determine it
     actual_body_type =
-      if assigns[:body_type] do
-        # Use the explicit body_type parameter (highest priority)
-        assigns.body_type
-      else
-        # Try to determine from record fields
-        cond do
-          # Check for response-specific fields
-          (Map.get(assigns.record, :response_text_body) ||
-             Map.get(assigns.record, :response_binary_body)) &&
-            !Map.get(assigns.record, :text_body) && !Map.get(assigns.record, :binary_body) ->
-            "response"
-
-          # Check for request-specific fields
-          (Map.get(assigns.record, :request_text_body) ||
-             Map.get(assigns.record, :request_binary_body)) &&
-            !Map.get(assigns.record, :text_body) && !Map.get(assigns.record, :binary_body) ->
-            "probe"
-
-          # Legacy fields (text_body/binary_body) - use the determined record_type
-          true ->
-            record_type
-        end
-      end
+      determine_body_actual_type(assigns.record, assigns[:body_type], record_type)
 
     body_id = "body-#{actual_body_type}-#{assigns.record.id}"
-    assigns = assign(assigns, :body_id, body_id)
+
+    assigns =
+      assigns
+      |> assign(:record_type, record_type)
+      |> assign(:body_id, body_id)
 
     datamasker_result =
       ReactiveProxy.DataMasker.get_displayable_body_content(
@@ -1457,243 +1390,148 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         actual_body_type
       )
 
-    case datamasker_result do
-      {:ok, :text, content} ->
-        assigns = assign(assigns, :content, content)
-        assigns = assign(assigns, :content_type, :text)
+    render_body_display(assigns, datamasker_result, actual_body_type)
+  end
 
-        # Check if content might be JSON - use the correct content type field based on body_type
-        content_type_field =
-          cond do
-            actual_body_type == "probe" -> :request_content_type
-            actual_body_type == "response" -> :response_content_type
-            # fallback
-            true -> :content_type
-          end
+  # Render text content with JSON/XML/HTML detection and prettification
+  defp render_body_display(assigns, {:ok, :text, content}, body_type) do
+    content_type = Map.get(assigns.record, body_field_name(body_type, :content_type))
+    {is_json, is_xml, is_html, has_nested} = analyze_text_content(content, content_type)
+    {display_content, is_prettified} = prettify_text_content(content, is_json, is_xml, is_html)
 
-        content_type = Map.get(assigns.record, content_type_field)
-        is_json = json_content?(content_type, content)
-        is_xml = XmlFormatter.xml_content?(content_type, content)
-        is_html = HtmlFormatter.html_content?(content_type, content)
+    assigns =
+      assigns
+      |> assign(:content, display_content)
+      |> assign(:raw_content, content)
+      |> assign(:is_json, is_json)
+      |> assign(:is_xml, is_xml)
+      |> assign(:is_html, is_html)
+      |> assign(:has_nested, has_nested)
+      |> assign(:record_id, to_string(assigns.record.id))
+      |> assign(:storage_type, Map.get(assigns.record, body_field_name(body_type, :storage_type)))
+      |> assign(:body_size, Map.get(assigns.record, body_field_name(body_type, :body_size)))
+      |> assign(
+        :is_truncated,
+        Map.get(assigns.record, body_field_name(body_type, :is_truncated), false)
+      )
+      |> assign(
+        :body_decompressed,
+        Map.get(assigns.record, body_field_name(body_type, :body_decompressed), false)
+      )
+      |> assign(:content_type_attr, content_type)
+      |> assign(:is_prettified, is_prettified)
 
-        # Check for nested JSON if this is JSON content
-        has_nested =
-          if is_json do
-            case Jason.decode(content) do
-              {:ok, json} -> JsonFormatter.has_nested_json?(json)
-              _ -> false
-            end
-          else
-            false
-          end
+    ~H"""
+    <div class="mt-1">
+      <.json_display
+        content={@content}
+        raw_content={@raw_content}
+        body_id={@body_id}
+        record_id={@record_id}
+        record_type={@record_type}
+        is_json={@is_json}
+        is_xml={@is_xml}
+        is_html={@is_html}
+        has_nested={@has_nested}
+        storage_type={@storage_type}
+        body_size={@body_size}
+        is_truncated={@is_truncated}
+        content_type={@content_type_attr}
+        is_prettified={@is_prettified}
+      />
+    </div>
+    """
+  end
 
-        # Prettify JSON, XML, or HTML by default if it's structured content
-        # Note: Syntax highlighting is done client-side via JavaScript
-        {display_content, is_prettified} =
-          cond do
-            is_json ->
-              case JsonFormatter.prettify_json(content) do
-                {:ok, prettified} -> {prettified, true}
-                # Fall back to raw if prettification fails
-                :error -> {content, false}
-              end
+  # Render binary content with hex preview
+  defp render_body_display(assigns, {:ok, :binary, hex_preview}, body_type) do
+    content_type_value =
+      Map.get(assigns.record, body_field_name(body_type, :content_type)) || "unknown type"
 
-            is_xml ->
-              case XmlFormatter.prettify_xml(content) do
-                {:ok, prettified} -> {prettified, true}
-                # Fall back to raw if prettification fails
-                :error -> {content, false}
-              end
+    storage_type = Map.get(assigns.record, body_field_name(body_type, :storage_type))
+    body_size = Map.get(assigns.record, body_field_name(body_type, :body_size), 0)
 
-            is_html ->
-              case HtmlFormatter.prettify_html(content) do
-                {:ok, prettified} -> {prettified, true}
-                # Fall back to raw if prettification fails
-                :error -> {content, false}
-              end
+    assigns =
+      assigns
+      |> assign(:hex_preview, hex_preview)
+      |> assign(:content_type, content_type_value)
+      |> assign(:storage_type, storage_type)
+      |> assign(:body_size, body_size)
 
-            true ->
-              {content, false}
-          end
-
-        assigns = assign(assigns, :content, display_content)
-        # Keep the raw content for JS hook
-        assigns = assign(assigns, :raw_content, content)
-        assigns = assign(assigns, :is_json, is_json)
-        assigns = assign(assigns, :is_xml, is_xml)
-        assigns = assign(assigns, :is_html, is_html)
-        assigns = assign(assigns, :has_nested, has_nested)
-        assigns = assign(assigns, :record_id, to_string(assigns.record.id))
-
-        # Get the appropriate storage type, body size, and truncation fields based on body_type
-        storage_type_field =
-          cond do
-            actual_body_type == "probe" -> :request_storage_type
-            actual_body_type == "response" -> :response_storage_type
-            true -> :storage_type
-          end
-
-        body_size_field =
-          cond do
-            actual_body_type == "probe" -> :request_body_size
-            actual_body_type == "response" -> :response_body_size
-            true -> :body_size
-          end
-
-        is_truncated_field =
-          cond do
-            actual_body_type == "probe" -> :request_is_truncated
-            actual_body_type == "response" -> :response_is_truncated
-            true -> :is_truncated
-          end
-
-        body_decompressed_field =
-          cond do
-            actual_body_type == "probe" -> :request_body_decompressed
-            actual_body_type == "response" -> :response_body_decompressed
-            true -> :body_decompressed
-          end
-
-        assigns = assign(assigns, :storage_type, Map.get(assigns.record, storage_type_field))
-        assigns = assign(assigns, :body_size, Map.get(assigns.record, body_size_field))
-
-        assigns =
-          assign(assigns, :is_truncated, Map.get(assigns.record, is_truncated_field, false))
-
-        assigns =
-          assign(
-            assigns,
-            :body_decompressed,
-            Map.get(assigns.record, body_decompressed_field, false)
-          )
-
-        assigns = assign(assigns, :content_type_attr, content_type)
-        # Track if content is already prettified
-        assigns = assign(assigns, :is_prettified, is_prettified)
-
-        ~H"""
-        <div class="mt-1">
-          <.json_display
-            content={@content}
-            raw_content={@raw_content}
-            body_id={@body_id}
-            record_id={@record_id}
-            record_type={@record_type}
-            is_json={@is_json}
-            is_xml={@is_xml}
-            is_html={@is_html}
-            has_nested={@has_nested}
-            storage_type={@storage_type}
-            body_size={@body_size}
-            is_truncated={@is_truncated}
-            content_type={@content_type_attr}
-            is_prettified={@is_prettified}
-          />
-        </div>
-        """
-
-      {:ok, :binary, hex_preview} ->
-        assigns = assign(assigns, :hex_preview, hex_preview)
-
-        # Get the appropriate fields based on body_type
-        storage_type_field =
-          cond do
-            actual_body_type == "probe" -> :request_storage_type
-            actual_body_type == "response" -> :response_storage_type
-            true -> :storage_type
-          end
-
-        body_size_field =
-          cond do
-            actual_body_type == "probe" -> :request_body_size
-            actual_body_type == "response" -> :response_body_size
-            true -> :body_size
-          end
-
-        content_type_field =
-          cond do
-            actual_body_type == "probe" -> :request_content_type
-            actual_body_type == "response" -> :response_content_type
-            true -> :content_type
-          end
-
-        content_type_value = Map.get(assigns.record, content_type_field) || "unknown type"
-        storage_type = Map.get(assigns.record, storage_type_field)
-        body_size = Map.get(assigns.record, body_size_field, 0)
-
-        assigns = assign(assigns, :content_type, content_type_value)
-        assigns = assign(assigns, :storage_type, storage_type)
-        assigns = assign(assigns, :body_size, body_size)
-
-        ~H"""
-        <div class="mt-1">
-          <div class="binary-body-display">
-            <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
-              📁 Binary content ({format_size(@body_size)}) - {@content_type}
-              <span :if={@storage_type == :file} class="ml-2">
-                <button
-                  class="inline-flex items-center underline hover:no-underline"
-                  phx-click="download_body"
-                  phx-value-record-id={@record.id}
-                  phx-value-type={@record_type}
-                >
-                  <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-                  <span class="hidden sm:inline ml-1">
-                    Download
-                  </span>
-                </button>
+    ~H"""
+    <div class="mt-1">
+      <div class="binary-body-display">
+        <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
+          📁 Binary content ({format_size(@body_size)}) - {@content_type}
+          <span :if={@storage_type == :file} class="ml-2">
+            <button
+              class="inline-flex items-center underline hover:no-underline"
+              phx-click="download_body"
+              phx-value-record-id={@record.id}
+              phx-value-type={@record_type}
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Download
               </span>
-            </div>
-
-            <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
-              Hex preview (first 256 bytes):
-            </div>
-            <pre
-              id={"hex-preview-#{@body_id}"}
-              class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
-            ><%= @hex_preview %></pre>
-          </div>
+            </button>
+          </span>
         </div>
-        """
 
-      {:ok, :empty, _} ->
-        ~H"""
-        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
-          No body content
+        <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
+          Hex preview (first 256 bytes):
         </div>
-        """
+        <pre
+          id={"hex-preview-#{@body_id}"}
+          class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
+        ><%= @hex_preview %></pre>
+      </div>
+    </div>
+    """
+  end
 
-      {:error, :no_body} ->
-        ~H"""
-        <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
-          <span class="text-gray-500 dark:text-gray-400 italic">No body content</span>
-        </div>
-        """
+  # Render empty body
+  defp render_body_display(assigns, {:ok, :empty, _}, _body_type) do
+    ~H"""
+    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
+      No body content
+    </div>
+    """
+  end
 
-      {:error, reason} ->
-        assigns = assign(assigns, :error_reason, reason)
+  # Render no body error
+  defp render_body_display(assigns, {:error, :no_body}, _body_type) do
+    ~H"""
+    <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
+      <span class="text-gray-500 dark:text-gray-400 italic">No body content</span>
+    </div>
+    """
+  end
 
-        ~H"""
-        <div class="mt-1 text-xs text-red-600 dark:text-red-400">
-          <div class="font-semibold">Error loading body content</div>
-          <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            <%= cond do %>
-              <% @error_reason == :display_error -> %>
-                Internal display error. Check logs for details.
-              <% @error_reason == :file_not_found -> %>
-                Body file not found on disk.
-              <% is_atom(@error_reason) -> %>
-                Error: {Atom.to_string(@error_reason)}
-              <% true -> %>
-                Error: {inspect(@error_reason)}
-            <% end %>
-          </div>
-          <div class="text-xs text-gray-400 mt-1">
-            Record type: {Map.get(@record, :storage_type, "unknown")}
-          </div>
-        </div>
-        """
-    end
+  # Render other errors
+  defp render_body_display(assigns, {:error, reason}, _body_type) do
+    assigns = assign(assigns, :error_reason, reason)
+
+    ~H"""
+    <div class="mt-1 text-xs text-red-600 dark:text-red-400">
+      <div class="font-semibold">Error loading body content</div>
+      <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+        <%= cond do %>
+          <% @error_reason == :display_error -> %>
+            Internal display error. Check logs for details.
+          <% @error_reason == :file_not_found -> %>
+            Body file not found on disk.
+          <% is_atom(@error_reason) -> %>
+            Error: {Atom.to_string(@error_reason)}
+          <% true -> %>
+            Error: {inspect(@error_reason)}
+        <% end %>
+      </div>
+      <div class="text-xs text-gray-400 mt-1">
+        Record type: {Map.get(@record, :storage_type, "unknown")}
+      </div>
+    </div>
+    """
   end
 
   @doc """
@@ -1855,40 +1693,46 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_evaluation_time(_), do: "-"
 
   defp body_sizes_display(exchange) do
-    # Use flat fields directly from HttpExchange struct
-    request_body_size = Map.get(exchange, :request_body_size, 0)
-    request_is_truncated = Map.get(exchange, :request_is_truncated, false)
-    request_body_decompressed = Map.get(exchange, :request_body_decompressed, false)
-    response_body_size = Map.get(exchange, :response_body_size, 0)
-    response_is_truncated = Map.get(exchange, :response_is_truncated, false)
-    response_body_decompressed = Map.get(exchange, :response_body_decompressed, false)
-    status_code = Map.get(exchange, :status_code)
+    request_display = build_request_size_display(exchange)
+    response_display = build_response_size_display(exchange)
+    combine_size_displays(request_display, response_display)
+  end
 
-    request_display =
-      if request_body_size > 0 do
-        truncated = if request_is_truncated, do: " ✂️", else: ""
-        decompressed = if request_body_decompressed == true, do: " 🗜️", else: ""
-        "⬆️ #{format_file_size(request_body_size)}#{decompressed}#{truncated}"
-      else
-        nil
-      end
+  defp build_request_size_display(exchange) do
+    size = Map.get(exchange, :request_body_size, 0)
+    truncated = Map.get(exchange, :request_is_truncated, false)
+    decompressed = Map.get(exchange, :request_body_decompressed, false)
 
-    response_display =
-      if status_code && response_body_size > 0 do
-        truncated = if response_is_truncated, do: " ✂️", else: ""
-        decompressed = if response_body_decompressed == true, do: " 🗜️", else: ""
-        "⬇️ #{format_file_size(response_body_size)}#{decompressed}#{truncated}"
-      else
-        nil
-      end
-
-    case {request_display, response_display} do
-      {nil, nil} -> "-"
-      {req, nil} -> req
-      {nil, resp} -> resp
-      {req, resp} -> "#{req} #{resp}"
+    if size > 0 do
+      build_size_display("⬆️", size, truncated, decompressed)
+    else
+      nil
     end
   end
+
+  defp build_response_size_display(exchange) do
+    size = Map.get(exchange, :response_body_size, 0)
+    truncated = Map.get(exchange, :response_is_truncated, false)
+    decompressed = Map.get(exchange, :response_body_decompressed, false)
+    status_code = Map.get(exchange, :status_code)
+
+    if status_code && size > 0 do
+      build_size_display("⬇️", size, truncated, decompressed)
+    else
+      nil
+    end
+  end
+
+  defp build_size_display(prefix, size, truncated, decompressed) do
+    truncated_str = if truncated, do: " ✂️", else: ""
+    decompressed_str = if decompressed == true, do: " 🗜️", else: ""
+    "#{prefix} #{format_file_size(size)}#{decompressed_str}#{truncated_str}"
+  end
+
+  defp combine_size_displays(nil, nil), do: "-"
+  defp combine_size_displays(req, nil), do: req
+  defp combine_size_displays(nil, resp), do: resp
+  defp combine_size_displays(req, resp), do: "#{req} #{resp}"
 
   defp format_file_size(bytes) when is_integer(bytes) do
     cond do
@@ -1978,109 +1822,100 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   # Helper function to normalize exchange data structure
+  defp normalize_exchange_data(%{request: request, response: response, exchange: full_exchange}) do
+    %{
+      request: request,
+      response: response,
+      full_exchange: full_exchange,
+      has_full_details: has_body_fields_loaded?(full_exchange)
+    }
+  end
+
+  defp normalize_exchange_data(%{method: _, url: _} = full_exchange)
+       when is_map_key(full_exchange, :request_text_body) or
+              is_map_key(full_exchange, :request_binary_body) do
+    %{
+      request: build_request_from_full_exchange(full_exchange),
+      response: build_response_from_full_exchange(full_exchange),
+      full_exchange: full_exchange,
+      has_full_details: true
+    }
+  end
+
   defp normalize_exchange_data(exchange) do
-    case exchange do
-      # Format from LiveView with nested structure
-      %{request: request, response: response, exchange: full_exchange} ->
-        %{
-          request: request,
-          response: response,
-          full_exchange: full_exchange,
-          has_full_details: has_body_fields_loaded?(full_exchange)
-        }
+    %{
+      request: build_request_from_flat_exchange(exchange),
+      response: build_response_from_flat_exchange(exchange),
+      full_exchange: exchange,
+      has_full_details: true
+    }
+  end
 
-      # Direct HttpExchange struct - need to build request/response maps
-      # Check for either text_body OR binary_body field (not NotLoaded)
-      %{method: _, url: _} = full_exchange
-      when is_map_key(full_exchange, :request_text_body) or
-             is_map_key(full_exchange, :request_binary_body) ->
-        request = %{
-          id: full_exchange.id,
-          method: full_exchange.method,
-          url: full_exchange.url,
-          requested_at: full_exchange.requested_at,
-          client_ip: full_exchange.client_ip,
-          user_agent: full_exchange.user_agent,
-          headers: full_exchange.request_headers || %{},
-          query_params: full_exchange.query_params || %{},
-          body_size: full_exchange.request_body_size || 0,
-          storage_type: full_exchange.request_storage_type,
-          is_truncated: full_exchange.request_is_truncated || false,
-          proxy_user_name: get_proxy_user_name(full_exchange),
-          user: Map.get(full_exchange, :user)
-        }
+  defp build_request_from_full_exchange(ex) do
+    %{
+      id: ex.id,
+      method: ex.method,
+      url: ex.url,
+      requested_at: ex.requested_at,
+      client_ip: ex.client_ip,
+      user_agent: ex.user_agent,
+      headers: ex.request_headers || %{},
+      query_params: ex.query_params || %{},
+      body_size: ex.request_body_size || 0,
+      storage_type: ex.request_storage_type,
+      is_truncated: ex.request_is_truncated || false,
+      proxy_user_name: get_proxy_user_name(ex),
+      user: Map.get(ex, :user)
+    }
+  end
 
-        response =
-          if full_exchange.status_code do
-            %{
-              id: full_exchange.id,
-              status_code: full_exchange.status_code,
-              response_time_ms: full_exchange.response_time_ms,
-              responded_at: full_exchange.responded_at,
-              headers: full_exchange.response_headers || %{},
-              body_size: full_exchange.response_body_size || 0,
-              storage_type: full_exchange.response_storage_type,
-              is_truncated: full_exchange.response_is_truncated || false,
-              retry_count: full_exchange.retry_count || 0
-            }
-          else
-            nil
-          end
+  defp build_response_from_full_exchange(%{status_code: nil}), do: nil
 
-        %{
-          request: request,
-          response: response,
-          full_exchange: full_exchange,
-          has_full_details: true
-        }
+  defp build_response_from_full_exchange(ex) do
+    %{
+      id: ex.id,
+      status_code: ex.status_code,
+      response_time_ms: ex.response_time_ms,
+      responded_at: ex.responded_at,
+      headers: ex.response_headers || %{},
+      body_size: ex.response_body_size || 0,
+      storage_type: ex.response_storage_type,
+      is_truncated: ex.response_is_truncated || false,
+      retry_count: ex.retry_count || 0
+    }
+  end
 
-      # Minimal data without body fields - build minimal request/response from flat fields
-      _ ->
-        # Build minimal request from flat exchange fields (for broadcast messages)
-        # Use exchange.id directly, or generate one if missing
-        exchange_id = Map.get(exchange, :id) || Ecto.UUID.generate()
+  defp build_request_from_flat_exchange(ex) do
+    %{
+      id: Map.get(ex, :id) || Ecto.UUID.generate(),
+      method: Map.get(ex, :method, "GET"),
+      url: Map.get(ex, :url, ""),
+      requested_at: Map.get(ex, :requested_at),
+      client_ip: Map.get(ex, :client_ip),
+      user_agent: Map.get(ex, :user_agent),
+      headers: Map.get(ex, :request_headers, %{}),
+      query_params: Map.get(ex, :query_params, %{}),
+      body_size: Map.get(ex, :request_body_size, 0),
+      storage_type: Map.get(ex, :request_storage_type),
+      is_truncated: Map.get(ex, :request_is_truncated, false),
+      proxy_user_name: get_proxy_user_name(ex),
+      user: Map.get(ex, :user)
+    }
+  end
 
-        request = %{
-          id: exchange_id,
-          method: Map.get(exchange, :method, "GET"),
-          url: Map.get(exchange, :url, ""),
-          requested_at: Map.get(exchange, :requested_at),
-          client_ip: Map.get(exchange, :client_ip),
-          user_agent: Map.get(exchange, :user_agent),
-          headers: Map.get(exchange, :request_headers, %{}),
-          query_params: Map.get(exchange, :query_params, %{}),
-          body_size: Map.get(exchange, :request_body_size, 0),
-          storage_type: Map.get(exchange, :request_storage_type),
-          is_truncated: Map.get(exchange, :request_is_truncated, false),
-          proxy_user_name: get_proxy_user_name(exchange),
-          user: Map.get(exchange, :user)
-        }
-
-        # Build minimal response if status_code exists
-        response =
-          if Map.get(exchange, :status_code) do
-            %{
-              id: Map.get(exchange, :id),
-              status_code: Map.get(exchange, :status_code),
-              response_time_ms: Map.get(exchange, :response_time_ms),
-              responded_at: Map.get(exchange, :responded_at),
-              headers: Map.get(exchange, :response_headers, %{}),
-              body_size: Map.get(exchange, :response_body_size, 0),
-              storage_type: Map.get(exchange, :response_storage_type),
-              is_truncated: Map.get(exchange, :response_is_truncated, false),
-              retry_count: Map.get(exchange, :retry_count, 0)
-            }
-          else
-            nil
-          end
-
-        %{
-          request: request,
-          response: response,
-          full_exchange: exchange,
-          # Broadcast messages have all essential fields
-          has_full_details: true
-        }
+  defp build_response_from_flat_exchange(ex) do
+    if Map.get(ex, :status_code) do
+      %{
+        id: Map.get(ex, :id),
+        status_code: Map.get(ex, :status_code),
+        response_time_ms: Map.get(ex, :response_time_ms),
+        responded_at: Map.get(ex, :responded_at),
+        headers: Map.get(ex, :response_headers, %{}),
+        body_size: Map.get(ex, :response_body_size, 0),
+        storage_type: Map.get(ex, :response_storage_type),
+        is_truncated: Map.get(ex, :response_is_truncated, false),
+        retry_count: Map.get(ex, :retry_count, 0)
+      }
     end
   end
 
@@ -3696,4 +3531,119 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp badge_icon(:failure), do: "hero-x-circle"
   defp badge_icon(:error), do: "hero-exclamation-circle"
   defp badge_icon(_), do: "hero-question-mark-circle"
+
+  # Helper functions for body_display/1 refactoring
+
+  # Determines record type from explicit body_type or struct/map inspection
+  defp determine_body_record_type(_record, body_type) when is_binary(body_type), do: body_type
+
+  defp determine_body_record_type(record, _body_type) when is_struct(record) do
+    case record.__struct__ do
+      ReactiveProxy.Proxy.ProxyRequest -> "probe"
+      ReactiveProxy.Proxy.ProxyResponse -> "response"
+      ReactiveProxy.Proxy.HttpExchange -> "unknown"
+      _ -> "unknown"
+    end
+  end
+
+  defp determine_body_record_type(record, _body_type) when is_map(record) do
+    has_request =
+      Map.has_key?(record, :request_text_body) or Map.has_key?(record, :request_binary_body)
+
+    has_response =
+      Map.has_key?(record, :response_text_body) or Map.has_key?(record, :response_binary_body)
+
+    cond do
+      has_request and not has_response -> "probe"
+      has_response and not has_request -> "response"
+      Map.has_key?(record, :text_body) -> "response"
+      true -> "unknown"
+    end
+  end
+
+  defp determine_body_record_type(_record, _body_type), do: "unknown"
+
+  # Determines actual body type from explicit param, record fields, or falls back to record_type
+  defp determine_body_actual_type(_record, body_type, _record_type) when is_binary(body_type),
+    do: body_type
+
+  defp determine_body_actual_type(record, _body_type, record_type) do
+    has_response_body =
+      Map.get(record, :response_text_body) || Map.get(record, :response_binary_body)
+
+    has_request_body =
+      Map.get(record, :request_text_body) || Map.get(record, :request_binary_body)
+
+    has_legacy_body = Map.get(record, :text_body) || Map.get(record, :binary_body)
+
+    cond do
+      has_response_body && !has_legacy_body -> "response"
+      has_request_body && !has_legacy_body -> "probe"
+      true -> record_type
+    end
+  end
+
+  # Gets appropriate field name based on body type
+  defp body_field_name("probe", :storage_type), do: :request_storage_type
+  defp body_field_name("response", :storage_type), do: :response_storage_type
+  defp body_field_name(_, :storage_type), do: :storage_type
+
+  defp body_field_name("probe", :body_size), do: :request_body_size
+  defp body_field_name("response", :body_size), do: :response_body_size
+  defp body_field_name(_, :body_size), do: :body_size
+
+  defp body_field_name("probe", :is_truncated), do: :request_is_truncated
+  defp body_field_name("response", :is_truncated), do: :response_is_truncated
+  defp body_field_name(_, :is_truncated), do: :is_truncated
+
+  defp body_field_name("probe", :body_decompressed), do: :request_body_decompressed
+  defp body_field_name("response", :body_decompressed), do: :response_body_decompressed
+  defp body_field_name(_, :body_decompressed), do: :body_decompressed
+
+  defp body_field_name("probe", :content_type), do: :request_content_type
+  defp body_field_name("response", :content_type), do: :response_content_type
+  defp body_field_name(_, :content_type), do: :content_type
+
+  # Analyzes text content and returns {is_json, is_xml, is_html, has_nested}
+  defp analyze_text_content(content, content_type) do
+    is_json = json_content?(content_type, content)
+    is_xml = XmlFormatter.xml_content?(content_type, content)
+    is_html = HtmlFormatter.html_content?(content_type, content)
+
+    has_nested =
+      if is_json do
+        case Jason.decode(content) do
+          {:ok, json} -> JsonFormatter.has_nested_json?(json)
+          _ -> false
+        end
+      else
+        false
+      end
+
+    {is_json, is_xml, is_html, has_nested}
+  end
+
+  # Prettifies content based on detected type
+  defp prettify_text_content(content, true, _is_xml, _is_html) do
+    case JsonFormatter.prettify_json(content) do
+      {:ok, prettified} -> {prettified, true}
+      :error -> {content, false}
+    end
+  end
+
+  defp prettify_text_content(content, _is_json, true, _is_html) do
+    case XmlFormatter.prettify_xml(content) do
+      {:ok, prettified} -> {prettified, true}
+      :error -> {content, false}
+    end
+  end
+
+  defp prettify_text_content(content, _is_json, _is_xml, true) do
+    case HtmlFormatter.prettify_html(content) do
+      {:ok, prettified} -> {prettified, true}
+      :error -> {content, false}
+    end
+  end
+
+  defp prettify_text_content(content, _is_json, _is_xml, _is_html), do: {content, false}
 end

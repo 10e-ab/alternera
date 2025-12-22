@@ -65,117 +65,149 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     response_callback = Keyword.get(opts, :response_callback)
 
     Logger.debug(
-      "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}, streaming: #{inspect(response_callback != nil)}"
+      "MintHttp1Pool.request starting - pool: #{inspect(pool)}, #{scheme}://#{host}:#{port}#{path}"
     )
+
+    request_context = %{
+      scheme: scheme,
+      host: host,
+      port: port,
+      path: path,
+      method: method,
+      headers: headers,
+      body: body,
+      receive_timeout: receive_timeout,
+      conn_max_idle_time: conn_max_idle_time,
+      tenant_id: tenant_id,
+      response_callback: response_callback,
+      opts: opts
+    }
 
     NimblePool.checkout!(
       pool,
       :checkout,
-      fn {pid, _ref}, {state_type, conn, idle_time} ->
-        Logger.debug(
-          "Checked out connection - state: #{state_type}, idle: #{idle_time}ms, caller: #{inspect(pid)}"
-        )
-
-        start_time = System.monotonic_time(:millisecond)
-
-        # Connect if needed
-        {conn, connect_error} =
-          ensure_connected(conn, scheme, host, port, conn_max_idle_time, tenant_id, opts)
-
-        Logger.debug("Connection ready: #{inspect(conn != nil)}")
-
-        # Check if connection failed
-        if conn == nil do
-          # Connection failed (e.g., SSL verification error)
-          Logger.error("Failed to establish connection to #{scheme}://#{host}:#{port}")
-
-          error_reason =
-            if connect_error, do: {:connection_failed, connect_error}, else: :connection_failed
-
-          {{:error, %Mint.TransportError{reason: error_reason}}, :closed}
-        else
-          # Ensure the connection is owned by the calling process
-          conn =
-            if conn && conn.mint do
-              case Mint.HTTP1.controlling_process(conn.mint, pid) do
-                {:ok, mint} ->
-                  Logger.debug("Transferred connection to caller process #{inspect(pid)}")
-                  %{conn | mint: mint}
-
-                {:error, reason} ->
-                  Logger.error("Failed to transfer connection: #{inspect(reason)}")
-                  # Connection is dead, reconnect
-                  if conn.mint, do: Mint.HTTP1.close(conn.mint)
-
-                  {new_conn, _error} =
-                    connect(scheme, host, port, conn_max_idle_time, tenant_id, opts)
-
-                  new_conn
-              end
-            else
-              conn
-            end
-
-          # Make the request
-          case make_request(conn, path, method, headers, body, receive_timeout, response_callback) do
-            {:ok, response, conn} ->
-              duration = System.monotonic_time(:millisecond) - start_time
-              Logger.debug("HTTP/1.1 request completed in #{duration}ms")
-
-              # Add protocol information to response
-              protocol = detect_protocol(conn)
-              response = add_protocol_metadata(response, protocol, host)
-
-              # Transfer connection back to pool process
-              parent = self()
-
-              conn =
-                case Mint.HTTP1.controlling_process(conn.mint, parent) do
-                  {:ok, mint} ->
-                    %{conn | mint: mint}
-
-                  {:error, _} ->
-                    # Connection is dead
-                    nil
-                end
-
-              # Return response and connection state
-              if conn && Mint.HTTP1.open?(conn.mint) do
-                {{:ok, response}, {:ok, conn}}
-              else
-                {{:ok, response}, :closed}
-              end
-
-            {:error, reason, conn} ->
-              duration = System.monotonic_time(:millisecond) - start_time
-              Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
-
-              # Transfer connection back if it's still alive
-              conn =
-                if conn && conn.mint do
-                  parent = self()
-
-                  case Mint.HTTP1.controlling_process(conn.mint, parent) do
-                    {:ok, mint} ->
-                      %{conn | mint: mint}
-
-                    {:error, _} ->
-                      nil
-                  end
-                else
-                  conn
-                end
-
-              if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
-                {{:error, reason}, {:ok, conn}}
-              else
-                {{:error, reason}, :closed}
-              end
-          end
-        end
+      fn {pid, _ref}, {_state_type, conn, _idle_time} ->
+        execute_pooled_request(conn, pid, request_context)
       end,
       pool_timeout
     )
+  end
+
+  defp execute_pooled_request(conn, pid, ctx) do
+    start_time = System.monotonic_time(:millisecond)
+
+    {conn, connect_error} =
+      ensure_connected(
+        conn,
+        ctx.scheme,
+        ctx.host,
+        ctx.port,
+        ctx.conn_max_idle_time,
+        ctx.tenant_id,
+        ctx.opts
+      )
+
+    if conn == nil do
+      handle_connection_failure(ctx.scheme, ctx.host, ctx.port, connect_error)
+    else
+      conn = transfer_to_caller(conn, pid, ctx)
+      execute_and_handle_result(conn, ctx, start_time)
+    end
+  end
+
+  defp handle_connection_failure(scheme, host, port, connect_error) do
+    Logger.error("Failed to establish connection to #{scheme}://#{host}:#{port}")
+
+    error_reason =
+      if connect_error, do: {:connection_failed, connect_error}, else: :connection_failed
+
+    {{:error, %Mint.TransportError{reason: error_reason}}, :closed}
+  end
+
+  defp transfer_to_caller(conn, pid, ctx) do
+    if conn && conn.mint do
+      case Mint.HTTP1.controlling_process(conn.mint, pid) do
+        {:ok, mint} ->
+          %{conn | mint: mint}
+
+        {:error, reason} ->
+          Logger.error("Failed to transfer connection: #{inspect(reason)}")
+          if conn.mint, do: Mint.HTTP1.close(conn.mint)
+
+          {new_conn, _error} =
+            connect(
+              ctx.scheme,
+              ctx.host,
+              ctx.port,
+              ctx.conn_max_idle_time,
+              ctx.tenant_id,
+              ctx.opts
+            )
+
+          new_conn
+      end
+    else
+      conn
+    end
+  end
+
+  defp execute_and_handle_result(conn, ctx, start_time) do
+    case make_request(
+           conn,
+           ctx.path,
+           ctx.method,
+           ctx.headers,
+           ctx.body,
+           ctx.receive_timeout,
+           ctx.response_callback
+         ) do
+      {:ok, response, conn} ->
+        handle_successful_request(response, conn, ctx.host, start_time)
+
+      {:error, reason, conn} ->
+        handle_failed_request(reason, conn, start_time)
+    end
+  end
+
+  defp handle_successful_request(response, conn, host, start_time) do
+    duration = System.monotonic_time(:millisecond) - start_time
+    Logger.debug("HTTP/1.1 request completed in #{duration}ms")
+
+    protocol = detect_protocol(conn)
+    response = add_protocol_metadata(response, protocol, host)
+    conn = transfer_to_pool(conn)
+
+    if conn && Mint.HTTP1.open?(conn.mint) do
+      {{:ok, response}, {:ok, conn}}
+    else
+      {{:ok, response}, :closed}
+    end
+  end
+
+  defp handle_failed_request(reason, conn, start_time) do
+    duration = System.monotonic_time(:millisecond) - start_time
+    Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
+
+    conn = transfer_to_pool(conn)
+
+    if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
+      {{:error, reason}, {:ok, conn}}
+    else
+      {{:error, reason}, :closed}
+    end
+  end
+
+  defp transfer_to_pool(conn) do
+    if conn && conn.mint do
+      parent = self()
+
+      case Mint.HTTP1.controlling_process(conn.mint, parent) do
+        {:ok, mint} -> %{conn | mint: mint}
+        {:error, _} -> nil
+      end
+    else
+      conn
+    end
   end
 
   # NimblePool callbacks
@@ -200,58 +232,68 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   @impl NimblePool
   def handle_checkout(:checkout, {pid, _} = _from, conn, pool_state) do
-    # Calculate idle time for monitoring
-    idle_time =
-      if conn && conn.last_checkin, do: System.monotonic_time() - conn.last_checkin, else: 0
+    idle_time = calculate_idle_time(conn)
+    do_handle_checkout(conn, pid, idle_time, pool_state)
+  end
 
-    # Check if connection is still fresh (no mint connection yet)
-    if conn == nil || conn.mint == nil do
-      # Fresh connection, no validation needed
-      {:ok, {:fresh, nil, idle_time}, conn, pool_state}
-    else
-      # Validate connection is still usable before reusing
-      idle_time_ms = System.convert_time_unit(idle_time, :native, :millisecond)
-      max_idle_time_ms = conn.max_idle_time || 10_000
+  defp calculate_idle_time(nil), do: 0
+  defp calculate_idle_time(%{last_checkin: nil}), do: 0
 
-      cond do
-        # Connection exceeded max idle time
-        idle_time_ms > max_idle_time_ms ->
-          Logger.debug(
-            "Connection exceeded max idle time (#{idle_time_ms}ms > #{max_idle_time_ms}ms), removing"
-          )
+  defp calculate_idle_time(%{last_checkin: last_checkin}),
+    do: System.monotonic_time() - last_checkin
 
-          Mint.HTTP1.close(conn.mint)
-          {:remove, :closed, pool_state}
+  defp do_handle_checkout(nil, _pid, idle_time, pool_state) do
+    {:ok, {:fresh, nil, idle_time}, nil, pool_state}
+  end
 
-        # Connection is not open
-        not Mint.HTTP1.open?(conn.mint) ->
-          Logger.debug("Connection is not open, removing")
-          {:remove, :closed, pool_state}
+  defp do_handle_checkout(%{mint: nil} = conn, _pid, idle_time, pool_state) do
+    {:ok, {:fresh, nil, idle_time}, conn, pool_state}
+  end
 
-        # Try to validate by setting mode and transferring
-        true ->
-          # Try to set to passive mode to validate connection
-          case Mint.HTTP1.set_mode(conn.mint, :passive) do
-            {:ok, mint} ->
-              # Connection is valid, try to transfer to caller
-              case Mint.HTTP1.controlling_process(mint, pid) do
-                {:ok, mint} ->
-                  conn = %{conn | mint: mint}
-                  {:ok, {:reuse, conn, idle_time}, conn, pool_state}
+  defp do_handle_checkout(conn, pid, idle_time, pool_state) do
+    idle_time_ms = System.convert_time_unit(idle_time, :native, :millisecond)
+    max_idle_time_ms = conn.max_idle_time || 10_000
 
-                {:error, reason} ->
-                  Logger.debug("Failed to transfer connection: #{inspect(reason)}, removing")
-                  Mint.HTTP1.close(mint)
-                  {:remove, :closed, pool_state}
-              end
+    cond do
+      idle_time_ms > max_idle_time_ms ->
+        Logger.debug(
+          "Connection exceeded max idle time (#{idle_time_ms}ms > #{max_idle_time_ms}ms), removing"
+        )
 
-            {:error, reason} ->
-              Logger.debug("Connection failed mode validation: #{inspect(reason)}, removing")
+        Mint.HTTP1.close(conn.mint)
+        {:remove, :closed, pool_state}
 
-              Mint.HTTP1.close(conn.mint)
-              {:remove, :closed, pool_state}
-          end
-      end
+      not Mint.HTTP1.open?(conn.mint) ->
+        Logger.debug("Connection is not open, removing")
+        {:remove, :closed, pool_state}
+
+      true ->
+        validate_and_transfer_connection(conn, pid, idle_time, pool_state)
+    end
+  end
+
+  defp validate_and_transfer_connection(conn, pid, idle_time, pool_state) do
+    case Mint.HTTP1.set_mode(conn.mint, :passive) do
+      {:ok, mint} ->
+        transfer_connection_to_caller(conn, mint, pid, idle_time, pool_state)
+
+      {:error, reason} ->
+        Logger.debug("Connection failed mode validation: #{inspect(reason)}, removing")
+        Mint.HTTP1.close(conn.mint)
+        {:remove, :closed, pool_state}
+    end
+  end
+
+  defp transfer_connection_to_caller(conn, mint, pid, idle_time, pool_state) do
+    case Mint.HTTP1.controlling_process(mint, pid) do
+      {:ok, mint} ->
+        conn = %{conn | mint: mint}
+        {:ok, {:reuse, conn, idle_time}, conn, pool_state}
+
+      {:error, reason} ->
+        Logger.debug("Failed to transfer connection: #{inspect(reason)}, removing")
+        Mint.HTTP1.close(mint)
+        {:remove, :closed, pool_state}
     end
   end
 
@@ -444,127 +486,88 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   defp make_request(conn, path, method, headers, body, timeout, response_callback) do
-    mint = conn.mint
     method = normalize_method(method)
 
     Logger.debug(
       "Making request: #{method} #{path}, response streaming: #{inspect(response_callback != nil)}"
     )
 
-    # Check if body is a function (streaming) or regular body
-    case body do
-      stream_fn when is_function(stream_fn, 0) ->
-        Logger.debug("Handling streaming request body")
-        make_streaming_request(conn, path, method, headers, stream_fn, timeout, response_callback)
+    do_make_request(conn, path, method, headers, body, timeout, response_callback)
+  end
 
-      regular_body ->
-        # Stay in passive mode and use recv
-        case Mint.HTTP1.request(mint, method, path, headers, regular_body) do
-          {:ok, mint, request_ref} ->
-            Logger.debug("Request sent, waiting for response...")
+  defp do_make_request(conn, path, method, headers, stream_fn, timeout, response_callback)
+       when is_function(stream_fn, 0) do
+    Logger.debug("Handling streaming request body")
+    make_streaming_request(conn, path, method, headers, stream_fn, timeout, response_callback)
+  end
 
-            # If we have a response callback, stream the response
-            # Otherwise buffer it
-            if response_callback do
-              case receive_streaming_responses(mint, request_ref, timeout, response_callback) do
-                {:ok, mint, response_summary} ->
-                  Logger.debug("Streaming response complete")
-                  {:ok, response_summary, %{conn | mint: mint}}
+  defp do_make_request(conn, path, method, headers, body, timeout, response_callback) do
+    case Mint.HTTP1.request(conn.mint, method, path, headers, body) do
+      {:ok, mint, request_ref} ->
+        Logger.debug("Request sent, waiting for response...")
+        handle_response_reception(conn, mint, request_ref, timeout, response_callback)
 
-                {:error, mint, reason} ->
-                  Logger.error("Failed to stream responses: #{inspect(reason)}")
-                  {:error, reason, %{conn | mint: mint}}
+      {:error, mint, reason} ->
+        Logger.error("Failed to send request: #{inspect(reason)}")
+        {:error, reason, %{conn | mint: mint}}
+    end
+  end
 
-                {:error, reason} ->
-                  Logger.error("Streaming response error: #{inspect(reason)}")
-                  {:error, reason, conn}
-              end
-            else
-              case receive_responses(mint, request_ref, timeout, []) do
-                {:ok, mint, responses} ->
-                  Logger.debug("Got #{length(responses)} response parts")
-                  # Process responses into a single response structure
-                  response = process_responses(responses)
-                  {:ok, response, %{conn | mint: mint}}
+  defp handle_response_reception(conn, mint, request_ref, timeout, nil) do
+    case receive_responses(mint, request_ref, timeout, []) do
+      {:ok, mint, responses} ->
+        Logger.debug("Got #{length(responses)} response parts")
+        response = process_responses(responses)
+        {:ok, response, %{conn | mint: mint}}
 
-                {:error, mint, reason} ->
-                  Logger.error("Failed to receive responses: #{inspect(reason)}")
-                  {:error, reason, %{conn | mint: mint}}
+      {:error, mint, reason} ->
+        Logger.error("Failed to receive responses: #{inspect(reason)}")
+        {:error, reason, %{conn | mint: mint}}
 
-                {:error, reason} ->
-                  Logger.error("Response error: #{inspect(reason)}")
-                  {:error, reason, conn}
-              end
-            end
+      {:error, reason} ->
+        Logger.error("Response error: #{inspect(reason)}")
+        {:error, reason, conn}
+    end
+  end
 
-          {:error, mint, reason} ->
-            Logger.error("Failed to send request: #{inspect(reason)}")
-            {:error, reason, %{conn | mint: mint}}
-        end
+  defp handle_response_reception(conn, mint, request_ref, timeout, response_callback) do
+    case receive_streaming_responses(mint, request_ref, timeout, response_callback) do
+      {:ok, mint, response_summary} ->
+        Logger.debug("Streaming response complete")
+        {:ok, response_summary, %{conn | mint: mint}}
+
+      {:error, mint, reason} ->
+        Logger.error("Failed to stream responses: #{inspect(reason)}")
+        {:error, reason, %{conn | mint: mint}}
+
+      {:error, reason} ->
+        Logger.error("Streaming response error: #{inspect(reason)}")
+        {:error, reason, conn}
     end
   end
 
   # Handle streaming request bodies
-  defp make_streaming_request(
-         conn,
-         path,
-         method,
-         headers,
-         stream_fn,
-         timeout,
-         response_callback
-       ) do
-    mint = conn.mint
-
+  defp make_streaming_request(conn, path, method, headers, stream_fn, timeout, response_callback) do
     Logger.info("Starting streaming request: #{method} #{path}")
 
-    # Start request with :stream as body
-    case Mint.HTTP1.request(mint, method, path, headers, :stream) do
+    case Mint.HTTP1.request(conn.mint, method, path, headers, :stream) do
       {:ok, mint, request_ref} ->
-        # Stream the body chunks
-        case stream_body_chunks(mint, request_ref, stream_fn) do
-          {:ok, mint} ->
-            Logger.debug("Body streaming complete, waiting for response...")
-
-            # Now receive the response (streaming or buffered)
-            if response_callback do
-              case receive_streaming_responses(mint, request_ref, timeout, response_callback) do
-                {:ok, mint, response_summary} ->
-                  Logger.debug("Streaming response complete")
-                  {:ok, response_summary, %{conn | mint: mint}}
-
-                {:error, mint, reason} ->
-                  Logger.error("Failed to stream responses after request: #{inspect(reason)}")
-                  {:error, reason, %{conn | mint: mint}}
-
-                {:error, reason} ->
-                  Logger.error("Streaming response error after request: #{inspect(reason)}")
-                  {:error, reason, conn}
-              end
-            else
-              case receive_responses(mint, request_ref, timeout, []) do
-                {:ok, mint, responses} ->
-                  Logger.debug("Got #{length(responses)} response parts")
-                  response = process_responses(responses)
-                  {:ok, response, %{conn | mint: mint}}
-
-                {:error, mint, reason} ->
-                  Logger.error("Failed to receive responses after streaming: #{inspect(reason)}")
-                  {:error, reason, %{conn | mint: mint}}
-
-                {:error, reason} ->
-                  Logger.error("Response error after streaming: #{inspect(reason)}")
-                  {:error, reason, conn}
-              end
-            end
-
-          {:error, mint, reason} ->
-            Logger.error("Failed to stream body: #{inspect(reason)}")
-            {:error, reason, %{conn | mint: mint}}
-        end
+        handle_streaming_body(conn, mint, request_ref, stream_fn, timeout, response_callback)
 
       {:error, mint, reason} ->
         Logger.error("Failed to start streaming request: #{inspect(reason)}")
+        {:error, reason, %{conn | mint: mint}}
+    end
+  end
+
+  defp handle_streaming_body(conn, mint, request_ref, stream_fn, timeout, response_callback) do
+    case stream_body_chunks(mint, request_ref, stream_fn) do
+      {:ok, mint} ->
+        Logger.debug("Body streaming complete, waiting for response...")
+        handle_response_reception(conn, mint, request_ref, timeout, response_callback)
+
+      {:error, mint, reason} ->
+        Logger.error("Failed to stream body: #{inspect(reason)}")
         {:error, reason, %{conn | mint: mint}}
     end
   end
@@ -661,84 +664,84 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   defp receive_streaming_loop(mint, ref, deadline, callback, state) do
-    now = System.monotonic_time(:millisecond)
-    remaining = max(0, deadline - now)
+    remaining = max(0, deadline - System.monotonic_time(:millisecond))
 
     if remaining == 0 do
       Logger.warning("Response streaming timeout")
       {:error, mint, :timeout}
     else
-      case Mint.HTTP1.recv(mint, 0, remaining) do
-        {:ok, mint, responses} ->
-          # Filter responses for our request ref
-          ref_responses =
-            Enum.filter(responses, fn
-              {_type, ^ref, _data} -> true
-              {_type, ^ref} -> true
-              _ -> false
-            end)
-
-          # Process each response part
-          {new_state, continue?} =
-            Enum.reduce(ref_responses, {state, true}, fn response, {acc, cont} ->
-              case response do
-                {:status, _ref, status} when status >= 200 ->
-                  # Store final status (skip 1xx informational)
-                  {%{acc | status: status}, cont}
-
-                {:status, _ref, _status} ->
-                  # Ignore 1xx informational status codes
-                  {acc, cont}
-
-                {:headers, _ref, headers} ->
-                  # Store headers and notify callback
-                  new_state = %{acc | headers: acc.headers ++ headers}
-                  callback.({:headers, headers})
-                  {new_state, cont}
-
-                {:data, _ref, data} ->
-                  # Stream data chunk via callback
-                  callback.({:data, data})
-                  {%{acc | bytes_received: acc.bytes_received + byte_size(data)}, cont}
-
-                {:done, _ref} ->
-                  # Response complete
-                  {acc, false}
-
-                _ ->
-                  {acc, cont}
-              end
-            end)
-
-          if continue? do
-            # Continue receiving
-            receive_streaming_loop(mint, ref, deadline, callback, new_state)
-          else
-            # Done - return summary without body
-            Logger.debug(
-              "Streaming response complete, #{new_state.bytes_received} bytes received"
-            )
-
-            response_summary = %{
-              status: new_state.status,
-              headers: new_state.headers,
-              # No body - streamed via callback
-              body: "",
-              bytes_received: new_state.bytes_received
-            }
-
-            {:ok, mint, response_summary}
-          end
-
-        {:error, mint, %Mint.TransportError{reason: :timeout}, _responses} ->
-          Logger.error("Response streaming transport timeout")
-          {:error, mint, %Mint.TransportError{reason: :timeout}}
-
-        {:error, mint, reason, _responses} ->
-          Logger.error("Response streaming error: #{inspect(reason)}")
-          {:error, mint, reason}
-      end
+      do_receive_streaming(mint, ref, deadline, callback, state, remaining)
     end
+  end
+
+  defp do_receive_streaming(mint, ref, deadline, callback, state, remaining) do
+    case Mint.HTTP1.recv(mint, 0, remaining) do
+      {:ok, mint, responses} ->
+        ref_responses = filter_responses_for_ref(responses, ref)
+        {new_state, continue?} = process_streaming_responses(ref_responses, state, callback)
+        handle_streaming_continuation(mint, ref, deadline, callback, new_state, continue?)
+
+      {:error, mint, %Mint.TransportError{reason: :timeout}, _responses} ->
+        Logger.error("Response streaming transport timeout")
+        {:error, mint, %Mint.TransportError{reason: :timeout}}
+
+      {:error, mint, reason, _responses} ->
+        Logger.error("Response streaming error: #{inspect(reason)}")
+        {:error, mint, reason}
+    end
+  end
+
+  defp filter_responses_for_ref(responses, ref) do
+    Enum.filter(responses, fn
+      {_type, ^ref, _data} -> true
+      {_type, ^ref} -> true
+      _ -> false
+    end)
+  end
+
+  defp process_streaming_responses(responses, state, callback) do
+    Enum.reduce(responses, {state, true}, fn response, {acc, cont} ->
+      process_single_streaming_response(response, acc, cont, callback)
+    end)
+  end
+
+  defp process_single_streaming_response({:status, _ref, status}, acc, cont, _callback)
+       when status >= 200 do
+    {%{acc | status: status}, cont}
+  end
+
+  defp process_single_streaming_response({:status, _ref, _status}, acc, cont, _callback),
+    do: {acc, cont}
+
+  defp process_single_streaming_response({:headers, _ref, headers}, acc, cont, callback) do
+    new_state = %{acc | headers: acc.headers ++ headers}
+    callback.({:headers, headers})
+    {new_state, cont}
+  end
+
+  defp process_single_streaming_response({:data, _ref, data}, acc, cont, callback) do
+    callback.({:data, data})
+    {%{acc | bytes_received: acc.bytes_received + byte_size(data)}, cont}
+  end
+
+  defp process_single_streaming_response({:done, _ref}, acc, _cont, _callback), do: {acc, false}
+  defp process_single_streaming_response(_, acc, cont, _callback), do: {acc, cont}
+
+  defp handle_streaming_continuation(mint, ref, deadline, callback, state, true) do
+    receive_streaming_loop(mint, ref, deadline, callback, state)
+  end
+
+  defp handle_streaming_continuation(mint, _ref, _deadline, _callback, state, false) do
+    Logger.debug("Streaming response complete, #{state.bytes_received} bytes received")
+
+    response_summary = %{
+      status: state.status,
+      headers: state.headers,
+      body: "",
+      bytes_received: state.bytes_received
+    }
+
+    {:ok, mint, response_summary}
   end
 
   defp process_responses(responses) do

@@ -147,45 +147,50 @@ defmodule ReactiveProxyWeb.UserShowLive do
   def handle_event("toggle_membership_disabled", %{"membership_id" => membership_id}, socket) do
     current_user = socket.assigns.current_user
 
-    # Only super admins can disable/enable memberships
     if current_user.is_super_admin do
-      # Find the membership
       membership = Enum.find(socket.assigns.tenant_memberships, &(&1.id == membership_id))
-
-      if membership do
-        case Ash.update(membership, %{disabled: !membership.disabled},
-               action: :update,
-               authorize?: false
-             ) do
-          {:ok, _updated_membership} ->
-            # Reload user with updated memberships
-            case load_user(socket.assigns.user.id) do
-              {:ok, updated_user} ->
-                action = if membership.disabled, do: "enabled", else: "disabled"
-
-                socket =
-                  socket
-                  |> assign(:user, updated_user)
-                  |> assign(:tenant_memberships, updated_user.tenant_memberships || [])
-                  |> notify_success("Membership #{action} successfully")
-
-                {:noreply, socket}
-
-              {:error, _} ->
-                {:noreply, notify_error(socket, "Failed to reload user data")}
-            end
-
-          {:error, error} ->
-            require Logger
-            Logger.error("Failed to toggle membership status: #{inspect(error)}")
-            {:noreply, notify_error(socket, "Failed to update membership status")}
-        end
-      else
-        {:noreply, notify_error(socket, "Membership not found")}
-      end
+      toggle_membership_status(socket, membership)
     else
       {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
     end
+  end
+
+  defp toggle_membership_status(socket, nil) do
+    {:noreply, notify_error(socket, "Membership not found")}
+  end
+
+  defp toggle_membership_status(socket, membership) do
+    case Ash.update(membership, %{disabled: !membership.disabled},
+           action: :update,
+           authorize?: false
+         ) do
+      {:ok, _updated} -> reload_user_after_toggle(socket, membership)
+      {:error, error} -> handle_toggle_error(socket, error)
+    end
+  end
+
+  defp reload_user_after_toggle(socket, membership) do
+    case load_user(socket.assigns.user.id) do
+      {:ok, updated_user} ->
+        action = if membership.disabled, do: "enabled", else: "disabled"
+
+        socket =
+          socket
+          |> assign(:user, updated_user)
+          |> assign(:tenant_memberships, updated_user.tenant_memberships || [])
+          |> notify_success("Membership #{action} successfully")
+
+        {:noreply, socket}
+
+      {:error, _} ->
+        {:noreply, notify_error(socket, "Failed to reload user data")}
+    end
+  end
+
+  defp handle_toggle_error(socket, error) do
+    require Logger
+    Logger.error("Failed to toggle membership status: #{inspect(error)}")
+    {:noreply, notify_error(socket, "Failed to update membership status")}
   end
 
   # Private functions

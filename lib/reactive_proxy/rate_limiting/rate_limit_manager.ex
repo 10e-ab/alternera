@@ -20,6 +20,21 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @table_name :rate_limit_counters
   @mode_table :rate_limit_modes
 
+  @threshold_fields %{
+    {:http, :second} => :rate_limit_http_per_second,
+    {:http, :minute} => :rate_limit_http_per_minute,
+    {:http, :hour} => :rate_limit_http_per_hour,
+    {:http, :day} => :rate_limit_http_per_day,
+    {:http, :week} => :rate_limit_http_per_week,
+    {:http, :month} => :rate_limit_http_per_month,
+    {:websocket, :second} => :rate_limit_websocket_per_second,
+    {:websocket, :minute} => :rate_limit_websocket_per_minute,
+    {:websocket, :hour} => :rate_limit_websocket_per_hour,
+    {:websocket, :day} => :rate_limit_websocket_per_day,
+    {:websocket, :week} => :rate_limit_websocket_per_week,
+    {:websocket, :month} => :rate_limit_websocket_per_month
+  }
+
   # Client API
 
   def start_link(opts \\ []) do
@@ -238,22 +253,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   end
 
   defp get_threshold(tenant_id, traffic_type, window) do
-    # Load from Settings module (will be implemented in T021)
-    # For now, return nil (no limit)
-    case {traffic_type, window} do
-      {:http, :second} -> fetch_tenant_limit(tenant_id, :rate_limit_http_per_second)
-      {:http, :minute} -> fetch_tenant_limit(tenant_id, :rate_limit_http_per_minute)
-      {:http, :hour} -> fetch_tenant_limit(tenant_id, :rate_limit_http_per_hour)
-      {:http, :day} -> fetch_tenant_limit(tenant_id, :rate_limit_http_per_day)
-      {:http, :week} -> fetch_tenant_limit(tenant_id, :rate_limit_http_per_week)
-      {:http, :month} -> fetch_tenant_limit(tenant_id, :rate_limit_http_per_month)
-      {:websocket, :second} -> fetch_tenant_limit(tenant_id, :rate_limit_websocket_per_second)
-      {:websocket, :minute} -> fetch_tenant_limit(tenant_id, :rate_limit_websocket_per_minute)
-      {:websocket, :hour} -> fetch_tenant_limit(tenant_id, :rate_limit_websocket_per_hour)
-      {:websocket, :day} -> fetch_tenant_limit(tenant_id, :rate_limit_websocket_per_day)
-      {:websocket, :week} -> fetch_tenant_limit(tenant_id, :rate_limit_websocket_per_week)
-      {:websocket, :month} -> fetch_tenant_limit(tenant_id, :rate_limit_websocket_per_month)
-    end
+    field = Map.get(@threshold_fields, {traffic_type, window})
+    fetch_tenant_limit(tenant_id, field)
   end
 
   defp fetch_tenant_limit(tenant_id, field) do

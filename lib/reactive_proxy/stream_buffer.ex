@@ -376,114 +376,12 @@ defmodule ReactiveProxy.StreamBuffer do
 
   @impl true
   def handle_cast({:add_message, stream_type, message, metadata}, state) do
-    # Get or create buffer for this stream type (tenant-specific)
-    # stream_type should be like :http_exchanges_tenant_123
     {buffer, state} = ensure_buffer_exists(state, stream_type, metadata)
 
     if buffer do
-      cond do
-        # Stream disabled
-        !buffer.enabled ->
-          emit_telemetry(:message_dropped, %{count: 1}, %{
-            stream_type: stream_type,
-            reason: :stream_disabled
-          })
-
-          {:noreply, state}
-
-        # No active subscribers
-        !has_active_subscribers?(state, stream_type) ->
-          # Log periodically to track no-subscriber drops
-          # Use the stream's dropped count if buffer exists, otherwise use a counter
-          drop_count = if buffer, do: buffer.dropped + 1, else: 1
-
-          if rem(drop_count, 100) == 1 do
-            subscriber_info =
-              if map_size(state.subscribers) > 0 do
-                Enum.map_join(state.subscribers, ", ", fn {pid, config} ->
-                  has_stream = MapSet.member?(config.active_streams, stream_type)
-                  is_paused = MapSet.member?(config.paused_streams, stream_type)
-                  active_list = MapSet.to_list(config.active_streams) |> Enum.take(3)
-
-                  "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
-                end)
-              else
-                "none"
-              end
-
-            Logger.info(
-              "[StreamBuffer] No active subscribers for #{stream_type}, dropped #{drop_count} messages. " <>
-                "Subscribers: #{subscriber_info}"
-            )
-          end
-
-          emit_telemetry(:message_dropped, %{count: 1}, %{
-            stream_type: stream_type,
-            reason: :no_subscribers
-          })
-
-          {:noreply, state}
-
-        # Buffer full - drop OLDEST message, keep NEW one (circular buffer pattern)
-        buffer.count >= buffer.max_buffer_size ->
-          # Remove oldest message from queue (O(1))
-          {{:value, _oldest}, queue_without_oldest} = :queue.out(buffer.messages)
-
-          # Add new message with timestamp to end of queue (O(1))
-          now = System.monotonic_time(:second)
-          new_queue = :queue.in({message, now}, queue_without_oldest)
-
-          new_buffer = %{
-            buffer
-            | messages: new_queue,
-              count: :queue.len(new_queue),
-              dropped: buffer.dropped + 1
-          }
-
-          new_buffers = Map.put(state.buffers, stream_type, new_buffer)
-
-          # Log warning every 100 dropped messages to avoid log spam
-          if rem(new_buffer.dropped, 100) == 1 do
-            # Get detailed subscriber info to debug active_streams mismatch
-            subscriber_info =
-              Enum.map_join(state.subscribers, ", ", fn {pid, config} ->
-                has_stream = MapSet.member?(config.active_streams, stream_type)
-                is_paused = MapSet.member?(config.paused_streams, stream_type)
-                active_list = MapSet.to_list(config.active_streams) |> Enum.take(3)
-
-                "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
-              end)
-
-            Logger.warning(
-              "[StreamBuffer] Buffer full for #{stream_type}: #{new_buffer.dropped} OLD messages dropped (keeping fresh), " <>
-                "#{buffer.count} buffered, #{map_size(state.subscribers)} subscriber(s) - #{subscriber_info}"
-            )
-          end
-
-          emit_telemetry(:message_dropped, %{count: 1}, %{
-            stream_type: stream_type,
-            reason: :buffer_full
-          })
-
-          {:noreply, %{state | buffers: new_buffers}}
-
-        # Add message to buffer with timestamp
-        true ->
-          now = System.monotonic_time(:second)
-          new_queue = :queue.in({message, now}, buffer.messages)
-
-          new_buffer = %{
-            buffer
-            | messages: new_queue,
-              count: :queue.len(new_queue)
-          }
-
-          new_buffers = Map.put(state.buffers, stream_type, new_buffer)
-
-          emit_telemetry(:message_added, %{count: 1}, %{stream_type: stream_type})
-
-          {:noreply, %{state | buffers: new_buffers}}
-      end
+      process_add_message(state, stream_type, message, buffer)
+    else
+      {:noreply, state}
     end
   end
 
@@ -501,46 +399,20 @@ defmodule ReactiveProxy.StreamBuffer do
         # Find streams that were removed from active list
         removed_streams = MapSet.difference(old_active, new_active)
 
-        # Clear buffers for removed streams to prevent memory leak
+        # Clear any cached data for removed streams for this subscriber
         new_buffers =
-          if MapSet.size(removed_streams) > 0 do
-            Enum.reduce(removed_streams, state.buffers, fn stream_type, buffers ->
-              case Map.get(buffers, stream_type) do
-                nil ->
-                  buffers
+          Enum.reduce(removed_streams, state.buffers, fn stream_type, buffers ->
+            case Map.get(buffers, stream_type) do
+              nil ->
+                buffers
 
-                buffer when buffer.count > 0 ->
-                  Logger.info(
-                    "[StreamBuffer] Clearing #{buffer.count} stale messages from #{stream_type} " <>
-                      "(#{buffer.dropped} dropped) - stream removed from active_streams for #{inspect(pid)}"
-                  )
+              buffer ->
+                # Reset subscriber-specific state for this stream
+                Map.put(buffers, stream_type, buffer)
+            end
+          end)
 
-                  Map.put(buffers, stream_type, %{
-                    buffer
-                    | messages: :queue.new(),
-                      count: 0,
-                      dropped: 0
-                  })
-
-                _buffer ->
-                  buffers
-              end
-            end)
-          else
-            state.buffers
-          end
-
-        # Clear paused streams not in new active list
-        new_paused =
-          subscriber_config.paused_streams
-          |> MapSet.intersection(new_active)
-
-        new_config = %{
-          subscriber_config
-          | active_streams: new_active,
-            paused_streams: new_paused
-        }
-
+        new_config = %{subscriber_config | active_streams: new_active}
         new_subscribers = Map.put(state.subscribers, pid, new_config)
 
         {:noreply, %{state | subscribers: new_subscribers, buffers: new_buffers}}
@@ -588,6 +460,107 @@ defmodule ReactiveProxy.StreamBuffer do
 
         {:noreply, %{state | subscribers: new_subscribers}}
     end
+  end
+
+  defp process_add_message(state, stream_type, _message, %{enabled: false}) do
+    emit_telemetry(:message_dropped, %{count: 1}, %{
+      stream_type: stream_type,
+      reason: :stream_disabled
+    })
+
+    {:noreply, state}
+  end
+
+  defp process_add_message(state, stream_type, message, buffer) do
+    cond do
+      !has_active_subscribers?(state, stream_type) ->
+        handle_no_subscribers(state, stream_type, buffer)
+
+      buffer.count >= buffer.max_buffer_size ->
+        handle_buffer_full(state, stream_type, message, buffer)
+
+      true ->
+        handle_add_to_buffer(state, stream_type, message, buffer)
+    end
+  end
+
+  defp handle_no_subscribers(state, stream_type, buffer) do
+    drop_count = if buffer, do: buffer.dropped + 1, else: 1
+    maybe_log_no_subscribers(state, stream_type, drop_count)
+
+    emit_telemetry(:message_dropped, %{count: 1}, %{
+      stream_type: stream_type,
+      reason: :no_subscribers
+    })
+
+    {:noreply, state}
+  end
+
+  defp maybe_log_no_subscribers(state, stream_type, drop_count) do
+    if rem(drop_count, 100) == 1 do
+      subscriber_info = build_subscriber_info(state.subscribers, stream_type)
+
+      Logger.info(
+        "[StreamBuffer] No active subscribers for #{stream_type}, dropped #{drop_count} messages. Subscribers: #{subscriber_info}"
+      )
+    end
+  end
+
+  defp handle_buffer_full(state, stream_type, message, buffer) do
+    {{:value, _oldest}, queue_without_oldest} = :queue.out(buffer.messages)
+    now = System.monotonic_time(:second)
+    new_queue = :queue.in({message, now}, queue_without_oldest)
+
+    new_buffer = %{
+      buffer
+      | messages: new_queue,
+        count: :queue.len(new_queue),
+        dropped: buffer.dropped + 1
+    }
+
+    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
+
+    maybe_log_buffer_full(state, stream_type, buffer, new_buffer)
+
+    emit_telemetry(:message_dropped, %{count: 1}, %{
+      stream_type: stream_type,
+      reason: :buffer_full
+    })
+
+    {:noreply, %{state | buffers: new_buffers}}
+  end
+
+  defp maybe_log_buffer_full(state, stream_type, buffer, new_buffer) do
+    if rem(new_buffer.dropped, 100) == 1 do
+      subscriber_info = build_subscriber_info(state.subscribers, stream_type)
+
+      Logger.warning(
+        "[StreamBuffer] Buffer full for #{stream_type}: #{new_buffer.dropped} OLD messages dropped (keeping fresh), #{buffer.count} buffered, #{map_size(state.subscribers)} subscriber(s) - #{subscriber_info}"
+      )
+    end
+  end
+
+  defp handle_add_to_buffer(state, stream_type, message, buffer) do
+    now = System.monotonic_time(:second)
+    new_queue = :queue.in({message, now}, buffer.messages)
+    new_buffer = %{buffer | messages: new_queue, count: :queue.len(new_queue)}
+    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
+
+    emit_telemetry(:message_added, %{count: 1}, %{stream_type: stream_type})
+    {:noreply, %{state | buffers: new_buffers}}
+  end
+
+  defp build_subscriber_info(subscribers, _stream_type) when map_size(subscribers) == 0,
+    do: "none"
+
+  defp build_subscriber_info(subscribers, stream_type) do
+    Enum.map_join(subscribers, ", ", fn {pid, config} ->
+      has_stream = MapSet.member?(config.active_streams, stream_type)
+      is_paused = MapSet.member?(config.paused_streams, stream_type)
+      active_list = config.active_streams |> MapSet.to_list() |> Enum.take(3)
+
+      "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
+    end)
   end
 
   @impl true
@@ -653,11 +626,200 @@ defmodule ReactiveProxy.StreamBuffer do
     {:reply, stats, state}
   end
 
+  defp process_batch_for_stream(state, stream_type, buffer) do
+    active_subscribers = get_active_subscribers_for_stream(state, stream_type)
+
+    log_batch_debug_info(buffer, stream_type, active_subscribers, state.subscribers)
+    check_slow_consumer(buffer, stream_type, active_subscribers)
+
+    new_buffer = process_buffer_messages(buffer, stream_type, active_subscribers)
+    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
+
+    reschedule_batch_if_enabled(buffer, stream_type)
+
+    {:noreply, %{state | buffers: new_buffers}}
+  end
+
+  defp log_batch_debug_info(buffer, stream_type, active_subscribers, subscribers) do
+    if buffer.count > 0 do
+      Logger.debug(
+        "[StreamBuffer] process_batch fired: stream=#{stream_type}, " <>
+          "messages=#{buffer.count}, active_subs=#{length(active_subscribers)}, " <>
+          "total_subs=#{map_size(subscribers)}"
+      )
+
+      if active_subscribers == [] && map_size(subscribers) > 0 do
+        log_subscriber_debug_info(stream_type, buffer.count, subscribers)
+      end
+    end
+  end
+
+  defp log_subscriber_debug_info(stream_type, buffer_count, subscribers) do
+    subscriber_info =
+      Enum.map_join(subscribers, ", ", fn {pid, config} ->
+        has_stream = MapSet.member?(config.active_streams, stream_type)
+        is_paused = MapSet.member?(config.paused_streams, stream_type)
+
+        active_list =
+          config.active_streams |> MapSet.to_list() |> Enum.take(3) |> Enum.map(&inspect/1)
+
+        paused_list =
+          config.paused_streams |> MapSet.to_list() |> Enum.take(3) |> Enum.map(&inspect/1)
+
+        "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}, paused_streams=#{inspect(paused_list)}]"
+      end)
+
+    Logger.info(
+      "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(subscribers)} total. " <>
+        "Buffer: #{buffer_count} messages. Subscribers: #{subscriber_info}"
+    )
+  end
+
+  defp check_slow_consumer(buffer, stream_type, active_subscribers) do
+    utilization = buffer.count / buffer.max_buffer_size
+
+    if utilization >= 0.8 && active_subscribers != [] do
+      Logger.warning(
+        "[StreamBuffer] Slow consumer detected for #{stream_type}: " <>
+          "buffer #{buffer.count}/#{buffer.max_buffer_size} (#{trunc(utilization * 100)}% full), " <>
+          "#{length(active_subscribers)} subscriber(s)"
+      )
+
+      emit_telemetry(
+        :slow_consumer_detected,
+        %{utilization: utilization, buffer_size: buffer.count, max_size: buffer.max_buffer_size},
+        %{stream_type: stream_type}
+      )
+    end
+  end
+
+  defp process_buffer_messages(buffer, stream_type, active_subscribers) do
+    cond do
+      buffer.count > 0 && active_subscribers != [] ->
+        send_batch_to_subscribers(buffer, stream_type, active_subscribers)
+
+      buffer.count > 0 ->
+        Logger.debug(
+          "[StreamBuffer] Clearing #{buffer.count} stale messages for #{stream_type} (no subscribers), #{buffer.dropped} messages were dropped before clearing"
+        )
+
+        %{buffer | messages: :queue.new(), count: 0, dropped: 0}
+
+      true ->
+        buffer
+    end
+  end
+
+  defp send_batch_to_subscribers(buffer, stream_type, active_subscribers) do
+    {fresh_messages, expired_count} = filter_expired_messages(buffer)
+    log_expired_messages(expired_count, stream_type, buffer.max_message_age)
+
+    batch_messages = Enum.map(fresh_messages, fn {msg, _ts} -> msg end)
+
+    batch =
+      build_batch(
+        batch_messages,
+        buffer.dropped,
+        expired_count,
+        stream_type,
+        buffer.batch_interval
+      )
+
+    deliver_batch_to_subscribers(active_subscribers, stream_type, batch)
+
+    emit_telemetry(
+      :batch_sent,
+      %{batch_size: length(batch_messages), subscribers: length(active_subscribers)},
+      %{stream_type: stream_type}
+    )
+
+    log_batch_sent_if_notable(
+      batch_messages,
+      buffer.dropped,
+      expired_count,
+      stream_type,
+      active_subscribers
+    )
+
+    %{buffer | messages: :queue.new(), count: 0, dropped: 0}
+  end
+
+  defp filter_expired_messages(buffer) do
+    now = System.monotonic_time(:second)
+
+    fresh_messages =
+      buffer.messages
+      |> :queue.to_list()
+      |> Enum.filter(fn {_msg, ts} -> now - ts < buffer.max_message_age end)
+
+    expired_count = buffer.count - length(fresh_messages)
+    {fresh_messages, expired_count}
+  end
+
+  defp log_expired_messages(0, _stream_type, _max_age), do: :ok
+
+  defp log_expired_messages(expired_count, stream_type, max_age) do
+    Logger.info(
+      "[StreamBuffer] Expired #{expired_count} stale messages from #{stream_type} (older than #{max_age} seconds)"
+    )
+
+    emit_telemetry(:messages_expired, %{count: expired_count}, %{stream_type: stream_type})
+  end
+
+  defp build_batch(messages, dropped, expired, stream_type, batch_interval) do
+    %{
+      messages: messages,
+      count: length(messages),
+      timestamp: DateTime.utc_now(),
+      dropped: dropped,
+      expired: expired,
+      metadata: %{stream_type: stream_type, batch_interval: batch_interval}
+    }
+  end
+
+  defp deliver_batch_to_subscribers(subscribers, stream_type, batch) do
+    Enum.each(subscribers, fn pid ->
+      try do
+        send(pid, {:stream_batch, stream_type, batch})
+      rescue
+        error ->
+          Logger.error(
+            "[StreamBuffer] Failed to send batch to #{inspect(pid)}: #{inspect(error)}"
+          )
+      end
+    end)
+  end
+
+  defp log_batch_sent_if_notable(
+         batch_messages,
+         dropped,
+         expired,
+         stream_type,
+         active_subscribers
+       ) do
+    if length(batch_messages) > 50 || dropped > 0 || expired > 0 do
+      Logger.debug(
+        "[StreamBuffer] Batch sent for #{stream_type}: #{length(batch_messages)} messages, #{dropped} dropped, #{expired} expired, #{length(active_subscribers)} subscriber(s)"
+      )
+    end
+  end
+
+  defp reschedule_batch_if_enabled(buffer, stream_type) do
+    if buffer.enabled do
+      Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+
+      if buffer.count > 0,
+        do:
+          Logger.debug(
+            "[StreamBuffer] Rescheduled batch timer for #{stream_type} (interval: #{buffer.batch_interval}ms)"
+          )
+    end
+  end
+
   @impl true
   def handle_info({:process_batch, stream_type}, state) do
     buffer = Map.get(state.buffers, stream_type)
 
-    # Guard against unknown stream types or disabled streams
     if is_nil(buffer) || !buffer.enabled do
       Logger.warning(
         "[StreamBuffer] Batch timer fired for unknown or disabled stream: #{inspect(stream_type)}"
@@ -665,164 +827,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
       {:noreply, state}
     else
-      # Get active subscribers for this stream type
-      active_subscribers = get_active_subscribers_for_stream(state, stream_type)
-
-      # Debug logging for troubleshooting
-      if buffer.count > 0 do
-        Logger.debug(
-          "[StreamBuffer] process_batch fired: stream=#{stream_type}, " <>
-            "messages=#{buffer.count}, active_subs=#{length(active_subscribers)}, " <>
-            "total_subs=#{map_size(state.subscribers)}"
-        )
-
-        if active_subscribers == [] && map_size(state.subscribers) > 0 do
-          # We have subscribers but none are active for this stream - debug this
-          subscriber_info =
-            Enum.map_join(state.subscribers, ", ", fn {pid, config} ->
-              has_stream = MapSet.member?(config.active_streams, stream_type)
-              is_paused = MapSet.member?(config.paused_streams, stream_type)
-
-              active_list =
-                config.active_streams |> MapSet.to_list() |> Enum.take(3) |> Enum.map(&inspect/1)
-
-              paused_list =
-                config.paused_streams |> MapSet.to_list() |> Enum.take(3) |> Enum.map(&inspect/1)
-
-              "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}, paused_streams=#{inspect(paused_list)}]"
-            end)
-
-          Logger.info(
-            "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(state.subscribers)} total. " <>
-              "Buffer: #{buffer.count} messages. Subscribers: #{subscriber_info}"
-          )
-        end
-      end
-
-      # Slow consumer detection
-      utilization = buffer.count / buffer.max_buffer_size
-
-      if utilization >= 0.8 && active_subscribers != [] do
-        Logger.warning(
-          "[StreamBuffer] Slow consumer detected for #{stream_type}: " <>
-            "buffer #{buffer.count}/#{buffer.max_buffer_size} (#{trunc(utilization * 100)}% full), " <>
-            "#{length(active_subscribers)} subscriber(s)"
-        )
-
-        emit_telemetry(
-          :slow_consumer_detected,
-          %{
-            utilization: utilization,
-            buffer_size: buffer.count,
-            max_size: buffer.max_buffer_size
-          },
-          %{stream_type: stream_type}
-        )
-      end
-
-      # Send batch if messages exist and subscribers are listening
-      new_buffer =
-        if buffer.count > 0 && active_subscribers != [] do
-          # Expire old messages (time-based eviction)
-          now = System.monotonic_time(:second)
-          max_age = buffer.max_message_age
-
-          # Convert queue to list and filter expired messages
-          fresh_messages =
-            buffer.messages
-            |> :queue.to_list()
-            |> Enum.filter(fn {_msg, ts} -> now - ts < max_age end)
-
-          expired_count = buffer.count - length(fresh_messages)
-
-          if expired_count > 0 do
-            Logger.info(
-              "[StreamBuffer] Expired #{expired_count} stale messages from #{stream_type} " <>
-                "(older than #{max_age} seconds)"
-            )
-
-            emit_telemetry(:messages_expired, %{count: expired_count}, %{
-              stream_type: stream_type
-            })
-          end
-
-          # Extract just the messages (without timestamps) for the batch
-          batch_messages = Enum.map(fresh_messages, fn {msg, _ts} -> msg end)
-
-          # Create batch message
-          batch = %{
-            messages: batch_messages,
-            count: length(batch_messages),
-            timestamp: DateTime.utc_now(),
-            dropped: buffer.dropped,
-            expired: expired_count,
-            metadata: %{
-              stream_type: stream_type,
-              batch_interval: buffer.batch_interval
-            }
-          }
-
-          # Send to all active subscribers with error handling
-          Enum.each(active_subscribers, fn pid ->
-            try do
-              send(pid, {:stream_batch, stream_type, batch})
-            rescue
-              error ->
-                Logger.error(
-                  "[StreamBuffer] Failed to send batch to #{inspect(pid)}: #{inspect(error)}"
-                )
-            end
-          end)
-
-          # Emit telemetry
-          emit_telemetry(
-            :batch_sent,
-            %{batch_size: length(batch_messages), subscribers: length(active_subscribers)},
-            %{
-              stream_type: stream_type
-            }
-          )
-
-          # Log large batches or drops
-          if length(batch_messages) > 50 || buffer.dropped > 0 || expired_count > 0 do
-            Logger.debug(
-              "[StreamBuffer] Batch sent for #{stream_type}: #{length(batch_messages)} messages, " <>
-                "#{buffer.dropped} dropped, #{expired_count} expired, #{length(active_subscribers)} subscriber(s)"
-            )
-          end
-
-          # Clear buffer and reset dropped count
-          %{buffer | messages: :queue.new(), count: 0, dropped: 0}
-        else
-          # No messages or no subscribers - just clear if needed
-          if buffer.count > 0 do
-            # Clear stale messages even if no subscribers, and reset dropped count
-            Logger.debug(
-              "[StreamBuffer] Clearing #{buffer.count} stale messages for #{stream_type} (no subscribers), " <>
-                "#{buffer.dropped} messages were dropped before clearing"
-            )
-
-            %{buffer | messages: :queue.new(), count: 0, dropped: 0}
-          else
-            buffer
-          end
-        end
-
-      # Update state
-      new_buffers = Map.put(state.buffers, stream_type, new_buffer)
-
-      # Re-schedule next batch (Phoenix pattern: reschedule immediately, no timer ref storage)
-      if buffer.enabled do
-        Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
-
-        if buffer.count > 0 do
-          Logger.debug(
-            "[StreamBuffer] Rescheduled batch timer for #{stream_type} (interval: #{buffer.batch_interval}ms)"
-          )
-        end
-      end
-
-      {:noreply, %{state | buffers: new_buffers}}
+      process_batch_for_stream(state, stream_type, buffer)
     end
   end
 

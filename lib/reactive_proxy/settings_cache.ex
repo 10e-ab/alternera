@@ -210,31 +210,59 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   defp tenant_to_settings_map(tenant) do
-    # Get active certificate ID for this tenant
     active_certificate_id = get_active_certificate_id_for_tenant(tenant.id)
 
+    base_settings(tenant)
+    |> Map.merge(masking_settings(tenant))
+    |> Map.merge(redaction_settings(tenant))
+    |> Map.merge(protocol_settings(tenant, active_certificate_id))
+    |> Map.merge(rate_limit_settings(tenant))
+    |> Map.merge(rate_limit_persist_settings(tenant))
+    |> Map.put(:auto_pause_on_expand, false)
+    |> Map.put(:timezone, "UTC")
+  end
+
+  defp base_settings(tenant) do
     %{
       ignored_hosts: tenant.ignored_hosts || [],
       recording_mode: tenant.recording_mode || :record_all,
       recorded_hosts: tenant.recorded_hosts || [],
+      save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || []
+    }
+  end
+
+  defp masking_settings(tenant) do
+    %{
       mask_headers: tenant.mask_headers || [],
       mask_query_params: tenant.mask_query_params || [],
       mask_body_patterns: tenant.mask_body_patterns || [],
-      allow_filter_on_masked_data: tenant.allow_filter_on_masked_data || false,
+      allow_filter_on_masked_data: tenant.allow_filter_on_masked_data || false
+    }
+  end
+
+  defp redaction_settings(tenant) do
+    %{
       redaction_enabled: tenant.redaction_enabled || false,
       redact_headers: tenant.redact_headers || [],
       redact_query_params: tenant.redact_query_params || [],
-      redact_body_patterns: tenant.redact_body_patterns || [],
-      save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
+      redact_body_patterns: tenant.redact_body_patterns || []
+    }
+  end
+
+  defp protocol_settings(tenant, active_certificate_id) do
+    %{
       protocol_preference: tenant.protocol_preference || :auto,
       client_protocol_preference: tenant.client_protocol_preference || :http1_only,
       websocket_enabled: tenant.websocket_enabled || false,
       retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,
-      # SSL/TLS settings
       ssl_verification_mode: tenant.ssl_verification_mode || :verify_peer,
-      ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
-      # Rate limiting settings
+      ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || []
+    }
+  end
+
+  defp rate_limit_settings(tenant) do
+    %{
       rate_limit_enabled: tenant.rate_limit_enabled || false,
       rate_limit_http_per_second: tenant.rate_limit_http_per_second,
       rate_limit_http_per_minute: tenant.rate_limit_http_per_minute,
@@ -247,16 +275,18 @@ defmodule ReactiveProxy.SettingsCache do
       rate_limit_websocket_per_hour: tenant.rate_limit_websocket_per_hour,
       rate_limit_websocket_per_day: tenant.rate_limit_websocket_per_day,
       rate_limit_websocket_per_week: tenant.rate_limit_websocket_per_week,
-      rate_limit_websocket_per_month: tenant.rate_limit_websocket_per_month,
+      rate_limit_websocket_per_month: tenant.rate_limit_websocket_per_month
+    }
+  end
+
+  defp rate_limit_persist_settings(tenant) do
+    %{
       rate_limit_persist_second: tenant.rate_limit_persist_second || false,
       rate_limit_persist_minute: tenant.rate_limit_persist_minute || false,
       rate_limit_persist_hour: tenant.rate_limit_persist_hour || true,
       rate_limit_persist_day: tenant.rate_limit_persist_day || true,
       rate_limit_persist_week: tenant.rate_limit_persist_week || true,
-      rate_limit_persist_month: tenant.rate_limit_persist_month || true,
-      # Note: auto_pause_on_expand and timezone are now user-level settings
-      auto_pause_on_expand: false,
-      timezone: "UTC"
+      rate_limit_persist_month: tenant.rate_limit_persist_month || true
     }
   end
 

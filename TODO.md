@@ -14,6 +14,8 @@
 - [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [ ] Rules filters are not collapsible
 - [ ] Add clean up of old execution results for tests
+- [ ] Add "Add to Scenario" button in Probe, Mock and Assert details view
+- [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 
 ### High Priority
 
@@ -35,6 +37,7 @@
 
 ## Proxy/Backend
 - [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
+- [ ] Match Rules/Mocks on client ip address
 
 ### Performance & Scalability
 - [ ] Investigate live view memory usage, it seems too high

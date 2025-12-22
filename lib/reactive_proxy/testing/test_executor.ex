@@ -547,25 +547,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   defp evaluate_single_request_assertion(_test, request, assertion) do
     assertion_type = Map.get(assertion, "type")
 
-    evaluator_module =
-      case assertion_type do
-        "request_header" ->
-          RequestHeaderAssertion
-
-        "request_body" ->
-          RequestBodyAssertion
-
-        "request_method" ->
-          RequestMethodAssertion
-
-        "request_query" ->
-          RequestQueryAssertion
-
-        _ ->
-          nil
-      end
-
-    case evaluator_module do
+    case get_evaluator_module(assertion_type) do
       nil ->
         {:failed,
          %{
@@ -575,24 +557,34 @@ defmodule ReactiveProxy.Testing.TestExecutor do
          }}
 
       module ->
-        case module.evaluate(assertion, request, %{}) do
-          {:ok, message} ->
-            {:passed,
-             %{
-               type: assertion_type,
-               operator: Map.get(assertion, "operator"),
-               message: message
-             }}
+        run_assertion_evaluation(module, assertion, request, assertion_type)
+    end
+  end
 
-          {:error, reason} ->
-            {:failed,
-             %{
-               type: assertion_type,
-               operator: Map.get(assertion, "operator"),
-               reason: reason,
-               config: assertion
-             }}
-        end
+  defp get_evaluator_module("request_header"), do: RequestHeaderAssertion
+  defp get_evaluator_module("request_body"), do: RequestBodyAssertion
+  defp get_evaluator_module("request_method"), do: RequestMethodAssertion
+  defp get_evaluator_module("request_query"), do: RequestQueryAssertion
+  defp get_evaluator_module(_), do: nil
+
+  defp run_assertion_evaluation(module, assertion, request, assertion_type) do
+    case module.evaluate(assertion, request, %{}) do
+      {:ok, message} ->
+        {:passed,
+         %{
+           type: assertion_type,
+           operator: Map.get(assertion, "operator"),
+           message: message
+         }}
+
+      {:error, reason} ->
+        {:failed,
+         %{
+           type: assertion_type,
+           operator: Map.get(assertion, "operator"),
+           reason: reason,
+           config: assertion
+         }}
     end
   end
 

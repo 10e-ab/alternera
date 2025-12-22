@@ -463,77 +463,110 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     require Logger
     alias ReactiveProxy.BodyStorage
 
-    # Get body fields based on type
-    {text_body, binary_body, storage_file_path, content_type, body_size, storage_type,
-     is_truncated} =
-      case body_type do
-        :request ->
-          {exchange.request_text_body, exchange.request_binary_body,
-           exchange.request_body_file_path, exchange.request_content_type,
-           exchange.request_body_size, exchange.request_storage_type,
-           exchange.request_is_truncated}
+    body_fields = extract_body_fields(exchange, body_type)
 
-        :response ->
-          {exchange.response_text_body, exchange.response_binary_body,
-           exchange.response_body_file_path, exchange.response_content_type,
-           exchange.response_body_size, exchange.response_storage_type,
-           exchange.response_is_truncated}
-      end
-
-    # Check if body exists
-    if body_size == 0 || body_size == nil do
+    if body_fields.body_size == 0 || body_fields.body_size == nil do
       {:error, "No #{body_type} body available for this exchange"}
     else
-      # Build storage result map for BodyStorage.retrieve_body/1
-      storage_result = %{
-        storage_type: storage_type,
-        content: text_body || binary_body,
-        file_path: storage_file_path,
-        content_type: content_type,
-        size: body_size,
-        is_truncated: is_truncated,
-        was_decompressed: false
-      }
+      storage_result = build_storage_result(body_fields)
 
-      # Retrieve the body content
-      case BodyStorage.retrieve_body(storage_result) do
-        {:ok, body_content} ->
-          # Ensure parent directory exists
-          case File.mkdir_p(Path.dirname(file_path)) do
-            :ok ->
-              # Write the body to the specified file
-              case File.write(file_path, body_content) do
-                :ok ->
-                  Logger.info("Saved #{body_type} body (#{body_size} bytes) to #{file_path}")
-
-                  {:ok,
-                   %{
-                     saved: true,
-                     file_path: file_path,
-                     size: body_size,
-                     content_type: content_type,
-                     storage_type: storage_type,
-                     was_truncated_at_storage: is_truncated
-                   }}
-
-                {:error, reason} ->
-                  Logger.error("Failed to write body to #{file_path}: #{inspect(reason)}")
-                  {:error, "Failed to write file: #{inspect(reason)}"}
-              end
-
-            {:error, reason} ->
-              Logger.error("Failed to create directory for #{file_path}: #{inspect(reason)}")
-              {:error, "Failed to create directory: #{inspect(reason)}"}
-          end
-
-        {:error, :file_not_found} ->
-          {:error, "Body file not found on disk"}
-
-        {:error, reason} ->
-          Logger.error("Failed to retrieve body: #{inspect(reason)}")
-          {:error, "Failed to retrieve body content"}
+      with {:ok, body_content} <- retrieve_body_content(storage_result),
+           :ok <- ensure_directory_exists(file_path),
+           :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
+        {:ok, build_save_success_result(file_path, body_fields)}
       end
     end
+  end
+
+  defp extract_body_fields(exchange, :request) do
+    %{
+      text_body: exchange.request_text_body,
+      binary_body: exchange.request_binary_body,
+      storage_file_path: exchange.request_body_file_path,
+      content_type: exchange.request_content_type,
+      body_size: exchange.request_body_size,
+      storage_type: exchange.request_storage_type,
+      is_truncated: exchange.request_is_truncated
+    }
+  end
+
+  defp extract_body_fields(exchange, :response) do
+    %{
+      text_body: exchange.response_text_body,
+      binary_body: exchange.response_binary_body,
+      storage_file_path: exchange.response_body_file_path,
+      content_type: exchange.response_content_type,
+      body_size: exchange.response_body_size,
+      storage_type: exchange.response_storage_type,
+      is_truncated: exchange.response_is_truncated
+    }
+  end
+
+  defp build_storage_result(body_fields) do
+    %{
+      storage_type: body_fields.storage_type,
+      content: body_fields.text_body || body_fields.binary_body,
+      file_path: body_fields.storage_file_path,
+      content_type: body_fields.content_type,
+      size: body_fields.body_size,
+      is_truncated: body_fields.is_truncated,
+      was_decompressed: false
+    }
+  end
+
+  defp retrieve_body_content(storage_result) do
+    require Logger
+    alias ReactiveProxy.BodyStorage
+
+    case BodyStorage.retrieve_body(storage_result) do
+      {:ok, body_content} ->
+        {:ok, body_content}
+
+      {:error, :file_not_found} ->
+        {:error, "Body file not found on disk"}
+
+      {:error, reason} ->
+        Logger.error("Failed to retrieve body: #{inspect(reason)}")
+        {:error, "Failed to retrieve body content"}
+    end
+  end
+
+  defp ensure_directory_exists(file_path) do
+    require Logger
+
+    case File.mkdir_p(Path.dirname(file_path)) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to create directory for #{file_path}: #{inspect(reason)}")
+        {:error, "Failed to create directory: #{inspect(reason)}"}
+    end
+  end
+
+  defp write_body_file(file_path, body_content, body_type, body_size) do
+    require Logger
+
+    case File.write(file_path, body_content) do
+      :ok ->
+        Logger.info("Saved #{body_type} body (#{body_size} bytes) to #{file_path}")
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to write body to #{file_path}: #{inspect(reason)}")
+        {:error, "Failed to write file: #{inspect(reason)}"}
+    end
+  end
+
+  defp build_save_success_result(file_path, body_fields) do
+    %{
+      saved: true,
+      file_path: file_path,
+      size: body_fields.body_size,
+      content_type: body_fields.content_type,
+      storage_type: body_fields.storage_type,
+      was_truncated_at_storage: body_fields.is_truncated
+    }
   end
 
   # Format body content for MCP response, respecting size limits

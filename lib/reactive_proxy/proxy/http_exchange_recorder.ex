@@ -367,179 +367,195 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
-    case prepared_request.body do
-      nil ->
-        create_empty_storage_result()
+    do_store_request_body(prepared_request.body, prepared_request, record_id, tenant_id, tenant)
+  end
 
-      "" ->
-        create_empty_storage_result()
+  defp do_store_request_body(nil, _prepared_request, _record_id, _tenant_id, _tenant),
+    do: create_empty_storage_result()
 
-      {:stream, _size_or_chunked, _socket, _collector, _result_pid} = streaming_tuple ->
-        # Streaming upload with body capture - extract captured body from Agent
-        {body_or_storage, original_body_size} =
-          HttpProxyServer.prepare_body_for_recording(streaming_tuple)
+  defp do_store_request_body("", _prepared_request, _record_id, _tenant_id, _tenant),
+    do: create_empty_storage_result()
 
-        # If we got a storage result map (file-based storage), use it directly
-        case body_or_storage do
-          %{file_path: _} = storage_result ->
-            storage_result
+  defp do_store_request_body(
+         {:stream, _, _, _, _} = streaming_tuple,
+         prepared_request,
+         record_id,
+         tenant_id,
+         tenant
+       ) do
+    {body_or_storage, original_body_size} =
+      HttpProxyServer.prepare_body_for_recording(streaming_tuple)
 
-          # Binary body that was captured - store it
-          body when is_binary(body) ->
-            {decompressed_body, was_decompressed} =
-              BodyStorage.decompress_response_body(body, prepared_request.headers)
+    store_streaming_request_body(
+      body_or_storage,
+      original_body_size,
+      prepared_request,
+      record_id,
+      tenant_id,
+      tenant
+    )
+  end
 
-            redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+  defp do_store_request_body(body, prepared_request, record_id, tenant_id, tenant)
+       when is_binary(body) do
+    original_body_size = Map.get(prepared_request, :original_body_size)
 
-            content_type =
-              ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+    store_binary_request_body(
+      body,
+      original_body_size,
+      prepared_request,
+      record_id,
+      tenant_id,
+      tenant
+    )
+  end
 
-            case BodyStorage.store_body(
-                   redacted_body,
-                   content_type,
-                   record_id,
-                   tenant_id,
-                   prepared_request.headers,
-                   prepared_request.url,
-                   tenant,
-                   was_decompressed,
-                   original_body_size
-                 ) do
-              {:ok, result} ->
-                result
+  defp do_store_request_body(_, _prepared_request, _record_id, _tenant_id, _tenant),
+    do: create_empty_storage_result()
 
-              {:error, error} ->
-                Logger.error(
-                  "Failed to store request body for record #{record_id}: #{inspect(error)}"
-                )
+  defp store_streaming_request_body(
+         %{file_path: _} = storage_result,
+         _original_body_size,
+         _prepared_request,
+         _record_id,
+         _tenant_id,
+         _tenant
+       ) do
+    storage_result
+  end
 
-                %{create_empty_storage_result() | size: original_body_size || 0}
-            end
-        end
+  defp store_streaming_request_body(
+         body,
+         original_body_size,
+         prepared_request,
+         record_id,
+         tenant_id,
+         tenant
+       )
+       when is_binary(body) do
+    store_binary_request_body(
+      body,
+      original_body_size,
+      prepared_request,
+      record_id,
+      tenant_id,
+      tenant
+    )
+  end
 
-      body when is_binary(body) ->
-        # Decompress request body if compressed (for consistency with response handling)
-        {decompressed_body, was_decompressed} =
-          BodyStorage.decompress_response_body(body, prepared_request.headers)
+  defp store_binary_request_body(
+         body,
+         original_body_size,
+         prepared_request,
+         record_id,
+         tenant_id,
+         tenant
+       ) do
+    {decompressed_body, was_decompressed} =
+      BodyStorage.decompress_response_body(body, prepared_request.headers)
 
-        redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+    redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
 
-        content_type =
-          ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+    content_type =
+      ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
 
-        # Extract original_body_size for streaming uploads (where body is a placeholder)
-        original_body_size = Map.get(prepared_request, :original_body_size)
+    case BodyStorage.store_body(
+           redacted_body,
+           content_type,
+           record_id,
+           tenant_id,
+           prepared_request.headers,
+           prepared_request.url,
+           tenant,
+           was_decompressed,
+           original_body_size
+         ) do
+      {:ok, result} ->
+        result
 
-        case BodyStorage.store_body(
-               redacted_body,
-               content_type,
-               record_id,
-               tenant_id,
-               prepared_request.headers,
-               prepared_request.url,
-               tenant,
-               was_decompressed,
-               original_body_size
-             ) do
-          {:ok, result} ->
-            result
-
-          {:error, error} ->
-            Logger.error(
-              "Failed to store request body for record #{record_id}: #{inspect(error)}"
-            )
-
-            # Preserve original_body_size even when storage fails (e.g., body too large)
-            %{create_empty_storage_result() | size: original_body_size || 0}
-        end
-
-      _ ->
-        create_empty_storage_result()
+      {:error, error} ->
+        Logger.error("Failed to store request body for record #{record_id}: #{inspect(error)}")
+        %{create_empty_storage_result() | size: original_body_size || 0}
     end
   end
 
   defp store_response_body(response, record_id, tenant_id, url, tenant) do
-    # Normalize response headers
     normalized_headers = normalize_response_headers(response.headers)
     redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
 
-    # Check if response has pre-collected body storage (HTTP/2 streaming)
+    storage_context = %{
+      record_id: record_id,
+      tenant_id: tenant_id,
+      url: url,
+      tenant: tenant,
+      headers: redacted_headers,
+      normalized_headers: normalized_headers
+    }
+
     case Map.get(response, :body_storage) do
-      {:ok, storage_info} ->
-        # HTTP/2 streaming already collected the body
-        storage_info
+      {:ok, storage_info} -> storage_info
+      _ -> handle_response_body_storage(response, storage_context)
+    end
+  end
 
-      _ ->
-        # Check if this was a streamed response with body capture (HTTP/1.1)
-        case Map.get(response, :body_capture_result_pid) do
-          nil ->
-            # Regular response body handling
-            case response.body do
-              nil ->
-                create_empty_storage_result()
+  defp handle_response_body_storage(response, storage_context) do
+    case Map.get(response, :body_capture_result_pid) do
+      nil -> store_regular_response_body(response.body, storage_context)
+      result_pid -> get_captured_response_body(result_pid)
+    end
+  end
 
-              "" ->
-                create_empty_storage_result()
+  defp store_regular_response_body(nil, _storage_context), do: create_empty_storage_result()
+  defp store_regular_response_body("", _storage_context), do: create_empty_storage_result()
 
-              body when is_binary(body) ->
-                # Decompress the response body for database storage and broadcasting
-                # The client receives the original compressed response
-                {decompressed_body, was_decompressed} =
-                  BodyStorage.decompress_response_body(body, normalized_headers)
+  defp store_regular_response_body(body, storage_context) when is_binary(body) do
+    {decompressed_body, was_decompressed} =
+      BodyStorage.decompress_response_body(body, storage_context.normalized_headers)
 
-                redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+    redacted_body = DataRedactor.redact_body(decompressed_body, storage_context.tenant_id)
+    content_type = ContentTypeDetector.detect_content_type(storage_context.headers, redacted_body)
 
-                content_type =
-                  ContentTypeDetector.detect_content_type(redacted_headers, redacted_body)
+    case BodyStorage.store_body(
+           redacted_body,
+           content_type,
+           storage_context.record_id,
+           storage_context.tenant_id,
+           storage_context.headers,
+           storage_context.url,
+           storage_context.tenant,
+           was_decompressed
+         ) do
+      {:ok, result} ->
+        result
 
-                case BodyStorage.store_body(
-                       redacted_body,
-                       content_type,
-                       record_id,
-                       tenant_id,
-                       redacted_headers,
-                       url,
-                       tenant,
-                       was_decompressed
-                     ) do
-                  {:ok, result} ->
-                    result
+      {:error, error} ->
+        Logger.error(
+          "Failed to store response body for record #{storage_context.record_id}: #{inspect(error)}"
+        )
 
-                  {:error, error} ->
-                    Logger.error(
-                      "Failed to store response body for record #{record_id}: #{inspect(error)}"
-                    )
+        create_empty_storage_result()
+    end
+  end
 
-                    create_empty_storage_result()
-                end
+  defp store_regular_response_body(_, _storage_context), do: create_empty_storage_result()
 
-              _ ->
-                create_empty_storage_result()
-            end
+  defp get_captured_response_body(result_pid) do
+    storage_result =
+      try do
+        Agent.get(result_pid, & &1)
+      rescue
+        error ->
+          Logger.error("Failed to retrieve response body result from Agent: #{inspect(error)}")
+          nil
+      end
 
-          result_pid ->
-            # Streamed response with body capture
-            storage_result =
-              try do
-                Agent.get(result_pid, & &1)
-              rescue
-                error ->
-                  Logger.error(
-                    "Failed to retrieve response body result from Agent: #{inspect(error)}"
-                  )
+    case storage_result do
+      nil ->
+        Logger.warning("[RESPONSE STREAMING] No storage result available")
+        create_empty_storage_result()
 
-                  nil
-              end
-
-            case storage_result do
-              nil ->
-                Logger.warning("[RESPONSE STREAMING] No storage result available")
-                create_empty_storage_result()
-
-              result ->
-                result
-            end
-        end
+      result ->
+        result
     end
   end
 

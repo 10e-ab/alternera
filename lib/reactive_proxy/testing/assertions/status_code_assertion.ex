@@ -243,22 +243,7 @@ defmodule ReactiveProxy.Testing.Assertions.StatusCodeAssertion do
   end
 
   defp validate_one_of_value(value) when is_list(value) do
-    if Enum.all?(value, fn v ->
-         (is_integer(v) or is_binary(v)) and
-           case v do
-             i when is_integer(i) ->
-               i >= 100 and i <= 599
-
-             s when is_binary(s) ->
-               case Integer.parse(s) do
-                 {i, ""} -> i >= 100 and i <= 599
-                 _ -> false
-               end
-
-             _ ->
-               false
-           end
-       end) do
+    if Enum.all?(value, &valid_status_code?/1) do
       {:ok, value}
     else
       {:error, "all values in one_of list must be valid status codes (100-599)"}
@@ -268,6 +253,17 @@ defmodule ReactiveProxy.Testing.Assertions.StatusCodeAssertion do
   defp validate_one_of_value(_value) do
     {:error, "one_of operator requires a list of status codes"}
   end
+
+  defp valid_status_code?(code) when is_integer(code), do: code >= 100 and code <= 599
+
+  defp valid_status_code?(code) when is_binary(code) do
+    case Integer.parse(code) do
+      {i, ""} -> i >= 100 and i <= 599
+      _ -> false
+    end
+  end
+
+  defp valid_status_code?(_), do: false
 
   defp validate_range_value(value) when is_binary(value) do
     # Parse string format "200-299"

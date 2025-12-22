@@ -1021,57 +1021,62 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       case socket_recv(socket, 0, 30_000, is_ssl) do
         {:ok, size_line} ->
-          # Parse chunk size (hex number)
-          size_str = String.trim(size_line)
-
-          case Integer.parse(size_str, 16) do
-            {0, _} ->
-              # Last chunk (size 0), finalize collection
-              socket_recv(socket, 2, 1000, is_ssl)
-              finalize_and_store(collector, result_pid)
-              :eof
-
-            {size, _} when size > 0 ->
-              # Read chunk data
-              set_packet_mode(socket, :raw, is_ssl)
-
-              case socket_recv(socket, size, 30_000, is_ssl) do
-                {:ok, chunk} ->
-                  # Read trailing CRLF
-                  socket_recv(socket, 2, 1000, is_ssl)
-
-                  # TEE: Write to collector
-                  case tee_to_collector(collector, chunk) do
-                    {:ok, updated_collector} ->
-                      # Return chunk for upstream + continue with updated collector
-                      next_fn = create_tee_chunked_stream(socket, updated_collector, result_pid)
-                      {:ok, chunk, next_fn}
-
-                    {:stop_collecting, reason, updated_collector} ->
-                      # Collection stopped (size limit reached), finalize partial and switch to pure streaming
-                      Logger.warning(
-                        "Body collection stopped (#{inspect(reason)}), saving partial (#{updated_collector.current_size} bytes collected) and continuing with pure streaming"
-                      )
-
-                      finalize_and_store_partial(updated_collector, result_pid)
-                      next_fn = create_chunked_stream_function(socket)
-                      {:ok, chunk, next_fn}
-                  end
-
-                {:error, reason} ->
-                  cleanup_streaming_resources(collector, result_pid)
-                  {:error, reason}
-              end
-
-            _ ->
-              cleanup_streaming_resources(collector, result_pid)
-              {:error, :invalid_chunk_size}
-          end
+          process_tee_chunk_size(socket, size_line, collector, result_pid, is_ssl)
 
         {:error, reason} ->
           cleanup_streaming_resources(collector, result_pid)
           {:error, reason}
       end
+    end
+  end
+
+  defp process_tee_chunk_size(socket, size_line, collector, result_pid, is_ssl) do
+    size_str = String.trim(size_line)
+
+    case Integer.parse(size_str, 16) do
+      {0, _} ->
+        socket_recv(socket, 2, 1000, is_ssl)
+        finalize_and_store(collector, result_pid)
+        :eof
+
+      {size, _} when size > 0 ->
+        read_and_tee_chunk(socket, size, collector, result_pid, is_ssl)
+
+      _ ->
+        cleanup_streaming_resources(collector, result_pid)
+        {:error, :invalid_chunk_size}
+    end
+  end
+
+  defp read_and_tee_chunk(socket, size, collector, result_pid, is_ssl) do
+    set_packet_mode(socket, :raw, is_ssl)
+
+    case socket_recv(socket, size, 30_000, is_ssl) do
+      {:ok, chunk} ->
+        socket_recv(socket, 2, 1000, is_ssl)
+        handle_tee_chunk_result(socket, chunk, collector, result_pid)
+
+      {:error, reason} ->
+        cleanup_streaming_resources(collector, result_pid)
+        {:error, reason}
+    end
+  end
+
+  defp handle_tee_chunk_result(socket, chunk, collector, result_pid) do
+    case tee_to_collector(collector, chunk) do
+      {:ok, updated_collector} ->
+        next_fn = create_tee_chunked_stream(socket, updated_collector, result_pid)
+        {:ok, chunk, next_fn}
+
+      {:stop_collecting, reason, updated_collector} ->
+        Logger.warning(
+          "Body collection stopped (#{inspect(reason)}), saving partial " <>
+            "(#{updated_collector.current_size} bytes collected) and continuing with pure streaming"
+        )
+
+        finalize_and_store_partial(updated_collector, result_pid)
+        next_fn = create_chunked_stream_function(socket)
+        {:ok, chunk, next_fn}
     end
   end
 
@@ -1295,68 +1300,68 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_connect_request(socket, request_data) do
     request_start_time = System.monotonic_time(:millisecond)
+    log_connect_request(request_data)
 
-    # Log the entire CONNECT request
+    user_id = Map.get(request_data, :user_id)
+    auth_info = Map.get(request_data, :auth_info, %{})
+    {host, port} = parse_connect_target(request_data.uri)
+
+    Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
+
+    route_connect_request(
+      socket,
+      request_data,
+      host,
+      port,
+      request_start_time,
+      user_id,
+      auth_info
+    )
+  end
+
+  defp log_connect_request(request_data) do
     Logger.info("[CONNECT] Received CONNECT request:")
     Logger.info("[CONNECT]   Method: #{request_data.method}")
     Logger.info("[CONNECT]   URI: #{inspect(request_data.uri)}")
     Logger.info("[CONNECT]   Client IP: #{request_data.client_ip}")
     Logger.info("[CONNECT]   Headers: #{inspect(request_data.headers)}")
+    Logger.info("[CONNECT]   User ID: #{inspect(Map.get(request_data, :user_id))}")
+    Logger.info("[CONNECT]   Auth Info: #{inspect(Map.get(request_data, :auth_info, %{}))}")
+  end
 
-    # Extract user_id and auth_info if present
-    user_id = Map.get(request_data, :user_id)
-    auth_info = Map.get(request_data, :auth_info, %{})
+  defp parse_connect_target({_scheme, host, port}) when is_integer(port), do: {host, port}
 
-    Logger.info("[CONNECT]   User ID: #{inspect(user_id)}")
-    Logger.info("[CONNECT]   Auth Info: #{inspect(auth_info)}")
+  defp parse_connect_target({_scheme, host, port}) when is_binary(port),
+    do: {host, String.to_integer(port)}
 
-    {host, port} =
-      case request_data.uri do
-        # Handle tuple format like {:scheme, host, port}
-        {_scheme, host, port} when is_integer(port) ->
-          {host, port}
+  defp parse_connect_target(host_port) when is_binary(host_port),
+    do: parse_host_port_string(host_port)
 
-        {_scheme, host, port} when is_binary(port) ->
-          {host, String.to_integer(port)}
+  defp parse_connect_target(other), do: parse_host_port_string(to_string(other))
 
-        # Handle string format like "host:port"
-        host_port when is_binary(host_port) ->
-          case String.split(host_port, ":") do
-            [host, port_str] ->
-              {host, String.to_integer(port_str)}
+  defp parse_host_port_string(host_port) do
+    case String.split(host_port, ":") do
+      [host, port_str] ->
+        {host, String.to_integer(port_str)}
 
-            [host] ->
-              # Default to port 443 for HTTPS if no port specified
-              {host, 443}
+      [host] ->
+        {host, 443}
 
-            _ ->
-              Logger.error("Invalid host:port format: #{host_port}")
-              {host_port, 443}
-          end
+      _ ->
+        Logger.error("Invalid host:port format: #{host_port}")
+        {host_port, 443}
+    end
+  end
 
-        # Handle other formats
-        other ->
-          host_port_str = to_string(other)
-
-          case String.split(host_port_str, ":") do
-            [host, port_str] ->
-              {host, String.to_integer(port_str)}
-
-            [host] ->
-              # Default to port 443 for HTTPS if no port specified
-              {host, 443}
-
-            _ ->
-              Logger.error("Invalid host:port format: #{host_port_str}")
-              {host_port_str, 443}
-          end
-      end
-
-    Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
-
-    tenant_id = Map.get(auth_info, :tenant_id)
-
-    # Check for test header in CONNECT request
+  defp route_connect_request(
+         socket,
+         request_data,
+         host,
+         port,
+         request_start_time,
+         user_id,
+         auth_info
+       ) do
     case TestMatcher.check_test_header(request_data.headers) do
       {:test_id, test_id} ->
         Logger.info("[CONNECT] 🎭 TEST CONNECT detected for test ID: #{test_id}")
@@ -1373,53 +1378,61 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
       :no_header ->
-        # Conditional interception based on routing rules and recording mode
-        # Only intercept (SSL termination) if:
-        # 1. Host is NOT in ignore list (should be recorded), OR
-        # 2. Routing rules MIGHT exist (compiled mode is active or rules exist in DB)
-        should_intercept =
-          if tenant_id do
-            # Check if host should be recorded
-            should_record = not should_ignore_host?(host, tenant_id)
+        handle_non_test_connect(
+          socket,
+          request_data,
+          host,
+          port,
+          request_start_time,
+          user_id,
+          auth_info
+        )
+    end
+  end
 
-            # Check if routing rules might exist for this tenant
-            # IMPORTANT: If compiled rules are active, we can't know which hosts they handle
-            # without evaluating them, so we must intercept to be safe
-            has_possible_rules =
-              case RuleEvaluator.get_evaluation_mode(tenant_id) do
-                {:compiled, _module, _version} ->
-                  # Compiled rules active - must intercept to check if they match
-                  true
+  defp handle_non_test_connect(
+         socket,
+         request_data,
+         host,
+         port,
+         request_start_time,
+         user_id,
+         auth_info
+       ) do
+    tenant_id = Map.get(auth_info, :tenant_id)
 
-                :interpreted ->
-                  # Interpreted mode - check if any rules exist for this host
-                  ReactiveProxy.RoutingRules.has_rules?(tenant_id, host)
-              end
+    if should_intercept_connect?(tenant_id, host) do
+      Logger.info(
+        "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules or recording enabled)"
+      )
 
-            should_record || has_possible_rules
-          else
-            # No tenant_id - no interception needed
-            false
-          end
+      handle_connect_with_protocol_detection(
+        socket,
+        request_data,
+        host,
+        port,
+        request_start_time,
+        user_id,
+        auth_info
+      )
+    else
+      Logger.info("[CONNECT] Passthrough mode for #{host}:#{port} (no rules, not recorded)")
+      handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+    end
+  end
 
-        if should_intercept do
-          Logger.info(
-            "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules or recording enabled)"
-          )
+  defp should_intercept_connect?(nil, _host), do: false
 
-          handle_connect_with_protocol_detection(
-            socket,
-            request_data,
-            host,
-            port,
-            request_start_time,
-            user_id,
-            auth_info
-          )
-        else
-          Logger.info("[CONNECT] Passthrough mode for #{host}:#{port} (no rules, not recorded)")
-          handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
-        end
+  defp should_intercept_connect?(tenant_id, host) do
+    should_record = not should_ignore_host?(host, tenant_id)
+    has_possible_rules = has_possible_routing_rules?(tenant_id, host)
+    should_record || has_possible_rules
+  end
+
+  defp has_possible_routing_rules?(tenant_id, host) do
+    case RuleEvaluator.get_evaluation_mode(tenant_id) do
+      {:compiled, _module, _version} -> true
+      :interpreted -> ReactiveProxy.RoutingRules.has_rules?(tenant_id, host)
     end
   end
 
@@ -1519,19 +1532,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          user_id,
          auth_info
        ) do
-    # Don't record CONNECT requests - they're just tunnel setup
     Logger.info("[CONNECT] 🔍 Preparing interception for #{host}:#{port} - will detect protocol")
-
-    # Generate certificate for this domain (used if TLS is detected)
     Logger.info("[CONNECT] Getting certificate for #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    case CertificateManager.get_certificate_for_domain(host, tenant_id) do
+    cert_result =
+      host
+      |> CertificateManager.get_certificate_for_domain(tenant_id)
+      |> normalize_certificate_result()
+
+    case cert_result do
       {:ok, cert_file, key_file} ->
-        # Handle the 2-tuple format (just file paths)
         Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
-
-        # Send 200 Connection established
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
         Logger.info("[CONNECT] Sending response: 200 Connection established")
 
@@ -1539,359 +1551,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           :ok ->
             Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
-            # Set socket to raw mode and ensure we control it
-            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
-            :gen_tcp.controlling_process(socket, self())
-
-            # Get tenant_id for ALPN protocol selection
-            tenant_id = Map.get(auth_info, :tenant_id)
-
-            # Get ALPN protocols based on tenant's client protocol preference
-            alpn_protocols = get_alpn_protocols(tenant_id)
-
-            # Detect what protocol the client is actually sending through the tunnel
-            # Read 1 byte to peek, then push it back with unrecv
-            case :gen_tcp.recv(socket, 1, 1000) do
-              {:ok, <<first_byte>>} ->
-                # Push the byte back to the socket buffer
-                case :gen_tcp.unrecv(socket, <<first_byte>>) do
-                  :ok ->
-                    cond do
-                      # TLS handshake detected (0x16)
-                      first_byte == 0x16 ->
-                        Logger.info("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
-
-                        # Now perform SSL handshake with the full ClientHello intact
-                        case :ssl.handshake(
-                               socket,
-                               [
-                                 certfile: cert_file,
-                                 keyfile: key_file,
-                                 verify: :verify_none,
-                                 fail_if_no_peer_cert: false,
-                                 mode: :binary,
-                                 active: false,
-                                 packet: :raw,
-                                 versions: [:"tlsv1.2", :"tlsv1.3"],
-                                 alpn_preferred_protocols: alpn_protocols
-                               ],
-                               5000
-                             ) do
-                          {:ok, ssl_socket} ->
-                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-                            handle_ssl_requests(
-                              ssl_socket,
-                              host,
-                              port,
-                              request_data.client_ip,
-                              user_id,
-                              auth_info
-                            )
-
-                          {:error, reason} ->
-                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-
-                            # Record client handshake error
-                            record_client_handshake_error(
-                              tenant_id,
-                              host,
-                              port,
-                              reason,
-                              cert_file
-                            )
-
-                            fallback_to_tunnel(
-                              socket,
-                              host,
-                              port,
-                              tenant_id,
-                              request_data.client_ip
-                            )
-                        end
-
-                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD,
-                      # OPTIONS, PATCH, CONNECT, TRACE)
-                      first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
-                        Logger.info(
-                          "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
-                        )
-
-                        # Switch socket to HTTP binary mode to parse requests
-                        # The first byte is already back in the buffer thanks to unrecv
-                        # Increase packet size limit for long URIs (WebSocket requests with many query params)
-                        :inet.setopts(socket,
-                          packet: :http_bin,
-                          packet_size: 65_536,
-                          active: false
-                        )
-
-                        # Process plain HTTP requests through the normal pipeline
-                        # Use the same connection loop as regular HTTP connections
-                        handle_http1_connection(socket, <<>>, user_id, request_data.client_ip)
-
-                      # Unknown protocol - default to SSL attempt
-                      true ->
-                        Logger.warning(
-                          "[CONNECT] Unknown protocol (0x#{Integer.to_string(first_byte, 16)}), trying SSL"
-                        )
-
-                        case :ssl.handshake(
-                               socket,
-                               [
-                                 certfile: cert_file,
-                                 keyfile: key_file,
-                                 verify: :verify_none,
-                                 fail_if_no_peer_cert: false,
-                                 mode: :binary,
-                                 active: false,
-                                 packet: :raw,
-                                 versions: [:"tlsv1.2", :"tlsv1.3"]
-                               ],
-                               5000
-                             ) do
-                          {:ok, ssl_socket} ->
-                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-                            handle_ssl_requests(
-                              ssl_socket,
-                              host,
-                              port,
-                              request_data.client_ip,
-                              user_id,
-                              auth_info
-                            )
-
-                          {:error, reason} ->
-                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-
-                            # Record client handshake error
-                            record_client_handshake_error(
-                              tenant_id,
-                              host,
-                              port,
-                              reason,
-                              cert_file
-                            )
-
-                            fallback_to_tunnel(
-                              socket,
-                              host,
-                              port,
-                              tenant_id,
-                              request_data.client_ip
-                            )
-                        end
-                    end
-
-                  {:error, unrecv_error} ->
-                    Logger.error("[CONNECT] unrecv failed: #{inspect(unrecv_error)}")
-                    :gen_tcp.close(socket)
-                end
-
-              {:error, :timeout} ->
-                Logger.warning("[CONNECT] Timeout waiting for tunnel data")
-                :gen_tcp.close(socket)
-
-              {:error, reason} ->
-                Logger.error("[CONNECT] Failed to read from tunnel: #{inspect(reason)}")
-                :gen_tcp.close(socket)
-            end
+            setup_protocol_detection(
+              socket,
+              cert_file,
+              key_file,
+              host,
+              port,
+              request_data,
+              user_id,
+              auth_info
+            )
 
           {:error, reason} ->
             Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
-            # Don't record CONNECT failures
-        end
-
-      {:ok, {_private_key, _certificate, cert_file, key_file}} ->
-        # Handle the 4-tuple format (with key and cert data)
-        Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
-
-        # Send 200 Connection established
-        response = "HTTP/1.1 200 Connection established\r\n\r\n"
-        Logger.info("[CONNECT] Sending response: 200 Connection established")
-
-        case send_to_socket(socket, response) do
-          :ok ->
-            Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
-
-            # Set socket to raw mode and ensure we control it
-            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
-            :gen_tcp.controlling_process(socket, self())
-
-            # Get tenant_id for ALPN protocol selection
-            tenant_id = Map.get(auth_info, :tenant_id)
-
-            # Get ALPN protocols based on tenant's client protocol preference
-            alpn_protocols = get_alpn_protocols(tenant_id)
-
-            # Detect what protocol the client is actually sending through the tunnel
-            # Read 1 byte to peek, then push it back with unrecv
-            case :gen_tcp.recv(socket, 1, 1000) do
-              {:ok, <<first_byte>>} ->
-                # Push the byte back to the socket buffer
-                case :gen_tcp.unrecv(socket, <<first_byte>>) do
-                  :ok ->
-                    cond do
-                      # TLS handshake detected (0x16)
-                      first_byte == 0x16 ->
-                        Logger.info("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
-
-                        # Now perform SSL handshake with the full ClientHello intact
-                        case :ssl.handshake(
-                               socket,
-                               [
-                                 certfile: cert_file,
-                                 keyfile: key_file,
-                                 verify: :verify_none,
-                                 fail_if_no_peer_cert: false,
-                                 mode: :binary,
-                                 active: false,
-                                 packet: :raw,
-                                 versions: [:"tlsv1.2", :"tlsv1.3"],
-                                 alpn_preferred_protocols: alpn_protocols
-                               ],
-                               5000
-                             ) do
-                          {:ok, ssl_socket} ->
-                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-                            handle_ssl_requests(
-                              ssl_socket,
-                              host,
-                              port,
-                              request_data.client_ip,
-                              user_id,
-                              auth_info
-                            )
-
-                          {:error, reason} ->
-                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-
-                            # Record client handshake error
-                            record_client_handshake_error(
-                              tenant_id,
-                              host,
-                              port,
-                              reason,
-                              cert_file
-                            )
-
-                            fallback_to_tunnel(
-                              socket,
-                              host,
-                              port,
-                              tenant_id,
-                              request_data.client_ip
-                            )
-                        end
-
-                      # HTTP method detected (G, P, D, H, O, C, T for GET, POST, PUT, DELETE, HEAD,
-                      # OPTIONS, PATCH, CONNECT, TRACE)
-                      first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
-                        Logger.info(
-                          "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
-                        )
-
-                        # Switch socket to HTTP binary mode to parse requests
-                        # The first byte is already back in the buffer thanks to unrecv
-                        # Increase packet size limit for long URIs (WebSocket requests with many query params)
-                        :inet.setopts(socket,
-                          packet: :http_bin,
-                          packet_size: 65_536,
-                          active: false
-                        )
-
-                        # Process plain HTTP requests through the normal pipeline
-                        # Use the same connection loop as regular HTTP connections
-                        handle_http1_connection(socket, <<>>, user_id, request_data.client_ip)
-
-                      # Unknown protocol - default to SSL attempt
-                      true ->
-                        Logger.warning(
-                          "[CONNECT] Unknown protocol (0x#{Integer.to_string(first_byte, 16)}), trying SSL"
-                        )
-
-                        case :ssl.handshake(
-                               socket,
-                               [
-                                 certfile: cert_file,
-                                 keyfile: key_file,
-                                 verify: :verify_none,
-                                 fail_if_no_peer_cert: false,
-                                 mode: :binary,
-                                 active: false,
-                                 packet: :raw,
-                                 versions: [:"tlsv1.2", :"tlsv1.3"]
-                               ],
-                               5000
-                             ) do
-                          {:ok, ssl_socket} ->
-                            Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
-                            :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-                            handle_ssl_requests(
-                              ssl_socket,
-                              host,
-                              port,
-                              request_data.client_ip,
-                              user_id,
-                              auth_info
-                            )
-
-                          {:error, reason} ->
-                            Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-                            Logger.info("[CONNECT] Falling back to tunnel for #{host}")
-
-                            # Record client handshake error
-                            record_client_handshake_error(
-                              tenant_id,
-                              host,
-                              port,
-                              reason,
-                              cert_file
-                            )
-
-                            fallback_to_tunnel(
-                              socket,
-                              host,
-                              port,
-                              tenant_id,
-                              request_data.client_ip
-                            )
-                        end
-                    end
-
-                  {:error, unrecv_error} ->
-                    Logger.error("[CONNECT] unrecv failed: #{inspect(unrecv_error)}")
-                    :gen_tcp.close(socket)
-                end
-
-              {:error, :timeout} ->
-                Logger.warning("[CONNECT] Timeout waiting for tunnel data")
-                :gen_tcp.close(socket)
-
-              {:error, reason} ->
-                Logger.error("[CONNECT] Failed to read from tunnel: #{inspect(reason)}")
-                :gen_tcp.close(socket)
-            end
-
-          {:error, reason} ->
-            Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
-            # Don't record CONNECT failures
         end
 
       {:error, reason} ->
         Logger.error("[CONNECT] Failed to get certificate for #{host}: #{reason}")
         Logger.info("[CONNECT] Falling back to passthrough mode")
 
-        # Track fallback due to certificate generation failure
         if tenant_id do
           PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
             type: :https_fallback,
@@ -1900,8 +1578,171 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           })
         end
 
-        # Fall back to passthrough mode
         handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+    end
+  end
+
+  # Helper functions for handle_intercepted_connect complexity reduction
+
+  # Normalize certificate format to always return {cert_file, key_file}
+  defp normalize_certificate_result({:ok, cert_file, key_file}), do: {:ok, cert_file, key_file}
+
+  defp normalize_certificate_result({:ok, {_private_key, _certificate, cert_file, key_file}}),
+    do: {:ok, cert_file, key_file}
+
+  defp normalize_certificate_result({:error, reason}), do: {:error, reason}
+
+  # Detect protocol from first byte and handle accordingly
+  defp detect_and_handle_protocol(
+         socket,
+         first_byte,
+         cert_file,
+         key_file,
+         host,
+         port,
+         request_data,
+         user_id,
+         auth_info,
+         alpn_protocols
+       ) do
+    _tenant_id = Map.get(auth_info, :tenant_id)
+
+    cond do
+      # TLS handshake detected (0x16)
+      first_byte == 0x16 ->
+        Logger.info("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
+
+        perform_ssl_handshake(
+          socket,
+          cert_file,
+          key_file,
+          host,
+          port,
+          request_data,
+          user_id,
+          auth_info,
+          alpn_protocols
+        )
+
+      # HTTP method detected
+      first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
+        Logger.info(
+          "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
+        )
+
+        :inet.setopts(socket, packet: :http_bin, packet_size: 65_536, active: false)
+        handle_http1_connection(socket, <<>>, user_id, request_data.client_ip)
+
+      # Unknown protocol - default to SSL attempt
+      true ->
+        Logger.warning(
+          "[CONNECT] Unknown protocol (0x#{Integer.to_string(first_byte, 16)}), trying SSL"
+        )
+
+        perform_ssl_handshake(
+          socket,
+          cert_file,
+          key_file,
+          host,
+          port,
+          request_data,
+          user_id,
+          auth_info,
+          nil
+        )
+    end
+  end
+
+  # Perform SSL handshake and continue with SSL request handling
+  defp perform_ssl_handshake(
+         socket,
+         cert_file,
+         key_file,
+         host,
+         port,
+         request_data,
+         user_id,
+         auth_info,
+         alpn_protocols
+       ) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    ssl_opts = [
+      certfile: cert_file,
+      keyfile: key_file,
+      verify: :verify_none,
+      fail_if_no_peer_cert: false,
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.2", :"tlsv1.3"]
+    ]
+
+    ssl_opts =
+      if alpn_protocols,
+        do: [{:alpn_preferred_protocols, alpn_protocols} | ssl_opts],
+        else: ssl_opts
+
+    case :ssl.handshake(socket, ssl_opts, 5000) do
+      {:ok, ssl_socket} ->
+        Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
+        :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
+        handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+
+      {:error, reason} ->
+        Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
+        Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+        record_client_handshake_error(tenant_id, host, port, reason, cert_file)
+        fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
+    end
+  end
+
+  # Setup connection for protocol detection after sending 200 response
+  defp setup_protocol_detection(
+         socket,
+         cert_file,
+         key_file,
+         host,
+         port,
+         request_data,
+         user_id,
+         auth_info
+       ) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+    alpn_protocols = get_alpn_protocols(tenant_id)
+
+    :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
+    :gen_tcp.controlling_process(socket, self())
+
+    case :gen_tcp.recv(socket, 1, 1000) do
+      {:ok, <<first_byte>>} ->
+        case :gen_tcp.unrecv(socket, <<first_byte>>) do
+          :ok ->
+            detect_and_handle_protocol(
+              socket,
+              first_byte,
+              cert_file,
+              key_file,
+              host,
+              port,
+              request_data,
+              user_id,
+              auth_info,
+              alpn_protocols
+            )
+
+          {:error, unrecv_error} ->
+            Logger.error("[CONNECT] unrecv failed: #{inspect(unrecv_error)}")
+            :gen_tcp.close(socket)
+        end
+
+      {:error, :timeout} ->
+        Logger.warning("[CONNECT] Timeout waiting for tunnel data")
+        :gen_tcp.close(socket)
+
+      {:error, reason} ->
+        Logger.error("[CONNECT] Failed to read from tunnel: #{inspect(reason)}")
+        :gen_tcp.close(socket)
     end
   end
 
@@ -2099,181 +1940,195 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Perform the actual SSL server handshake with multiple approaches
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info) do
-    # Check ALPN negotiated protocol FIRST before parsing
-    # Note: In OTP 26+, :ssl.negotiated_protocol/1 returns {:ok, protocol} or :undefined
     negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
-
     Logger.debug("[SSL] ALPN negotiated: #{inspect(negotiated_protocol)} for #{host}")
 
     case negotiated_protocol do
-      {:ok, "h2"} ->
-        # HTTP/2 was negotiated - validate preface and hand off to HTTP/2 handler
-        Logger.info("[SSL] HTTP/2 negotiated via ALPN for #{host}, validating connection preface")
-
-        # IMPORTANT: Set socket to raw mode for reading the HTTP/2 preface
-        # The socket must be in raw mode to read binary data
-        :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
-
-        # Read and validate the HTTP/2 connection preface (24 bytes)
-        # RFC 7540 Section 3.5: ALL HTTP/2 connections (h2c and h2) MUST send the preface
-        # The preface is: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" (24 bytes)
-        expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-
-        case :ssl.recv(ssl_socket, 24, 5000) do
-          {:ok, ^expected_preface} ->
-            Logger.info("[SSL] HTTP/2 preface validated for #{host}, starting handler")
-            connection_id = :erlang.unique_integer([:positive])
-
-            Http2Handler.handle_connection(
-              ssl_socket,
-              # No additional data after preface
-              <<>>,
-              connection_id,
-              client_ip,
-              user_id,
-              auth_info,
-              # socket_type
-              :ssl,
-              # settings_sent (HTTP/2 handler will send settings)
-              false
-            )
-
-          {:ok, invalid_preface} ->
-            Logger.error("[SSL] Invalid HTTP/2 preface for #{host}: #{inspect(invalid_preface)}")
-
-            :ssl.close(ssl_socket)
-
-          {:error, reason} ->
-            Logger.error("[SSL] Failed to read HTTP/2 preface for #{host}: #{inspect(reason)}")
-
-            :ssl.close(ssl_socket)
-        end
-
-      _ ->
-        # HTTP/1.1 or no ALPN - parse as HTTP/1.1
-        Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")
-
-        # IMPORTANT: Set socket to http_bin packet mode for HTTP/1.1 parsing
-        # parse_ssl_request expects the socket to be in :http_bin mode to receive
-        # parsed {:http_request, ...} tuples with binary strings (not charlists)
-        :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-        # Extract tenant_id from auth_info for domain filtering
-        tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
-
-        case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
-          {:ok, request_data} ->
-            # Add client_protocol to request_data
-            request_data = Map.put(request_data, :client_protocol, "HTTP/1.1")
-
-            Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
-
-            # Add URL components for test matching (TestMatcher builds URL from components)
-            path =
-              case request_data.uri do
-                {:abs_path, p} -> p
-                {:absoluteURI, _scheme, _host, _port, p} -> p
-                uri when is_binary(uri) -> uri
-                other -> to_string(other)
-              end
-
-            request_data =
-              request_data
-              |> Map.put(:scheme, "https")
-              |> Map.put(:host, host)
-              |> Map.put(:port, port)
-              |> Map.put(:path, path)
-
-            # ALWAYS try test/mock matching first (just like routing rules)
-            # This is the primary mechanism for test matching, not the Mock-ID header
-            start_time = System.monotonic_time(:millisecond)
-
-            case TestExecutor.execute(request_data, tenant_id) do
-              {:ok, mock_response} ->
-                # Found a matching test based on conditions
-                response_time_ms = System.monotonic_time(:millisecond) - start_time
-                response = TestExecutor.create_response(mock_response)
-
-                Logger.info(
-                  "✅ Test matched by conditions! Returning mocked HTTPS response: #{response.status}"
-                )
-
-                record_mock_exchange(
-                  request_data,
-                  response,
-                  response_time_ms,
-                  tenant_id,
-                  user_id,
-                  mock_response,
-                  auth_info
-                )
-
-                send_ssl_response_to_client(ssl_socket, response)
-                handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
-
-              {:spy_and_continue, assert_info} ->
-                # Found a matching spy test - let request proceed normally
-                # but mark it for assertion evaluation after receiving response
-                Logger.info(
-                  "🔍 Spy test matched! Continuing with request for validation: #{assert_info.test_name}"
-                )
-
-                # Add assertion info to request_data for post-response evaluation
-                request_data_with_assert = Map.put(request_data, :spy_test_info, assert_info)
-
-                process_normal_ssl_request(
-                  ssl_socket,
-                  request_data_with_assert,
-                  host,
-                  port,
-                  client_ip,
-                  user_id,
-                  auth_info
-                )
-
-              {:error, reason} ->
-                # No test match, continue with normal SSL request processing
-                Logger.info("❌ No test matched for HTTPS request: #{inspect(reason)}")
-
-                process_normal_ssl_request(
-                  ssl_socket,
-                  request_data,
-                  host,
-                  port,
-                  client_ip,
-                  user_id,
-                  auth_info
-                )
-            end
-
-          {:error, :closed} ->
-            Logger.debug("SSL connection closed by client for #{host}")
-            :ssl.close(ssl_socket)
-
-          {:error, :timeout} ->
-            # Idle connection timeout - browser opened connection but never sent a request
-            # This is normal browser connection pooling behavior, not an error
-            Logger.debug("SSL connection idle timeout for #{host} (browser connection pool)")
-            :ssl.close(ssl_socket)
-
-          {:error, {:invalid_request, raw_data}} ->
-            # Log a sample of the invalid data for debugging (truncate for safety)
-            sample = String.slice(raw_data || "", 0, 200)
-
-            Logger.warning(
-              "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}"
-            )
-
-            # Send a 400 Bad Request response before closing
-            send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
-            :ssl.close(ssl_socket)
-
-          {:error, reason} ->
-            Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
-            send_ssl_error_response(ssl_socket, 400, "Bad Request")
-            :ssl.close(ssl_socket)
-        end
+      {:ok, "h2"} -> handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info)
+      _ -> handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info)
     end
+  end
+
+  defp handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info) do
+    Logger.info("[SSL] HTTP/2 negotiated via ALPN for #{host}, validating connection preface")
+    :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
+
+    expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+    case :ssl.recv(ssl_socket, 24, 5000) do
+      {:ok, ^expected_preface} ->
+        Logger.info("[SSL] HTTP/2 preface validated for #{host}, starting handler")
+        connection_id = :erlang.unique_integer([:positive])
+
+        Http2Handler.handle_connection(
+          ssl_socket,
+          <<>>,
+          connection_id,
+          client_ip,
+          user_id,
+          auth_info,
+          :ssl,
+          false
+        )
+
+      {:ok, invalid_preface} ->
+        Logger.error("[SSL] Invalid HTTP/2 preface for #{host}: #{inspect(invalid_preface)}")
+        :ssl.close(ssl_socket)
+
+      {:error, reason} ->
+        Logger.error("[SSL] Failed to read HTTP/2 preface for #{host}: #{inspect(reason)}")
+        :ssl.close(ssl_socket)
+    end
+  end
+
+  defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info) do
+    Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")
+    :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
+
+    tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
+
+    case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
+      {:ok, request_data} ->
+        request_data = prepare_ssl_request_data(request_data, host, port)
+
+        handle_ssl_test_matching(
+          ssl_socket,
+          request_data,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info,
+          tenant_id
+        )
+
+      {:error, :closed} ->
+        Logger.debug("SSL connection closed by client for #{host}")
+        :ssl.close(ssl_socket)
+
+      {:error, :timeout} ->
+        Logger.debug("SSL connection idle timeout for #{host} (browser connection pool)")
+        :ssl.close(ssl_socket)
+
+      {:error, {:invalid_request, raw_data}} ->
+        sample = String.slice(raw_data || "", 0, 200)
+
+        Logger.warning(
+          "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}"
+        )
+
+        send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
+        :ssl.close(ssl_socket)
+
+      {:error, reason} ->
+        Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
+        send_ssl_error_response(ssl_socket, 400, "Bad Request")
+        :ssl.close(ssl_socket)
+    end
+  end
+
+  defp prepare_ssl_request_data(request_data, host, port) do
+    path = extract_path_from_uri(request_data.uri)
+
+    request_data
+    |> Map.put(:client_protocol, "HTTP/1.1")
+    |> Map.put(:scheme, "https")
+    |> Map.put(:host, host)
+    |> Map.put(:port, port)
+    |> Map.put(:path, path)
+  end
+
+  defp handle_ssl_test_matching(
+         ssl_socket,
+         request_data,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         tenant_id
+       ) do
+    Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
+    start_time = System.monotonic_time(:millisecond)
+
+    case TestExecutor.execute(request_data, tenant_id) do
+      {:ok, mock_response} ->
+        handle_ssl_mock_match(
+          ssl_socket,
+          request_data,
+          mock_response,
+          start_time,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info,
+          tenant_id
+        )
+
+      {:spy_and_continue, assert_info} ->
+        Logger.info(
+          "🔍 Spy test matched! Continuing with request for validation: #{assert_info.test_name}"
+        )
+
+        request_data_with_assert = Map.put(request_data, :spy_test_info, assert_info)
+
+        process_normal_ssl_request(
+          ssl_socket,
+          request_data_with_assert,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info
+        )
+
+      {:error, reason} ->
+        Logger.info("❌ No test matched for HTTPS request: #{inspect(reason)}")
+
+        process_normal_ssl_request(
+          ssl_socket,
+          request_data,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info
+        )
+    end
+  end
+
+  defp handle_ssl_mock_match(
+         ssl_socket,
+         request_data,
+         mock_response,
+         start_time,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         tenant_id
+       ) do
+    response_time_ms = System.monotonic_time(:millisecond) - start_time
+    response = TestExecutor.create_response(mock_response)
+
+    Logger.info(
+      "✅ Test matched by conditions! Returning mocked HTTPS response: #{response.status}"
+    )
+
+    record_mock_exchange(
+      request_data,
+      response,
+      response_time_ms,
+      tenant_id,
+      user_id,
+      mock_response,
+      auth_info
+    )
+
+    send_ssl_response_to_client(ssl_socket, response)
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
   end
 
   defp handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id) do
@@ -2335,22 +2190,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests on this SSL connection
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
 
-      {:error, :not_found, message} ->
-        Logger.warning("❌ Test failed - request not found: #{test_id}")
+      {:error, :test_disabled} ->
+        Logger.warning("❌ Test failed - test disabled: #{test_id}")
 
         error_response =
-          TestExecutor.create_error_response(404, message, test_id)
+          TestExecutor.create_error_response(404, "Test is disabled", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
 
-      {:error, :test_disabled, message} ->
-        Logger.warning("❌ Test failed - test disabled: #{test_id}")
+      {:error, :not_a_mock} ->
+        Logger.warning("❌ Test failed - not a mock test: #{test_id}")
 
         error_response =
-          TestExecutor.create_error_response(404, message, test_id)
+          TestExecutor.create_error_response(404, "Test is not a mock type", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2368,11 +2223,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
 
-      {:error, _reason, message} ->
-        Logger.error("❌ Test failed with error: #{message}")
+      {:error, reason} ->
+        Logger.error("❌ Test failed with error: #{inspect(reason)}")
 
         error_response =
-          TestExecutor.create_error_response(500, message, test_id)
+          TestExecutor.create_error_response(500, "Test execution failed", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2474,156 +2329,349 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    # Check if this is a WebSocket upgrade request
     if WebSocketHandler.websocket_upgrade?(request_data.headers) do
-      # Add auth_info and user_id to request_data for WebSocket handling
-      request_data_with_auth =
-        request_data
-        |> Map.put(:auth_info, auth_info)
-        |> Map.put(:user_id, user_id)
-
+      request_data_with_auth = Map.merge(request_data, %{auth_info: auth_info, user_id: user_id})
       handle_websocket_upgrade(ssl_socket, request_data_with_auth)
     else
-      # Continue with HTTPS request processing
-      Logger.info(
-        "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
+      do_process_normal_ssl_request(
+        ssl_socket,
+        request_data,
+        host,
+        port,
+        client_ip,
+        user_id,
+        auth_info,
+        tenant_id
+      )
+    end
+  end
+
+  defp do_process_normal_ssl_request(
+         ssl_socket,
+         request_data,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         tenant_id
+       ) do
+    Logger.info(
+      "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
+    )
+
+    url = build_url_from_request(request_data, host, port)
+    request_data_with_rules = apply_routing_rules_if_tenant(request_data, url, tenant_id)
+    {final_host, final_port} = extract_transformed_host_port(request_data_with_rules, host, port)
+
+    is_host_ignored = should_ignore_host?(host, tenant_id)
+    should_record = determine_should_record(is_host_ignored, request_data_with_rules, tenant_id)
+
+    log_passthrough_if_ignored(is_host_ignored, tenant_id, host)
+
+    prepared_request =
+      prepare_request_for_recording(
+        should_record,
+        request_data_with_rules,
+        url,
+        user_id,
+        auth_info
       )
 
-      # Build URL for the request
-      url = build_url_from_request(request_data, host, port)
+    request_start_time = System.monotonic_time(:millisecond)
+    Logger.debug("About to make upstream HTTPS request for #{final_host}")
 
-      # IMPORTANT: Apply routing rules FIRST, regardless of recording mode
-      # This ensures rules work in both "Record All" and "Record Selected" modes
-      request_data_with_rules =
-        if tenant_id do
-          apply_routing_rules(request_data, url, tenant_id)
-        else
-          request_data
-        end
+    upstream_result =
+      make_upstream_https_request(request_data_with_rules, final_host, final_port, tenant_id,
+        client_socket: ssl_socket
+      )
 
-      # Update host/port if routing rules changed the destination
-      {final_host, final_port} =
-        if request_data_with_rules[:transformed_url] do
-          case URI.parse(request_data_with_rules[:transformed_url]) do
-            %URI{host: new_host, port: new_port} when is_binary(new_host) ->
-              {new_host,
-               new_port ||
-                 if(
-                   String.starts_with?(
-                     request_data_with_rules[:transformed_url],
-                     "https://"
-                   ),
-                   do: 443,
-                   else: 80
-                 )}
+    Logger.debug("Upstream request result: #{inspect(upstream_result)}")
 
-            _ ->
-              {host, port}
-          end
-        else
-          {host, port}
-        end
+    handle_ssl_upstream_result(
+      upstream_result,
+      ssl_socket,
+      request_data,
+      request_data_with_rules,
+      prepared_request,
+      should_record,
+      tenant_id,
+      request_start_time,
+      host,
+      port,
+      client_ip,
+      user_id,
+      auth_info
+    )
+  end
 
-      # Determine if exchange should be recorded based on:
-      # 1. Recording mode and host ignore/record lists
-      # 2. Routing rules compiler options (record_exchanges flag)
-      # 3. Rate limiting settings
-      is_host_ignored = should_ignore_host?(host, tenant_id)
+  defp apply_routing_rules_if_tenant(request_data, _url, nil), do: request_data
 
-      should_record =
-        not is_host_ignored &&
-          should_record_exchange(request_data_with_rules, tenant_id) &&
-          should_record_based_on_rate_limit(tenant_id)
+  defp apply_routing_rules_if_tenant(request_data, url, tenant_id),
+    do: apply_routing_rules(request_data, url, tenant_id)
 
-      # Log passthrough if host is ignored
-      if is_host_ignored && tenant_id do
-        Logger.info(
-          "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
-        )
+  defp extract_transformed_host_port(
+         %{transformed_url: url} = _request_data,
+         default_host,
+         default_port
+       )
+       when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: new_host, port: new_port} when is_binary(new_host) ->
+        port = new_port || if(String.starts_with?(url, "https://"), do: 443, else: 80)
+        {new_host, port}
 
-        PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-          type: :intentional,
-          host: host,
-          connection_count: 1
-        })
-      end
+      _ ->
+        {default_host, default_port}
+    end
+  end
 
-      # Only broadcast if recording is enabled
-      prepared_request =
-        if should_record do
-          # For streaming bodies, just pass original size and keep the tuple
-          # The body will be prepared for recording later, after streaming completes
-          original_body_size =
-            case request_data_with_rules.body do
-              {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
-                if is_integer(size_or_chunked), do: size_or_chunked, else: nil
+  defp extract_transformed_host_port(_request_data, default_host, default_port),
+    do: {default_host, default_port}
 
-              _ ->
-                nil
-            end
+  defp determine_should_record(true = _is_ignored, _request_data, _tenant_id), do: false
 
-          HttpExchangeRecorder.broadcast_request(
-            request_data_with_rules,
-            url,
-            user_id,
-            auth_info,
-            original_body_size
-          )
-        else
-          # Return a minimal structure for non-recorded requests
-          %{request_data: request_data_with_rules, url: url, user_id: user_id}
-        end
+  defp determine_should_record(false, request_data_with_rules, tenant_id) do
+    should_record_exchange(request_data_with_rules, tenant_id) &&
+      should_record_based_on_rate_limit(tenant_id)
+  end
 
-      # Start timing the upstream request
-      request_start_time = System.monotonic_time(:millisecond)
+  defp log_passthrough_if_ignored(false, _tenant_id, _host), do: :ok
+  defp log_passthrough_if_ignored(true, nil, _host), do: :ok
 
-      # Make upstream HTTPS request with potentially transformed host
-      Logger.debug("About to make upstream HTTPS request for #{final_host}")
+  defp log_passthrough_if_ignored(true, tenant_id, host) do
+    Logger.info(
+      "[HTTPS] Recording disabled for #{host} (recording mode: #{Settings.get_recording_mode(tenant_id)})"
+    )
 
-      upstream_result =
-        make_upstream_https_request(
-          request_data_with_rules,
-          final_host,
-          final_port,
-          tenant_id,
-          client_socket: ssl_socket
-        )
+    PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+      type: :intentional,
+      host: host,
+      connection_count: 1
+    })
+  end
 
-      Logger.debug("Upstream request result: #{inspect(upstream_result)}")
+  defp prepare_request_for_recording(false, request_data_with_rules, url, user_id, _auth_info) do
+    %{request_data: request_data_with_rules, url: url, user_id: user_id}
+  end
 
-      case upstream_result do
-        {:ok, {response, retry_count}} ->
-          handle_successful_ssl_response(
-            ssl_socket,
-            response,
-            request_data_with_rules,
-            prepared_request,
-            should_record,
-            tenant_id,
-            request_start_time,
-            retry_count,
-            host,
-            port,
-            client_ip,
-            user_id,
-            auth_info
-          )
+  defp prepare_request_for_recording(true, request_data_with_rules, url, user_id, auth_info) do
+    original_body_size = extract_streaming_body_size(request_data_with_rules.body)
+
+    HttpExchangeRecorder.broadcast_request(
+      request_data_with_rules,
+      url,
+      user_id,
+      auth_info,
+      original_body_size
+    )
+  end
+
+  defp extract_streaming_body_size({:stream, size_or_chunked, _socket, _collector, _result_pid})
+       when is_integer(size_or_chunked), do: size_or_chunked
+
+  defp extract_streaming_body_size(_body), do: nil
+
+  defp handle_ssl_upstream_result(
+         {:ok, {response, retry_count}},
+         ssl_socket,
+         _request_data,
+         request_data_with_rules,
+         prepared_request,
+         should_record,
+         tenant_id,
+         request_start_time,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    handle_successful_ssl_response(
+      ssl_socket,
+      response,
+      request_data_with_rules,
+      prepared_request,
+      should_record,
+      tenant_id,
+      request_start_time,
+      retry_count,
+      host,
+      port,
+      client_ip,
+      user_id,
+      auth_info
+    )
+  end
+
+  defp handle_ssl_upstream_result(
+         {:error, reason},
+         ssl_socket,
+         request_data,
+         _request_data_with_rules,
+         prepared_request,
+         should_record,
+         _tenant_id,
+         request_start_time,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info
+       ) do
+    handle_failed_ssl_response(
+      ssl_socket,
+      reason,
+      request_data,
+      prepared_request,
+      should_record,
+      request_start_time,
+      host,
+      port,
+      client_ip,
+      user_id,
+      auth_info
+    )
+  end
+
+  # Helper functions for handle_successful_ssl_response complexity reduction
+
+  # Log response info (redirects and standard responses)
+  defp log_response_info(response, host, request_data_with_rules) do
+    if response.status in [301, 302, 303, 307, 308] do
+      location = get_header_value(response.headers, "location")
+
+      Logger.info(
+        "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data_with_rules.uri)} -> #{location}"
+      )
+
+      check_redirect_loop(request_data_with_rules, host, location)
+    else
+      Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+    end
+  end
+
+  # Normalize Mint headers from list of tuples to map with list values
+  defp normalize_response_headers(response) do
+    if is_list(response.headers) do
+      headers_map = Enum.group_by(response.headers, fn {k, _v} -> k end, fn {_k, v} -> v end)
+      %{response | headers: headers_map}
+    else
+      response
+    end
+  end
+
+  # Add content-length header if body exists and not already streaming
+  defp add_content_length_header(response) do
+    if Map.has_key?(response, :body_capture_result_pid) || is_nil(response.body) do
+      response
+    else
+      content_length = byte_size(response.body)
+
+      updated_headers =
+        response.headers
+        |> Map.delete("transfer-encoding")
+        |> Map.put("content-length", [Integer.to_string(content_length)])
+
+      %{response | headers: updated_headers}
+    end
+  end
+
+  # Apply response transformations from routing rules
+  defp maybe_apply_response_transformations(response, tenant_id, request_data_with_rules) do
+    if tenant_id && request_data_with_rules[:routing_rules_applied] do
+      request_id = request_data_with_rules[:request_id] || generate_request_id()
+
+      case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
+        {:ok, transformed_response} ->
+          Logger.debug("Applied response transformations for SSL request #{request_id}")
+          transformed_response
 
         {:error, reason} ->
-          handle_failed_ssl_response(
-            ssl_socket,
-            reason,
-            request_data,
-            prepared_request,
-            should_record,
-            request_start_time,
-            host,
-            port,
-            client_ip,
-            user_id,
-            auth_info
-          )
+          Logger.error("Failed to apply response transformations: #{inspect(reason)}")
+          response
       end
+    else
+      response
+    end
+  end
+
+  # Evaluate spy test assertions and return result
+  defp evaluate_spy_assertions(
+         should_record,
+         request_data_with_rules,
+         prepared_request,
+         final_response,
+         response_time,
+         tenant_id
+       ) do
+    if should_record do
+      if spy_test_info = Map.get(request_data_with_rules, :spy_test_info) do
+        case Ash.get(Test, spy_test_info.test_id,
+               actor: :system,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, test} ->
+            {status, assertion_results, _duration, _test, _req, _resp, _tenant} =
+              TestExecutor.evaluate_assertions_post_response(
+                test,
+                prepared_request,
+                final_response,
+                response_time,
+                tenant_id
+              )
+
+            %{
+              status: status,
+              test_id: spy_test_info.test_id,
+              assertion_results: assertion_results
+            }
+
+          {:error, error} ->
+            Logger.error(
+              "[HTTPS] Failed to load test for assertion evaluation: #{inspect(error)}"
+            )
+
+            nil
+        end
+      else
+        nil
+      end
+    else
+      nil
+    end
+  end
+
+  # Retrieve body from capture agent if needed
+  defp retrieve_body_from_capture(response) do
+    if Map.has_key?(response, :body_capture_result_pid) &&
+         (is_nil(response.body) || response.body == "") do
+      Logger.debug(
+        "[SSL Response] Retrieving body from capture agent PID: #{inspect(response.body_capture_result_pid)}"
+      )
+
+      storage_result = Agent.get(response.body_capture_result_pid, & &1)
+
+      body =
+        case storage_result do
+          %{storage_type: :inline_text, content: text} when is_binary(text) ->
+            text
+
+          %{storage_type: :inline_binary, content: binary} when is_binary(binary) ->
+            binary
+
+          _ ->
+            Logger.warning(
+              "[SSL Response] Unknown storage result format: #{inspect(storage_result)}"
+            )
+
+            ""
+        end
+
+      %{response | body: body}
+    else
+      response
     end
   end
 
@@ -2644,128 +2692,32 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
 
-    # CRITICAL: Normalize headers format from Mint
-    # Mint returns headers as list of tuples: [{"key", "value"}, ...]
-    # But we need map with list values: %{"key" => ["value"]}
-    response =
-      if is_list(response.headers) do
-        headers_map =
-          response.headers
-          |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
+    # Normalize and prepare the response
+    response = normalize_response_headers(response)
 
-        %{response | headers: headers_map}
-      else
-        response
-      end
+    # Log redirects or standard response
+    log_response_info(response, host, request_data_with_rules)
 
-    # Enhanced logging for redirects
-    if response.status in [301, 302, 303, 307, 308] do
-      location = get_header_value(response.headers, "location")
+    # Prepare response: add content-length, apply transformations
+    response_with_content_length = add_content_length_header(response)
 
-      Logger.info(
-        "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data_with_rules.uri)} -> #{location}"
+    final_response =
+      maybe_apply_response_transformations(
+        response_with_content_length,
+        tenant_id,
+        request_data_with_rules
       )
 
-      # Check for potential redirect loops
-      check_redirect_loop(request_data_with_rules, host, location)
-    else
-      Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
-    end
-
-    # Add Content-Length to response headers for recording
-    # (we remove Transfer-Encoding and add Content-Length when forwarding)
-    # Don't modify headers for streamed responses
-    # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
-    response_with_content_length =
-      if Map.has_key?(response, :body_capture_result_pid) do
-        response
-      else
-        if response.body do
-          content_length = byte_size(response.body)
-
-          updated_headers =
-            response.headers
-            |> Map.delete("transfer-encoding")
-            |> Map.put("content-length", [Integer.to_string(content_length)])
-
-          %{response | headers: updated_headers}
-        else
-          response
-        end
-      end
-
-    # Apply response transformations if rules were applied
-    final_response =
-      if tenant_id && request_data_with_rules[:routing_rules_applied] do
-        request_id =
-          request_data_with_rules[:request_id] || generate_request_id()
-
-        case RoutingRuleEngine.apply_response_transformations(
-               response_with_content_length,
-               request_id,
-               tenant_id
-             ) do
-          {:ok, transformed_response} ->
-            Logger.debug("Applied response transformations for SSL request #{request_id}")
-
-            transformed_response
-
-          {:error, reason} ->
-            Logger.error("Failed to apply response transformations: #{inspect(reason)}")
-
-            response_with_content_length
-        end
-      else
-        response_with_content_length
-      end
-
-    # Evaluate assertions first (if this was an spy test) to get result for headers
+    # Evaluate spy assertions if applicable
     assertion_result =
-      if should_record do
-        if spy_test_info = Map.get(request_data_with_rules, :spy_test_info) do
-          case Ash.get(
-                 Test,
-                 spy_test_info.test_id,
-                 actor: :system,
-                 authorize?: false,
-                 tenant: tenant_id
-               ) do
-            {:ok, test} ->
-              # Evaluate assertions synchronously to get result for headers
-              {status, assertion_results, _evaluation_duration, _test, _request, _response,
-               _tenant_id} =
-                TestExecutor.evaluate_assertions_post_response(
-                  test,
-                  prepared_request,
-                  final_response,
-                  response_time,
-                  tenant_id
-                )
-
-              # Test execution is created by HttpExchangeRecorder after exchange is saved
-              # (so we have the exchange_id to link them)
-
-              # Return result info for adding headers
-              %{
-                status: status,
-                test_id: spy_test_info.test_id,
-                assertion_results: assertion_results
-              }
-
-            {:error, error} ->
-              Logger.error(
-                "[HTTPS] Failed to load test for assertion evaluation: #{inspect(error)}"
-              )
-
-              nil
-          end
-        else
-          nil
-        end
-      else
-        # Not recording - no assertion evaluation
-        nil
-      end
+      evaluate_spy_assertions(
+        should_record,
+        request_data_with_rules,
+        prepared_request,
+        final_response,
+        response_time,
+        tenant_id
+      )
 
     # Add assertion result headers to the response BEFORE recording
     response_to_record =
@@ -2816,80 +2768,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       )
     end
 
-    # Send the response back to client through SSL
-    # Skip ONLY if headers_sent=true (response was actually streamed)
-    # headers_sent is only true when should_stream_response? returned true
-    if Map.get(final_response, :headers_sent, false) do
-      # Response was already streamed to client, nothing to do
-      :ok
-    else
-      # For responses that went through streaming setup but weren't actually streamed,
-      # we need to retrieve the body from the body_capture_result_pid Agent
-      response_to_send =
-        if Map.has_key?(final_response, :body_capture_result_pid) &&
-             (is_nil(final_response.body) || final_response.body == "") do
-          # Retrieve the captured body from the Agent
-          Logger.debug(
-            "[SSL Response] Retrieving body from capture agent PID: #{inspect(final_response.body_capture_result_pid)}"
-          )
+    # Send response to client (unless already streamed)
+    unless Map.get(final_response, :headers_sent, false) do
+      response_to_send = retrieve_body_from_capture(final_response)
 
-          storage_result =
-            Agent.get(final_response.body_capture_result_pid, & &1)
-
-          Logger.debug("[SSL Response] Storage result: #{inspect(storage_result)}")
-
-          body =
-            case storage_result do
-              %{storage_type: :inline_text, content: text_content}
-              when is_binary(text_content) ->
-                Logger.debug(
-                  "[SSL Response] Retrieved inline_text body: #{byte_size(text_content)} bytes"
-                )
-
-                text_content
-
-              %{storage_type: :inline_binary, content: binary_content}
-              when is_binary(binary_content) ->
-                Logger.debug(
-                  "[SSL Response] Retrieved inline_binary body: #{byte_size(binary_content)} bytes"
-                )
-
-                binary_content
-
-              _ ->
-                Logger.warning(
-                  "[SSL Response] Unknown storage result format: #{inspect(storage_result)}"
-                )
-
-                ""
-            end
-
-          %{final_response | body: body}
-        else
-          Logger.debug(
-            "[SSL Response] Sending response with body directly: #{byte_size(final_response.body || "")} bytes"
-          )
-
-          final_response
-        end
-
-      Logger.debug(
-        "[SSL Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
-      )
-
-      # Use response_to_record which already has assertion headers (if applicable)
-      # Need to update it with the captured body if we retrieved it from the agent
+      # Apply assertion headers if body was retrieved separately
       final_response_to_send =
-        if response_to_send != final_response do
-          # Body was retrieved from capture agent, update response_to_record with it
-          if assertion_result do
-            add_assertion_result_headers(response_to_send, assertion_result)
-          else
-            response_to_send
-          end
+        if response_to_send != final_response && assertion_result do
+          add_assertion_result_headers(response_to_send, assertion_result)
         else
-          # Body is same as final_response, use response_to_record directly
-          response_to_record
+          if response_to_send != final_response, do: response_to_send, else: response_to_record
         end
 
       send_ssl_response_to_client(ssl_socket, final_response_to_send)
@@ -3046,368 +2934,507 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_regular_http_request(socket, request_data) do
-    url = build_url(request_data)
-
-    # Extract host from URL to check if it should be ignored
-    host = extract_host_from_url(url)
-
-    # Get tenant_id from auth_info
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    # Apply routing rules if tenant_id is available
-    request_data =
-      if tenant_id do
-        result = apply_routing_rules(request_data, url, tenant_id)
-
-        if result[:transformed_url] do
-          Logger.info("HTTP request transformed: #{url} -> #{result[:transformed_url]}")
-        end
-
-        result
-      else
-        request_data
-      end
-
-    # Update URL after potential routing transformation
-    url =
-      if request_data[:transformed_url] do
-        request_data[:transformed_url]
-      else
-        build_url(request_data)
-      end
+    # Apply routing rules and get final URL
+    {request_data, url} = apply_http_routing_rules(request_data, tenant_id)
+    host = extract_host_from_url(url)
 
     if should_ignore_host?(host, tenant_id) do
-      # For ignored hosts, just forward the request without recording
       handle_passthrough_http(socket, request_data, url, auth_info)
     else
-      # Check if recording is enabled based on compiler options and rate limiting
-      should_record =
-        should_record_exchange(request_data, tenant_id) &&
-          should_record_based_on_rate_limit(tenant_id)
-
-      # Normal processing with conditional recording
-      request_start_time = System.monotonic_time(:millisecond)
-
-      # Only broadcast if recording is enabled
-      user_id = Map.get(request_data, :user_id)
-
-      prepared_request =
-        if should_record do
-          # For streaming bodies, just pass original size and keep the tuple
-          # The body will be prepared for recording later, after streaming completes
-          original_body_size =
-            case request_data.body do
-              {:stream, size_or_chunked, _socket, _collector, _result_pid} ->
-                if is_integer(size_or_chunked), do: size_or_chunked, else: nil
-
-              _ ->
-                nil
-            end
-
-          HttpExchangeRecorder.broadcast_request(
-            request_data,
-            url,
-            user_id,
-            auth_info,
-            original_body_size
-          )
-        else
-          # Return a minimal structure for non-recorded requests
-          %{request_data: request_data, url: url, user_id: user_id}
-        end
-
-      # Make upstream request with tenant isolation
-      # Pass client socket to enable response streaming for large/chunked responses
-      case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
-        {:ok, {response, retry_count}} ->
-          response_time = System.monotonic_time(:millisecond) - request_start_time
-
-          # CRITICAL: Normalize headers format from Mint
-          # Mint returns headers as list of tuples: [{"key", "value"}, ...]
-          # But we need map with list values: %{"key" => ["value"]}
-          response =
-            if is_list(response.headers) do
-              headers_map =
-                response.headers
-                |> Enum.group_by(fn {k, _v} -> k end, fn {_k, v} -> v end)
-
-              %{response | headers: headers_map}
-            else
-              response
-            end
-
-          # Enhanced logging for redirects
-          if response.status in [301, 302, 303, 307, 308] do
-            location = get_header_value(response.headers, "location")
-            Logger.info("🔄 REDIRECT #{response.status}: #{url} -> #{location}")
-
-            # Check for potential redirect loops
-            host = extract_host_from_url(url)
-            check_redirect_loop(request_data, host, location)
-          end
-
-          # Add Content-Length to response headers for recording
-          # (we remove Transfer-Encoding and add Content-Length when forwarding)
-          # Don't modify headers for streamed responses
-          # (they have body_capture_result_pid and already have correct transfer-encoding: chunked)
-          response_with_content_length =
-            if Map.has_key?(response, :body_capture_result_pid) do
-              response
-            else
-              if response.body do
-                content_length = byte_size(response.body)
-
-                updated_headers =
-                  response.headers
-                  |> Map.delete("transfer-encoding")
-                  |> Map.put("content-length", [Integer.to_string(content_length)])
-
-                %{response | headers: updated_headers}
-              else
-                response
-              end
-            end
-
-          # Apply response transformations if we have a tenant_id and rules were applied
-          final_response =
-            if tenant_id && request_data[:routing_rules_applied] do
-              request_id = request_data[:request_id] || generate_request_id()
-
-              case RoutingRuleEngine.apply_response_transformations(
-                     response_with_content_length,
-                     request_id,
-                     tenant_id
-                   ) do
-                {:ok, transformed_response} ->
-                  Logger.debug("Applied response transformations for request #{request_id}")
-                  transformed_response
-
-                {:error, reason} ->
-                  Logger.error("Failed to apply response transformations: #{inspect(reason)}")
-                  response_with_content_length
-              end
-            else
-              response_with_content_length
-            end
-
-          # Check if response was already streamed to client
-          # A response was only actually streamed if headers_sent is true
-          # (small responses use buffering even with response_callback enabled)
-          was_streamed = Map.get(final_response, :headers_sent, false)
-
-          # Evaluate assertions first (if this was an spy test) to get result for headers
-          assertion_result =
-            if should_record do
-              if spy_test_info = Map.get(request_data, :spy_test_info) do
-                case Ash.get(
-                       Test,
-                       spy_test_info.test_id,
-                       actor: :system,
-                       authorize?: false,
-                       tenant: tenant_id
-                     ) do
-                  {:ok, test} ->
-                    # Evaluate assertions synchronously to get result for headers
-                    {status, assertion_results, _evaluation_duration, _test, _request, _response,
-                     _tenant_id} =
-                      TestExecutor.evaluate_assertions_post_response(
-                        test,
-                        prepared_request,
-                        final_response,
-                        response_time,
-                        tenant_id
-                      )
-
-                    # Test execution is created by HttpExchangeRecorder after exchange is saved
-                    # (so we have the exchange_id to link them)
-
-                    # Return result info for adding headers
-                    %{
-                      status: status,
-                      test_id: spy_test_info.test_id,
-                      assertion_results: assertion_results
-                    }
-
-                  {:error, error} ->
-                    Logger.error(
-                      "[HTTP] Failed to load test for assertion evaluation: #{inspect(error)}"
-                    )
-
-                    nil
-                end
-              else
-                nil
-              end
-            else
-              nil
-            end
-
-          # Add assertion result headers to the response BEFORE recording
-          response_to_record =
-            if assertion_result do
-              add_assertion_result_headers(final_response, assertion_result)
-            else
-              final_response
-            end
-
-          # Record the exchange with headers included
-          if should_record do
-            # Add assertion evaluation results and response snapshot to prepared_request for the recorder
-            prepared_request_with_assertion =
-              if assertion_result do
-                Map.update(prepared_request, :spy_test_info, nil, fn info ->
-                  if info do
-                    Map.merge(info, %{
-                      assertion_status: assertion_result.status,
-                      assertion_results: assertion_result.assertion_results,
-                      evaluation_duration: 0,
-                      response_snapshot:
-                        build_response_snapshot_for_spy(response_to_record, response_time)
-                    })
-                  else
-                    info
-                  end
-                end)
-              else
-                prepared_request
-              end
-
-            HttpExchangeRecorder.record_exchange_async(
-              prepared_request_with_assertion,
-              response_to_record,
-              response_time,
-              retry_count
-            )
-          end
-
-          if not should_record do
-            # Not recording - log to passthrough stats (e.g., rate limited)
-            record_passthrough_stats(
-              tenant_id,
-              prepared_request,
-              final_response,
-              response_time,
-              "rate_limited_http"
-            )
-          end
-
-          # Send response back to client (unless already streamed)
-          if was_streamed do
-            Logger.debug(
-              "Response already streamed to client (#{final_response.streamed_bytes} bytes), skipping send"
-            )
-          else
-            # For responses that went through streaming setup but weren't actually streamed,
-            # we need to retrieve the body from the body_capture_result_pid Agent
-            response_to_send =
-              if Map.has_key?(final_response, :body_capture_result_pid) &&
-                   (is_nil(final_response.body) || final_response.body == "") do
-                # Retrieve the captured body from the Agent
-                Logger.debug(
-                  "[HTTP Response] Retrieving body from capture agent PID: #{inspect(final_response.body_capture_result_pid)}"
-                )
-
-                storage_result =
-                  Agent.get(final_response.body_capture_result_pid, & &1)
-
-                Logger.debug("[HTTP Response] Storage result: #{inspect(storage_result)}")
-
-                body =
-                  case storage_result do
-                    %{storage_type: :inline_text, content: text_content}
-                    when is_binary(text_content) ->
-                      Logger.debug(
-                        "[HTTP Response] Retrieved inline_text body: #{byte_size(text_content)} bytes"
-                      )
-
-                      text_content
-
-                    %{storage_type: :inline_binary, content: binary_content}
-                    when is_binary(binary_content) ->
-                      Logger.debug(
-                        "[HTTP Response] Retrieved inline_binary body: #{byte_size(binary_content)} bytes"
-                      )
-
-                      binary_content
-
-                    _ ->
-                      Logger.warning(
-                        "[HTTP Response] Unknown storage result format: #{inspect(storage_result)}"
-                      )
-
-                      ""
-                  end
-
-                %{final_response | body: body}
-              else
-                Logger.debug(
-                  "[HTTP Response] Sending response with body directly: #{byte_size(final_response.body || "")} bytes"
-                )
-
-                final_response
-              end
-
-            Logger.debug(
-              "[HTTP Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
-            )
-
-            # Use response_to_record which already has assertion headers (if applicable)
-            # Need to update it with the captured body if we retrieved it from the agent
-            final_response_to_send =
-              if response_to_send != final_response do
-                # Body was retrieved from capture agent, update response_to_record with it
-                if assertion_result do
-                  add_assertion_result_headers(response_to_send, assertion_result)
-                else
-                  response_to_send
-                end
-              else
-                # Body is same as final_response, use response_to_record directly
-                response_to_record
-              end
-
-            send_response_to_client(socket, final_response_to_send)
-          end
-
-          # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
-          handle_http_connection_loop(socket, request_data)
-
-        {:error, reason} ->
-          response_time = System.monotonic_time(:millisecond) - request_start_time
-          Logger.error("Failed to make upstream request: #{inspect(reason)}")
-
-          # Determine appropriate error code based on the error type
-          {status_code, status_text} = determine_error_status(reason)
-          Logger.debug("Error #{inspect(reason)} mapped to #{status_code} #{status_text}")
-          Logger.info("Determined status for error: #{status_code} #{status_text}")
-
-          # Format error body based on Accept header
-          {content_type, format} = determine_error_content_type(request_data.headers)
-          error_body = format_error_body(status_code, status_text, reason, format)
-
-          # Only record failure if recording is enabled
-          if should_record do
-            HttpExchangeRecorder.record_failed_exchange_async(
-              prepared_request,
-              reason,
-              response_time,
-              status_code,
-              error_body,
-              content_type
-            )
-          end
-
-          # Record certificate error if it's an SSL/TLS error
-          maybe_record_upstream_certificate_error(reason, request_data, prepared_request)
-
-          send_error_response(socket, status_code, status_text, request_data.headers, reason)
-
-          # Continue handling more HTTP requests even after errors (keep-alive)
-          handle_http_connection_loop(socket, request_data)
-      end
+      do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id)
     end
   end
+
+  defp apply_http_routing_rules(request_data, nil) do
+    url = build_url(request_data)
+    {request_data, url}
+  end
+
+  defp apply_http_routing_rules(request_data, tenant_id) do
+    url = build_url(request_data)
+    result = apply_routing_rules(request_data, url, tenant_id)
+
+    if result[:transformed_url] do
+      Logger.info("HTTP request transformed: #{url} -> #{result[:transformed_url]}")
+    end
+
+    final_url = result[:transformed_url] || build_url(result)
+    {result, final_url}
+  end
+
+  defp do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id) do
+    should_record =
+      should_record_exchange(request_data, tenant_id) &&
+        should_record_based_on_rate_limit(tenant_id)
+
+    request_start_time = System.monotonic_time(:millisecond)
+    user_id = Map.get(request_data, :user_id)
+
+    prepared_request =
+      prepare_http_request_for_recording(request_data, url, user_id, auth_info, should_record)
+
+    case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
+      {:ok, {response, retry_count}} ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        handle_http_success(
+          socket,
+          request_data,
+          prepared_request,
+          response,
+          retry_count,
+          response_time,
+          tenant_id,
+          should_record
+        )
+
+      {:error, reason} ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        handle_http_error(
+          socket,
+          request_data,
+          prepared_request,
+          reason,
+          response_time,
+          tenant_id,
+          should_record
+        )
+    end
+  end
+
+  defp prepare_http_request_for_recording(request_data, url, user_id, auth_info, true) do
+    original_body_size = extract_streaming_body_size(request_data)
+
+    HttpExchangeRecorder.broadcast_request(
+      request_data,
+      url,
+      user_id,
+      auth_info,
+      original_body_size
+    )
+  end
+
+  defp prepare_http_request_for_recording(request_data, url, user_id, _auth_info, false) do
+    %{request_data: request_data, url: url, user_id: user_id}
+  end
+
+  defp handle_http_success(
+         socket,
+         request_data,
+         prepared_request,
+         response,
+         retry_count,
+         response_time,
+         tenant_id,
+         should_record
+       ) do
+    response = normalize_response_headers(response)
+    log_redirect_if_applicable(response, request_data)
+
+    response_with_content_length = add_content_length_to_response(response)
+
+    final_response =
+      apply_http_response_transformations(response_with_content_length, request_data, tenant_id)
+
+    was_streamed = Map.get(final_response, :headers_sent, false)
+
+    assertion_result =
+      evaluate_http_spy_assertions(
+        request_data,
+        prepared_request,
+        final_response,
+        response_time,
+        tenant_id,
+        should_record
+      )
+
+    response_to_record = maybe_add_assertion_headers(final_response, assertion_result)
+
+    record_http_exchange_if_enabled(
+      prepared_request,
+      response_to_record,
+      assertion_result,
+      response_time,
+      retry_count,
+      tenant_id,
+      should_record
+    )
+
+    record_passthrough_if_not_recording(
+      tenant_id,
+      prepared_request,
+      final_response,
+      response_time,
+      should_record
+    )
+
+    send_http_response_unless_streamed(
+      socket,
+      final_response,
+      response_to_record,
+      assertion_result,
+      was_streamed
+    )
+
+    handle_http_connection_loop(socket, request_data)
+  end
+
+  defp log_redirect_if_applicable(%{status: status} = response, request_data)
+       when status in [301, 302, 303, 307, 308] do
+    url = build_url(request_data)
+    location = get_header_value(response.headers, "location")
+    Logger.info("🔄 REDIRECT #{status}: #{url} -> #{location}")
+
+    host = extract_host_from_url(url)
+    check_redirect_loop(request_data, host, location)
+  end
+
+  defp log_redirect_if_applicable(_response, _request_data), do: :ok
+
+  defp add_content_length_to_response(%{body_capture_result_pid: _} = response), do: response
+
+  defp add_content_length_to_response(%{body: body} = response) when not is_nil(body) do
+    content_length = byte_size(body)
+
+    updated_headers =
+      response.headers
+      |> Map.delete("transfer-encoding")
+      |> Map.put("content-length", [Integer.to_string(content_length)])
+
+    %{response | headers: updated_headers}
+  end
+
+  defp add_content_length_to_response(response), do: response
+
+  defp apply_http_response_transformations(response, request_data, tenant_id)
+       when not is_nil(tenant_id) and is_map_key(request_data, :routing_rules_applied) do
+    if request_data[:routing_rules_applied] do
+      request_id = request_data[:request_id] || generate_request_id()
+
+      case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
+        {:ok, transformed_response} ->
+          Logger.debug("Applied response transformations for request #{request_id}")
+          transformed_response
+
+        {:error, reason} ->
+          Logger.error("Failed to apply response transformations: #{inspect(reason)}")
+          response
+      end
+    else
+      response
+    end
+  end
+
+  defp apply_http_response_transformations(response, _request_data, _tenant_id), do: response
+
+  defp evaluate_http_spy_assertions(
+         _request_data,
+         _prepared_request,
+         _response,
+         _response_time,
+         _tenant_id,
+         false
+       ),
+       do: nil
+
+  defp evaluate_http_spy_assertions(
+         request_data,
+         prepared_request,
+         response,
+         response_time,
+         tenant_id,
+         true
+       ) do
+    case Map.get(request_data, :spy_test_info) do
+      nil ->
+        nil
+
+      spy_test_info ->
+        do_evaluate_spy_assertions(
+          spy_test_info,
+          prepared_request,
+          response,
+          response_time,
+          tenant_id
+        )
+    end
+  end
+
+  defp do_evaluate_spy_assertions(
+         spy_test_info,
+         prepared_request,
+         response,
+         response_time,
+         tenant_id
+       ) do
+    case Ash.get(Test, spy_test_info.test_id,
+           actor: :system,
+           authorize?: false,
+           tenant: tenant_id
+         ) do
+      {:ok, test} ->
+        {status, assertion_results, _evaluation_duration, _test, _request, _response, _tenant_id} =
+          TestExecutor.evaluate_assertions_post_response(
+            test,
+            prepared_request,
+            response,
+            response_time,
+            tenant_id
+          )
+
+        %{status: status, test_id: spy_test_info.test_id, assertion_results: assertion_results}
+
+      {:error, error} ->
+        Logger.error("[HTTP] Failed to load test for assertion evaluation: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp maybe_add_assertion_headers(response, nil), do: response
+
+  defp maybe_add_assertion_headers(response, assertion_result),
+    do: add_assertion_result_headers(response, assertion_result)
+
+  defp record_http_exchange_if_enabled(
+         _prepared_request,
+         _response,
+         _assertion_result,
+         _response_time,
+         _retry_count,
+         _tenant_id,
+         false
+       ),
+       do: :ok
+
+  defp record_http_exchange_if_enabled(
+         prepared_request,
+         response_to_record,
+         assertion_result,
+         response_time,
+         retry_count,
+         _tenant_id,
+         true
+       ) do
+    prepared_request_with_assertion =
+      add_assertion_to_prepared_request(
+        prepared_request,
+        assertion_result,
+        response_to_record,
+        response_time
+      )
+
+    HttpExchangeRecorder.record_exchange_async(
+      prepared_request_with_assertion,
+      response_to_record,
+      response_time,
+      retry_count
+    )
+  end
+
+  defp add_assertion_to_prepared_request(prepared_request, nil, _response, _response_time),
+    do: prepared_request
+
+  defp add_assertion_to_prepared_request(
+         prepared_request,
+         assertion_result,
+         response_to_record,
+         response_time
+       ) do
+    Map.update(prepared_request, :spy_test_info, nil, fn
+      nil ->
+        nil
+
+      info ->
+        Map.merge(info, %{
+          assertion_status: assertion_result.status,
+          assertion_results: assertion_result.assertion_results,
+          evaluation_duration: 0,
+          response_snapshot: build_response_snapshot_for_spy(response_to_record, response_time)
+        })
+    end)
+  end
+
+  defp record_passthrough_if_not_recording(
+         tenant_id,
+         prepared_request,
+         response,
+         response_time,
+         false
+       ) do
+    record_passthrough_stats(
+      tenant_id,
+      prepared_request,
+      response,
+      response_time,
+      "rate_limited_http"
+    )
+  end
+
+  defp record_passthrough_if_not_recording(
+         _tenant_id,
+         _prepared_request,
+         _response,
+         _response_time,
+         true
+       ),
+       do: :ok
+
+  defp send_http_response_unless_streamed(
+         _socket,
+         final_response,
+         _response_to_record,
+         _assertion_result,
+         true
+       ) do
+    Logger.debug(
+      "Response already streamed to client (#{final_response.streamed_bytes} bytes), skipping send"
+    )
+  end
+
+  defp send_http_response_unless_streamed(
+         socket,
+         final_response,
+         response_to_record,
+         assertion_result,
+         false
+       ) do
+    response_to_send = retrieve_body_from_capture_if_needed(final_response)
+
+    Logger.debug(
+      "[HTTP Response] Final response body size: #{byte_size(response_to_send.body || "")} bytes"
+    )
+
+    final_response_to_send =
+      prepare_final_response_to_send(
+        response_to_send,
+        final_response,
+        response_to_record,
+        assertion_result
+      )
+
+    send_response_to_client(socket, final_response_to_send)
+  end
+
+  defp retrieve_body_from_capture_if_needed(
+         %{body_capture_result_pid: pid, body: body} = response
+       )
+       when is_nil(body) or body == "" do
+    Logger.debug("[HTTP Response] Retrieving body from capture agent PID: #{inspect(pid)}")
+    storage_result = Agent.get(pid, & &1)
+    Logger.debug("[HTTP Response] Storage result: #{inspect(storage_result)}")
+
+    body = extract_body_from_storage_result(storage_result)
+    %{response | body: body}
+  end
+
+  defp retrieve_body_from_capture_if_needed(response) do
+    Logger.debug(
+      "[HTTP Response] Sending response with body directly: #{byte_size(response.body || "")} bytes"
+    )
+
+    response
+  end
+
+  defp extract_body_from_storage_result(%{storage_type: :inline_text, content: text_content})
+       when is_binary(text_content) do
+    Logger.debug("[HTTP Response] Retrieved inline_text body: #{byte_size(text_content)} bytes")
+    text_content
+  end
+
+  defp extract_body_from_storage_result(%{storage_type: :inline_binary, content: binary_content})
+       when is_binary(binary_content) do
+    Logger.debug(
+      "[HTTP Response] Retrieved inline_binary body: #{byte_size(binary_content)} bytes"
+    )
+
+    binary_content
+  end
+
+  defp extract_body_from_storage_result(storage_result) do
+    Logger.warning("[HTTP Response] Unknown storage result format: #{inspect(storage_result)}")
+    ""
+  end
+
+  defp prepare_final_response_to_send(
+         response_to_send,
+         final_response,
+         response_to_record,
+         assertion_result
+       ) do
+    if response_to_send != final_response do
+      maybe_add_assertion_headers(response_to_send, assertion_result)
+    else
+      response_to_record
+    end
+  end
+
+  defp handle_http_error(
+         socket,
+         request_data,
+         prepared_request,
+         reason,
+         response_time,
+         _tenant_id,
+         should_record
+       ) do
+    Logger.error("Failed to make upstream request: #{inspect(reason)}")
+
+    {status_code, status_text} = determine_error_status(reason)
+    Logger.debug("Error #{inspect(reason)} mapped to #{status_code} #{status_text}")
+    Logger.info("Determined status for error: #{status_code} #{status_text}")
+
+    {content_type, format} = determine_error_content_type(request_data.headers)
+    error_body = format_error_body(status_code, status_text, reason, format)
+
+    record_http_error_if_enabled(
+      prepared_request,
+      reason,
+      response_time,
+      status_code,
+      error_body,
+      content_type,
+      should_record
+    )
+
+    maybe_record_upstream_certificate_error(reason, request_data, prepared_request)
+
+    send_error_response(socket, status_code, status_text, request_data.headers, reason)
+    handle_http_connection_loop(socket, request_data)
+  end
+
+  defp record_http_error_if_enabled(
+         prepared_request,
+         reason,
+         response_time,
+         status_code,
+         error_body,
+         content_type,
+         true
+       ) do
+    HttpExchangeRecorder.record_failed_exchange_async(
+      prepared_request,
+      reason,
+      response_time,
+      status_code,
+      error_body,
+      content_type
+    )
+  end
+
+  defp record_http_error_if_enabled(
+         _prepared_request,
+         _reason,
+         _response_time,
+         _status_code,
+         _error_body,
+         _content_type,
+         false
+       ),
+       do: :ok
 
   # Handle HTTP/1.1 keep-alive connections by reading and processing the next request
   defp handle_http_connection_loop(socket, _request_data) do
@@ -3442,167 +3469,162 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_passthrough_http(socket, request_data, url, auth_info) do
     Logger.info("🔓 PASSTHROUGH HTTP request to ignored host: #{url}")
 
-    # Track HTTP passthrough
     tenant_id = Map.get(auth_info, :tenant_id)
-    client_ip = get_client_ip(socket)
-    request_start_time = if tenant_id, do: System.monotonic_time(:millisecond), else: nil
+    {host, port} = extract_host_port_from_url(url)
 
-    # Extract host and port from URL for tracking
-    {host, port} =
-      case URI.parse(url) do
-        %URI{host: host, port: port} when is_binary(host) -> {host, port || 80}
-        _ -> {"unknown", 80}
-      end
+    tracking_ctx = %{
+      tenant_id: tenant_id,
+      host: host,
+      port: port,
+      client_ip: get_client_ip(socket),
+      request_start_time: if(tenant_id, do: System.monotonic_time(:millisecond), else: nil)
+    }
 
-    # Make upstream request without recording (with tenant isolation)
-    tenant_id = Map.get(auth_info, :tenant_id)
-
-    # Enable response streaming for passthrough as well
     case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
       {:ok, {response, _retry_count}} ->
-        # Check if response was actually streamed to client
-        # (only true if headers_sent is true, not just if streaming callback was used)
-        was_streamed = Map.get(response, :headers_sent, false)
-        # Track successful HTTP passthrough
-        if tenant_id && request_start_time do
-          response_time_ms = System.monotonic_time(:millisecond) - request_start_time
-
-          # Calculate approximate bytes (simplified)
-          bytes_sent =
-            byte_size(request_data.method <> " " <> url <> " HTTP/1.1\r\n") +
-              estimate_headers_size(request_data.headers) +
-              byte_size(request_data.body || "")
-
-          bytes_received =
-            byte_size("HTTP/1.1 #{response.status}\r\n") +
-              estimate_headers_size(response.headers) +
-              byte_size(response.body || "")
-
-          # Emit telemetry event for HTTP passthrough
-          :telemetry.execute(
-            [:reactive_proxy, :passthrough, :http],
-            %{
-              count: 1,
-              response_time_ms: response_time_ms,
-              bytes_sent: bytes_sent,
-              bytes_received: bytes_received
-            },
-            %{
-              tenant_id: tenant_id,
-              host: host,
-              port: port,
-              client_ip: client_ip,
-              timestamp: System.system_time(:millisecond),
-              status_code: response.status
-            }
-          )
-        end
-
-        # Apply response transformations if rules were applied
-        final_response =
-          if tenant_id && request_data[:routing_rules_applied] do
-            request_id = request_data[:request_id] || generate_request_id()
-
-            case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
-              {:ok, transformed_response} ->
-                Logger.debug(
-                  "Applied response transformations for passthrough request #{request_id}"
-                )
-
-                transformed_response
-
-              {:error, reason} ->
-                Logger.error("Failed to apply response transformations: #{inspect(reason)}")
-                response
-            end
-          else
-            response
-          end
-
-        # Send response back to client without recording (unless already streamed)
-        if was_streamed do
-          Logger.debug(
-            "Passthrough response already streamed to client (#{final_response.streamed_bytes} bytes)"
-          )
-        else
-          # For responses that went through streaming setup but weren't actually streamed,
-          # we need to retrieve the body from the body_capture_result_pid Agent
-          response_to_send =
-            if Map.has_key?(final_response, :body_capture_result_pid) &&
-                 (is_nil(final_response.body) || final_response.body == "") do
-              # Retrieve the captured body from the Agent
-              storage_result =
-                Agent.get(final_response.body_capture_result_pid, & &1)
-
-              body =
-                case storage_result do
-                  %{storage_type: :inline_text, content: text_content}
-                  when is_binary(text_content) ->
-                    text_content
-
-                  %{storage_type: :inline_binary, content: binary_content}
-                  when is_binary(binary_content) ->
-                    binary_content
-
-                  _ ->
-                    ""
-                end
-
-              %{final_response | body: body}
-            else
-              final_response
-            end
-
-          send_response_to_client(socket, response_to_send)
-        end
-
-        # Continue handling more HTTP requests on this connection (HTTP/1.1 keep-alive)
-        handle_http_connection_loop(socket, request_data)
+        handle_passthrough_success(socket, request_data, response, url, tracking_ctx)
 
       {:error, reason} ->
-        Logger.error("Failed to make passthrough request: #{inspect(reason)}")
+        handle_passthrough_error(socket, request_data, reason, tracking_ctx)
+    end
+  end
 
-        # Track failed HTTP passthrough
-        if tenant_id && request_start_time do
-          response_time_ms = System.monotonic_time(:millisecond) - request_start_time
+  defp extract_host_port_from_url(url) do
+    case URI.parse(url) do
+      %URI{host: host, port: port} when is_binary(host) -> {host, port || 80}
+      _ -> {"unknown", 80}
+    end
+  end
 
-          # Emit telemetry event for failed HTTP passthrough
-          :telemetry.execute(
-            [:reactive_proxy, :passthrough, :http],
-            %{
-              count: 1,
-              response_time_ms: response_time_ms,
-              bytes_sent: 0,
-              bytes_received: 0
-            },
-            %{
-              tenant_id: tenant_id,
-              host: host,
-              port: port,
-              client_ip: client_ip,
-              timestamp: System.system_time(:millisecond),
-              status_code: 502
-            }
-          )
-        end
+  defp handle_passthrough_success(socket, request_data, response, url, tracking_ctx) do
+    was_streamed = Map.get(response, :headers_sent, false)
+    emit_passthrough_telemetry(tracking_ctx, request_data, url, response, :success)
 
-        # Record certificate error if it's an SSL/TLS error
-        maybe_record_upstream_certificate_error(reason, request_data, nil)
+    final_response =
+      apply_passthrough_response_transformations(response, request_data, tracking_ctx.tenant_id)
 
-        send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
+    send_passthrough_response(socket, final_response, was_streamed)
+    handle_http_connection_loop(socket, request_data)
+  end
 
-        # Continue handling more HTTP requests even after errors (keep-alive)
-        handle_http_connection_loop(socket, request_data)
+  defp handle_passthrough_error(socket, request_data, reason, tracking_ctx) do
+    Logger.error("Failed to make passthrough request: #{inspect(reason)}")
+    emit_passthrough_telemetry(tracking_ctx, request_data, nil, nil, :error)
+    maybe_record_upstream_certificate_error(reason, request_data, nil)
+    send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
+    handle_http_connection_loop(socket, request_data)
+  end
+
+  defp emit_passthrough_telemetry(%{tenant_id: nil}, _request_data, _url, _response, _status),
+    do: :ok
+
+  defp emit_passthrough_telemetry(
+         %{request_start_time: nil},
+         _request_data,
+         _url,
+         _response,
+         _status
+       ),
+       do: :ok
+
+  defp emit_passthrough_telemetry(ctx, request_data, url, response, status) do
+    response_time_ms = System.monotonic_time(:millisecond) - ctx.request_start_time
+
+    {bytes_sent, bytes_received, status_code} =
+      case status do
+        :success ->
+          sent = calculate_request_bytes(request_data, url)
+          received = calculate_response_bytes(response)
+          {sent, received, response.status}
+
+        :error ->
+          {0, 0, 502}
+      end
+
+    :telemetry.execute(
+      [:reactive_proxy, :passthrough, :http],
+      %{
+        count: 1,
+        response_time_ms: response_time_ms,
+        bytes_sent: bytes_sent,
+        bytes_received: bytes_received
+      },
+      %{
+        tenant_id: ctx.tenant_id,
+        host: ctx.host,
+        port: ctx.port,
+        client_ip: ctx.client_ip,
+        timestamp: System.system_time(:millisecond),
+        status_code: status_code
+      }
+    )
+  end
+
+  defp calculate_request_bytes(request_data, url) do
+    byte_size(request_data.method <> " " <> url <> " HTTP/1.1\r\n") +
+      estimate_headers_size(request_data.headers) +
+      byte_size(request_data.body || "")
+  end
+
+  defp calculate_response_bytes(response) do
+    byte_size("HTTP/1.1 #{response.status}\r\n") +
+      estimate_headers_size(response.headers) +
+      byte_size(response.body || "")
+  end
+
+  defp apply_passthrough_response_transformations(response, _request_data, nil), do: response
+
+  defp apply_passthrough_response_transformations(response, request_data, tenant_id) do
+    if request_data[:routing_rules_applied] do
+      request_id = request_data[:request_id] || generate_request_id()
+
+      case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
+        {:ok, transformed} ->
+          Logger.debug("Applied response transformations for passthrough request #{request_id}")
+          transformed
+
+        {:error, reason} ->
+          Logger.error("Failed to apply response transformations: #{inspect(reason)}")
+          response
+      end
+    else
+      response
+    end
+  end
+
+  defp send_passthrough_response(_socket, response, true = _was_streamed) do
+    Logger.debug(
+      "Passthrough response already streamed to client (#{response.streamed_bytes} bytes)"
+    )
+  end
+
+  defp send_passthrough_response(socket, response, false = _was_streamed) do
+    response_to_send = resolve_captured_body(response)
+    send_response_to_client(socket, response_to_send)
+  end
+
+  defp resolve_captured_body(response) do
+    if Map.has_key?(response, :body_capture_result_pid) &&
+         (is_nil(response.body) || response.body == "") do
+      body = retrieve_captured_body(response.body_capture_result_pid)
+      %{response | body: body}
+    else
+      response
+    end
+  end
+
+  defp retrieve_captured_body(result_pid) do
+    case Agent.get(result_pid, & &1) do
+      %{storage_type: :inline_text, content: content} when is_binary(content) -> content
+      %{storage_type: :inline_binary, content: content} when is_binary(content) -> content
+      _ -> ""
     end
   end
 
   defp handle_websocket_upgrade(socket, request_data) do
     Logger.info("🔌 WebSocket upgrade request detected")
 
-    # Detect if client connected via SSL/TLS
     is_ssl = ssl_socket?(socket)
-
-    # Get tenant_id from auth_info
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
     user_id = Map.get(request_data, :user_id)
@@ -3610,157 +3632,151 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("WebSocket auth_info: #{inspect(auth_info)}")
     Logger.debug("WebSocket tenant_id: #{inspect(tenant_id)}, user_id: #{inspect(user_id)}")
 
-    # Check if WebSocket is enabled for this tenant
     settings = Settings.get_settings(tenant_id)
     websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
     if websocket_enabled do
-      # Build the upstream WebSocket URL
-      url = build_websocket_url(request_data, is_ssl)
-
-      Logger.info("WebSocket upgrade to: #{url}")
-
-      # Get client port from socket
-      client_port =
-        case get_socket_peername(socket) do
-          {:ok, {_ip, port}} -> port
-          # Default if we can't get the port
-          _ -> 8888
-        end
-
-      # Record the WebSocket session
-      # Convert headers from list of tuples to map
-      headers_map =
-        if is_list(request_data.headers) do
-          Map.new(request_data.headers)
-        else
-          request_data.headers
-        end
-
-      # Parse query parameters from URL
-      query_params =
-        case URI.parse(url) do
-          %URI{query: query} when is_binary(query) ->
-            URI.decode_query(query)
-
-          _ ->
-            %{}
-        end
-
-      session_attrs = %{
-        session_id: generate_session_id(),
-        tenant_id: tenant_id,
-        client_ip: request_data.client_ip,
-        client_port: client_port,
-        upstream_url: url,
-        query_params: query_params,
-        upstream_host: extract_host_from_url(url),
-        upstream_port: extract_port_from_url(url),
-        protocol: if(String.starts_with?(url, "wss"), do: "wss", else: "ws"),
-        # Remove status - it's set automatically by the create action
-        headers: headers_map,
-        metadata: %{
-          user_id: user_id,
-          auth_info: auth_info
-        }
-      }
-
-      case WebSocketRecorder.record_session(session_attrs) do
-        {:ok, session} ->
-          # Attempt WebSocket upgrade
-          case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
-            {:ok, ws_session} ->
-              Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
-
-              # Send 101 Switching Protocols response to client
-              response_headers = Map.get(ws_session, :response_headers, [])
-              send_websocket_upgrade_response(socket, response_headers)
-
-              # Update session status to connected
-              # Convert headers list to map for Ash
-              headers_map = Map.new(request_data.headers)
-
-              WebSocketRecorder.record_connection(
-                session.session_id,
-                headers_map
-              )
-
-              # Handle the WebSocket connection in the current process
-              # (avoids socket ownership transfer issues)
-              handle_websocket_connection(socket, ws_session, session)
-
-            {:error, reason} ->
-              Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
-
-              send_error_response(
-                socket,
-                500,
-                "WebSocket Upgrade Failed",
-                request_data.headers,
-                reason
-              )
-          end
-
-        {:error, reason} ->
-          Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
-          send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
-      end
+      process_websocket_upgrade(socket, request_data, is_ssl, tenant_id, user_id, auth_info)
     else
-      Logger.warning(
-        "[WebSocket] WebSocket support is disabled for tenant #{tenant_id}, rejecting upgrade"
-      )
-
-      # Build URL for recording
-      url = build_websocket_url(request_data)
-
-      # Record this rejection if recording is enabled
-      should_record = should_record_exchange(request_data, tenant_id)
-
-      Logger.debug(
-        "[WebSocket] Recording enabled: #{should_record} for tenant #{tenant_id}, will #{if should_record, do: "record", else: "skip"} rejection"
-      )
-
-      if should_record do
-        Logger.info("[WebSocket] Recording rejected upgrade for #{url}")
-
-        # Broadcast the request
-        prepared_request =
-          HttpExchangeRecorder.broadcast_request(
-            request_data,
-            url,
-            user_id,
-            auth_info,
-            nil
-          )
-
-        # Record as a failed exchange with 403 status
-        error_reason = "WebSocket support is disabled for this tenant"
-
-        HttpExchangeRecorder.record_failed_exchange_async(
-          prepared_request,
-          error_reason,
-          0,
-          403,
-          error_reason,
-          "text/plain"
-        )
-
-        Logger.info("[WebSocket] Rejected upgrade recorded to database")
-      end
-
-      response = """
-      HTTP/1.1 403 Forbidden\r
-      Content-Type: text/plain\r
-      Content-Length: 49\r
-      Connection: close\r
-      \r
-      WebSocket support is disabled for this tenant.
-      """
-
-      send_to_socket(socket, response)
-      close_socket(socket)
-      :ok
+      reject_websocket_upgrade(socket, request_data, tenant_id, user_id, auth_info)
     end
+  end
+
+  defp process_websocket_upgrade(socket, request_data, is_ssl, tenant_id, user_id, auth_info) do
+    url = build_websocket_url(request_data, is_ssl)
+    Logger.info("WebSocket upgrade to: #{url}")
+
+    session_attrs =
+      build_websocket_session_attrs(socket, request_data, url, tenant_id, user_id, auth_info)
+
+    case WebSocketRecorder.record_session(session_attrs) do
+      {:ok, session} ->
+        # Attempt WebSocket upgrade
+        case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
+          {:ok, ws_session} ->
+            Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
+
+            # Send 101 Switching Protocols response to client
+            response_headers = Map.get(ws_session, :response_headers, [])
+            send_websocket_upgrade_response(socket, response_headers)
+
+            # Update session status to connected
+            # Convert headers list to map for Ash
+            headers_map = Map.new(request_data.headers)
+
+            WebSocketRecorder.record_connection(
+              session.session_id,
+              headers_map
+            )
+
+            # Handle the WebSocket connection in the current process
+            # (avoids socket ownership transfer issues)
+            handle_websocket_connection(socket, ws_session, session)
+
+          {:error, reason} ->
+            Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
+
+            send_error_response(
+              socket,
+              500,
+              "WebSocket Upgrade Failed",
+              request_data.headers,
+              reason
+            )
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
+        send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
+    end
+  end
+
+  defp build_websocket_session_attrs(socket, request_data, url, tenant_id, user_id, auth_info) do
+    client_port = get_client_port(socket)
+    headers_map = normalize_headers_to_map(request_data.headers)
+    query_params = parse_url_query_params(url)
+
+    %{
+      session_id: generate_session_id(),
+      tenant_id: tenant_id,
+      client_ip: request_data.client_ip,
+      client_port: client_port,
+      upstream_url: url,
+      query_params: query_params,
+      upstream_host: extract_host_from_url(url),
+      upstream_port: extract_port_from_url(url),
+      protocol: if(String.starts_with?(url, "wss"), do: "wss", else: "ws"),
+      headers: headers_map,
+      metadata: %{user_id: user_id, auth_info: auth_info}
+    }
+  end
+
+  defp get_client_port(socket) do
+    case get_socket_peername(socket) do
+      {:ok, {_ip, port}} -> port
+      _ -> 8888
+    end
+  end
+
+  defp normalize_headers_to_map(headers) when is_list(headers), do: Map.new(headers)
+  defp normalize_headers_to_map(headers), do: headers
+
+  defp parse_url_query_params(url) do
+    case URI.parse(url) do
+      %URI{query: query} when is_binary(query) -> URI.decode_query(query)
+      _ -> %{}
+    end
+  end
+
+  defp reject_websocket_upgrade(socket, request_data, tenant_id, user_id, auth_info) do
+    Logger.warning(
+      "[WebSocket] WebSocket support is disabled for tenant #{tenant_id}, rejecting upgrade"
+    )
+
+    url = build_websocket_url(request_data)
+    maybe_record_websocket_rejection(request_data, tenant_id, user_id, auth_info, url)
+    send_websocket_forbidden_response(socket)
+  end
+
+  defp maybe_record_websocket_rejection(request_data, tenant_id, user_id, auth_info, url) do
+    should_record = should_record_exchange(request_data, tenant_id)
+
+    Logger.debug("[WebSocket] Recording enabled: #{should_record} for tenant #{tenant_id}")
+
+    if should_record do
+      Logger.info("[WebSocket] Recording rejected upgrade for #{url}")
+
+      prepared_request =
+        HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info, nil)
+
+      error_reason = "WebSocket support is disabled for this tenant"
+
+      HttpExchangeRecorder.record_failed_exchange_async(
+        prepared_request,
+        error_reason,
+        0,
+        403,
+        error_reason,
+        "text/plain"
+      )
+
+      Logger.info("[WebSocket] Rejected upgrade recorded to database")
+    end
+  end
+
+  defp send_websocket_forbidden_response(socket) do
+    response = """
+    HTTP/1.1 403 Forbidden\r
+    Content-Type: text/plain\r
+    Content-Length: 49\r
+    Connection: close\r
+    \r
+    WebSocket support is disabled for this tenant.
+    """
+
+    send_to_socket(socket, response)
+    close_socket(socket)
+    :ok
   end
 
   defp send_websocket_upgrade_response(socket, headers) do
@@ -3809,134 +3825,104 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp websocket_loop(client_socket, upstream_socket, ws_session, session_id) do
-    # WebSocket frame parsing and recording loop
-    # Parse frames in both directions and record traffic
-    Logger.debug(
-      "[WS #{session_id}] Loop waiting for messages... client=#{inspect(client_socket)}, upstream=#{inspect(upstream_socket)}"
-    )
+    Logger.debug("[WS #{session_id}] Loop waiting for messages...")
 
     receive do
       {tag, ^client_socket, data} when tag in [:tcp, :ssl] ->
-        # Received raw bytes from client
-        Logger.debug("[WS #{session_id}] Client -> Upstream: #{byte_size(data)} bytes")
-
-        # Decode frames for recording purposes ONLY
-        case Mint.WebSocket.decode(ws_session.websocket, data) do
-          {:ok, websocket, frames} ->
-            # Record the frames
-            Enum.each(frames, fn frame ->
-              case frame do
-                {:text, payload} ->
-                  WebSocketRecorder.record_message(session_id, :client_to_server, :text, payload)
-
-                {:binary, payload} ->
-                  WebSocketRecorder.record_message(
-                    session_id,
-                    :client_to_server,
-                    :binary,
-                    payload
-                  )
-
-                {:close, code, reason} ->
-                  Logger.info("[WS #{session_id}] Client sent close frame: code=#{code}")
-                  WebSocketHandler.close_connection(ws_session, code, reason)
-                  close_socket(client_socket)
-
-                {:ping, payload} ->
-                  WebSocketRecorder.record_message(session_id, :client_to_server, :ping, payload)
-
-                {:pong, payload} ->
-                  WebSocketRecorder.record_message(session_id, :client_to_server, :pong, payload)
-
-                _ ->
-                  :ok
-              end
-            end)
-
-            # Forward the RAW bytes unchanged to upstream (client-to-server frames are masked)
-            upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
-            send_to_socket(upstream_socket, data)
-
-            # Continue loop with updated websocket state
-            updated_session = %{ws_session | websocket: websocket}
-            websocket_loop(client_socket, upstream_socket, updated_session, session_id)
-
-          {:error, _websocket, reason} ->
-            Logger.error("[WS #{session_id}] Error decoding client data: #{inspect(reason)}")
-            WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
-            close_socket(client_socket)
-        end
+        handle_ws_client_data(client_socket, upstream_socket, ws_session, session_id, data)
 
       {tag, ^upstream_socket, data} when tag in [:tcp, :ssl] ->
-        # Received raw bytes from upstream
-        Logger.debug("[WS #{session_id}] Upstream -> Client: #{byte_size(data)} bytes")
-
-        # Decode frames for recording purposes ONLY
-        case Mint.WebSocket.decode(ws_session.websocket, data) do
-          {:ok, websocket, frames} ->
-            # Record the frames
-            Enum.each(frames, fn frame ->
-              case frame do
-                {:text, payload} ->
-                  WebSocketRecorder.record_message(session_id, :server_to_client, :text, payload)
-
-                {:binary, payload} ->
-                  WebSocketRecorder.record_message(
-                    session_id,
-                    :server_to_client,
-                    :binary,
-                    payload
-                  )
-
-                {:close, code, reason} ->
-                  Logger.info("[WS #{session_id}] Upstream sent close frame: code=#{code}")
-                  WebSocketHandler.close_connection(ws_session, code, reason)
-                  close_socket(client_socket)
-
-                {:ping, payload} ->
-                  WebSocketRecorder.record_message(session_id, :server_to_client, :ping, payload)
-
-                {:pong, payload} ->
-                  WebSocketRecorder.record_message(session_id, :server_to_client, :pong, payload)
-
-                _ ->
-                  :ok
-              end
-            end)
-
-            # Forward the RAW bytes unchanged to client (server-to-client frames are unmasked)
-            send_to_socket(client_socket, data)
-
-            # Continue loop with updated websocket state
-            updated_session = %{ws_session | websocket: websocket}
-            websocket_loop(client_socket, upstream_socket, updated_session, session_id)
-
-          {:error, _websocket, reason} ->
-            Logger.error("[WS #{session_id}] Error decoding upstream data: #{inspect(reason)}")
-            WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
-            close_socket(client_socket)
-        end
+        handle_ws_upstream_data(client_socket, upstream_socket, ws_session, session_id, data)
 
       {tag, socket} when tag in [:tcp_closed, :ssl_closed] ->
-        Logger.info(
-          "[WS #{session_id}] WebSocket connection closed by #{if socket == client_socket, do: "client", else: "upstream"}"
-        )
-
-        WebSocketHandler.close_connection(ws_session, 1001, "Connection Closed")
-        close_socket(client_socket)
+        handle_ws_socket_closed(ws_session, client_socket, socket, session_id)
 
       {tag, socket, reason} when tag in [:tcp_error, :ssl_error] ->
-        Logger.error(
-          "[WS #{session_id}] WebSocket error on #{if socket == client_socket, do: "client", else: "upstream"}: #{inspect(reason)}"
-        )
-
-        WebSocketHandler.close_connection(ws_session, 1002, "Connection Error")
-        close_socket(client_socket)
+        handle_ws_socket_error(ws_session, client_socket, socket, reason, session_id)
 
       msg ->
         Logger.warning("[WS #{session_id}] Unexpected message in WebSocket loop: #{inspect(msg)}")
         websocket_loop(client_socket, upstream_socket, ws_session, session_id)
     end
+  end
+
+  defp handle_ws_client_data(client_socket, _upstream_socket, ws_session, session_id, data) do
+    Logger.debug("[WS #{session_id}] Client -> Upstream: #{byte_size(data)} bytes")
+
+    case Mint.WebSocket.decode(ws_session.websocket, data) do
+      {:ok, websocket, frames} ->
+        record_ws_frames(frames, session_id, :client_to_server, ws_session, client_socket)
+        actual_upstream = Mint.HTTP.get_socket(ws_session.upstream_conn)
+        send_to_socket(actual_upstream, data)
+        updated_session = %{ws_session | websocket: websocket}
+        websocket_loop(client_socket, actual_upstream, updated_session, session_id)
+
+      {:error, _websocket, reason} ->
+        Logger.error("[WS #{session_id}] Error decoding client data: #{inspect(reason)}")
+        WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
+        close_socket(client_socket)
+    end
+  end
+
+  defp handle_ws_upstream_data(client_socket, upstream_socket, ws_session, session_id, data) do
+    Logger.debug("[WS #{session_id}] Upstream -> Client: #{byte_size(data)} bytes")
+
+    case Mint.WebSocket.decode(ws_session.websocket, data) do
+      {:ok, websocket, frames} ->
+        record_ws_frames(frames, session_id, :server_to_client, ws_session, client_socket)
+        send_to_socket(client_socket, data)
+        updated_session = %{ws_session | websocket: websocket}
+        websocket_loop(client_socket, upstream_socket, updated_session, session_id)
+
+      {:error, _websocket, reason} ->
+        Logger.error("[WS #{session_id}] Error decoding upstream data: #{inspect(reason)}")
+        WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
+        close_socket(client_socket)
+    end
+  end
+
+  defp record_ws_frames(frames, session_id, direction, ws_session, client_socket) do
+    Enum.each(frames, fn frame ->
+      record_ws_frame(frame, session_id, direction, ws_session, client_socket)
+    end)
+  end
+
+  defp record_ws_frame({:text, payload}, session_id, direction, _ws_session, _client_socket) do
+    WebSocketRecorder.record_message(session_id, direction, :text, payload)
+  end
+
+  defp record_ws_frame({:binary, payload}, session_id, direction, _ws_session, _client_socket) do
+    WebSocketRecorder.record_message(session_id, direction, :binary, payload)
+  end
+
+  defp record_ws_frame({:close, code, reason}, session_id, _direction, ws_session, client_socket) do
+    Logger.info("[WS #{session_id}] Close frame received: code=#{code}")
+    WebSocketHandler.close_connection(ws_session, code, reason)
+    close_socket(client_socket)
+  end
+
+  defp record_ws_frame({:ping, payload}, session_id, direction, _ws_session, _client_socket) do
+    WebSocketRecorder.record_message(session_id, direction, :ping, payload)
+  end
+
+  defp record_ws_frame({:pong, payload}, session_id, direction, _ws_session, _client_socket) do
+    WebSocketRecorder.record_message(session_id, direction, :pong, payload)
+  end
+
+  defp record_ws_frame(_frame, _session_id, _direction, _ws_session, _client_socket), do: :ok
+
+  defp handle_ws_socket_closed(ws_session, client_socket, socket, session_id) do
+    side = if socket == client_socket, do: "client", else: "upstream"
+    Logger.info("[WS #{session_id}] WebSocket connection closed by #{side}")
+    WebSocketHandler.close_connection(ws_session, 1001, "Connection Closed")
+    close_socket(client_socket)
+  end
+
+  defp handle_ws_socket_error(ws_session, client_socket, socket, reason, session_id) do
+    side = if socket == client_socket, do: "client", else: "upstream"
+    Logger.error("[WS #{session_id}] WebSocket error on #{side}: #{inspect(reason)}")
+    WebSocketHandler.close_connection(ws_session, 1002, "Connection Error")
+    close_socket(client_socket)
   end
 
   defp build_websocket_url(request_data, is_ssl \\ false) do
@@ -3996,248 +3982,182 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp build_url(request_data, is_ssl \\ false) do
-    case request_data.uri do
-      {:absoluteURI, scheme, host, port, path} ->
-        port_str = if port == :undefined, do: "", else: ":#{port}"
-        "#{scheme}://#{host}#{port_str}#{path}"
+    build_url_from_uri(request_data.uri, request_data.headers, is_ssl)
+  end
 
-      {:abs_path, path} ->
-        host = get_header_value(request_data.headers, "Host") || "localhost"
-        # Use https:// if client connected via SSL, otherwise http://
-        scheme = if is_ssl, do: "https", else: "http"
-        "#{scheme}://#{host}#{path}"
+  defp build_url_from_uri({:absoluteURI, scheme, host, port, path}, _headers, _is_ssl) do
+    port_str = if port == :undefined, do: "", else: ":#{port}"
+    "#{scheme}://#{host}#{port_str}#{path}"
+  end
 
-      # Handle CONNECT request tuple format
-      {:scheme, host, port} ->
-        "https://#{host}:#{port}"
+  defp build_url_from_uri({:abs_path, path}, headers, is_ssl) do
+    host = get_header_value(headers, "Host") || "localhost"
+    scheme = if is_ssl, do: "https", else: "http"
+    "#{scheme}://#{host}#{path}"
+  end
 
-      # Handle 3-tuple with different first element
-      {_first, host, port} when is_binary(host) ->
-        "https://#{host}:#{port}"
+  defp build_url_from_uri({:scheme, host, port}, _headers, _is_ssl) do
+    "https://#{host}:#{port}"
+  end
 
-      other ->
-        # For proxy requests, the URI is typically the full URL as a string
-        uri_str = to_string(other)
+  defp build_url_from_uri({_first, host, port}, _headers, _is_ssl) when is_binary(host) do
+    "https://#{host}:#{port}"
+  end
 
-        if String.starts_with?(uri_str, "http") do
-          uri_str
-        else
-          host = get_header_value(request_data.headers, "Host") || "localhost"
-          # Use https:// if client connected via SSL, otherwise http://
-          scheme = if is_ssl, do: "https", else: "http"
-          "#{scheme}://#{host}#{uri_str}"
-        end
+  defp build_url_from_uri(other, headers, is_ssl) do
+    uri_str = to_string(other)
+
+    if String.starts_with?(uri_str, "http") do
+      uri_str
+    else
+      host = get_header_value(headers, "Host") || "localhost"
+      scheme = if is_ssl, do: "https", else: "http"
+      "#{scheme}://#{host}#{uri_str}"
     end
   end
 
   defp make_upstream_request(request_data, url, tenant_id, opts) do
     client_socket = Keyword.get(opts, :client_socket)
-
-    # Headers can be either a map (HTTP/1) or list of tuples (HTTP/2)
-    headers =
-      if is_map(request_data.headers),
-        do: Map.to_list(request_data.headers),
-        else: request_data.headers
-
-    # Check if body is streaming (both old 3-tuple and new 5-tuple formats)
     is_streaming = is_tuple(request_data.body) and elem(request_data.body, 0) == :stream
 
-    # Remove hop-by-hop headers, Transfer-Encoding, and Expect
-    # Also remove Content-Length (we'll add it back for buffered bodies only)
-    # Remove Expect: 100-continue since we handle body streaming ourselves
-    headers =
-      Enum.reject(headers, fn {key, _value} ->
-        String.downcase(key) in [
-          "connection",
-          "proxy-connection",
-          "upgrade",
-          "te",
-          "transfer-encoding",
-          "content-length",
-          "expect"
-        ]
-      end)
-
-    # Add Content-Length header ONLY for buffered bodies
-    # For streaming bodies, Mint will use chunked transfer encoding
-    headers =
-      if !is_streaming && request_data.body && request_data.body != "" do
-        body_size = byte_size(request_data.body)
-        [{"content-length", Integer.to_string(body_size)} | headers]
-      else
-        headers
-      end
-
-    _options = [
-      body: request_data.body,
-      headers: headers,
-      # Timeout for receiving response from upstream
-      receive_timeout: get_timeout(:upstream_response, 600_000),
-      # Use simple retry with logging
-      retry: :safe_transient,
-      max_retries: 0,
-      # 1 second delay
-      retry_delay: 1000,
-      # Log retries so we can see them
-      retry_log_level: :info,
-      # Disable automatic decompression - pass compressed responses through as-is
-      # The client already told us what encodings it accepts via Accept-Encoding header
-      decode_body: false,
-      # IMPORTANT: Don't follow redirects - pass them back to the client
-      # As a proxy, we should let the client decide whether to follow redirects
-      redirect: false,
-      # Disable SSL verification for upstream requests (MITM proxy behavior)
-      connect_options: [
-        transport_opts: [
-          verify: :verify_none,
-          versions: [:"tlsv1.2", :"tlsv1.3"]
-        ]
-      ]
-    ]
-
+    headers = prepare_upstream_headers(request_data.headers, request_data.body, is_streaming)
+    body = prepare_request_body(request_data.body)
     method = String.downcase(request_data.method)
 
-    # Extract rule overrides if available
+    request_opts = build_upstream_request_opts(request_data, tenant_id)
+
+    {request_opts, streaming_state} =
+      setup_response_streaming(request_opts, client_socket, url, tenant_id)
+
+    execute_upstream_request(method, url, headers, body, request_opts, streaming_state)
+  end
+
+  defp prepare_upstream_headers(headers, body, is_streaming) do
+    # Headers can be either a map (HTTP/1) or list of tuples (HTTP/2)
+    headers = if is_map(headers), do: Map.to_list(headers), else: headers
+
+    # Remove hop-by-hop headers, Transfer-Encoding, Expect, and Content-Length
+    headers = filter_hop_by_hop_headers(headers)
+
+    # Add Content-Length header ONLY for buffered bodies
+    maybe_add_content_length(headers, body, is_streaming)
+  end
+
+  @hop_by_hop_headers [
+    "connection",
+    "proxy-connection",
+    "upgrade",
+    "te",
+    "transfer-encoding",
+    "content-length",
+    "expect"
+  ]
+
+  defp filter_hop_by_hop_headers(headers) do
+    Enum.reject(headers, fn {key, _value} ->
+      String.downcase(key) in @hop_by_hop_headers
+    end)
+  end
+
+  defp maybe_add_content_length(headers, _body, true), do: headers
+  defp maybe_add_content_length(headers, nil, _is_streaming), do: headers
+  defp maybe_add_content_length(headers, "", _is_streaming), do: headers
+
+  defp maybe_add_content_length(headers, body, _is_streaming) do
+    [{"content-length", Integer.to_string(byte_size(body))} | headers]
+  end
+
+  defp prepare_request_body({:stream, size_or_chunked, socket, collector, result_pid}) do
+    Logger.debug("Converting streaming marker to generator (size: #{inspect(size_or_chunked)})")
+    create_body_stream_function(socket, size_or_chunked, collector, result_pid)
+  end
+
+  defp prepare_request_body(regular_body), do: regular_body
+
+  defp build_upstream_request_opts(request_data, tenant_id) do
     rule_overrides = Map.get(request_data, :rule_overrides, %{})
 
-    # Build options with rule overrides taking precedence
-    opts = [
+    [
       tenant_id: tenant_id || "default",
       timeout: rule_overrides[:timeout_ms] || get_timeout(:upstream_response, 600_000),
       follow_redirects: false,
       decode_body: false
     ]
+    |> maybe_add_override(:retry_policy, rule_overrides[:retry_policy])
+    |> maybe_add_override(:protocol_preference, rule_overrides[:protocol_preference])
+  end
 
-    # Add optional overrides only if present
-    opts =
-      opts
-      |> maybe_add_override(:retry_policy, rule_overrides[:retry_policy])
-      |> maybe_add_override(:protocol_preference, rule_overrides[:protocol_preference])
+  defp setup_response_streaming(opts, nil, _url, _tenant_id), do: {opts, nil}
 
-    # Convert streaming body to generator function if needed
-    body =
-      case request_data.body do
-        {:stream, size_or_chunked, socket, collector, result_pid} ->
-          # Streaming with body capture - convert marker to generator function
-          Logger.debug(
-            "Converting streaming marker to generator (size: #{inspect(size_or_chunked)})"
-          )
+  defp setup_response_streaming(opts, client_socket, url, tenant_id) do
+    request_host = extract_host_from_url(url)
+    record_id = Ecto.UUID.generate()
+    save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
 
-          create_body_stream_function(socket, size_or_chunked, collector, result_pid)
+    collector =
+      ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
+        tenant_id: tenant_id,
+        request_host: request_host,
+        save_large_payload_domains: save_large_payload_domains
+      )
 
-        regular_body ->
-          regular_body
-      end
+    {:ok, result_pid} = Agent.start_link(fn -> nil end)
+    target_pid = self()
 
-    # Setup response streaming callback if client_socket provided
-    # This will stream large/chunked responses directly to client
-    {opts, streaming_state} =
-      if client_socket do
-        # Parse host from URL for domain-based whitelisting
-        request_host = extract_host_from_url(url)
+    callback = fn message ->
+      send(target_pid, {:streaming_response, message})
+      :ok
+    end
 
-        # Generate unique record ID for response body collection
-        record_id = Ecto.UUID.generate()
+    streaming_state = %{
+      socket: client_socket,
+      headers_sent: false,
+      bytes_received: 0,
+      status: nil,
+      response_headers: [],
+      collector: collector,
+      result_pid: result_pid
+    }
 
-        # Get tenant's large payload domain configuration
-        save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
+    {Keyword.put(opts, :response_callback, callback), streaming_state}
+  end
 
-        # Start response body collector
-        collector_opts = [
-          tenant_id: tenant_id,
-          request_host: request_host,
-          save_large_payload_domains: save_large_payload_domains
-        ]
+  defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
+    case HttpClientAdapter.request(String.to_atom(method), url, headers, body, opts) do
+      {:ok, %Req.Response{} = response} ->
+        final_response = finalize_streaming_response(response, streaming_state)
+        retry_count = get_in(final_response.private, [:retry_count]) || 0
+        {:ok, {final_response, retry_count}}
 
-        collector =
-          ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
 
-        # Create Agent to hold storage result after streaming completes
-        {:ok, result_pid} = Agent.start_link(fn -> nil end)
+  defp finalize_streaming_response(response, nil), do: response
 
-        # Create streaming state to track headers and streaming status
-        streaming_state = %{
-          socket: client_socket,
-          headers_sent: false,
-          bytes_received: 0,
-          status: nil,
-          response_headers: [],
-          collector: collector,
-          result_pid: result_pid
-        }
+  defp finalize_streaming_response(response, streaming_state) do
+    {final_state, chunks_count} = process_streaming_messages(streaming_state, response)
 
-        # Create callback that streams response chunks
-        # Capture target PID before creating callback to ensure messages go to correct process
-        target_pid = self()
+    Logger.debug(
+      "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
+    )
 
-        callback = fn message ->
-          send(target_pid, {:streaming_response, message})
-          :ok
-        end
+    response_with_body = reconstruct_response_body(response, final_state)
 
-        {Keyword.put(opts, :response_callback, callback), streaming_state}
-      else
-        {opts, nil}
-      end
+    response_with_body
+    |> Map.put(:streamed_bytes, final_state.bytes_received)
+    |> Map.put(:body_capture_result_pid, final_state.result_pid)
+    |> Map.put(:headers_sent, final_state.headers_sent)
+  end
 
-    # Use the adapter to switch between Req and Mint with tenant isolation
-    result =
-      case HttpClientAdapter.request(
-             String.to_atom(method),
-             url,
-             headers,
-             body,
-             opts
-           ) do
-        {:ok, %Req.Response{} = response} ->
-          # If we were streaming, collect the chunks
-          final_response =
-            if streaming_state do
-              # Process any queued streaming messages
-              {final_state, chunks_count} = process_streaming_messages(streaming_state, response)
+  defp reconstruct_response_body(response, %{headers_sent: true}), do: response
 
-              Logger.debug(
-                "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
-              )
-
-              # For buffered responses (headers_sent=false), we need to reconstruct the body
-              # because Req empties response.body when using response_callback
-              response_with_body =
-                if final_state.headers_sent do
-                  # Response was streamed to client, body already sent
-                  response
-                else
-                  # Response was buffered, need to get body from collector
-                  case Agent.get(final_state.result_pid, & &1) do
-                    %{content: content} when is_binary(content) ->
-                      Map.put(response, :body, content)
-
-                    _ ->
-                      # Collector didn't capture content, leave body as-is
-                      response
-                  end
-                end
-
-              # Return response with metadata
-              # Include result_pid so HttpExchangeRecorder can retrieve the captured body
-              # Include headers_sent to indicate if response was actually sent during streaming
-              response_with_body
-              |> Map.put(:streamed_bytes, final_state.bytes_received)
-              |> Map.put(:body_capture_result_pid, final_state.result_pid)
-              |> Map.put(:headers_sent, final_state.headers_sent)
-            else
-              response
-            end
-
-          # Extract retry_count from response private metadata
-          retry_count = get_in(final_response.private, [:retry_count]) || 0
-          {:ok, {final_response, retry_count}}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-
-    result
+  defp reconstruct_response_body(response, %{result_pid: result_pid}) do
+    case Agent.get(result_pid, & &1) do
+      %{content: content} when is_binary(content) -> Map.put(response, :body, content)
+      _ -> response
+    end
   end
 
   # Process streaming response messages
@@ -5061,80 +4981,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case :ssl.recv(ssl_socket, 0, initial_timeout) do
       {:ok, {:http_request, method, uri, version}} ->
-        # Set socket to read headers
-        :ssl.setopts(ssl_socket, [{:packet, :httph_bin}])
-
-        case read_ssl_headers(ssl_socket) do
-          {:ok, headers} ->
-            case read_ssl_body(ssl_socket, headers, tenant_id, request_host) do
-              {:ok, body} ->
-                request_data = %{
-                  method: to_string(method),
-                  uri: uri,
-                  version: version,
-                  headers: headers,
-                  body: body,
-                  # Use real client IP
-                  client_ip: client_ip
-                }
-
-                {:ok, request_data}
-
-              error ->
-                error
-            end
-
-          error ->
-            error
-        end
+        parse_valid_http_request(
+          ssl_socket,
+          method,
+          uri,
+          version,
+          client_ip,
+          tenant_id,
+          request_host
+        )
 
       {:ok, {:http_header, _, _, _, _}} ->
-        # We got a header instead of request line - the request line was already consumed
-        # This happens when the socket state is out of sync
-        # Reset socket to raw mode and try to read the next request
-        Logger.warning("Received header instead of request line, resetting socket state")
-        :ssl.setopts(ssl_socket, [{:packet, :raw}])
-
-        # Try to read raw data for the next request
-        case :ssl.recv(ssl_socket, 0, 1_000) do
-          {:ok, raw_data} when is_binary(raw_data) ->
-            parse_complete_raw_http_request(raw_data, client_ip)
-
-          {:error, :closed} ->
-            {:error, :closed}
-
-          _ ->
-            # If we can't get more data, return an error
-            {:error, :invalid_request_state}
-        end
+        handle_header_instead_of_request(ssl_socket, client_ip)
 
       {:ok, {:http_error, raw_request}} ->
-        # HTTP parser failed, try to extract basic info from raw request
-        # Note: raw_request might be a charlist, convert to binary
-        raw_binary =
-          if is_list(raw_request), do: :erlang.list_to_binary(raw_request), else: raw_request
-
-        # Check if this looks like HTTP/2 preface sent without proper ALPN negotiation
-        # HTTP/2 preface contains "SM\r\n" which would cause http_error
-        if String.starts_with?(raw_binary, "SM") or String.contains?(raw_binary, "PRI * HTTP/2") do
-          Logger.error(
-            "Received HTTP/2 preface data in HTTP/1.1 context - client protocol violation. " <>
-              "ALPN did not negotiate h2 but client sent HTTP/2 data: #{inspect(raw_binary)}"
-          )
-
-          {:error, {:invalid_request, "HTTP/2 preface without ALPN negotiation"}}
-        else
-          Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_binary)}")
-          # For http_error, we should try the complete parser if it looks like a full request
-          if String.contains?(raw_binary, "\r\n") do
-            parse_complete_raw_http_request(raw_binary, client_ip)
-          else
-            parse_raw_http_request(raw_binary, client_ip)
-          end
-        end
+        handle_http_error_response(raw_request, client_ip)
 
       {:ok, raw_data} when is_binary(raw_data) ->
-        # Got raw binary data instead of parsed HTTP - parse it manually
         Logger.warning("Received raw HTTP data, parsing manually")
         parse_complete_raw_http_request(raw_data, client_ip)
 
@@ -5142,13 +5005,82 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:error, :closed}
 
       {:error, :timeout} = error ->
-        # Idle connection timeout - normal browser connection pooling
         Logger.debug("SSL connection idle timeout (browser connection pool)")
         error
 
       error ->
         Logger.error("Failed to parse SSL request: #{inspect(error)}")
         error
+    end
+  end
+
+  defp parse_valid_http_request(
+         ssl_socket,
+         method,
+         uri,
+         version,
+         client_ip,
+         tenant_id,
+         request_host
+       ) do
+    :ssl.setopts(ssl_socket, [{:packet, :httph_bin}])
+
+    with {:ok, headers} <- read_ssl_headers(ssl_socket),
+         {:ok, body} <- read_ssl_body(ssl_socket, headers, tenant_id, request_host) do
+      {:ok,
+       %{
+         method: to_string(method),
+         uri: uri,
+         version: version,
+         headers: headers,
+         body: body,
+         client_ip: client_ip
+       }}
+    end
+  end
+
+  defp handle_header_instead_of_request(ssl_socket, client_ip) do
+    Logger.warning("Received header instead of request line, resetting socket state")
+    :ssl.setopts(ssl_socket, [{:packet, :raw}])
+
+    case :ssl.recv(ssl_socket, 0, 1_000) do
+      {:ok, raw_data} when is_binary(raw_data) ->
+        parse_complete_raw_http_request(raw_data, client_ip)
+
+      {:error, :closed} ->
+        {:error, :closed}
+
+      _ ->
+        {:error, :invalid_request_state}
+    end
+  end
+
+  defp handle_http_error_response(raw_request, client_ip) do
+    raw_binary =
+      if is_list(raw_request), do: :erlang.list_to_binary(raw_request), else: raw_request
+
+    if http2_preface?(raw_binary) do
+      Logger.error(
+        "Received HTTP/2 preface data in HTTP/1.1 context - client protocol violation. " <>
+          "ALPN did not negotiate h2 but client sent HTTP/2 data: #{inspect(raw_binary)}"
+      )
+
+      {:error, {:invalid_request, "HTTP/2 preface without ALPN negotiation"}}
+    else
+      Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_binary)}")
+      parse_http_error_raw(raw_binary, client_ip)
+    end
+  end
+
+  defp http2_preface?(data) do
+    String.starts_with?(data, "SM") or String.contains?(data, "PRI * HTTP/2")
+  end
+
+  defp parse_http_error_raw(raw_binary, client_ip) do
+    if String.contains?(raw_binary, "\r\n") do
+      parse_complete_raw_http_request(raw_binary, client_ip)
+    else
+      parse_raw_http_request(raw_binary, client_ip)
     end
   end
 
@@ -5696,76 +5628,49 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Determine appropriate HTTP status code based on error type
-  defp determine_error_status(reason) do
-    case reason do
-      # Client errors (4xx)
-      %Req.HTTPError{reason: {:invalid_request_target, _}} ->
-        {400, "Bad Request"}
+  # Client errors (4xx)
+  defp determine_error_status(%Req.HTTPError{reason: {:invalid_request_target, _}}),
+    do: {400, "Bad Request"}
 
-      %Req.HTTPError{reason: {:request_uri_too_long, _}} ->
-        {414, "URI Too Long"}
+  defp determine_error_status(%Req.HTTPError{reason: {:request_uri_too_long, _}}),
+    do: {414, "URI Too Long"}
 
-      %Req.HTTPError{reason: {:header_too_large, _}} ->
-        {431, "Request Header Fields Too Large"}
+  defp determine_error_status(%Req.HTTPError{reason: {:header_too_large, _}}),
+    do: {431, "Request Header Fields Too Large"}
 
-      %Req.HTTPError{reason: {:invalid_header, _}} ->
-        {400, "Bad Request"}
+  defp determine_error_status(%Req.HTTPError{reason: {:invalid_header, _}}),
+    do: {400, "Bad Request"}
 
-      # Our own body size error
-      {:error, :body_too_large} ->
-        {413, "Payload Too Large"}
+  defp determine_error_status({:error, :body_too_large}), do: {413, "Payload Too Large"}
 
-      # Timeout errors - need to distinguish
-      %Req.TransportError{reason: :timeout} ->
-        {504,
-         "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
-
-      # Also handle timeout as an atom (from Mint client)
-      :timeout ->
-        {504, "Gateway Timeout"}
-
-      # Handle pool timeout from Mint
-      :pool_timeout ->
-        {504, "Gateway Timeout"}
-
-      # Connection errors - all 502s
-      %Req.TransportError{reason: :econnrefused} ->
-        {502, "Bad Gateway"}
-
-      %Req.TransportError{reason: :nxdomain} ->
-        {502, "Bad Gateway"}
-
-      %Req.TransportError{reason: :ehostunreach} ->
-        {502, "Bad Gateway"}
-
-      %Req.TransportError{reason: :closed} ->
-        {502, "Bad Gateway"}
-
-      %Req.TransportError{reason: :enotconn} ->
-        {502, "Bad Gateway"}
-
-      # Handle connection errors from Mint client as atoms
-      :connection_refused ->
-        {502, "Bad Gateway"}
-
-      :dns_resolution_failed ->
-        {502, "Bad Gateway"}
-
-      :no_route_to_host ->
-        {502, "Bad Gateway"}
-
-      :ssl_handshake_failed ->
-        {502, "Bad Gateway"}
-
-      # Storage errors
-      {:error, :storage_failed} ->
-        {507, "Insufficient Storage"}
-
-      # Default to 502 for unknown errors
-      _ ->
-        {502, "Bad Gateway"}
-    end
+  # Timeout errors
+  defp determine_error_status(%Req.TransportError{reason: :timeout}) do
+    {504,
+     "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
   end
+
+  defp determine_error_status(:timeout), do: {504, "Gateway Timeout"}
+  defp determine_error_status(:pool_timeout), do: {504, "Gateway Timeout"}
+
+  # Connection errors - all 502s
+  defp determine_error_status(%Req.TransportError{reason: reason})
+       when reason in [:econnrefused, :nxdomain, :ehostunreach, :closed, :enotconn],
+       do: {502, "Bad Gateway"}
+
+  defp determine_error_status(reason)
+       when reason in [
+              :connection_refused,
+              :dns_resolution_failed,
+              :no_route_to_host,
+              :ssl_handshake_failed
+            ],
+       do: {502, "Bad Gateway"}
+
+  # Storage errors
+  defp determine_error_status({:error, :storage_failed}), do: {507, "Insufficient Storage"}
+
+  # Default to 502 for unknown errors
+  defp determine_error_status(_), do: {502, "Bad Gateway"}
 
   # Error formatting helpers - specific structs first, then atoms
   defp format_error_reason(%Req.HTTPError{reason: {:invalid_request_target, uri}}) do
@@ -5967,117 +5872,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Record upstream certificate verification errors
   defp maybe_record_upstream_certificate_error(error_reason, request_data, prepared_request) do
-    # Extract SSL/TLS certificate errors from various error formats
     Logger.info(
       "[SSL Error] maybe_record_upstream_certificate_error CALLED with error: #{inspect(error_reason)}"
     )
 
-    Logger.debug("[SSL Error Debug] Checking error_reason: #{inspect(error_reason)}")
-
     case extract_certificate_error(error_reason) do
       {:ok, {error_type, error_message}} ->
-        Logger.debug(
-          "[SSL Error Debug] extract_certificate_error returned: {:ok, {#{inspect(error_type)}, #{inspect(error_message)}}}"
-        )
-
-        Logger.debug("[SSL Error Debug] prepared_request: #{inspect(prepared_request)}")
-        Logger.debug("[SSL Error Debug] request_data: #{inspect(request_data)}")
-
-        # Extract host and port from request
-        {host, port} =
-          cond do
-            # prepared_request has a :url field
-            prepared_request && Map.has_key?(prepared_request, :url) ->
-              Logger.debug("[SSL Error Debug] Using prepared_request.url")
-              uri = URI.parse(prepared_request.url)
-              {uri.host || "unknown", uri.port || 443}
-
-            # request_data.headers["Host"] might have the host
-            request_data && Map.has_key?(request_data, :headers) ->
-              Logger.debug("[SSL Error Debug] Using request_data.headers[Host]")
-
-              host_header =
-                Map.get(request_data.headers, "Host") || Map.get(request_data.headers, "host")
-
-              if host_header do
-                case String.split(host_header, ":") do
-                  [h, p] -> {h, String.to_integer(p)}
-                  [h] -> {h, 443}
-                end
-              else
-                {"unknown", 443}
-              end
-
-            true ->
-              {"unknown", 443}
-          end
-
-        # Get tenant_id
-        tenant_id =
-          cond do
-            prepared_request && Map.has_key?(prepared_request, :tenant_id) ->
-              prepared_request.tenant_id
-
-            request_data && Map.has_key?(request_data, :auth_info) ->
-              get_in(request_data, [:auth_info, :tenant_id])
-
-            true ->
-              nil
-          end
-
-        Logger.debug(
-          "[SSL Error Debug] Extracted host: #{host}, port: #{port}, tenant_id: #{inspect(tenant_id)}"
-        )
+        {host, port} = extract_host_and_port(request_data, prepared_request)
+        tenant_id = extract_tenant_id_for_cert_error(request_data, prepared_request)
 
         if tenant_id && host != "unknown" do
-          Logger.debug("[SSL Error Debug] Attempting to create certificate error record")
-
-          attrs = %{
-            tenant_id: tenant_id,
-            host: host,
-            port: port,
-            error_direction: :upstream,
-            error_type: error_type,
-            error_message: error_message,
-            occurred_at: DateTime.utc_now()
-          }
-
-          Logger.debug("[SSL Error Debug] Certificate error attrs: #{inspect(attrs)}")
-
-          case CertificateError.create(attrs, authorize?: false, tenant: tenant_id) do
-            {:ok, error_record} ->
-              Logger.info(
-                "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
-              )
-
-              # Broadcast to LiveView subscribers via StreamBuffer
-              # Ensure tenant_id is a string
-              tenant_id_str =
-                case tenant_id do
-                  <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-                  str when is_binary(str) -> str
-                end
-
-              # Build tenant-specific stream type
-              stream_type = String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
-
-              ReactiveProxy.StreamBuffer.add_message(
-                stream_type,
-                {:certificate_error_created, error_record},
-                %{tenant_id: tenant_id_str}
-              )
-
-              :ok
-
-            {:error, error} ->
-              Logger.error("[SSL Error] Failed to record upstream error: #{inspect(error)}")
-              :error
-          end
+          record_certificate_error(tenant_id, host, port, error_type, error_message)
         else
-          Logger.warning(
-            "[SSL Error] Skipping certificate error recording - tenant_id: #{inspect(tenant_id)}, host: #{host}"
-          )
-
+          Logger.warning("[SSL Error] Skipping - tenant_id: #{inspect(tenant_id)}, host: #{host}")
           :skip
         end
 
@@ -6085,6 +5892,88 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.debug("[SSL Error Debug] Not a certificate error, skipping")
         :skip
     end
+  end
+
+  defp extract_host_and_port(request_data, prepared_request) do
+    cond do
+      prepared_request && Map.has_key?(prepared_request, :url) ->
+        uri = URI.parse(prepared_request.url)
+        {uri.host || "unknown", uri.port || 443}
+
+      request_data && Map.has_key?(request_data, :headers) ->
+        extract_host_from_headers(request_data.headers)
+
+      true ->
+        {"unknown", 443}
+    end
+  end
+
+  defp extract_host_from_headers(headers) do
+    host_header = Map.get(headers, "Host") || Map.get(headers, "host")
+
+    if host_header do
+      case String.split(host_header, ":") do
+        [h, p] -> {h, String.to_integer(p)}
+        [h] -> {h, 443}
+      end
+    else
+      {"unknown", 443}
+    end
+  end
+
+  defp extract_tenant_id_for_cert_error(request_data, prepared_request) do
+    cond do
+      prepared_request && Map.has_key?(prepared_request, :tenant_id) ->
+        prepared_request.tenant_id
+
+      request_data && Map.has_key?(request_data, :auth_info) ->
+        get_in(request_data, [:auth_info, :tenant_id])
+
+      true ->
+        nil
+    end
+  end
+
+  defp record_certificate_error(tenant_id, host, port, error_type, error_message) do
+    attrs = %{
+      tenant_id: tenant_id,
+      host: host,
+      port: port,
+      error_direction: :upstream,
+      error_type: error_type,
+      error_message: error_message,
+      occurred_at: DateTime.utc_now()
+    }
+
+    case CertificateError.create(attrs, authorize?: false, tenant: tenant_id) do
+      {:ok, error_record} ->
+        Logger.info(
+          "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
+        )
+
+        broadcast_certificate_error(tenant_id, error_record)
+        :ok
+
+      {:error, error} ->
+        Logger.error("[SSL Error] Failed to record upstream error: #{inspect(error)}")
+        :error
+    end
+  end
+
+  defp broadcast_certificate_error(tenant_id, error_record) do
+    tenant_id_str =
+      case tenant_id do
+        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    stream_type = String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:certificate_error_created, error_record},
+      %{tenant_id: tenant_id_str}
+    )
   end
 
   # Extract certificate error details from various error formats
@@ -6148,45 +6037,59 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Classify TLS alert into certificate error type
   defp classify_tls_alert(alert) do
     Logger.debug("[SSL Error Debug] classify_tls_alert called with: #{inspect(alert)}")
+    do_classify_tls_alert(alert)
+  end
 
-    case alert do
-      {:handshake_failure, message} when is_list(message) or is_binary(message) ->
-        message_str = to_string(message)
-        Logger.debug("[SSL Error Debug] Handshake failure message: #{message_str}")
+  defp do_classify_tls_alert({:handshake_failure, message})
+       when is_list(message) or is_binary(message) do
+    message_str = to_string(message)
+    Logger.debug("[SSL Error Debug] Handshake failure message: #{message_str}")
+    classify_handshake_failure(message_str)
+  end
 
-        cond do
-          String.contains?(message_str, "selfsigned_peer") ->
-            Logger.debug("[SSL Error Debug] Matched selfsigned_peer")
-            {:ok, {:self_signed, "Self-signed certificate rejected"}}
+  defp do_classify_tls_alert({:unknown_ca, _}) do
+    {:ok, {:unknown_ca, "Certificate signed by unknown authority"}}
+  end
 
-          String.contains?(message_str, "unknown_ca") ->
-            {:ok, {:unknown_ca, "Certificate signed by unknown authority"}}
+  defp do_classify_tls_alert({:bad_certificate, _}) do
+    {:ok, {:unknown, "Bad certificate"}}
+  end
 
-          String.contains?(message_str, "certificate_expired") ->
-            {:ok, {:expired, "Certificate has expired"}}
+  defp do_classify_tls_alert({:certificate_expired, _}) do
+    {:ok, {:expired, "Certificate has expired"}}
+  end
 
-          String.contains?(message_str, "hostname_mismatch") ->
-            {:ok, {:hostname_mismatch, "Certificate hostname does not match"}}
+  defp do_classify_tls_alert({:certificate_revoked, _}) do
+    {:ok, {:revoked, "Certificate has been revoked"}}
+  end
 
-          true ->
-            {:ok, {:unknown, "SSL handshake failed: #{inspect(alert)}"}}
+  defp do_classify_tls_alert(_other), do: :not_certificate_error
+
+  @handshake_failure_patterns [
+    {"selfsigned_peer", {:self_signed, "Self-signed certificate rejected"}},
+    {"unknown_ca", {:unknown_ca, "Certificate signed by unknown authority"}},
+    {"certificate_expired", {:expired, "Certificate has expired"}},
+    {"hostname_mismatch", {:hostname_mismatch, "Certificate hostname does not match"}}
+  ]
+
+  defp classify_handshake_failure(message_str) do
+    case find_handshake_pattern(message_str) do
+      {:ok, result} ->
+        if elem(result, 0) == :self_signed do
+          Logger.debug("[SSL Error Debug] Matched selfsigned_peer")
         end
 
-      {:unknown_ca, _} ->
-        {:ok, {:unknown_ca, "Certificate signed by unknown authority"}}
+        {:ok, result}
 
-      {:bad_certificate, _} ->
-        {:ok, {:unknown, "Bad certificate"}}
-
-      {:certificate_expired, _} ->
-        {:ok, {:expired, "Certificate has expired"}}
-
-      {:certificate_revoked, _} ->
-        {:ok, {:revoked, "Certificate has been revoked"}}
-
-      _ ->
-        :not_certificate_error
+      :not_found ->
+        {:ok, {:unknown, "SSL handshake failed: handshake_failure"}}
     end
+  end
+
+  defp find_handshake_pattern(message_str) do
+    Enum.find_value(@handshake_failure_patterns, :not_found, fn {pattern, result} ->
+      if String.contains?(message_str, pattern), do: {:ok, result}
+    end)
   end
 
   # Helper to format specific connection failure reasons

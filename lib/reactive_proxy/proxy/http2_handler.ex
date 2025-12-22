@@ -557,38 +557,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        ) do
     Logger.info("[HTTP/2] Received HEADERS frame on stream #{stream_id}, flags: #{flags}")
 
-    # Parse HEADERS frame payload to extract the actual header block fragment
-    # HEADERS frame format (RFC 7540 Section 6.2):
-    # - If PADDED (0x08): first byte is pad length
-    # - If PRIORITY (0x20): next 5 bytes are stream dependency + weight
-    # - Then the header block fragment
-    # - Then padding bytes (if PADDED)
-
-    padded = (flags &&& 0x08) == 0x08
-    priority = (flags &&& 0x20) == 0x20
-
-    {fragment, _rest} =
-      case {padded, priority, payload} do
-        {true, true, <<pad_len::8, _e_and_dep::32, _weight::8, rest::binary>>} ->
-          # Both PADDED and PRIORITY flags set
-          fragment_len = byte_size(rest) - pad_len
-          <<frag::binary-size(fragment_len), padding::binary>> = rest
-          {frag, padding}
-
-        {true, false, <<pad_len::8, rest::binary>>} ->
-          # Only PADDED flag set
-          fragment_len = byte_size(rest) - pad_len
-          <<frag::binary-size(fragment_len), padding::binary>> = rest
-          {frag, padding}
-
-        {false, true, <<_e_and_dep::32, _weight::8, rest::binary>>} ->
-          # Only PRIORITY flag set
-          {rest, <<>>}
-
-        {false, false, data} ->
-          # No flags, entire payload is the header block fragment
-          {data, <<>>}
-      end
+    fragment = extract_header_fragment(flags, payload)
 
     Logger.debug(
       "[HTTP/2] Extracted header fragment: #{byte_size(fragment)} bytes (from #{byte_size(payload)} total)"
@@ -767,6 +736,38 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Logger.debug("[HTTP/2] Stream #{stream_id} reset by client")
     {:continue, %{state | streams: Map.delete(state.streams, stream_id)}}
   end
+
+  # Extract header fragment from HEADERS frame payload based on flags
+  # HEADERS frame format (RFC 7540 Section 6.2):
+  # - If PADDED (0x08): first byte is pad length
+  # - If PRIORITY (0x20): next 5 bytes are stream dependency + weight
+  defp extract_header_fragment(flags, payload) do
+    padded = (flags &&& 0x08) == 0x08
+    priority = (flags &&& 0x20) == 0x20
+    extract_fragment_by_flags(padded, priority, payload)
+  end
+
+  defp extract_fragment_by_flags(
+         true,
+         true,
+         <<pad_len::8, _e_and_dep::32, _weight::8, rest::binary>>
+       ) do
+    fragment_len = byte_size(rest) - pad_len
+    <<frag::binary-size(fragment_len), _padding::binary>> = rest
+    frag
+  end
+
+  defp extract_fragment_by_flags(true, false, <<pad_len::8, rest::binary>>) do
+    fragment_len = byte_size(rest) - pad_len
+    <<frag::binary-size(fragment_len), _padding::binary>> = rest
+    frag
+  end
+
+  defp extract_fragment_by_flags(false, true, <<_e_and_dep::32, _weight::8, rest::binary>>) do
+    rest
+  end
+
+  defp extract_fragment_by_flags(false, false, data), do: data
 
   defp handle_goaway_frame(_frame, _state) do
     Logger.info("[HTTP/2] Received GOAWAY frame")
@@ -951,118 +952,117 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     case result do
       {:ok, response} ->
-        # Success - send empty DATA frame with END_STREAM flag
-        data_frame = build_frame(@frame_type_data, 0x01, stream_id, "")
-        socket_send(state_with_deleted_stream, data_frame)
-
-        total_bytes = Map.get(stream_data, :bytes_sent, 0)
-
-        Logger.info(
-          "[HTTP/2] Stream #{stream_id} completed successfully, #{total_bytes} bytes sent"
+        handle_successful_stream_complete(
+          state_with_deleted_stream,
+          stream_id,
+          stream_data,
+          response
         )
 
-        # Finalize response collector and record exchange if we have recording info
-        if Map.has_key?(stream_data, :prepared_request) do
-          # Finalize collector
-          storage_result =
-            if Map.has_key?(stream_data, :response_collector) do
-              ReactiveProxy.StreamingBodyCollector.finalize(stream_data.response_collector)
-            else
-              {:no_collector, nil}
-            end
-
-          # Calculate response time
-          request_start_time = Map.get(stream_data, :request_start_time)
-
-          response_time =
-            if request_start_time do
-              System.monotonic_time(:millisecond) - request_start_time
-            else
-              0
-            end
-
-          # Build response with storage result for recording
-          # IMPORTANT: Populate response.body with content from collector so HttpExchangeRecorder can save it
-          response_with_storage =
-            case storage_result do
-              {:ok, storage_info} ->
-                # Put content in response.body (may be nil for file storage) AND keep storage_info for metadata
-                response
-                |> Map.put(:body, storage_info.content)
-                |> Map.put(:body_storage, storage_result)
-
-              {:no_collector, nil} ->
-                # No collector, keep response as is
-                response
-
-              _ ->
-                # Other cases, keep response as is
-                response
-            end
-
-          # Record the exchange
-          HttpExchangeRecorder.record_exchange_async(
-            stream_data.prepared_request,
-            response_with_storage,
-            response_time,
-            # retry_count
-            0
-          )
-
-          Logger.debug("[HTTP/2] Stream #{stream_id} exchange recorded")
-        end
-
-        # Return state with stream already deleted (done at the start of function)
-        state_with_deleted_stream
-
       {:error, {status_code, message}} ->
-        # Error - send error response if headers haven't been sent yet
-        headers_sent? = Map.get(stream_data, :headers_sent)
-
-        if headers_sent? do
-          # Headers already sent, just send RST_STREAM
-          Logger.error("[HTTP/2] Stream #{stream_id} failed after headers sent: #{message}")
-          send_rst_stream(state_with_deleted_stream, stream_id, 0x02)
-          # INTERNAL_ERROR
-          # Return state with stream already deleted
-          state_with_deleted_stream
-        else
-          # Headers not sent yet, can send proper error response
-          Logger.error("[HTTP/2] Stream #{stream_id} failed before headers sent: #{message}")
-
-          updated_hpack_state =
-            send_simple_error_response(state_with_deleted_stream, stream_id, status_code, message)
-
-          # Record the failed exchange if we have recording info
-          if Map.has_key?(stream_data, :prepared_request) do
-            # Calculate response time
-            request_start_time = Map.get(stream_data, :request_start_time)
-
-            response_time =
-              if request_start_time do
-                System.monotonic_time(:millisecond) - request_start_time
-              else
-                0
-              end
-
-            # Record the failed exchange
-            HttpExchangeRecorder.record_failed_exchange_async(
-              stream_data.prepared_request,
-              message,
-              response_time,
-              status_code,
-              message,
-              "text/plain"
-            )
-
-            Logger.debug("[HTTP/2] Stream #{stream_id} failed exchange recorded")
-          end
-
-          # Return state with updated HPACK and stream already deleted
-          %{state_with_deleted_stream | send_hpack_state: updated_hpack_state}
-        end
+        handle_failed_stream_complete(
+          state_with_deleted_stream,
+          stream_id,
+          stream_data,
+          status_code,
+          message
+        )
     end
   end
+
+  defp handle_successful_stream_complete(state, stream_id, stream_data, response) do
+    data_frame = build_frame(@frame_type_data, 0x01, stream_id, "")
+    socket_send(state, data_frame)
+
+    total_bytes = Map.get(stream_data, :bytes_sent, 0)
+    Logger.info("[HTTP/2] Stream #{stream_id} completed successfully, #{total_bytes} bytes sent")
+
+    maybe_record_successful_exchange(stream_data, response, stream_id)
+    state
+  end
+
+  defp maybe_record_successful_exchange(
+         %{prepared_request: prepared_request} = stream_data,
+         response,
+         stream_id
+       ) do
+    storage_result = finalize_response_collector(stream_data)
+    response_time = calculate_stream_response_time(stream_data)
+    response_with_storage = attach_storage_to_response(response, storage_result)
+
+    HttpExchangeRecorder.record_exchange_async(
+      prepared_request,
+      response_with_storage,
+      response_time,
+      0
+    )
+
+    Logger.debug("[HTTP/2] Stream #{stream_id} exchange recorded")
+  end
+
+  defp maybe_record_successful_exchange(_stream_data, _response, _stream_id), do: :ok
+
+  defp finalize_response_collector(%{response_collector: collector}) do
+    ReactiveProxy.StreamingBodyCollector.finalize(collector)
+  end
+
+  defp finalize_response_collector(_stream_data), do: {:no_collector, nil}
+
+  defp calculate_stream_response_time(%{request_start_time: start_time})
+       when not is_nil(start_time) do
+    System.monotonic_time(:millisecond) - start_time
+  end
+
+  defp calculate_stream_response_time(_stream_data), do: 0
+
+  defp attach_storage_to_response(response, {:ok, storage_info}) do
+    response
+    |> Map.put(:body, storage_info.content)
+    |> Map.put(:body_storage, {:ok, storage_info})
+  end
+
+  defp attach_storage_to_response(response, _storage_result), do: response
+
+  defp handle_failed_stream_complete(state, stream_id, stream_data, status_code, message) do
+    headers_sent? = Map.get(stream_data, :headers_sent)
+
+    if headers_sent? do
+      Logger.error("[HTTP/2] Stream #{stream_id} failed after headers sent: #{message}")
+      send_rst_stream(state, stream_id, 0x02)
+      state
+    else
+      handle_failed_stream_before_headers(state, stream_id, stream_data, status_code, message)
+    end
+  end
+
+  defp handle_failed_stream_before_headers(state, stream_id, stream_data, status_code, message) do
+    Logger.error("[HTTP/2] Stream #{stream_id} failed before headers sent: #{message}")
+    updated_hpack_state = send_simple_error_response(state, stream_id, status_code, message)
+    maybe_record_failed_exchange(stream_data, status_code, message, stream_id)
+    %{state | send_hpack_state: updated_hpack_state}
+  end
+
+  defp maybe_record_failed_exchange(
+         %{prepared_request: prepared_request} = stream_data,
+         status_code,
+         message,
+         stream_id
+       ) do
+    response_time = calculate_stream_response_time(stream_data)
+
+    HttpExchangeRecorder.record_failed_exchange_async(
+      prepared_request,
+      message,
+      response_time,
+      status_code,
+      message,
+      "text/plain"
+    )
+
+    Logger.debug("[HTTP/2] Stream #{stream_id} failed exchange recorded")
+  end
+
+  defp maybe_record_failed_exchange(_stream_data, _status_code, _message, _stream_id), do: :ok
 
   # Send RST_STREAM frame
   defp send_rst_stream(state, stream_id, error_code) do
@@ -1118,64 +1118,209 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     state
   end
 
+  # Helper functions for process_http2_request_sync complexity reduction
+
+  # Build full URL from stream data
+  defp build_full_url(stream) do
+    if String.starts_with?(stream.path, "http://") || String.starts_with?(stream.path, "https://") do
+      stream.path
+    else
+      "#{stream.scheme}://#{stream.authority}#{stream.path}"
+    end
+  end
+
+  # Extract URI path from stream (handling full URLs)
+  defp extract_uri_path(stream) do
+    if String.starts_with?(stream.path, "http://") || String.starts_with?(stream.path, "https://") do
+      case URI.parse(stream.path) do
+        %URI{path: path, query: query} when is_binary(path) ->
+          if query, do: "#{path}?#{query}", else: path
+
+        _ ->
+          "/"
+      end
+    else
+      stream.path
+    end
+  end
+
+  # Convert HTTP/2 headers to map, merging cookies and adding Host
+  defp build_headers_map(stream) do
+    stream.headers
+    |> Enum.reduce(%{}, fn {key, value}, acc ->
+      if String.downcase(key) == "cookie" do
+        Map.update(acc, key, value, fn existing -> "#{existing}; #{value}" end)
+      else
+        Map.put(acc, key, value)
+      end
+    end)
+    |> Map.put("Host", stream.authority)
+  end
+
+  # Check if HTTP/2 is allowed for tenant
+  defp http2_allowed_for_tenant?(tenant_id) do
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    Map.get(settings, :client_protocol_preference, :http1_only) == :auto
+  end
+
+  # Apply routing rules to request data
+  defp apply_routing_rules_to_request(request_data, stream, tenant_id) do
+    if tenant_id do
+      case RoutingRuleEngine.apply_rules(
+             Map.put(request_data, :host, stream.authority),
+             tenant_id
+           ) do
+        {:ok, transformed, matching_rules} ->
+          rule_overrides = extract_rule_overrides(matching_rules)
+
+          request_data
+          |> Map.merge(transformed)
+          |> Map.put(:routing_rules_applied, matching_rules != [])
+          |> Map.put(:matching_rules, matching_rules)
+          |> Map.merge(rule_overrides)
+
+        {:error, reason} ->
+          Logger.error("[HTTP/2] Failed to apply routing rules: #{inspect(reason)}")
+          request_data
+      end
+    else
+      request_data
+    end
+  end
+
+  # Determine if exchange should be recorded
+  defp should_record_http2_exchange?(authority, request_data_with_rules, tenant_id) do
+    is_host_ignored = HttpProxyServer.should_ignore_host?(authority, tenant_id)
+
+    not is_host_ignored &&
+      HttpProxyServer.should_record_exchange(request_data_with_rules, tenant_id) &&
+      HttpProxyServer.should_record_based_on_rate_limit(tenant_id)
+  end
+
+  # Reject HTTP/2 request when not allowed for tenant
+  defp reject_http2_not_allowed(request_data, url, user_id, auth_info, stream) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    Logger.warning(
+      "[HTTP/2] Stream #{stream.id} rejecting - tenant #{tenant_id} has client_protocol_preference: http1_only"
+    )
+
+    prepared_request =
+      HttpExchangeRecorder.broadcast_request(request_data, url, user_id, auth_info)
+
+    HttpExchangeRecorder.record_failed_exchange_async(
+      prepared_request,
+      "HTTP/2 not allowed",
+      0,
+      421,
+      "Misdirected Request - HTTP/2 not allowed for this tenant",
+      "text/plain"
+    )
+
+    {:error, {421, "Misdirected Request - HTTP/2 not allowed for this tenant"}}
+  end
+
+  # Process authenticated HTTP/2 request
+  defp process_authenticated_http2_request(
+         request_data,
+         url,
+         stream,
+         user_id,
+         auth_info,
+         stream_callback
+       ) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+    Logger.debug("[HTTP/2] Stream #{stream.id} tenant allows HTTP/2")
+
+    request_data_with_rules = apply_routing_rules_to_request(request_data, stream, tenant_id)
+    final_url = request_data_with_rules[:transformed_url] || url
+
+    should_record =
+      should_record_http2_exchange?(stream.authority, request_data_with_rules, tenant_id)
+
+    prepared_request =
+      if should_record do
+        HttpExchangeRecorder.broadcast_request(
+          request_data_with_rules,
+          final_url,
+          user_id,
+          auth_info
+        )
+      else
+        %{request_data: request_data_with_rules, url: final_url, user_id: user_id}
+      end
+
+    request_start_time = System.monotonic_time(:millisecond)
+
+    if stream_callback,
+      do: stream_callback.({:recording_info, prepared_request, request_start_time})
+
+    execute_upstream_http2_request(
+      request_data_with_rules,
+      final_url,
+      tenant_id,
+      stream,
+      url,
+      should_record,
+      prepared_request,
+      request_start_time,
+      stream_callback
+    )
+  end
+
+  # Execute upstream request and handle response
+  defp execute_upstream_http2_request(
+         request_data_with_rules,
+         final_url,
+         tenant_id,
+         stream,
+         url,
+         should_record,
+         prepared_request,
+         request_start_time,
+         stream_callback
+       ) do
+    case make_upstream_request(request_data_with_rules, final_url, tenant_id, stream_callback) do
+      {:ok, response} ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        Logger.info(
+          "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
+        )
+
+        if should_record && stream_callback == nil do
+          HttpExchangeRecorder.record_exchange_async(prepared_request, response, response_time, 0)
+        end
+
+        {:ok, response}
+
+      {:error, reason} ->
+        response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        Logger.error(
+          "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
+        )
+
+        if should_record && stream_callback == nil do
+          HttpExchangeRecorder.record_failed_exchange_async(
+            prepared_request,
+            reason,
+            response_time,
+            502,
+            "Bad Gateway: #{inspect(reason)}",
+            "text/plain"
+          )
+        end
+
+        {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
+    end
+  end
+
   # Synchronous version for processing within a task
-  # Returns {:ok, response} or {:error, reason}
-  # stream_callback is optional - if provided, enables streaming mode
   defp process_http2_request_sync(client_ip, stream, stream_callback) do
-    # For HTTP/2 proxy requests, the :path pseudo-header may contain either:
-    # 1. A full URL: "http://example.com/path" (common for proxies)
-    # 2. Just a path: "/path" (direct HTTP/2 connections)
-    url =
-      if String.starts_with?(stream.path, "http://") or
-           String.starts_with?(stream.path, "https://") do
-        # Full URL in :path - use it directly
-        stream.path
-      else
-        # Relative path - construct full URL from pseudo-headers
-        "#{stream.scheme}://#{stream.authority}#{stream.path}"
-      end
-
-    # Extract just the path component for request_data.uri
-    # When making upstream HTTP/2 requests, we need to send only the path in the :path pseudo-header
-    uri_path =
-      if String.starts_with?(stream.path, "http://") or
-           String.starts_with?(stream.path, "https://") do
-        # stream.path contains full URL - extract just the path
-        case URI.parse(stream.path) do
-          %URI{path: path, query: query} when is_binary(path) ->
-            if query do
-              "#{path}?#{query}"
-            else
-              path
-            end
-
-          _ ->
-            "/"
-        end
-      else
-        # stream.path already contains just the path
-        stream.path
-      end
-
-    # Convert HTTP/2 request to standard request_data format
-    # Note: Convert headers list to map for database storage
-    # IMPORTANT: Add Host header from :authority pseudo-header for HTTP/1.1 upstream compatibility
-    # IMPORTANT: In HTTP/2, multiple cookie headers must be merged with "; " separator
-    headers_with_host =
-      stream.headers
-      |> Enum.reduce(%{}, fn {key, value}, acc ->
-        case String.downcase(key) do
-          "cookie" ->
-            # Merge cookie values with semicolon separator per HTTP/1.1 spec
-            Map.update(acc, key, value, fn existing -> "#{existing}; #{value}" end)
-
-          _ ->
-            Map.put(acc, key, value)
-        end
-      end)
-      |> Map.put("Host", stream.authority)
-
-    # Convert IOList to binary for request body
+    url = build_full_url(stream)
+    uri_path = extract_uri_path(stream)
+    headers_with_host = build_headers_map(stream)
     request_body_binary = IO.iodata_to_binary(stream.request_body)
 
     request_data = %{
@@ -1189,184 +1334,25 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     Logger.debug("[HTTP/2] Processing request: #{inspect(request_data, pretty: true)}")
 
-    # Authenticate request (pass client IP for IP-based auth)
     case Authenticator.authenticate(request_data.headers, client_ip) do
       {:ok, user_id, auth_info} ->
-        auth_method = Map.get(auth_info, :method, "unknown")
-        auth_ip = Map.get(auth_info, :ip) || client_ip
-
         Logger.info(
-          "[HTTP/2] Stream #{stream.id} ✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
+          "[HTTP/2] Stream #{stream.id} ✓ Authenticated - Method: #{Map.get(auth_info, :method, "unknown")}"
         )
 
-        # Get tenant_id from auth_info
         tenant_id = Map.get(auth_info, :tenant_id)
 
-        # Check tenant's client protocol preference
-        settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-        client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
-
-        # Enforce tenant's client protocol preference
-        case client_protocol_preference do
-          :http1_only ->
-            # HTTP/2 is not allowed for this tenant
-            Logger.warning(
-              "[HTTP/2] Stream #{stream.id} rejecting HTTP/2 request - tenant #{tenant_id} has client_protocol_preference: http1_only"
-            )
-
-            # Record this policy enforcement rejection
-            prepared_request =
-              HttpExchangeRecorder.broadcast_request(
-                request_data,
-                url,
-                user_id,
-                auth_info
-              )
-
-            error_reason =
-              "HTTP/2 not allowed - tenant has client_protocol_preference: http1_only"
-
-            HttpExchangeRecorder.record_failed_exchange_async(
-              prepared_request,
-              error_reason,
-              0,
-              421,
-              "Misdirected Request - HTTP/2 not allowed for this tenant",
-              "text/plain"
-            )
-
-            {:error, {421, "Misdirected Request - HTTP/2 not allowed for this tenant"}}
-
-          :auto ->
-            # HTTP/2 is allowed, continue processing
-            Logger.debug(
-              "[HTTP/2] Stream #{stream.id} tenant allows HTTP/2 (client_protocol_preference: auto)"
-            )
-
-            # Apply routing rules if tenant_id is available
-            request_data_with_rules =
-              if tenant_id do
-                case RoutingRuleEngine.apply_rules(
-                       Map.put(request_data, :host, stream.authority),
-                       tenant_id
-                     ) do
-                  {:ok, transformed, matching_rules} ->
-                    # Extract configuration overrides from first matching rule
-                    rule_overrides = extract_rule_overrides(matching_rules)
-
-                    # Update request_data with transformations
-                    request_data
-                    |> Map.merge(transformed)
-                    |> Map.put(:routing_rules_applied, matching_rules != [])
-                    |> Map.put(:matching_rules, matching_rules)
-                    |> Map.merge(rule_overrides)
-
-                  {:error, reason} ->
-                    Logger.error(
-                      "[HTTP/2] Failed to apply routing rules for stream #{stream.id}: #{inspect(reason)}"
-                    )
-
-                    request_data
-                end
-              else
-                request_data
-              end
-
-            # Update URL if routing rules transformed it
-            final_url =
-              case request_data_with_rules[:transformed_url] do
-                nil -> url
-                transformed_url -> transformed_url
-              end
-
-            # Determine if exchange should be recorded based on:
-            # 1. Recording mode and host ignore/record lists
-            # 2. Routing rules compiler options (record_exchanges flag)
-            # 3. Rate limiting settings
-            is_host_ignored =
-              HttpProxyServer.should_ignore_host?(stream.authority, tenant_id)
-
-            should_record =
-              not is_host_ignored &&
-                HttpProxyServer.should_record_exchange(
-                  request_data_with_rules,
-                  tenant_id
-                ) &&
-                HttpProxyServer.should_record_based_on_rate_limit(tenant_id)
-
-            # Broadcast request and prepare for recording only if recording is enabled
-            prepared_request =
-              if should_record do
-                HttpExchangeRecorder.broadcast_request(
-                  request_data_with_rules,
-                  final_url,
-                  user_id,
-                  auth_info
-                )
-              else
-                # Return a minimal structure for non-recorded requests
-                %{request_data: request_data_with_rules, url: final_url, user_id: user_id}
-              end
-
-            # Start timing the upstream request
-            request_start_time = System.monotonic_time(:millisecond)
-
-            # If streaming, send recording info back to handler via callback
-            if stream_callback do
-              stream_callback.({:recording_info, prepared_request, request_start_time})
-            end
-
-            # Make upstream request using existing proxy logic (with potentially transformed URL)
-            case make_upstream_request(
-                   request_data_with_rules,
-                   final_url,
-                   tenant_id,
-                   stream_callback
-                 ) do
-              {:ok, response} ->
-                response_time = System.monotonic_time(:millisecond) - request_start_time
-
-                Logger.info(
-                  "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
-                )
-
-                # Record the successful exchange ONLY if recording is enabled AND NOT streaming
-                # (streaming path records in handle_stream_complete with captured body)
-                if should_record && stream_callback == nil do
-                  HttpExchangeRecorder.record_exchange_async(
-                    prepared_request,
-                    response,
-                    response_time,
-                    # retry_count
-                    0
-                  )
-                end
-
-                {:ok, response}
-
-              {:error, reason} ->
-                response_time = System.monotonic_time(:millisecond) - request_start_time
-
-                Logger.error(
-                  "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
-                )
-
-                # Record the failed exchange ONLY if recording is enabled AND NOT streaming
-                # (streaming path records in handle_stream_complete)
-                if should_record && stream_callback == nil do
-                  HttpExchangeRecorder.record_failed_exchange_async(
-                    prepared_request,
-                    reason,
-                    response_time,
-                    # status_code
-                    502,
-                    "Bad Gateway: #{inspect(reason)}",
-                    "text/plain"
-                  )
-                end
-
-                {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
-            end
+        if http2_allowed_for_tenant?(tenant_id) do
+          process_authenticated_http2_request(
+            request_data,
+            url,
+            stream,
+            user_id,
+            auth_info,
+            stream_callback
+          )
+        else
+          reject_http2_not_allowed(request_data, url, user_id, auth_info, stream)
         end
 
       {:error, reason} ->

@@ -143,135 +143,258 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     TestMatcher.evaluate_condition_with_details(condition, request)
   end
 
+  # Helper functions for update_condition event handler
+
+  # Extract condition params from various event patterns
+  defp extract_condition_params(params) do
+    extract_direct_params(params) ||
+      extract_select_change_params(params) ||
+      extract_target_params(params) ||
+      {nil, nil, nil}
+  end
+
+  # Pattern 1: Direct key/field/value from phx-value-*
+  defp extract_direct_params(%{"key" => key, "field" => field, "value" => value})
+       when not is_nil(key) and not is_nil(field) and not is_nil(value),
+       do: {key, field, value}
+
+  defp extract_direct_params(_), do: nil
+
+  # Pattern 2: Select change with phx-value-key and phx-value-field
+  defp extract_select_change_params(%{"key" => key, "field" => field} = params)
+       when not is_nil(key) and not is_nil(field),
+       do: {key, field, params[field]}
+
+  defp extract_select_change_params(_), do: nil
+
+  # Pattern 3: Select with name="condition-{key}-{field}"
+  defp extract_target_params(%{"_target" => [target_name | _]} = params)
+       when is_binary(target_name) do
+    case Regex.run(~r/^condition-(.+)-(.+)$/, target_name) do
+      [_, extracted_key, extracted_field] ->
+        {extracted_key, extracted_field, params[target_name]}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp extract_target_params(_), do: nil
+
+  # Auto-populate value from exchange data when field name changes
+  defp auto_populate_field_value(condition, "field", value, exchange_data) do
+    condition_type = Map.get(condition, "type")
+
+    auto_value =
+      case condition_type do
+        "header" ->
+          Enum.find_value(Map.get(exchange_data, :request_headers, %{}), "", fn {key, val} ->
+            if String.downcase(key) == String.downcase(value), do: val
+          end)
+
+        "query" ->
+          Map.get(Map.get(exchange_data, :query_params, %{}), value, "")
+
+        _ ->
+          nil
+      end
+
+    if auto_value, do: Map.put(condition, "value", auto_value), else: condition
+  end
+
+  defp auto_populate_field_value(condition, _field, _value, _exchange_data), do: condition
+
+  # Process path extraction (JSONPath or XPath) and return updated condition with validation error
+  defp process_path_extraction(condition, "json_path", value, exchange_data) when value != "" do
+    request_body = Map.get(exchange_data, :request_body, "")
+
+    case extract_json_path_value(request_body, value) do
+      {:ok, extracted_value} when extracted_value != nil ->
+        Logger.info(
+          "[TestEditor] Auto-populated expected_value from JSONPath: #{inspect(extracted_value)}"
+        )
+
+        {Map.put(condition, "expected_value", extracted_value), nil}
+
+      {:ok, nil} ->
+        {condition, nil}
+
+      {:error, reason} ->
+        Logger.warning("[TestEditor] JSONPath extraction failed: #{reason}")
+        {condition, reason}
+    end
+  end
+
+  defp process_path_extraction(condition, "xpath", value, exchange_data) when value != "" do
+    request_body = Map.get(exchange_data, :request_body, "")
+
+    case extract_xpath_value(request_body, value) do
+      {:ok, extracted_value} when extracted_value != nil ->
+        Logger.info(
+          "[TestEditor] Auto-populated expected_value from XPath (#{byte_size(extracted_value)} bytes)"
+        )
+
+        {Map.put(condition, "expected_value", extracted_value), nil}
+
+      {:ok, nil} ->
+        {condition, nil}
+
+      {:error, reason} ->
+        Logger.warning("[TestEditor] XPath extraction failed: #{reason}")
+        {condition, reason}
+    end
+  end
+
+  defp process_path_extraction(condition, _field, _value, _exchange_data), do: {condition, nil}
+
+  # Update condition match status and validation errors
+  defp update_condition_status(socket, key, condition, validation_error) do
+    exchange_data = socket.assigns.exchange_data
+    condition_match_status = socket.assigns[:condition_match_status] || %{}
+    condition_validation_errors = socket.assigns[:condition_validation_errors] || %{}
+
+    match_result = evaluate_condition_against_request(condition, exchange_data)
+    updated_match_status = Map.put(condition_match_status, key, match_result)
+
+    updated_validation_errors =
+      if validation_error do
+        Map.put(condition_validation_errors, key, validation_error)
+      else
+        Map.delete(condition_validation_errors, key)
+      end
+
+    socket
+    |> assign(:condition_match_status, updated_match_status)
+    |> assign(:condition_validation_errors, updated_validation_errors)
+  end
+
   # Get request and response data from the linked exchange
   defp get_exchange_data(test, tenant_id, current_user) do
-    test_type = Map.get(test, :type)
     exchange_id = Map.get(test, :created_from_request_id)
 
-    # For Request tests, always use the test's stored response_text_body for JSONPath evaluation
-    # because that's the expected response we're validating assertions against
-    test_response_body = Map.get(test, :response_text_body, "") || ""
-    test_request_body = Map.get(test, :request_text_body, "") || ""
-
     if exchange_id do
-      case Ash.get(HttpExchange, exchange_id,
-             actor: current_user,
-             authorize?: false,
-             tenant: tenant_id
-           ) do
-        {:ok, exchange} ->
-          request_headers = Map.get(exchange, :request_headers) || %{}
-          response_headers = Map.get(exchange, :response_headers) || %{}
-          query_params = Map.get(exchange, :query_params) || %{}
-
-          # Extract path, host, scheme, and port from URL if not available
-          {path, host, scheme, port} =
-            case Map.get(exchange, :url) do
-              nil ->
-                {Map.get(exchange, :path, ""), "", "https", nil}
-
-              url ->
-                case URI.parse(url) do
-                  %URI{path: p, host: h, scheme: s, port: port} ->
-                    {p || "/", h || "", s || "https", port}
-
-                  _ ->
-                    {Map.get(exchange, :path, ""), "", "https", nil}
-                end
-            end
-
-          # For request tests, prefer test's response body; for others use exchange's
-          response_body =
-            if test_type == :probe and test_response_body != "" do
-              test_response_body
-            else
-              Map.get(exchange, :response_text_body) || ""
-            end
-
-          %{
-            request_body: Map.get(exchange, :request_text_body) || "",
-            response_body: response_body,
-            status_code: Map.get(exchange, :status_code),
-            method: Map.get(exchange, :method),
-            path: path,
-            host: host,
-            scheme: scheme,
-            port: port,
-            response_time_ms: Map.get(exchange, :response_time_ms),
-            request_headers: request_headers,
-            response_headers: response_headers,
-            query_params: query_params,
-            # Autocomplete options
-            request_header_names: Map.keys(request_headers),
-            response_header_names: Map.keys(response_headers),
-            query_param_names: Map.keys(query_params)
-          }
-
-        error ->
-          Logger.warning("[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}")
-
-          # Fall back to test's stored data
-          %{
-            request_body: test_request_body,
-            response_body: test_response_body,
-            status_code: Map.get(test, :status_code),
-            method: Map.get(test, :target_method),
-            path: "",
-            host: "",
-            scheme: "https",
-            port: nil,
-            response_time_ms: nil,
-            request_headers: Map.get(test, :request_headers, %{}) || %{},
-            response_headers: Map.get(test, :response_headers, %{}) || %{},
-            query_params: %{},
-            request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
-            response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
-            query_param_names: []
-          }
-      end
+      fetch_exchange_data(exchange_id, test, tenant_id, current_user)
     else
       Logger.debug("[TestEditor] No created_from_request_id on test")
-
-      # Use the test's stored data for JSONPath evaluation
-      %{
-        request_body: test_request_body,
-        response_body: test_response_body,
-        status_code: Map.get(test, :status_code),
-        method: Map.get(test, :target_method),
-        path: "",
-        host: "",
-        scheme: "https",
-        port: nil,
-        response_time_ms: nil,
-        request_headers: Map.get(test, :request_headers, %{}) || %{},
-        response_headers: Map.get(test, :response_headers, %{}) || %{},
-        query_params: %{},
-        request_header_names: Map.keys(Map.get(test, :request_headers, %{}) || %{}),
-        response_header_names: Map.keys(Map.get(test, :response_headers, %{}) || %{}),
-        query_param_names: []
-      }
+      build_data_from_test(test)
     end
   rescue
     e ->
       Logger.error("[TestEditor] Error fetching exchange data: #{inspect(e)}")
+      empty_exchange_data()
+  end
 
-      %{
-        request_body: "",
-        response_body: "",
-        status_code: nil,
-        method: nil,
-        path: "",
-        host: "",
-        scheme: "https",
-        port: nil,
-        response_time_ms: nil,
-        request_headers: %{},
-        response_headers: %{},
-        query_params: %{},
-        request_header_names: [],
-        response_header_names: [],
-        query_param_names: []
-      }
+  defp fetch_exchange_data(exchange_id, test, tenant_id, current_user) do
+    case Ash.get(HttpExchange, exchange_id,
+           actor: current_user,
+           authorize?: false,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} ->
+        build_data_from_exchange(exchange, test)
+
+      error ->
+        Logger.warning("[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}")
+        build_data_from_test(test)
+    end
+  end
+
+  defp build_data_from_exchange(exchange, test) do
+    request_headers = Map.get(exchange, :request_headers) || %{}
+    response_headers = Map.get(exchange, :response_headers) || %{}
+    query_params = Map.get(exchange, :query_params) || %{}
+    {path, host, scheme, port} = extract_url_components(exchange)
+    response_body = determine_response_body(test, exchange)
+
+    %{
+      request_body: Map.get(exchange, :request_text_body) || "",
+      response_body: response_body,
+      status_code: Map.get(exchange, :status_code),
+      method: Map.get(exchange, :method),
+      path: path,
+      host: host,
+      scheme: scheme,
+      port: port,
+      response_time_ms: Map.get(exchange, :response_time_ms),
+      request_headers: request_headers,
+      response_headers: response_headers,
+      query_params: query_params,
+      request_header_names: Map.keys(request_headers),
+      response_header_names: Map.keys(response_headers),
+      query_param_names: Map.keys(query_params)
+    }
+  end
+
+  defp extract_url_components(exchange) do
+    case Map.get(exchange, :url) do
+      nil ->
+        {Map.get(exchange, :path, ""), "", "https", nil}
+
+      url ->
+        case URI.parse(url) do
+          %URI{path: p, host: h, scheme: s, port: port} ->
+            {p || "/", h || "", s || "https", port}
+
+          _ ->
+            {Map.get(exchange, :path, ""), "", "https", nil}
+        end
+    end
+  end
+
+  defp determine_response_body(test, exchange) do
+    test_type = Map.get(test, :type)
+    test_response_body = Map.get(test, :response_text_body, "") || ""
+
+    if test_type == :probe and test_response_body != "" do
+      test_response_body
+    else
+      Map.get(exchange, :response_text_body) || ""
+    end
+  end
+
+  defp build_data_from_test(test) do
+    test_response_body = Map.get(test, :response_text_body, "") || ""
+    test_request_body = Map.get(test, :request_text_body, "") || ""
+    request_headers = Map.get(test, :request_headers, %{}) || %{}
+    response_headers = Map.get(test, :response_headers, %{}) || %{}
+
+    %{
+      request_body: test_request_body,
+      response_body: test_response_body,
+      status_code: Map.get(test, :status_code),
+      method: Map.get(test, :target_method),
+      path: "",
+      host: "",
+      scheme: "https",
+      port: nil,
+      response_time_ms: nil,
+      request_headers: request_headers,
+      response_headers: response_headers,
+      query_params: %{},
+      request_header_names: Map.keys(request_headers),
+      response_header_names: Map.keys(response_headers),
+      query_param_names: []
+    }
+  end
+
+  defp empty_exchange_data do
+    %{
+      request_body: "",
+      response_body: "",
+      status_code: nil,
+      method: nil,
+      path: "",
+      host: "",
+      scheme: "https",
+      port: nil,
+      response_time_ms: nil,
+      request_headers: %{},
+      response_headers: %{},
+      query_params: %{},
+      request_header_names: [],
+      response_header_names: [],
+      query_param_names: []
+    }
   end
 
   # Convert list to map for UI editing
@@ -506,150 +629,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   @impl true
   def update(%{test: test} = assigns, socket) do
     Logger.debug("[TestEditor.update] ===== UPDATE CALLED =====")
+    log_incoming_test(test)
 
-    Logger.debug(
-      "[TestEditor.update] Incoming test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
-    )
-
-    # Check if we have a locally modified test in the process dictionary
-    # This persists across update/2 calls even when assigns are reset
     local_test = Process.get({__MODULE__, :local_test})
+    log_local_test(local_test)
 
-    Logger.debug(
-      "[TestEditor.update] local_test from Process dict: #{if local_test, do: "EXISTS", else: "nil"}"
-    )
-
-    if local_test do
-      Logger.debug(
-        "[TestEditor.update] local_test.assertions: #{inspect(Map.get(local_test, :assertions), pretty: true)}"
-      )
-    end
-
-    # Only update the test data if we're switching to a different test
-    # This prevents parent re-renders from overwriting local edits
     current_test = local_test || Map.get(socket.assigns, :test)
-    current_test_id = if current_test, do: Map.get(current_test, :id), else: nil
-    new_test_id = Map.get(test, :id)
+    {should_update_test, current_test} = determine_should_update(current_test, test)
 
-    # Update test data only if:
-    # 1. No current test (first mount)
-    # 2. Test ID changed (switching to edit a different test)
-    # 3. Current test has more recent changes (check if conditions are different)
-    should_update_test =
-      cond do
-        is_nil(current_test) ->
-          Logger.debug("[TestEditor.update] No current test - will use parent test")
-          true
+    test = prepare_test_for_display(test, current_test, should_update_test)
+    socket = update_socket_for_test(socket, assigns, test, local_test, should_update_test)
 
-        current_test_id != new_test_id ->
-          # Switching to a different test - clear local edits
-          Logger.debug(
-            "[TestEditor.update] Test ID changed - will use parent test and clear local"
-          )
-
-          Process.delete({__MODULE__, :local_test})
-          true
-
-        # If IDs match, don't reload - keep local edits
-        true ->
-          Logger.debug("[TestEditor.update] Test ID matches - will keep local edits")
-          false
-      end
-
-    Logger.info(
-      "[TestEditor.update] Current: #{inspect(current_test_id)}, New: #{inspect(new_test_id)}, Should update: #{should_update_test}"
-    )
-
-    test =
-      if should_update_test do
-        # Convert lists to maps for UI if needed
-        conditions = list_to_map_for_ui(test.conditions)
-
-        # For new mocks, add default REACTIVE-PROXY-TEST-ID header condition with generated UUID
-        conditions =
-          if is_nil(Map.get(test, :id)) && test.type == :mock && map_size(conditions) == 0 do
-            %{
-              "item_0" => %{
-                "type" => "header",
-                "field" => "REACTIVE-PROXY-TEST-ID",
-                "operator" => "equals",
-                "value" => Ecto.UUID.generate()
-              }
-            }
-          else
-            conditions
-          end
-
-        %{
-          test
-          | conditions: conditions,
-            assertions: list_to_map_for_ui(test.assertions),
-            response_headers:
-              test.response_headers
-              |> normalize_headers_for_ui()
-              |> filter_illegal_headers()
-        }
-      else
-        # Keep the current test to preserve local edits
-        current_test
-      end
-
-    socket =
-      if should_update_test do
-        Logger.debug("[TestEditor.update] Assigning test from parent to socket")
-        # Full update - use new test from parent
-        socket
-        |> assign(Map.delete(assigns, :test))
-        |> assign(:test, test)
-        |> assign(:form_error, nil)
-        |> assign(:condition_types, condition_types())
-        |> assign(:add_condition_select, "")
-        |> assign(:add_request_assertion_select, "")
-      else
-        # Keep existing test - don't overwrite socket.assigns
-        # If we have local changes, always update to force re-render
-        socket =
-          if local_test do
-            Logger.debug("[TestEditor.update] Using local_test to force re-render")
-            assign(socket, :test, local_test)
-          else
-            Logger.debug("[TestEditor.update] No local_test, keeping existing socket")
-            socket
-          end
-
-        # Make sure assigns are initialized even when not updating
-        socket
-        |> assign_new(:add_condition_select, fn -> "" end)
-        |> assign_new(:add_request_assertion_select, fn -> "" end)
-      end
-
-    Logger.debug(
-      "[TestEditor.update] Final socket.assigns.test.assertions: #{inspect(Map.get(socket.assigns.test, :assertions), pretty: true)}"
-    )
-
-    # Get exchange data for autocomplete
     exchange_data =
       get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
 
-    # Evaluate all conditions against source request for initial match status
     condition_match_status =
-      if should_update_test do
-        conditions = Map.get(socket.assigns.test, :conditions, %{})
-
-        Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
-          # Only evaluate conditions that have the expected structure (map with "type" key)
-          if is_map(condition) and Map.has_key?(condition, "type") do
-            match_result = evaluate_condition_against_request(condition, exchange_data)
-            Map.put(acc, key, match_result)
-          else
-            # Skip conditions that don't have the expected structure
-            acc
-          end
-        end)
-      else
-        # Keep existing match status
-        socket.assigns[:condition_match_status] || %{}
-      end
+      build_condition_match_status(socket, exchange_data, should_update_test)
 
     socket =
       socket
@@ -659,8 +654,135 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign_new(:show_ignore_rules, fn -> false end)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
-
     {:ok, socket}
+  end
+
+  defp log_incoming_test(test) do
+    Logger.debug(
+      "[TestEditor.update] Incoming test.assertions: #{inspect(Map.get(test, :assertions), pretty: true)}"
+    )
+  end
+
+  defp log_local_test(nil) do
+    Logger.debug("[TestEditor.update] local_test from Process dict: nil")
+  end
+
+  defp log_local_test(local_test) do
+    Logger.debug("[TestEditor.update] local_test from Process dict: EXISTS")
+
+    Logger.debug(
+      "[TestEditor.update] local_test.assertions: #{inspect(Map.get(local_test, :assertions), pretty: true)}"
+    )
+  end
+
+  defp determine_should_update(nil, test) do
+    Logger.debug("[TestEditor.update] No current test - will use parent test")
+
+    Logger.info(
+      "[TestEditor.update] Current: nil, New: #{inspect(Map.get(test, :id))}, Should update: true"
+    )
+
+    {true, nil}
+  end
+
+  defp determine_should_update(current_test, test) do
+    current_test_id = Map.get(current_test, :id)
+    new_test_id = Map.get(test, :id)
+
+    if current_test_id != new_test_id do
+      Logger.debug("[TestEditor.update] Test ID changed - will use parent test and clear local")
+      Process.delete({__MODULE__, :local_test})
+
+      Logger.info(
+        "[TestEditor.update] Current: #{inspect(current_test_id)}, New: #{inspect(new_test_id)}, Should update: true"
+      )
+
+      {true, current_test}
+    else
+      Logger.debug("[TestEditor.update] Test ID matches - will keep local edits")
+
+      Logger.info(
+        "[TestEditor.update] Current: #{inspect(current_test_id)}, New: #{inspect(new_test_id)}, Should update: false"
+      )
+
+      {false, current_test}
+    end
+  end
+
+  defp prepare_test_for_display(test, _current_test, true) do
+    conditions = list_to_map_for_ui(test.conditions)
+    conditions = maybe_add_default_mock_condition(conditions, test)
+
+    %{
+      test
+      | conditions: conditions,
+        assertions: list_to_map_for_ui(test.assertions),
+        response_headers:
+          test.response_headers
+          |> normalize_headers_for_ui()
+          |> filter_illegal_headers()
+    }
+  end
+
+  defp prepare_test_for_display(_test, current_test, false), do: current_test
+
+  defp maybe_add_default_mock_condition(conditions, test) do
+    if is_nil(Map.get(test, :id)) && test.type == :mock && map_size(conditions) == 0 do
+      %{
+        "item_0" => %{
+          "type" => "header",
+          "field" => "REACTIVE-PROXY-TEST-ID",
+          "operator" => "equals",
+          "value" => Ecto.UUID.generate()
+        }
+      }
+    else
+      conditions
+    end
+  end
+
+  defp update_socket_for_test(socket, assigns, test, _local_test, true) do
+    Logger.debug("[TestEditor.update] Assigning test from parent to socket")
+
+    socket
+    |> assign(Map.delete(assigns, :test))
+    |> assign(:test, test)
+    |> assign(:form_error, nil)
+    |> assign(:condition_types, condition_types())
+    |> assign(:add_condition_select, "")
+    |> assign(:add_request_assertion_select, "")
+  end
+
+  defp update_socket_for_test(socket, _assigns, _test, local_test, false) do
+    socket =
+      if local_test do
+        Logger.debug("[TestEditor.update] Using local_test to force re-render")
+        assign(socket, :test, local_test)
+      else
+        Logger.debug("[TestEditor.update] No local_test, keeping existing socket")
+        socket
+      end
+
+    socket
+    |> assign_new(:add_condition_select, fn -> "" end)
+    |> assign_new(:add_request_assertion_select, fn -> "" end)
+  end
+
+  defp build_condition_match_status(socket, exchange_data, true) do
+    conditions = Map.get(socket.assigns.test, :conditions, %{})
+
+    Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
+      if is_map(condition) and Map.has_key?(condition, "type") do
+        match_result = evaluate_condition_against_request(condition, exchange_data)
+        Map.put(acc, key, match_result)
+      else
+        acc
+      end
+    end)
+  end
+
+  defp build_condition_match_status(socket, _exchange_data, false) do
+    socket.assigns[:condition_match_status] || %{}
   end
 
   @impl true
@@ -720,31 +842,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end
 
     {:noreply, socket}
-  end
-
-  # Helper to update a field only if value is provided
-  defp maybe_update_field(test, _key, nil), do: test
-  defp maybe_update_field(test, key, value), do: Map.put(test, key, value)
-
-  defp maybe_update_int_field(test, _key, nil), do: test
-  defp maybe_update_int_field(test, _key, ""), do: test
-
-  defp maybe_update_int_field(test, key, value) when is_binary(value) do
-    case Integer.parse(value) do
-      {int_val, _} -> Map.put(test, key, int_val)
-      :error -> test
-    end
-  end
-
-  defp maybe_update_int_field(test, key, value) when is_integer(value) do
-    Map.put(test, key, value)
-  end
-
-  defp maybe_update_bool_field(test, _key, nil), do: test
-
-  defp maybe_update_bool_field(test, key, value) do
-    bool_val = value in ["true", true, "1", 1]
-    Map.put(test, key, bool_val)
   end
 
   # Response header event handlers
@@ -963,132 +1060,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("add_condition", params, socket) do
     type = params["condition_type"] || ""
-
     Logger.debug("[TestEditor.add_condition] Received params: #{inspect(params)}")
-    Logger.debug("[TestEditor.add_condition] Extracted type: #{inspect(type)}")
 
     if type == "" do
       {:noreply, socket}
     else
       test = socket.assigns.test
       conditions = test.conditions || %{}
-
-      Logger.info("[TestEditor] Adding condition of type: #{type}")
-      Logger.info("[TestEditor] Current conditions: #{inspect(conditions)}")
-
-      # Find the highest number in existing keys and add 1
-      max_num =
-        conditions
-        |> Map.keys()
-        |> Enum.map(fn key ->
-          case key do
-            "0" -> 0
-            "item_" <> num -> String.to_integer(num)
-            num when is_binary(num) -> String.to_integer(num)
-            _ -> 0
-          end
-        end)
-        |> Enum.max(fn -> -1 end)
-
-      next_num = max_num + 1
-      next_key = if next_num == 0, do: "0", else: "item_#{next_num}"
-
-      Logger.info("[TestEditor] Next key: #{next_key}")
-
-      # Extract smart defaults from test data
-      host = get_host_from_test(test)
-      path = get_path_from_description(test)
-      url = build_url_from_test(test, host, path)
-      method = get_method_from_test(test)
-      protocol = guess_protocol_from_test(test)
-
-      # Get port from exchange_data
-      exchange_data = socket.assigns.exchange_data
-      port = Map.get(exchange_data, :port) || ""
-      port_value = if is_integer(port), do: Integer.to_string(port), else: port
-
-      # Create new condition based on type with smart defaults
-      new_condition =
-        case type do
-          "url" ->
-            %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
-
-          "host" ->
-            %{"type" => "host", "operator" => "matches", "pattern" => host}
-
-          "path" ->
-            %{"type" => "path", "operator" => "matches", "pattern" => path}
-
-          "method" ->
-            %{"type" => "method", "value" => method}
-
-          "protocol" ->
-            %{"type" => "protocol", "value" => protocol}
-
-          "header" ->
-            %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
-
-          "query" ->
-            %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
-
-          "port" ->
-            %{"type" => "port", "operator" => "equals", "value" => port_value}
-
-          "request_body" ->
-            %{"type" => "request_body", "operator" => "contains", "value" => ""}
-
-          "request_body_json" ->
-            base_condition = %{
-              "type" => "request_body_json",
-              "operator" => "json_path",
-              "json_path" => "$",
-              "expected_value" => ""
-            }
-
-            # Auto-populate expected_value with extracted JSON
-            exchange_data = socket.assigns.exchange_data
-            request_body = Map.get(exchange_data, :request_body, "")
-
-            case extract_json_path_value(request_body, "$") do
-              {:ok, extracted_value} when extracted_value != nil ->
-                Map.put(base_condition, "expected_value", extracted_value)
-
-              _ ->
-                base_condition
-            end
-
-          "request_body_xml" ->
-            base_condition = %{
-              "type" => "request_body_xml",
-              "operator" => "xpath",
-              "xpath" => "/*",
-              "expected_value" => ""
-            }
-
-            # Auto-populate expected_value with extracted XML
-            exchange_data = socket.assigns.exchange_data
-            request_body = Map.get(exchange_data, :request_body, "")
-
-            case extract_xpath_value(request_body, "/*") do
-              {:ok, extracted_value} when extracted_value != nil ->
-                Map.put(base_condition, "expected_value", extracted_value)
-
-              _ ->
-                base_condition
-            end
-
-          _ ->
-            %{"type" => type}
-        end
+      next_key = generate_next_condition_key(conditions)
+      defaults = build_condition_defaults(test, socket.assigns.exchange_data)
+      new_condition = build_condition_for_type(type, defaults, socket.assigns.exchange_data)
 
       updated_conditions = Map.put(conditions, next_key, new_condition)
       Logger.info("[TestEditor] Updated conditions: #{inspect(updated_conditions)}")
 
       updated_test = Map.put(test, :conditions, updated_conditions)
-
-      Logger.info(
-        "[TestEditor] Updated test conditions field: #{inspect(updated_test.conditions)}"
-      )
 
       socket =
         socket
@@ -1286,40 +1272,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def handle_event("update_condition", params, socket) do
     Logger.info("[TestEditor] update_condition params: #{inspect(params)}")
 
-    # Extract parameters - handle multiple patterns:
-    # 1. phx-value-* pattern (from blur/keyup events):
-    #    %{"key" => "...", "field" => "...", "value" => "..."}
-    # 2. Select change with phx-value-key/field:
-    #    %{"_target" => ["operator"], "operator" => "value", "key" => "...", "field" => "..."}
-    # 3. Select with name attribute:
-    #    %{"_target" => ["condition-item_3-operator"], "condition-item_3-operator" => "value"}
-    {key, field, value} =
-      cond do
-        # Pattern 1: Direct key/field/value from phx-value-*
-        params["key"] && params["field"] && params["value"] ->
-          {params["key"], params["field"], params["value"]}
-
-        # Pattern 2: Select change with phx-value-key and phx-value-field
-        params["key"] && params["field"] ->
-          # For select changes, the value is under params[field]
-          field_name = params["field"]
-          {params["key"], field_name, params[field_name]}
-
-        # Pattern 3: Select with name="condition-{key}-{field}"
-        params["_target"] && is_list(params["_target"]) && params["_target"] != [] ->
-          target_name = List.first(params["_target"])
-          # Parse "condition-item_3-operator" to extract key and field
-          case Regex.run(~r/^condition-(.+)-(.+)$/, target_name) do
-            [_, extracted_key, extracted_field] ->
-              {extracted_key, extracted_field, params[target_name]}
-
-            _ ->
-              {nil, nil, nil}
-          end
-
-        true ->
-          {nil, nil, nil}
-      end
+    {key, field, value} = extract_condition_params(params)
 
     Logger.info(
       "[TestEditor] Extracted - key: #{inspect(key)}, field: #{inspect(field)}, value: #{inspect(value)}"
@@ -1328,134 +1281,35 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if key && field && value do
       test = socket.assigns.test
       conditions = test.conditions || %{}
+      exchange_data = socket.assigns.exchange_data
 
+      # Build the updated condition step by step
       current_condition = Map.get(conditions, key, %{})
       updated_condition = Map.put(current_condition, field, value)
 
-      # Auto-populate value from exchange data when field name changes
+      # Auto-populate from exchange data and process path extractions
       updated_condition =
-        if field == "field" do
-          condition_type = Map.get(updated_condition, "type")
-          exchange_data = socket.assigns.exchange_data
+        auto_populate_field_value(updated_condition, field, value, exchange_data)
 
-          auto_value =
-            case condition_type do
-              "header" ->
-                # Look up request header (case-insensitive)
-                Enum.find_value(Map.get(exchange_data, :request_headers, %{}), "", fn {key, val} ->
-                  if String.downcase(key) == String.downcase(value), do: val
-                end)
-
-              "query" ->
-                # Look up query parameter (case-sensitive)
-                Map.get(Map.get(exchange_data, :query_params, %{}), value, "")
-
-              _ ->
-                nil
-            end
-
-          if auto_value do
-            Map.put(updated_condition, "value", auto_value)
-          else
-            updated_condition
-          end
-        else
-          updated_condition
-        end
-
-      # Auto-populate expected_value when json_path or xpath is entered
-      # Also track validation errors
       {updated_condition, validation_error} =
-        cond do
-          field == "json_path" && value != "" ->
-            exchange_data = socket.assigns.exchange_data
-            request_body = Map.get(exchange_data, :request_body, "")
+        process_path_extraction(updated_condition, field, value, exchange_data)
 
-            case extract_json_path_value(request_body, value) do
-              {:ok, extracted_value} when extracted_value != nil ->
-                Logger.info(
-                  "[TestEditor] Auto-populated expected_value from JSONPath: #{inspect(extracted_value)}"
-                )
-
-                {Map.put(updated_condition, "expected_value", extracted_value), nil}
-
-              {:ok, nil} ->
-                Logger.info("[TestEditor] JSONPath returned nil (path exists but no value)")
-                {updated_condition, nil}
-
-              {:error, reason} ->
-                Logger.warning("[TestEditor] JSONPath extraction failed: #{reason}")
-                {updated_condition, reason}
-            end
-
-          field == "xpath" && value != "" ->
-            exchange_data = socket.assigns.exchange_data
-            request_body = Map.get(exchange_data, :request_body, "")
-
-            case extract_xpath_value(request_body, value) do
-              {:ok, extracted_value} when extracted_value != nil ->
-                Logger.info(
-                  "[TestEditor] Auto-populated expected_value from XPath (#{byte_size(extracted_value)} bytes)"
-                )
-
-                {Map.put(updated_condition, "expected_value", extracted_value), nil}
-
-              {:ok, nil} ->
-                Logger.info("[TestEditor] XPath returned nil (element not found)")
-                {updated_condition, nil}
-
-              {:error, reason} ->
-                Logger.warning("[TestEditor] XPath extraction failed: #{reason}")
-                {updated_condition, reason}
-            end
-
-          true ->
-            {updated_condition, nil}
-        end
-
+      # Update the test with new conditions
       updated_conditions = Map.put(conditions, key, updated_condition)
       updated_test = Map.put(test, :conditions, updated_conditions)
 
       Logger.info("[TestEditor] Updated condition: #{inspect(updated_condition)}")
 
-      # Evaluate condition against source request and store match status
-      exchange_data = socket.assigns.exchange_data
-      condition_match_status = socket.assigns[:condition_match_status] || %{}
-
-      match_result = evaluate_condition_against_request(updated_condition, exchange_data)
-
-      updated_condition_match_status = Map.put(condition_match_status, key, match_result)
-
-      match_status_text =
-        case match_result do
-          {:match, _} -> "MATCH"
-          {:no_match, _} -> "NO MATCH"
-          _ -> "UNKNOWN"
-        end
-
-      Logger.info("[TestEditor] Condition #{key} match status: #{match_status_text}")
-
-      # Store validation errors per condition
-      condition_validation_errors = socket.assigns[:condition_validation_errors] || %{}
-
-      updated_validation_errors =
-        if validation_error do
-          Map.put(condition_validation_errors, key, validation_error)
-        else
-          Map.delete(condition_validation_errors, key)
-        end
-
       # Store in process dictionary to persist across update/2 calls
       Process.put({__MODULE__, :local_test}, updated_test)
 
-      # Send the updated test to the parent immediately to prevent it from being overwritten
+      # Send the updated test to the parent immediately
       send(self(), {:update_test_conditions, updated_test})
 
       {:noreply,
        socket
        |> assign(:test, updated_test)
-       |> assign(:condition_match_status, updated_condition_match_status)
-       |> assign(:condition_validation_errors, updated_validation_errors)}
+       |> update_condition_status(key, updated_condition, validation_error)}
     else
       Logger.warning(
         "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
@@ -2084,166 +1938,32 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def handle_event("update_assertion_value", params, socket) do
     Logger.debug("[TestEditor.update_assertion_value] params: #{inspect(params)}")
 
-    # Try to extract path and index from params directly first
-    # If not present, try to extract from field name (for select elements)
-    {path, index_str, value} =
-      case {params["path"], params["index"], params["value"]} do
-        {p, i, v} when is_binary(p) and is_binary(i) ->
-          {p, i, v}
-
-        _ ->
-          # Look for field name like "assertion_value_{path}_{index}"
-          field_name =
-            Enum.find(Map.keys(params), fn key ->
-              String.starts_with?(key, "assertion_value_")
-            end)
-
-          if field_name do
-            # Parse: "assertion_value_{path}_{index}" -> extract path and index
-            parts = String.split(field_name, "_")
-            # Remove "assertion" and "value" prefix
-            [_assertion, _value | rest] = parts
-            # Last part is index, everything else is path
-            {idx_str, path_parts} = List.pop_at(rest, -1)
-            extracted_path = Enum.join(path_parts, "_")
-            {extracted_path, idx_str, params[field_name]}
-          else
-            {"", nil, params["value"]}
-          end
-      end
+    {path, index_str, value} = extract_assertion_value_params(params)
 
     if index_str do
-      index = String.to_integer(index_str)
-      test = socket.assigns.test
-
-      # Get assertions for this path (request or response)
-      assertions = get_assertions_for_path(test, path)
-      local_path = strip_request_prefix(path)
-
-      group = get_in_path(assertions, local_path)
-      current_assertions = Map.get(group, "assertions", [])
-      assertion = Enum.at(current_assertions, index)
-
-      Logger.debug("[TestEditor.update_assertion_value] path=#{path}, index=#{index}")
-
-      # Parse the value based on assertion type and operator
-      # Use the extracted value variable (may come from params["value"] or encoded field name)
-      parsed_value =
-        cond do
-          # Status code with in_range operator - expects min and max fields
-          assertion["type"] == "status_code" && assertion["operator"] == "in_range" ->
-            min = String.to_integer(params["min"] || "200")
-            max = String.to_integer(params["max"] || "299")
-            [min, max]
-
-          # Status code with one_of operator - expects comma-separated values
-          assertion["type"] == "status_code" && assertion["operator"] == "one_of" ->
-            value_str = value || ""
-
-            value_str
-            |> String.split(",")
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-            |> Enum.map(&String.to_integer/1)
-
-          # Response time or status code with numeric operators
-          assertion["type"] in ["response_time", "status_code"] ->
-            String.to_integer(value || "0")
-
-          # Everything else (headers, request_method, etc.)
-          true ->
-            value || ""
-        end
-
-      Logger.debug("[TestEditor.update_assertion_value] parsed value: #{inspect(parsed_value)}")
-
-      updated_assertion = Map.put(assertion, "value", parsed_value)
-      updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
-      updated_group = Map.put(group, "assertions", updated_assertions_list)
-
-      updated_assertions = put_in_path(assertions, local_path, updated_group)
-      updated_test = put_assertions_for_path(test, path, updated_assertions)
-
-      Logger.debug(
-        "[TestEditor.update_assertion_value] updated_test.assertions: #{inspect(Map.get(updated_test, :assertions), pretty: true)}"
-      )
-
+      updated_test = update_assertion_value(socket.assigns.test, path, index_str, value, params)
       Process.put({__MODULE__, :local_test}, updated_test)
-
       {:noreply, assign(socket, :test, updated_test)}
     else
-      # If path/index not available, just return socket unchanged
       {:noreply, socket}
     end
   end
 
   def handle_event("update_assertion_header_name", params, socket) do
-    # Handle both old form-based params and new phx-value params
-    {path, index_str, header_name} =
-      case params do
-        %{"path" => p, "index" => i, "header_name" => h} -> {p, i, h}
-        %{"value" => h} -> {params["path"], params["index"], h}
-        _ -> {nil, nil, nil}
-      end
+    case extract_header_name_params(params) do
+      {nil, _, _} ->
+        {:noreply, socket}
 
-    # If we don't have the required params, return unchanged
-    if is_nil(path) or is_nil(index_str) or is_nil(header_name) do
-      {:noreply, socket}
-    else
-      index = String.to_integer(index_str)
-      test = socket.assigns.test
+      {_, nil, _} ->
+        {:noreply, socket}
 
-      # Get assertions for this path (request or response)
-      assertions = get_assertions_for_path(test, path)
-      local_path = strip_request_prefix(path)
+      {_, _, nil} ->
+        {:noreply, socket}
 
-      group = get_in_path(assertions, local_path)
-      current_assertions = Map.get(group, "assertions", [])
-      assertion = Enum.at(current_assertions, index)
-
-      # Get exchange data to lookup header/query param value
-      exchange_data =
-        get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
-
-      # Determine the type of assertion and lookup the value
-      assertion_type = Map.get(assertion, "type")
-
-      lookup_value =
-        case assertion_type do
-          "request_header" ->
-            # Look up request header (case-insensitive)
-            Enum.find_value(exchange_data.request_headers, "", fn {key, value} ->
-              if String.downcase(key) == String.downcase(header_name), do: value
-            end)
-
-          "response_header" ->
-            # Look up response header (case-insensitive)
-            Enum.find_value(exchange_data.response_headers, "", fn {key, value} ->
-              if String.downcase(key) == String.downcase(header_name), do: value
-            end)
-
-          "request_query" ->
-            # Look up query parameter (case-sensitive for query params)
-            Map.get(exchange_data.query_params, header_name, "")
-
-          _ ->
-            ""
-        end
-
-      updated_assertion =
-        assertion
-        |> Map.put("header_name", header_name)
-        |> Map.put("value", lookup_value)
-
-      updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
-      updated_group = Map.put(group, "assertions", updated_assertions_list)
-
-      updated_assertions = put_in_path(assertions, local_path, updated_group)
-      updated_test = put_assertions_for_path(test, path, updated_assertions)
-
-      Process.put({__MODULE__, :local_test}, updated_test)
-
-      {:noreply, assign(socket, :test, updated_test)}
+      {path, index_str, header_name} ->
+        updated_test = update_assertion_header(socket, path, index_str, header_name)
+        Process.put({__MODULE__, :local_test}, updated_test)
+        {:noreply, assign(socket, :test, updated_test)}
     end
   end
 
@@ -2444,6 +2164,269 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         socket = assign(socket, :form_error, "An error occurred while removing the ignore rule")
         {:noreply, socket}
     end
+  end
+
+  # Helper functions for form field updates
+
+  # Helper to update a field only if value is provided
+  defp maybe_update_field(test, _key, nil), do: test
+  defp maybe_update_field(test, key, value), do: Map.put(test, key, value)
+
+  defp maybe_update_int_field(test, _key, nil), do: test
+  defp maybe_update_int_field(test, _key, ""), do: test
+
+  defp maybe_update_int_field(test, key, value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int_val, _} -> Map.put(test, key, int_val)
+      :error -> test
+    end
+  end
+
+  defp maybe_update_int_field(test, key, value) when is_integer(value) do
+    Map.put(test, key, value)
+  end
+
+  defp maybe_update_bool_field(test, _key, nil), do: test
+
+  defp maybe_update_bool_field(test, key, value) do
+    bool_val = value in ["true", true, "1", 1]
+    Map.put(test, key, bool_val)
+  end
+
+  # Helper functions for conditions
+
+  defp generate_next_condition_key(conditions) do
+    max_num =
+      conditions
+      |> Map.keys()
+      |> Enum.map(&parse_condition_key_number/1)
+      |> Enum.max(fn -> -1 end)
+
+    next_num = max_num + 1
+    if next_num == 0, do: "0", else: "item_#{next_num}"
+  end
+
+  defp parse_condition_key_number("0"), do: 0
+  defp parse_condition_key_number("item_" <> num), do: String.to_integer(num)
+  defp parse_condition_key_number(num) when is_binary(num), do: String.to_integer(num)
+  defp parse_condition_key_number(_), do: 0
+
+  defp build_condition_defaults(test, exchange_data) do
+    host = get_host_from_test(test)
+    path = get_path_from_description(test)
+    port = Map.get(exchange_data, :port) || ""
+
+    %{
+      url: build_url_from_test(test, host, path),
+      host: host,
+      path: path,
+      method: get_method_from_test(test),
+      protocol: guess_protocol_from_test(test),
+      port: if(is_integer(port), do: Integer.to_string(port), else: port)
+    }
+  end
+
+  defp build_condition_for_type("url", defaults, _),
+    do: %{"type" => "url", "operator" => "equals_without_query", "pattern" => defaults.url}
+
+  defp build_condition_for_type("host", defaults, _),
+    do: %{"type" => "host", "operator" => "matches", "pattern" => defaults.host}
+
+  defp build_condition_for_type("path", defaults, _),
+    do: %{"type" => "path", "operator" => "matches", "pattern" => defaults.path}
+
+  defp build_condition_for_type("method", defaults, _),
+    do: %{"type" => "method", "value" => defaults.method}
+
+  defp build_condition_for_type("protocol", defaults, _),
+    do: %{"type" => "protocol", "value" => defaults.protocol}
+
+  defp build_condition_for_type("header", _, _),
+    do: %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
+
+  defp build_condition_for_type("query", _, _),
+    do: %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
+
+  defp build_condition_for_type("port", defaults, _),
+    do: %{"type" => "port", "operator" => "equals", "value" => defaults.port}
+
+  defp build_condition_for_type("request_body", _, _),
+    do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
+
+  defp build_condition_for_type("request_body_json", _, exchange_data) do
+    base = %{
+      "type" => "request_body_json",
+      "operator" => "json_path",
+      "json_path" => "$",
+      "expected_value" => ""
+    }
+
+    auto_populate_json_condition(base, exchange_data)
+  end
+
+  defp build_condition_for_type("request_body_xml", _, exchange_data) do
+    base = %{
+      "type" => "request_body_xml",
+      "operator" => "xpath",
+      "xpath" => "/*",
+      "expected_value" => ""
+    }
+
+    auto_populate_xml_condition(base, exchange_data)
+  end
+
+  defp build_condition_for_type(type, _, _), do: %{"type" => type}
+
+  defp auto_populate_json_condition(base, exchange_data) do
+    request_body = Map.get(exchange_data, :request_body, "")
+
+    case extract_json_path_value(request_body, "$") do
+      {:ok, extracted_value} when extracted_value != nil ->
+        Map.put(base, "expected_value", extracted_value)
+
+      _ ->
+        base
+    end
+  end
+
+  defp auto_populate_xml_condition(base, exchange_data) do
+    request_body = Map.get(exchange_data, :request_body, "")
+
+    case extract_xpath_value(request_body, "/*") do
+      {:ok, extracted_value} when extracted_value != nil ->
+        Map.put(base, "expected_value", extracted_value)
+
+      _ ->
+        base
+    end
+  end
+
+  # Helper functions for assertion values
+
+  defp extract_assertion_value_params(params) do
+    case {params["path"], params["index"], params["value"]} do
+      {p, i, v} when is_binary(p) and is_binary(i) ->
+        {p, i, v}
+
+      _ ->
+        extract_from_encoded_field_name(params, "assertion_value_")
+    end
+  end
+
+  defp extract_from_encoded_field_name(params, prefix) do
+    field_name = Enum.find(Map.keys(params), &String.starts_with?(&1, prefix))
+
+    if field_name do
+      parts = String.split(field_name, "_")
+      # Remove prefix parts ("assertion", "value")
+      rest = Enum.drop(parts, 2)
+      {idx_str, path_parts} = List.pop_at(rest, -1)
+      extracted_path = Enum.join(path_parts, "_")
+      {extracted_path, idx_str, params[field_name]}
+    else
+      {"", nil, params["value"]}
+    end
+  end
+
+  defp update_assertion_value(test, path, index_str, value, params) do
+    index = String.to_integer(index_str)
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
+    current_assertions = Map.get(group, "assertions", [])
+    assertion = Enum.at(current_assertions, index)
+
+    Logger.debug("[TestEditor.update_assertion_value] path=#{path}, index=#{index}")
+
+    parsed_value = parse_assertion_value(assertion, value, params)
+    Logger.debug("[TestEditor.update_assertion_value] parsed value: #{inspect(parsed_value)}")
+
+    updated_assertion = Map.put(assertion, "value", parsed_value)
+    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+    updated_group = Map.put(group, "assertions", updated_assertions_list)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    updated_test = put_assertions_for_path(test, path, updated_assertions)
+
+    Logger.debug(
+      "[TestEditor.update_assertion_value] updated_test.assertions: #{inspect(Map.get(updated_test, :assertions), pretty: true)}"
+    )
+
+    updated_test
+  end
+
+  defp parse_assertion_value(%{"type" => "status_code", "operator" => "in_range"}, _value, params) do
+    min = String.to_integer(params["min"] || "200")
+    max = String.to_integer(params["max"] || "299")
+    [min, max]
+  end
+
+  defp parse_assertion_value(%{"type" => "status_code", "operator" => "one_of"}, value, _params) do
+    (value || "")
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(&String.to_integer/1)
+  end
+
+  defp parse_assertion_value(%{"type" => type}, value, _params)
+       when type in ["response_time", "status_code"] do
+    String.to_integer(value || "0")
+  end
+
+  defp parse_assertion_value(_assertion, value, _params), do: value || ""
+
+  # Helper functions for assertion headers
+
+  defp extract_header_name_params(%{"path" => p, "index" => i, "header_name" => h}), do: {p, i, h}
+
+  defp extract_header_name_params(%{"value" => h} = params),
+    do: {params["path"], params["index"], h}
+
+  defp extract_header_name_params(_), do: {nil, nil, nil}
+
+  defp update_assertion_header(socket, path, index_str, header_name) do
+    index = String.to_integer(index_str)
+    test = socket.assigns.test
+    assertions = get_assertions_for_path(test, path)
+    local_path = strip_request_prefix(path)
+
+    group = get_in_path(assertions, local_path)
+    current_assertions = Map.get(group, "assertions", [])
+    assertion = Enum.at(current_assertions, index)
+
+    exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+    lookup_value = lookup_header_value(assertion, header_name, exchange_data)
+
+    updated_assertion =
+      assertion
+      |> Map.put("header_name", header_name)
+      |> Map.put("value", lookup_value)
+
+    updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
+    updated_group = Map.put(group, "assertions", updated_assertions_list)
+    updated_assertions = put_in_path(assertions, local_path, updated_group)
+    put_assertions_for_path(test, path, updated_assertions)
+  end
+
+  defp lookup_header_value(%{"type" => "request_header"}, header_name, exchange_data) do
+    lookup_header_case_insensitive(exchange_data.request_headers, header_name)
+  end
+
+  defp lookup_header_value(%{"type" => "response_header"}, header_name, exchange_data) do
+    lookup_header_case_insensitive(exchange_data.response_headers, header_name)
+  end
+
+  defp lookup_header_value(%{"type" => "request_query"}, header_name, exchange_data) do
+    Map.get(exchange_data.query_params, header_name, "")
+  end
+
+  defp lookup_header_value(_assertion, _header_name, _exchange_data), do: ""
+
+  defp lookup_header_case_insensitive(headers, header_name) do
+    Enum.find_value(headers, "", fn {key, value} ->
+      if String.downcase(key) == String.downcase(header_name), do: value
+    end)
   end
 
   # Helper functions for assertion path navigation
@@ -2808,53 +2791,40 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  @http_method_url_pattern ~r/(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(https?:\/\/\S+)/
+  @simple_url_pattern ~r/(https?:\/\/\S+)/
+
   defp build_url_from_test(test, host, path) do
-    # Build full URL from available information
-    # Check name first as it contains "Test from GET https://..."
     name = test.name || ""
     description = test.description || ""
 
-    # Try to extract full URL from name (preferred source)
-    # Matches patterns like "Test from GET https://erp.example.test:443/main/erpapplications/..."
-    case Regex.run(~r/(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(https?:\/\/\S+)/, name) do
-      [_, url] ->
-        url
+    extract_url_from_method_pattern(name) ||
+      extract_url_from_method_pattern(description) ||
+      extract_simple_url(name) ||
+      extract_simple_url(description) ||
+      build_url_from_host(test, host, path)
+  end
 
-      _ ->
-        # Fallback: try description
-        case Regex.run(
-               ~r/(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(https?:\/\/\S+)/,
-               description
-             ) do
-          [_, url] ->
-            url
-
-          _ ->
-            # Try simpler URL pattern in name
-            case Regex.run(~r/(https?:\/\/\S+)/, name) do
-              [_, url] ->
-                url
-
-              _ ->
-                # Try simpler URL pattern in description
-                case Regex.run(~r/(https?:\/\/\S+)/, description) do
-                  [_, url] ->
-                    url
-
-                  _ ->
-                    # Last resort: build from host and path
-                    protocol = guess_protocol_from_test(test)
-
-                    if host != "" do
-                      "#{protocol}://#{host}#{path}"
-                    else
-                      ""
-                    end
-                end
-            end
-        end
+  defp extract_url_from_method_pattern(text) do
+    case Regex.run(@http_method_url_pattern, text) do
+      [_, url] -> url
+      _ -> nil
     end
   end
+
+  defp extract_simple_url(text) do
+    case Regex.run(@simple_url_pattern, text) do
+      [_, url] -> url
+      _ -> nil
+    end
+  end
+
+  defp build_url_from_host(test, host, path) when host != "" do
+    protocol = guess_protocol_from_test(test)
+    "#{protocol}://#{host}#{path}"
+  end
+
+  defp build_url_from_host(_test, _host, _path), do: ""
 
   defp guess_protocol_from_test(test) do
     # Check description for https

@@ -390,7 +390,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp convert_db_stat_to_ets_format(db_stat) do
-    base_stats = %{
+    base_stats = build_base_stats(db_stat.last_request_at || db_stat.updated_at)
+    apply_stats_type(base_stats, db_stat)
+  end
+
+  defp build_base_stats(last_updated) do
+    %{
       intentional: %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}},
       fallback: %{count: 0, reasons: %{}, hosts: %{}},
       http: %{
@@ -401,48 +406,52 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         status_codes: %{},
         hosts: %{}
       },
-      last_updated: db_stat.last_request_at || db_stat.updated_at
+      last_updated: last_updated
     }
+  end
 
-    # Now each db_stat is for a single host
+  defp apply_stats_type(base, %{stats_type: :https_passthrough} = db_stat) do
     host = db_stat.host
 
-    case db_stat.stats_type do
-      :https_passthrough ->
-        %{
-          base_stats
-          | intentional: %{
-              connections: db_stat.connection_count || 0,
-              bytes_sent: db_stat.bytes_sent || 0,
-              bytes_received: db_stat.bytes_received || 0,
-              hosts: %{host => db_stat.connection_count || 0}
-            }
+    %{
+      base
+      | intentional: %{
+          connections: db_stat.connection_count || 0,
+          bytes_sent: db_stat.bytes_sent || 0,
+          bytes_received: db_stat.bytes_received || 0,
+          hosts: %{host => db_stat.connection_count || 0}
         }
+    }
+  end
 
-      :https_fallback ->
-        %{
-          base_stats
-          | fallback: %{
-              count: db_stat.connection_count || 0,
-              reasons: db_stat.fallback_reasons || %{},
-              hosts: %{host => db_stat.connection_count || 0}
-            }
-        }
+  defp apply_stats_type(base, %{stats_type: :https_fallback} = db_stat) do
+    host = db_stat.host
 
-      :http_passthrough ->
-        %{
-          base_stats
-          | http: %{
-              requests: db_stat.request_count || 0,
-              total_response_time: db_stat.total_response_time_ms || 0,
-              min_response_time: db_stat.min_response_time_ms,
-              max_response_time: db_stat.max_response_time_ms,
-              status_codes: db_stat.status_codes || %{},
-              hosts: %{host => db_stat.request_count || 0},
-              reasons: db_stat.fallback_reasons || %{}
-            }
+    %{
+      base
+      | fallback: %{
+          count: db_stat.connection_count || 0,
+          reasons: db_stat.fallback_reasons || %{},
+          hosts: %{host => db_stat.connection_count || 0}
         }
-    end
+    }
+  end
+
+  defp apply_stats_type(base, %{stats_type: :http_passthrough} = db_stat) do
+    host = db_stat.host
+
+    %{
+      base
+      | http: %{
+          requests: db_stat.request_count || 0,
+          total_response_time: db_stat.total_response_time_ms || 0,
+          min_response_time: db_stat.min_response_time_ms,
+          max_response_time: db_stat.max_response_time_ms,
+          status_codes: db_stat.status_codes || %{},
+          hosts: %{host => db_stat.request_count || 0},
+          reasons: db_stat.fallback_reasons || %{}
+        }
+    }
   end
 
   defp empty_stats do
@@ -943,7 +952,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
          end_time,
          _reason_filter
        ) do
-    # Query database for historical data within time range
     import Ash.Query
 
     base_query =
@@ -952,73 +960,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       |> filter(period_start >= ^start_time)
       |> filter(period_start <= ^end_time)
 
-    # Note: We don't filter by reason at the database level because JSONB queries
-    # in Ash can be complex. Instead, we load all data and filter in memory.
-    # This is acceptable because we're already limiting by time range.
-
-    # Pass tenant context for multitenancy
     case Ash.read(base_query, tenant: tenant_id, authorize?: false) do
       {:ok, stats_list} ->
-        # Aggregate per-host records
-        Enum.reduce(stats_list, %{}, fn stat, acc ->
-          host = stat.host
-
-          connection_count = stat.connection_count || 0
-          request_count = stat.request_count || 0
-
-          # For backward compatibility, keep count as total
-          count = connection_count + request_count
-
-          Map.update(
-            acc,
-            host,
-            %{
-              count: count,
-              connection_count: connection_count,
-              request_count: request_count,
-              types: [stat.stats_type],
-              last_seen: stat.last_request_at || stat.updated_at,
-              bytes_sent: stat.bytes_sent || 0,
-              bytes_received: stat.bytes_received || 0,
-              fallback_count:
-                if(stat.stats_type == :https_fallback, do: connection_count, else: 0),
-              fallback_rate: if(stat.stats_type == :https_fallback, do: 100.0, else: 0.0),
-              reasons: stat.fallback_reasons || %{}
-            },
-            fn existing ->
-              new_connection_count = existing.connection_count + connection_count
-              new_request_count = existing.request_count + request_count
-
-              fallback_count =
-                existing.fallback_count +
-                  if(stat.stats_type == :https_fallback, do: connection_count, else: 0)
-
-              total_count = new_connection_count + new_request_count
-
-              # Merge reasons
-              existing_reasons = Map.get(existing, :reasons, %{})
-              new_reasons = stat.fallback_reasons || %{}
-
-              merged_reasons =
-                Map.merge(existing_reasons, new_reasons, fn _k, v1, v2 -> v1 + v2 end)
-
-              %{
-                existing
-                | count: total_count,
-                  connection_count: new_connection_count,
-                  request_count: new_request_count,
-                  types: Enum.uniq([stat.stats_type | existing.types]),
-                  last_seen:
-                    max_datetime(existing.last_seen, stat.last_request_at || stat.updated_at),
-                  bytes_sent: existing.bytes_sent + (stat.bytes_sent || 0),
-                  bytes_received: existing.bytes_received + (stat.bytes_received || 0),
-                  fallback_count: fallback_count,
-                  fallback_rate: calculate_fallback_rate(fallback_count, total_count),
-                  reasons: merged_reasons
-              }
-            end
-          )
-        end)
+        aggregate_db_stats_by_host(stats_list)
 
       {:error, error} ->
         Logger.error("Failed to query passthrough stats from database: #{inspect(error)}")
@@ -1026,166 +970,131 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end
   end
 
-  defp extract_hosts_from_stats(stats) do
-    hosts = %{}
-
-    # Extract from intentional (HTTPS passthrough - connections)
-    hosts =
-      Enum.reduce(stats.intentional.hosts, hosts, fn {host, host_data}, acc ->
-        # Handle both old format (integer) and new format (map with count and reasons)
-        {count, host_reasons} =
-          case host_data do
-            n when is_integer(n) -> {n, %{}}
-            %{count: c, reasons: r} -> {c, r}
-            %{count: c} -> {c, %{}}
-            _ -> {1, %{}}
-          end
-
-        Map.update(
-          acc,
-          host,
-          %{
-            count: count,
-            # HTTPS uses connections
-            connection_count: count,
-            request_count: 0,
-            types: [:https_passthrough],
-            last_seen: stats.last_updated,
-            bytes_sent: 0,
-            bytes_received: 0,
-            fallback_count: 0,
-            fallback_rate: 0.0,
-            reasons: host_reasons
-          },
-          fn existing ->
-            fallback_count = Map.get(existing, :fallback_count, 0)
-            new_connection_count = Map.get(existing, :connection_count, 0) + count
-            request_count = Map.get(existing, :request_count, 0)
-            total = new_connection_count + request_count
-
-            # Merge reasons from this host with existing reasons
-            existing_reasons = Map.get(existing, :reasons, %{})
-
-            merged_reasons =
-              Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
-
-            %{
-              existing
-              | count: total,
-                connection_count: new_connection_count,
-                request_count: request_count,
-                types: Enum.uniq([:https_passthrough | existing.types]),
-                fallback_rate: calculate_fallback_rate(fallback_count, total),
-                reasons: merged_reasons
-            }
-          end
-        )
-      end)
-
-    # Extract from fallback (HTTPS fallback - connections)
-    hosts =
-      Enum.reduce(stats.fallback.hosts, hosts, fn {host, host_data}, acc ->
-        # Handle both old format (integer) and new format (map with count and reasons)
-        {count, host_reasons} =
-          case host_data do
-            n when is_integer(n) -> {n, %{}}
-            %{count: c, reasons: r} -> {c, r}
-            %{count: c} -> {c, %{}}
-            _ -> {1, %{}}
-          end
-
-        Map.update(
-          acc,
-          host,
-          %{
-            count: count,
-            # Fallback uses connections
-            connection_count: count,
-            request_count: 0,
-            types: [:https_fallback],
-            last_seen: stats.last_updated,
-            bytes_sent: 0,
-            bytes_received: 0,
-            fallback_count: count,
-            # 100% fallback for new entries
-            fallback_rate: 100.0,
-            reasons: host_reasons
-          },
-          fn existing ->
-            fallback_count = Map.get(existing, :fallback_count, 0) + count
-            new_connection_count = Map.get(existing, :connection_count, 0) + count
-            request_count = Map.get(existing, :request_count, 0)
-            total = new_connection_count + request_count
-
-            # Merge reasons from this host with existing reasons
-            existing_reasons = Map.get(existing, :reasons, %{})
-
-            merged_reasons =
-              Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
-
-            %{
-              existing
-              | count: total,
-                connection_count: new_connection_count,
-                request_count: request_count,
-                types: Enum.uniq([:https_fallback | existing.types]),
-                fallback_count: fallback_count,
-                fallback_rate: calculate_fallback_rate(fallback_count, total),
-                reasons: merged_reasons
-            }
-          end
-        )
-      end)
-
-    # Extract from HTTP (HTTP passthrough - requests)
-    Enum.reduce(stats.http.hosts, hosts, fn {host, host_data}, acc ->
-      # Handle both old format (integer) and new format (map with count and reasons)
-      {count, host_reasons} =
-        case host_data do
-          n when is_integer(n) -> {n, %{}}
-          %{count: c, reasons: r} -> {c, r}
-          %{count: c} -> {c, %{}}
-          _ -> {1, %{}}
-        end
-
-      Map.update(
-        acc,
-        host,
-        %{
-          count: count,
-          # HTTP tracks requests, not connections
-          connection_count: 0,
-          request_count: count,
-          types: [:http_passthrough],
-          last_seen: stats.last_updated,
-          bytes_sent: 0,
-          bytes_received: 0,
-          fallback_count: 0,
-          fallback_rate: 0.0,
-          reasons: host_reasons
-        },
-        fn existing ->
-          fallback_count = Map.get(existing, :fallback_count, 0)
-          connection_count = Map.get(existing, :connection_count, 0)
-          new_request_count = Map.get(existing, :request_count, 0) + count
-          total = connection_count + new_request_count
-
-          # Merge reasons from this host with existing reasons
-          existing_reasons = Map.get(existing, :reasons, %{})
-          merged_reasons = Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
-
-          %{
-            existing
-            | count: total,
-              connection_count: connection_count,
-              request_count: new_request_count,
-              types: Enum.uniq([:http_passthrough | existing.types]),
-              fallback_rate: calculate_fallback_rate(fallback_count, total),
-              reasons: merged_reasons
-          }
-        end
-      )
+  defp aggregate_db_stats_by_host(stats_list) do
+    Enum.reduce(stats_list, %{}, fn stat, acc ->
+      Map.update(acc, stat.host, build_initial_host_stats(stat), &merge_host_stats(&1, stat))
     end)
+  end
+
+  defp build_initial_host_stats(stat) do
+    connection_count = stat.connection_count || 0
+    request_count = stat.request_count || 0
+    is_fallback = stat.stats_type == :https_fallback
+
+    %{
+      count: connection_count + request_count,
+      connection_count: connection_count,
+      request_count: request_count,
+      types: [stat.stats_type],
+      last_seen: stat.last_request_at || stat.updated_at,
+      bytes_sent: stat.bytes_sent || 0,
+      bytes_received: stat.bytes_received || 0,
+      fallback_count: if(is_fallback, do: connection_count, else: 0),
+      fallback_rate: if(is_fallback, do: 100.0, else: 0.0),
+      reasons: stat.fallback_reasons || %{}
+    }
+  end
+
+  defp merge_host_stats(existing, stat) do
+    connection_count = stat.connection_count || 0
+    request_count = stat.request_count || 0
+    new_connection_count = existing.connection_count + connection_count
+    new_request_count = existing.request_count + request_count
+    total_count = new_connection_count + new_request_count
+    is_fallback = stat.stats_type == :https_fallback
+    fallback_count = existing.fallback_count + if(is_fallback, do: connection_count, else: 0)
+    merged_reasons = merge_reason_counts(existing.reasons, stat.fallback_reasons)
+
+    %{
+      existing
+      | count: total_count,
+        connection_count: new_connection_count,
+        request_count: new_request_count,
+        types: Enum.uniq([stat.stats_type | existing.types]),
+        last_seen: max_datetime(existing.last_seen, stat.last_request_at || stat.updated_at),
+        bytes_sent: existing.bytes_sent + (stat.bytes_sent || 0),
+        bytes_received: existing.bytes_received + (stat.bytes_received || 0),
+        fallback_count: fallback_count,
+        fallback_rate: calculate_fallback_rate(fallback_count, total_count),
+        reasons: merged_reasons
+    }
+  end
+
+  defp merge_reason_counts(existing_reasons, new_reasons) do
+    Map.merge(existing_reasons || %{}, new_reasons || %{}, fn _k, v1, v2 -> v1 + v2 end)
+  end
+
+  defp extract_hosts_from_stats(stats) do
+    %{}
+    |> extract_stats_type_hosts(stats.intentional.hosts, :https_passthrough, stats.last_updated)
+    |> extract_stats_type_hosts(stats.fallback.hosts, :https_fallback, stats.last_updated)
+    |> extract_stats_type_hosts(stats.http.hosts, :http_passthrough, stats.last_updated)
+  end
+
+  defp extract_stats_type_hosts(acc, hosts_map, stats_type, last_updated) do
+    Enum.reduce(hosts_map, acc, fn {host, host_data}, hosts_acc ->
+      {count, host_reasons} = normalize_host_data(host_data)
+      initial = build_initial_host_entry(count, host_reasons, stats_type, last_updated)
+
+      Map.update(hosts_acc, host, initial, fn existing ->
+        merge_host_entry(existing, count, host_reasons, stats_type)
+      end)
+    end)
+  end
+
+  defp normalize_host_data(n) when is_integer(n), do: {n, %{}}
+  defp normalize_host_data(%{count: c, reasons: r}), do: {c, r}
+  defp normalize_host_data(%{count: c}), do: {c, %{}}
+  defp normalize_host_data(_), do: {1, %{}}
+
+  defp build_initial_host_entry(count, host_reasons, stats_type, last_updated) do
+    {connection_count, request_count, fallback_count, fallback_rate} =
+      case stats_type do
+        :https_passthrough -> {count, 0, 0, 0.0}
+        :https_fallback -> {count, 0, count, 100.0}
+        :http_passthrough -> {0, count, 0, 0.0}
+      end
+
+    %{
+      count: count,
+      connection_count: connection_count,
+      request_count: request_count,
+      types: [stats_type],
+      last_seen: last_updated,
+      bytes_sent: 0,
+      bytes_received: 0,
+      fallback_count: fallback_count,
+      fallback_rate: fallback_rate,
+      reasons: host_reasons
+    }
+  end
+
+  defp merge_host_entry(existing, count, host_reasons, stats_type) do
+    {conn_delta, req_delta, fb_delta} =
+      case stats_type do
+        :https_passthrough -> {count, 0, 0}
+        :https_fallback -> {count, 0, count}
+        :http_passthrough -> {0, count, 0}
+      end
+
+    fallback_count = Map.get(existing, :fallback_count, 0) + fb_delta
+    new_connection_count = Map.get(existing, :connection_count, 0) + conn_delta
+    new_request_count = Map.get(existing, :request_count, 0) + req_delta
+    total = new_connection_count + new_request_count
+
+    existing_reasons = Map.get(existing, :reasons, %{})
+    merged_reasons = Map.merge(existing_reasons, host_reasons, fn _k, v1, v2 -> v1 + v2 end)
+
+    %{
+      existing
+      | count: total,
+        connection_count: new_connection_count,
+        request_count: new_request_count,
+        types: Enum.uniq([stats_type | existing.types]),
+        fallback_count: fallback_count,
+        fallback_rate: calculate_fallback_rate(fallback_count, total),
+        reasons: merged_reasons
+    }
   end
 
   defp merge_ets_hosts_data(acc, new_hosts) do

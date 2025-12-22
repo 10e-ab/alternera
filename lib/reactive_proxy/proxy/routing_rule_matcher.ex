@@ -127,47 +127,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   # Private Functions
 
+  # All evaluate_condition_object/2 clauses grouped together
   defp evaluate_condition_object(
          %{"type" => "path", "pattern" => pattern} = condition,
          request
        ) do
     request_path = request[:path] || "/"
     comparison = Map.get(condition, "operator", "equals")
-
-    case comparison do
-      "matches" ->
-        # "matches" means wildcard matching
-        pattern_regex = compile_wildcard_pattern(pattern)
-        pattern_regex && Regex.match?(pattern_regex, request_path)
-
-      "equals" ->
-        # Normalize paths - ensure both have or don't have leading slash for comparison
-        normalized_request_path = String.trim_leading(request_path, "/")
-        normalized_pattern = String.trim_leading(pattern, "/")
-        request_path == pattern || normalized_request_path == normalized_pattern
-
-      "starts_with" ->
-        normalized_request_path = String.trim_leading(request_path, "/")
-        normalized_pattern = String.trim_leading(pattern, "/")
-
-        String.starts_with?(request_path, pattern) ||
-          String.starts_with?(normalized_request_path, normalized_pattern)
-
-      "contains" ->
-        String.contains?(request_path, pattern)
-
-      "regex" ->
-        case Regex.compile(pattern) do
-          {:ok, regex} -> Regex.match?(regex, request_path)
-          {:error, _} -> false
-        end
-
-      _ ->
-        # Default to equals for unknown operators
-        normalized_request_path = String.trim_leading(request_path, "/")
-        normalized_pattern = String.trim_leading(pattern, "/")
-        request_path == pattern || normalized_request_path == normalized_pattern
-    end
+    evaluate_path_comparison(comparison, request_path, pattern)
   end
 
   defp evaluate_condition_object(
@@ -192,60 +159,12 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          %{"type" => "headers"} = condition,
          request
        ) do
-    # Support both "headers" and "header" type names
     pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
     expected_value = Map.get(condition, "value")
     comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
-
     request_headers = normalize_headers(request[:headers] || %{})
 
-    case comparison do
-      "exists" ->
-        # Check if any header matching the pattern exists
-        if String.contains?(pattern, "*") do
-          # Wildcard pattern - check if any header matches
-          pattern_prefix = String.replace(pattern, "*", "")
-          normalized_prefix = String.downcase(pattern_prefix)
-
-          Enum.any?(request_headers, fn {key, _value} ->
-            String.starts_with?(key, normalized_prefix)
-          end)
-        else
-          # Exact header name
-          normalized_name = String.downcase(pattern)
-          Map.has_key?(request_headers, normalized_name)
-        end
-
-      "equals" ->
-        # Check if header matches pattern and has expected value
-        if String.contains?(pattern, "*") do
-          # Wildcard pattern - check if any matching header has the expected value
-          pattern_prefix = String.replace(pattern, "*", "")
-          normalized_prefix = String.downcase(pattern_prefix)
-
-          Enum.any?(request_headers, fn {key, value} ->
-            String.starts_with?(key, normalized_prefix) && value == expected_value
-          end)
-        else
-          # Exact header name
-          normalized_name = String.downcase(pattern)
-          actual_value = Map.get(request_headers, normalized_name)
-          actual_value == expected_value
-        end
-
-      _ ->
-        # Default behavior
-        if expected_value == nil do
-          # Just check existence
-          normalized_name = String.downcase(pattern)
-          Map.has_key?(request_headers, normalized_name)
-        else
-          # Check value
-          normalized_name = String.downcase(pattern)
-          actual_value = Map.get(request_headers, normalized_name)
-          actual_value == expected_value
-        end
-    end
+    evaluate_header_comparison(comparison, pattern, expected_value, request_headers)
   end
 
   defp evaluate_condition_object(
@@ -351,6 +270,83 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     Logger.debug("Unknown condition format: #{inspect(condition)}")
     # Unknown conditions don't block matching
     true
+  end
+
+  # Helper functions for path comparison
+  defp evaluate_path_comparison("matches", request_path, pattern) do
+    pattern_regex = compile_wildcard_pattern(pattern)
+    pattern_regex && Regex.match?(pattern_regex, request_path)
+  end
+
+  defp evaluate_path_comparison("equals", request_path, pattern) do
+    paths_equal?(request_path, pattern)
+  end
+
+  defp evaluate_path_comparison("starts_with", request_path, pattern) do
+    normalized_request = String.trim_leading(request_path, "/")
+    normalized_pattern = String.trim_leading(pattern, "/")
+
+    String.starts_with?(request_path, pattern) ||
+      String.starts_with?(normalized_request, normalized_pattern)
+  end
+
+  defp evaluate_path_comparison("contains", request_path, pattern) do
+    String.contains?(request_path, pattern)
+  end
+
+  defp evaluate_path_comparison("regex", request_path, pattern) do
+    case Regex.compile(pattern) do
+      {:ok, regex} -> Regex.match?(regex, request_path)
+      {:error, _} -> false
+    end
+  end
+
+  defp evaluate_path_comparison(_other, request_path, pattern) do
+    paths_equal?(request_path, pattern)
+  end
+
+  defp paths_equal?(request_path, pattern) do
+    normalized_request = String.trim_leading(request_path, "/")
+    normalized_pattern = String.trim_leading(pattern, "/")
+    request_path == pattern || normalized_request == normalized_pattern
+  end
+
+  # Helper functions for header comparison
+  defp evaluate_header_comparison("exists", pattern, _expected_value, headers) do
+    header_exists?(pattern, headers)
+  end
+
+  defp evaluate_header_comparison("equals", pattern, expected_value, headers) do
+    header_matches_value?(pattern, expected_value, headers)
+  end
+
+  defp evaluate_header_comparison(_other, pattern, nil, headers) do
+    header_exists?(pattern, headers)
+  end
+
+  defp evaluate_header_comparison(_other, pattern, expected_value, headers) do
+    header_matches_value?(pattern, expected_value, headers)
+  end
+
+  defp header_exists?(pattern, headers) do
+    if String.contains?(pattern, "*") do
+      prefix = pattern |> String.replace("*", "") |> String.downcase()
+      Enum.any?(headers, fn {key, _value} -> String.starts_with?(key, prefix) end)
+    else
+      Map.has_key?(headers, String.downcase(pattern))
+    end
+  end
+
+  defp header_matches_value?(pattern, expected_value, headers) do
+    if String.contains?(pattern, "*") do
+      prefix = pattern |> String.replace("*", "") |> String.downcase()
+
+      Enum.any?(headers, fn {key, value} ->
+        String.starts_with?(key, prefix) && value == expected_value
+      end)
+    else
+      Map.get(headers, String.downcase(pattern)) == expected_value
+    end
   end
 
   defp do_compile_pattern(pattern) do

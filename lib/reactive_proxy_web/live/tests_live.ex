@@ -340,22 +340,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
       # Run in a Task to avoid blocking the LiveView
       Task.start(fn ->
-        case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
-          {:ok, test} ->
-            case ProbeExecutor.execute(test, tenant_id,
-                   triggered_by: :manual,
-                   actor: current_user
-                 ) do
-              {:ok, execution} ->
-                send(liveview_pid, {:probe_complete, test_id, execution})
-
-              {:error, error} ->
-                send(liveview_pid, {:probe_error, test_id, error})
-            end
-
-          {:error, _} ->
-            send(liveview_pid, {:probe_error, test_id, :not_found})
-        end
+        run_probe_task(test_id, tenant_id, current_user, liveview_pid)
       end)
 
       {:noreply, socket}
@@ -773,256 +758,18 @@ defmodule ReactiveProxyWeb.TestsLive do
     skipped_headers = socket.assigns.skipped_headers
 
     try do
-      alias ReactiveProxy.Testing.TestUpdateCandidate
-
-      candidate =
-        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
-
-      exchange =
-        Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
-          actor: current_user,
-          tenant: tenant_id
-        )
-
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-
-      # Build new headers by applying only non-skipped changes
-      new_headers =
-        if MapSet.size(skipped_headers) == 0 do
-          # No headers skipped, use exchange headers directly
-          exchange.response_headers
-        else
-          # Start with test's current headers
-          current_headers = test.response_headers || %{}
-          headers_diff = candidate.headers_diff || %{}
-
-          # Apply each change that isn't skipped
-          Enum.reduce(headers_diff, current_headers, fn {header_name, change}, acc ->
-            if MapSet.member?(skipped_headers, header_name) do
-              # Skip this header - keep original
-              acc
-            else
-              change_type = Map.get(change, "change") || Map.get(change, :change)
-
-              case change_type do
-                "added" ->
-                  value = Map.get(change, "value") || Map.get(change, :value)
-                  Map.put(acc, header_name, value)
-
-                "changed" ->
-                  value = Map.get(change, "new") || Map.get(change, :new)
-                  Map.put(acc, header_name, value)
-
-                "removed" ->
-                  Map.delete(acc, header_name)
-
-                _ ->
-                  acc
-              end
-            end
-          end)
-        end
-
-      # Update only header-related fields
-      update_params = %{
-        response_headers: new_headers,
-        last_updated_from_exchange_id: exchange.id
-      }
-
-      case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
-        {:ok, _updated_test} ->
-          TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
-
-          # Update the test's update_available flag based on remaining pending candidates
-          update_test_update_available_flag(test_id, current_user, tenant_id)
-
-          skipped_count = MapSet.size(skipped_headers)
-
-          message =
-            if skipped_count > 0 do
-              "Response headers updated (#{skipped_count} skipped)"
-            else
-              "Response headers updated successfully"
-            end
-
-          socket =
-            socket
-            |> assign(:show_diff_modal, false)
-            |> assign(:diff_candidate, nil)
-            |> assign(:diff_test, nil)
-            |> assign(:skipped_headers, MapSet.new())
-            |> notify_success(message)
-            |> load_tests()
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to apply headers update: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to apply headers update")
-          {:noreply, socket}
-      end
+      do_apply_headers_only(
+        socket,
+        candidate_id,
+        test_id,
+        current_user,
+        tenant_id,
+        skipped_headers
+      )
     rescue
       e ->
         Logger.error("Exception in apply_headers_only: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while applying headers update")
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event(
-        "ignore_header",
-        %{"test-id" => test_id, "header-name" => header_name} = _params,
-        socket
-      ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
-    try do
-      alias ReactiveProxy.Testing.IgnoreRuleMatcher
-
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-
-      # Add header to ignore rules
-      updated_rules =
-        IgnoreRuleMatcher.add_ignore_rule(test, "headers", %{
-          "name" => header_name,
-          "reason" => "User ignored from diff view"
-        })
-
-      case Test.update(test, %{ignored_diff_patterns: updated_rules},
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-        {:ok, updated_test} ->
-          # Keep the header in headers_diff but update the test's ignore rules
-          # The UI will show it as ignored based on the updated_test's ignored_diff_patterns
-          candidate = socket.assigns.diff_candidate
-
-          # Check if all header changes are now ignored
-          all_headers_ignored =
-            if candidate do
-              current_headers_diff = candidate.headers_diff || %{}
-              header_rules = Map.get(updated_rules, "headers", %{})
-              ignored_headers = Map.get(header_rules, "ignored", [])
-
-              ignored_header_names =
-                Enum.map(ignored_headers, & &1["name"]) |> Enum.map(&String.downcase/1)
-
-              # Check if all headers in the diff are now ignored
-              Enum.all?(Map.keys(current_headers_diff), fn h ->
-                String.downcase(h) in ignored_header_names
-              end)
-            else
-              false
-            end
-
-          # Check if all changes are ignored (headers + body)
-          body_diff = candidate && candidate.response_diff
-          has_body_changes = body_diff && body_diff != "" && body_diff != "null"
-          all_changes_ignored = all_headers_ignored and not has_body_changes
-
-          socket =
-            if all_changes_ignored do
-              # All changes are now covered by ignore rules - dismiss the candidate and close modal
-              alias ReactiveProxy.Testing.TestUpdateCandidate
-
-              if candidate do
-                TestUpdateCandidate.dismiss_update(
-                  candidate,
-                  %{dismissed_reason: "All changes covered by ignore rules"},
-                  actor: current_user,
-                  tenant: tenant_id
-                )
-              end
-
-              # Update the test's update_available flag
-              update_test_update_available_flag(test_id, current_user, tenant_id)
-
-              socket
-              |> assign(:show_diff_modal, false)
-              |> assign(:diff_candidate, nil)
-              |> assign(:diff_test, nil)
-              |> notify_success("All changes ignored - update dismissed")
-              |> load_tests()
-            else
-              socket
-              |> assign(:diff_test, updated_test)
-              |> notify_success("Header '#{header_name}' will be ignored in future checks")
-            end
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to add header ignore rule: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to add ignore rule")
-          {:noreply, socket}
-      end
-    rescue
-      e ->
-        Logger.error("Exception in ignore_header: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while adding ignore rule")
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event(
-        "ignore_body_diff",
-        %{"test-id" => test_id} = params,
-        socket
-      ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-    ignore_type = Map.get(params, "ignore-type", "all")
-
-    try do
-      alias ReactiveProxy.Testing.IgnoreRuleMatcher
-
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-
-      # Determine which rule to add based on ignore type
-      {rule, success_message} =
-        case ignore_type do
-          "value_changes" ->
-            {%{"ignore_value_changes" => true},
-             "Value changes will be ignored in future diff checks"}
-
-          "structural_changes" ->
-            {%{"ignore_structural_changes" => true},
-             "Structural changes (fields added/removed) will be ignored in future diff checks"}
-
-          "array_length_changes" ->
-            {%{"ignore_array_length_changes" => true},
-             "Array length changes will be ignored in future diff checks"}
-
-          _ ->
-            # Default to "all" - ignore_all
-            {%{"ignore_all" => true}, "All body changes will be ignored in future diff checks"}
-        end
-
-      updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
-
-      case Test.update(test, %{ignored_diff_patterns: updated_rules},
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-        {:ok, updated_test} ->
-          socket =
-            socket
-            |> assign(:diff_test, updated_test)
-            |> notify_success(success_message)
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to add body ignore rule: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to add ignore rule")
-          {:noreply, socket}
-      end
-    rescue
-      e ->
-        Logger.error("Exception in ignore_body_diff: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while adding ignore rule")
-        {:noreply, socket}
+        {:noreply, notify_error(socket, "An error occurred while applying headers update")}
     end
   end
 
@@ -1438,6 +1185,102 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  defp do_apply_headers_only(
+         socket,
+         candidate_id,
+         test_id,
+         current_user,
+         tenant_id,
+         skipped_headers
+       ) do
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+
+    candidate =
+      Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+
+    exchange =
+      Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+        actor: current_user,
+        tenant: tenant_id
+      )
+
+    test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+    new_headers = build_new_headers(test, exchange, candidate, skipped_headers)
+    update_params = %{response_headers: new_headers, last_updated_from_exchange_id: exchange.id}
+
+    case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
+      {:ok, _updated_test} ->
+        TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+        update_test_update_available_flag(test_id, current_user, tenant_id)
+        message = build_headers_update_message(skipped_headers)
+        socket = reset_diff_modal_and_notify(socket, message)
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to apply headers update: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to apply headers update")}
+    end
+  end
+
+  defp build_new_headers(_test, exchange, _candidate, skipped_headers)
+       when map_size(skipped_headers.map) == 0 do
+    exchange.response_headers
+  end
+
+  defp build_new_headers(test, _exchange, candidate, skipped_headers) do
+    current_headers = test.response_headers || %{}
+    headers_diff = candidate.headers_diff || %{}
+
+    Enum.reduce(headers_diff, current_headers, fn {header_name, change}, acc ->
+      if MapSet.member?(skipped_headers, header_name) do
+        acc
+      else
+        apply_header_change(acc, header_name, change)
+      end
+    end)
+  end
+
+  defp apply_header_change(headers, header_name, change) do
+    change_type = Map.get(change, "change") || Map.get(change, :change)
+
+    case change_type do
+      "added" ->
+        value = Map.get(change, "value") || Map.get(change, :value)
+        Map.put(headers, header_name, value)
+
+      "changed" ->
+        value = Map.get(change, "new") || Map.get(change, :new)
+        Map.put(headers, header_name, value)
+
+      "removed" ->
+        Map.delete(headers, header_name)
+
+      _ ->
+        headers
+    end
+  end
+
+  defp build_headers_update_message(skipped_headers) do
+    skipped_count = MapSet.size(skipped_headers)
+
+    if skipped_count > 0 do
+      "Response headers updated (#{skipped_count} skipped)"
+    else
+      "Response headers updated successfully"
+    end
+  end
+
+  defp reset_diff_modal_and_notify(socket, message) do
+    socket
+    |> assign(:show_diff_modal, false)
+    |> assign(:diff_candidate, nil)
+    |> assign(:diff_test, nil)
+    |> assign(:skipped_headers, MapSet.new())
+    |> notify_success(message)
+    |> load_tests()
+  end
+
   # Private helper for finding tests in stream
   defp find_test_in_stream(socket, test_id) do
     tenant_id = socket.assigns.tenant_id
@@ -1450,6 +1293,23 @@ defmodule ReactiveProxyWeb.TestsLive do
          ) do
       {:ok, test} -> {:ok, test}
       {:error, _} -> :not_found
+    end
+  end
+
+  defp run_probe_task(test_id, tenant_id, current_user, liveview_pid) do
+    case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+      {:ok, test} ->
+        execute_probe_and_notify(test, test_id, tenant_id, current_user, liveview_pid)
+
+      {:error, _} ->
+        send(liveview_pid, {:probe_error, test_id, :not_found})
+    end
+  end
+
+  defp execute_probe_and_notify(test, test_id, tenant_id, current_user, liveview_pid) do
+    case ProbeExecutor.execute(test, tenant_id, triggered_by: :manual, actor: current_user) do
+      {:ok, execution} -> send(liveview_pid, {:probe_complete, test_id, execution})
+      {:error, error} -> send(liveview_pid, {:probe_error, test_id, error})
     end
   end
 
@@ -1925,31 +1785,33 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Helper function to format condition for display
   def format_condition(condition) when is_map(condition) do
-    case condition["type"] do
-      "header" ->
-        "Header: #{condition["field"]} #{condition["operator"]} #{condition["value"]}"
-
-      "path" ->
-        "Path #{condition["operator"] || "matches"} #{condition["pattern"]}"
-
-      "method" ->
-        "Method = #{condition["value"]}"
-
-      "protocol" ->
-        "Protocol = #{condition["value"]}"
-
-      "query" ->
-        "Query: #{condition["field"]} #{condition["operator"]} #{condition["value"]}"
-
-      "port" ->
-        "Port #{condition["operator"] || "="} #{condition["value"]}"
-
-      _ ->
-        "#{condition["type"] || "unknown"}: #{condition["value"] || condition["pattern"] || ""}"
-    end
+    format_condition_by_type(condition["type"], condition)
   end
 
   def format_condition(_), do: "Invalid condition"
+
+  defp format_condition_by_type("header", c) do
+    "Header: #{c["field"]} #{c["operator"]} #{c["value"]}"
+  end
+
+  defp format_condition_by_type("path", c) do
+    "Path #{c["operator"] || "matches"} #{c["pattern"]}"
+  end
+
+  defp format_condition_by_type("method", c), do: "Method = #{c["value"]}"
+  defp format_condition_by_type("protocol", c), do: "Protocol = #{c["value"]}"
+
+  defp format_condition_by_type("query", c) do
+    "Query: #{c["field"]} #{c["operator"]} #{c["value"]}"
+  end
+
+  defp format_condition_by_type("port", c) do
+    "Port #{c["operator"] || "="} #{c["value"]}"
+  end
+
+  defp format_condition_by_type(type, c) do
+    "#{type || "unknown"}: #{c["value"] || c["pattern"] || ""}"
+  end
 
   @doc """
   Formats match type for display.
@@ -2051,55 +1913,51 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Helper function to format assertion values for display
   def format_assertion_value(assertion) do
-    case assertion["type"] do
-      "status_code" ->
-        operator = assertion["operator"] || "equals"
-        value = assertion["value"]
-        "#{operator} #{value}"
-
-      "response_time" ->
-        operator = assertion["operator"] || "less_than"
-        value = assertion["value"]
-        "#{operator} #{value}ms"
-
-      "response_header" ->
-        header = assertion["header_name"] || "unknown"
-        operator = assertion["operator"] || "equals"
-        value = assertion["value"]
-        "#{header} #{operator} #{value}"
-
-      "response_body" ->
-        operator = assertion["operator"] || "contains"
-        value = assertion["value"] || ""
-        value_str = if is_binary(value), do: value, else: inspect(value)
-
-        truncated =
-          if String.length(value_str) > 100 do
-            String.slice(value_str, 0, 100) <> "..."
-          else
-            value_str
-          end
-
-        "#{operator} #{truncated}"
-
-      "request_body" ->
-        operator = assertion["operator"] || "contains"
-        value = assertion["value"] || ""
-        value_str = if is_binary(value), do: value, else: inspect(value)
-
-        truncated =
-          if String.length(value_str) > 100 do
-            String.slice(value_str, 0, 100) <> "..."
-          else
-            value_str
-          end
-
-        "#{operator} #{truncated}"
-
-      _ ->
-        assertion["value"] || assertion["expected"] || ""
-    end
+    type = assertion["type"]
+    format_assertion_by_type(type, assertion)
   end
+
+  defp format_assertion_by_type("status_code", assertion) do
+    operator = assertion["operator"] || "equals"
+    "#{operator} #{assertion["value"]}"
+  end
+
+  defp format_assertion_by_type("response_time", assertion) do
+    operator = assertion["operator"] || "less_than"
+    "#{operator} #{assertion["value"]}ms"
+  end
+
+  defp format_assertion_by_type("response_header", assertion) do
+    header = assertion["header_name"] || "unknown"
+    operator = assertion["operator"] || "equals"
+    "#{header} #{operator} #{assertion["value"]}"
+  end
+
+  defp format_assertion_by_type("response_body", assertion) do
+    format_body_assertion(assertion)
+  end
+
+  defp format_assertion_by_type("request_body", assertion) do
+    format_body_assertion(assertion)
+  end
+
+  defp format_assertion_by_type(_, assertion) do
+    assertion["value"] || assertion["expected"] || ""
+  end
+
+  defp format_body_assertion(assertion) do
+    operator = assertion["operator"] || "contains"
+    value = assertion["value"] || ""
+    value_str = if is_binary(value), do: value, else: inspect(value)
+    truncated = truncate_value(value_str, 100)
+    "#{operator} #{truncated}"
+  end
+
+  defp truncate_value(str, max_len) when byte_size(str) > max_len do
+    String.slice(str, 0, max_len) <> "..."
+  end
+
+  defp truncate_value(str, _max_len), do: str
 
   defp build_current_uri(params) when is_map(params) do
     # Remove the "id" param if present (used for edit route)

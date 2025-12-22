@@ -62,161 +62,171 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp mount_tenant_page(tenant_id, current_user, socket, is_super_admin, current_uri, params) do
     case load_tenant(tenant_id) do
       {:ok, tenant} ->
-        # Check if we should pre-fill certificate extraction form
-        {show_extract_form, extract_form_data} =
-          case {params["extract_host"], params["extract_port"]} do
-            {host, port} when is_binary(host) and is_binary(port) ->
-              {true, %{"host" => host, "port" => port}}
-
-            {host, nil} when is_binary(host) ->
-              {true, %{"host" => host, "port" => "443"}}
-
-            _ ->
-              {false, %{}}
-          end
-
-        # Determine active tab from params or default to "settings"
-        active_tab = params["tenants_tab"] || "settings"
-
-        query_string = get_query_string(current_uri)
-
-        # Load default placeholders for form fields
-        defaults = Defaults.all()
-
-        socket =
-          socket
-          |> assign(:page_title, "Tenant: #{tenant.name}")
-          |> assign(:current_scope, current_user)
-          |> assign(:current_user, current_user)
-          |> assign(:current_uri, current_uri)
-          |> assign(:query_string, query_string)
-          |> assign(:tenant, tenant)
-          |> assign(:is_super_admin, is_super_admin)
-          |> assign(:active_tab, active_tab)
-          |> assign(:editing_section, nil)
-          |> assign(:form_data, %{})
-          |> assign(:error, nil)
-          |> assign(:defaults, defaults)
-          |> assign(:editing_member_id, nil)
-          |> assign(:editing_member_role, nil)
-          |> assign(:show_add_member_modal, false)
-          |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
-          |> assign(:add_member_error, nil)
-          |> assign(:show_create_proxy_user_modal, false)
-          |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
-          |> assign(:create_proxy_user_error, nil)
-          |> assign(:new_proxy_user, nil)
-          |> assign(:show_proxy_password, false)
-          |> assign(:managing_ip_user, nil)
-          |> assign(:managing_ip_addresses, [])
-          |> assign(:show_add_api_key_modal, false)
-          |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
-          |> assign(:add_api_key_error, nil)
-          |> assign(:api_key_credentials, nil)
-          |> assign(:editing_proxy_user_id, nil)
-          |> assign(:show_proxy_ip_modal, false)
-          |> assign(:selected_proxy_user, nil)
-          |> assign(:proxy_ip_addresses, [])
-          |> assign(:add_ip_form, %{"ip_address" => "", "description" => ""})
-          |> assign(:add_ip_error, nil)
-          |> assign(:show_delete_exchanges_modal, false)
-          |> assign(:exchanges_count, 0)
-          |> assign(:data_stats, nil)
-          |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
-          |> assign(:show_cleanup_confirmation, false)
-          |> assign(:certificates, [])
-          |> assign(:has_certificates, false)
-          |> assign(:show_generate_cert_form, false)
-          |> assign(:show_upload_cert_form, false)
-          |> assign(:selected_certificate, nil)
-          |> assign(:ca_certificates, [])
-          |> assign(:show_ca_cert_modal, false)
-          |> assign(:selected_ca_cert, nil)
-          |> assign(:show_extract_cert_form, show_extract_form)
-          |> assign(:extract_form_data, extract_form_data)
-          |> assign(:extracted_cert_info, nil)
-          |> assign(:show_extracted_cert_review, false)
-          |> load_tenant_stats(tenant)
-          |> load_tenant_users(tenant)
-          |> load_proxy_users(tenant)
-          |> load_api_keys(tenant)
-          |> load_certificates(tenant)
-          |> load_storage_stats(tenant)
-          |> load_ca_certificates(tenant)
-
-        # Load data stats if starting on data tab
-        socket =
-          if active_tab == "data" do
-            case count_data_stats(tenant) do
-              {:ok, stats} ->
-                assign(socket, :data_stats, stats)
-
-              {:error, _error} ->
-                assign(socket, :data_stats, %{})
-            end
-          else
-            socket
-          end
-
-        {:ok, socket}
+        mount_tenant_success(socket, tenant, current_user, is_super_admin, current_uri, params)
 
       {:error, error} ->
-        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
-        redirect_path = if is_super_admin, do: ~p"/admin", else: ~p"/"
-
-        socket =
-          socket
-          |> notify_error("Tenant not found")
-          |> redirect(to: redirect_path)
-
-        {:ok, socket}
+        mount_tenant_error(socket, tenant_id, error, is_super_admin)
     end
+  end
+
+  defp mount_tenant_success(socket, tenant, current_user, is_super_admin, current_uri, params) do
+    {show_extract_form, extract_form_data} = extract_mount_cert_form_state(params)
+    active_tab = params["tenants_tab"] || "settings"
+
+    socket =
+      socket
+      |> assign_base_tenant_state(tenant, current_user, is_super_admin, current_uri, active_tab)
+      |> assign_modal_states()
+      |> assign_cert_form_states(show_extract_form, extract_form_data)
+      |> load_tenant_stats(tenant)
+      |> load_tenant_users(tenant)
+      |> load_proxy_users(tenant)
+      |> load_api_keys(tenant)
+      |> load_certificates(tenant)
+      |> load_storage_stats(tenant)
+      |> load_ca_certificates(tenant)
+      |> maybe_load_data_stats(active_tab)
+
+    {:ok, socket}
+  end
+
+  defp mount_tenant_error(socket, tenant_id, error, is_super_admin) do
+    Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
+    redirect_path = if is_super_admin, do: ~p"/admin", else: ~p"/"
+
+    socket =
+      socket
+      |> notify_error("Tenant not found")
+      |> redirect(to: redirect_path)
+
+    {:ok, socket}
+  end
+
+  defp extract_mount_cert_form_state(params) do
+    case {params["extract_host"], params["extract_port"]} do
+      {host, port} when is_binary(host) and is_binary(port) ->
+        {true, %{"host" => host, "port" => port}}
+
+      {host, nil} when is_binary(host) ->
+        {true, %{"host" => host, "port" => "443"}}
+
+      _ ->
+        {false, %{}}
+    end
+  end
+
+  defp assign_base_tenant_state(
+         socket,
+         tenant,
+         current_user,
+         is_super_admin,
+         current_uri,
+         active_tab
+       ) do
+    socket
+    |> assign(:page_title, "Tenant: #{tenant.name}")
+    |> assign(:current_scope, current_user)
+    |> assign(:current_user, current_user)
+    |> assign(:current_uri, current_uri)
+    |> assign(:query_string, get_query_string(current_uri))
+    |> assign(:tenant, tenant)
+    |> assign(:is_super_admin, is_super_admin)
+    |> assign(:active_tab, active_tab)
+    |> assign(:editing_section, nil)
+    |> assign(:form_data, %{})
+    |> assign(:error, nil)
+    |> assign(:defaults, Defaults.all())
+  end
+
+  defp assign_modal_states(socket) do
+    socket
+    |> assign(:editing_member_id, nil)
+    |> assign(:editing_member_role, nil)
+    |> assign(:show_add_member_modal, false)
+    |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
+    |> assign(:add_member_error, nil)
+    |> assign(:show_create_proxy_user_modal, false)
+    |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+    |> assign(:create_proxy_user_error, nil)
+    |> assign(:new_proxy_user, nil)
+    |> assign(:show_proxy_password, false)
+    |> assign(:managing_ip_user, nil)
+    |> assign(:managing_ip_addresses, [])
+    |> assign(:show_add_api_key_modal, false)
+    |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
+    |> assign(:add_api_key_error, nil)
+    |> assign(:api_key_credentials, nil)
+    |> assign(:editing_proxy_user_id, nil)
+    |> assign(:show_proxy_ip_modal, false)
+    |> assign(:selected_proxy_user, nil)
+    |> assign(:proxy_ip_addresses, [])
+    |> assign(:add_ip_form, %{"ip_address" => "", "description" => ""})
+    |> assign(:add_ip_error, nil)
+    |> assign(:show_delete_exchanges_modal, false)
+    |> assign(:exchanges_count, 0)
+    |> assign(:data_stats, nil)
+    |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
+    |> assign(:show_cleanup_confirmation, false)
+  end
+
+  defp assign_cert_form_states(socket, show_extract_form, extract_form_data) do
+    socket
+    |> assign(:certificates, [])
+    |> assign(:has_certificates, false)
+    |> assign(:show_generate_cert_form, false)
+    |> assign(:show_upload_cert_form, false)
+    |> assign(:selected_certificate, nil)
+    |> assign(:ca_certificates, [])
+    |> assign(:show_ca_cert_modal, false)
+    |> assign(:selected_ca_cert, nil)
+    |> assign(:show_extract_cert_form, show_extract_form)
+    |> assign(:extract_form_data, extract_form_data)
+    |> assign(:extracted_cert_info, nil)
+    |> assign(:show_extracted_cert_review, false)
   end
 
   @impl true
   def handle_params(params, uri, socket) do
-    # Update active_tab if tab parameter changed
     active_tab = params["tenants_tab"] || socket.assigns.active_tab || "settings"
-    current_uri = uri
-
-    # Check if we should show certificate extraction modal
-    {show_extract_form, extract_form_data} =
-      case {params["extract_host"], params["extract_port"]} do
-        {host, port} when is_binary(host) and is_binary(port) ->
-          {true, %{"host" => host, "port" => port}}
-
-        {host, nil} when is_binary(host) ->
-          {true, %{"host" => host, "port" => "443"}}
-
-        _ ->
-          # Keep existing values if no params provided
-          {socket.assigns[:show_extract_cert_form] || false,
-           socket.assigns[:extract_form_data] || %{}}
-      end
+    {show_extract_form, extract_form_data} = extract_cert_form_state(params, socket)
 
     socket =
       socket
       |> assign(:active_tab, active_tab)
-      |> assign(:current_uri, current_uri)
+      |> assign(:current_uri, uri)
       |> assign(:show_extract_cert_form, show_extract_form)
       |> assign(:extract_form_data, extract_form_data)
-
-    # Load data stats if switching to data tab
-    socket =
-      if active_tab == "data" && socket.assigns[:data_stats] == nil do
-        case count_data_stats(socket.assigns.tenant) do
-          {:ok, stats} ->
-            assign(socket, :data_stats, stats)
-
-          {:error, _error} ->
-            assign(socket, :data_stats, %{})
-        end
-      else
-        socket
-      end
+      |> maybe_load_data_stats(active_tab)
 
     {:noreply, socket}
   end
+
+  defp extract_cert_form_state(params, socket) do
+    case {params["extract_host"], params["extract_port"]} do
+      {host, port} when is_binary(host) and is_binary(port) ->
+        {true, %{"host" => host, "port" => port}}
+
+      {host, nil} when is_binary(host) ->
+        {true, %{"host" => host, "port" => "443"}}
+
+      _ ->
+        {socket.assigns[:show_extract_cert_form] || false,
+         socket.assigns[:extract_form_data] || %{}}
+    end
+  end
+
+  defp maybe_load_data_stats(socket, "data") do
+    if is_nil(socket.assigns[:data_stats]) do
+      case count_data_stats(socket.assigns.tenant) do
+        {:ok, stats} -> assign(socket, :data_stats, stats)
+        {:error, _error} -> assign(socket, :data_stats, %{})
+      end
+    else
+      socket
+    end
+  end
+
+  defp maybe_load_data_stats(socket, _active_tab), do: socket
 
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
@@ -341,22 +351,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     # Handle both nested and flat param structures
     form_params = params["add_member_form"] || params
-
-    # First, find or create the user
     email = form_params["email"]
     role = String.to_existing_atom(form_params["role"])
 
     case find_or_create_user(email) do
       {:ok, user} ->
-        # Check if user is already a member - compare both user_id and email
-        existing_membership =
-          Enum.find(socket.assigns.members, fn member ->
-            member.user_id == user.id ||
-              (member.user &&
-                 String.downcase(to_string(member.user.email)) == String.downcase(email))
-          end)
-
-        if existing_membership do
+        if member_exists?(socket.assigns.members, user, email) do
           socket =
             socket
             |> assign(:add_member_error, "User is already a member of this organization")
@@ -364,46 +364,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
           {:noreply, socket}
         else
-          # Add user to tenant
-          case UserTenantMembership.create(
-                 %{
-                   user_id: user.id,
-                   tenant_id: tenant.id,
-                   role: role
-                 },
-                 actor: current_user
-               ) do
-            {:ok, _membership} ->
-              socket =
-                socket
-                |> assign(:show_add_member_modal, false)
-                |> assign(:add_member_error, nil)
-                |> notify_success("Member added successfully")
-                |> load_tenant_users(tenant)
-
-              {:noreply, socket}
-
-            {:error, error} ->
-              Logger.error("Failed to add member to tenant #{tenant.id}: #{inspect(error)}")
-
-              error_message =
-                cond do
-                  String.contains?(
-                    inspect(error),
-                    "user_tenant_memberships_user_id_tenant_id_index"
-                  ) ->
-                    "User is already a member of this organization"
-
-                  String.contains?(inspect(error), "unique_constraint") ->
-                    "This user is already a member"
-
-                  true ->
-                    format_changeset_errors(error)
-                end
-
-              socket = assign(socket, :add_member_error, error_message)
-              {:noreply, socket}
-          end
+          create_tenant_membership(user, tenant, role, current_user, socket)
         end
 
       {:error, reason} ->
@@ -880,74 +841,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_event("edit_section", %{"section" => section}, socket) do
-    tenant = socket.assigns.tenant
-
-    form_data =
-      case section do
-        "basic" ->
-          %{"name" => tenant.name}
-
-        "masking" ->
-          %{
-            "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
-            "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
-            "mask_body_patterns" => Enum.join(tenant.mask_body_patterns || [], "\n"),
-            "allow_filter_on_masked_data" =>
-              to_string(tenant.allow_filter_on_masked_data || false)
-          }
-
-        "redaction" ->
-          %{
-            "redaction_enabled" => to_string(tenant.redaction_enabled || false),
-            "redact_headers" => Enum.join(tenant.redact_headers || [], "\n"),
-            "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n"),
-            "redact_body_patterns" => Enum.join(tenant.redact_body_patterns || [], "\n")
-          }
-
-        "proxy" ->
-          %{
-            "recording_mode" => to_string(tenant.recording_mode || :record_all),
-            "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
-            "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
-            "protocol_preference" => to_string(tenant.protocol_preference || :auto),
-            "client_protocol_preference" =>
-              to_string(tenant.client_protocol_preference || :http1_only),
-            "websocket_enabled" => tenant.websocket_enabled || false,
-            "retry_policy" => to_string(tenant.retry_policy || :safe)
-          }
-
-        "file_storage" ->
-          %{
-            "save_large_payload_to_file_domains" =>
-              Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
-          }
-
-        "rate_limits" ->
-          %{
-            "rate_limit_enabled" => to_string(tenant.rate_limit_enabled || false),
-            "rate_limit_http_per_second" => to_string(tenant.rate_limit_http_per_second || ""),
-            "rate_limit_http_per_minute" => to_string(tenant.rate_limit_http_per_minute || ""),
-            "rate_limit_http_per_hour" => to_string(tenant.rate_limit_http_per_hour || ""),
-            "rate_limit_http_per_day" => to_string(tenant.rate_limit_http_per_day || ""),
-            "rate_limit_http_per_week" => to_string(tenant.rate_limit_http_per_week || ""),
-            "rate_limit_http_per_month" => to_string(tenant.rate_limit_http_per_month || ""),
-            "rate_limit_websocket_per_second" =>
-              to_string(tenant.rate_limit_websocket_per_second || ""),
-            "rate_limit_websocket_per_minute" =>
-              to_string(tenant.rate_limit_websocket_per_minute || ""),
-            "rate_limit_websocket_per_hour" =>
-              to_string(tenant.rate_limit_websocket_per_hour || ""),
-            "rate_limit_websocket_per_day" =>
-              to_string(tenant.rate_limit_websocket_per_day || ""),
-            "rate_limit_websocket_per_week" =>
-              to_string(tenant.rate_limit_websocket_per_week || ""),
-            "rate_limit_websocket_per_month" =>
-              to_string(tenant.rate_limit_websocket_per_month || "")
-          }
-
-        _ ->
-          %{}
-      end
+    form_data = build_section_form_data(section, socket.assigns.tenant)
 
     socket =
       socket
@@ -1084,130 +978,14 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     current_user = socket.assigns.current_user
     section = socket.assigns.editing_section
 
-    update_params =
-      case section do
-        "basic" ->
-          %{name: form_params["name"]}
-
-        "masking" ->
-          %{
-            mask_headers: parse_list_field(form_params["mask_headers"]),
-            mask_query_params: parse_list_field(form_params["mask_query_params"]),
-            mask_body_patterns: parse_list_field(form_params["mask_body_patterns"]),
-            allow_filter_on_masked_data: form_params["allow_filter_on_masked_data"] == "true"
-          }
-
-        "redaction" ->
-          %{
-            redaction_enabled: form_params["redaction_enabled"] == "true",
-            redact_headers: parse_list_field(form_params["redact_headers"]),
-            redact_query_params: parse_list_field(form_params["redact_query_params"]),
-            redact_body_patterns: parse_list_field(form_params["redact_body_patterns"])
-          }
-
-        "proxy" ->
-          %{
-            recording_mode: String.to_existing_atom(form_params["recording_mode"]),
-            ignored_hosts: parse_list_field(form_params["ignored_hosts"]),
-            recorded_hosts: parse_list_field(form_params["recorded_hosts"]),
-            protocol_preference: String.to_existing_atom(form_params["protocol_preference"]),
-            client_protocol_preference:
-              String.to_existing_atom(form_params["client_protocol_preference"]),
-            websocket_enabled: form_params["websocket_enabled"] == "true",
-            retry_policy: String.to_existing_atom(form_params["retry_policy"])
-          }
-
-        "file_storage" ->
-          %{
-            save_large_payload_to_file_domains:
-              parse_list_field(form_params["save_large_payload_to_file_domains"])
-          }
-
-        "rate_limits" ->
-          %{
-            rate_limit_enabled: form_params["rate_limit_enabled"] == "true",
-            rate_limit_http_per_second:
-              parse_integer_field(form_params["rate_limit_http_per_second"]),
-            rate_limit_http_per_minute:
-              parse_integer_field(form_params["rate_limit_http_per_minute"]),
-            rate_limit_http_per_hour:
-              parse_integer_field(form_params["rate_limit_http_per_hour"]),
-            rate_limit_http_per_day: parse_integer_field(form_params["rate_limit_http_per_day"]),
-            rate_limit_http_per_week:
-              parse_integer_field(form_params["rate_limit_http_per_week"]),
-            rate_limit_http_per_month:
-              parse_integer_field(form_params["rate_limit_http_per_month"]),
-            rate_limit_websocket_per_second:
-              parse_integer_field(form_params["rate_limit_websocket_per_second"]),
-            rate_limit_websocket_per_minute:
-              parse_integer_field(form_params["rate_limit_websocket_per_minute"]),
-            rate_limit_websocket_per_hour:
-              parse_integer_field(form_params["rate_limit_websocket_per_hour"]),
-            rate_limit_websocket_per_day:
-              parse_integer_field(form_params["rate_limit_websocket_per_day"]),
-            rate_limit_websocket_per_week:
-              parse_integer_field(form_params["rate_limit_websocket_per_week"]),
-            rate_limit_websocket_per_month:
-              parse_integer_field(form_params["rate_limit_websocket_per_month"])
-          }
-
-        _ ->
-          %{}
-      end
+    update_params = build_section_update_params(section, form_params)
 
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
-        # Update the settings cache with the new tenant data
-        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
-
-        # Clear tenant's connection pools if protocol preference was changed
-        protocol_changed =
-          Map.has_key?(update_params, :protocol_preference) &&
-            update_params.protocol_preference != tenant.protocol_preference
-
-        client_protocol_changed =
-          Map.has_key?(update_params, :client_protocol_preference) &&
-            update_params.client_protocol_preference != tenant.client_protocol_preference
-
-        if section == "proxy" && (protocol_changed || client_protocol_changed) do
-          # Remove all connection pools for this tenant to force recreation with new preference
-          # Note: Protocol detection cache remains global since server capabilities don't change per tenant
-          # What changes is how each tenant chooses to connect based on their preference
-          MintPoolHttpClient.remove_pools(tenant.id)
-
-          reason =
-            cond do
-              protocol_changed && client_protocol_changed ->
-                "protocol preference and client protocol preference changes"
-
-              protocol_changed ->
-                "protocol preference change"
-
-              client_protocol_changed ->
-                "client protocol preference change"
-            end
-
-          Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
-        end
-
-        socket =
-          socket
-          |> assign(:tenant, updated_tenant)
-          |> assign(:editing_section, nil)
-          |> assign(:form_data, %{})
-          |> assign(:error, nil)
-          |> notify_success("Settings updated successfully")
-
-        {:noreply, socket}
+        handle_successful_section_update(socket, updated_tenant, section, update_params, tenant)
 
       {:error, changeset} ->
-        error_message = format_changeset_errors(changeset)
-
-        socket =
-          socket
-          |> assign(:error, error_message)
-
-        {:noreply, socket}
+        {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
     end
   end
 
@@ -1453,44 +1231,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  @impl true
   def handle_event("toggle_tenant_disabled", _params, socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    # Manual authorization check - only super admins can disable/enable tenants
     if current_user.is_super_admin do
-      case Ash.update(tenant, %{disabled: !tenant.disabled}, action: :update, authorize?: false) do
-        {:ok, updated_tenant} ->
-          # If disabling tenant, cascade disable to API keys and proxy users
-          if updated_tenant.disabled do
-            disable_tenant_cascade(updated_tenant.id)
-          end
-
-          # Reload tenant with fresh data
-          case load_tenant(updated_tenant.id) do
-            {:ok, fresh_tenant} ->
-              action = if tenant.disabled, do: "enabled", else: "disabled"
-
-              socket =
-                socket
-                |> assign(:tenant, fresh_tenant)
-                |> notify_success("Tenant #{action} successfully")
-                |> load_api_keys(fresh_tenant)
-                |> load_proxy_users(fresh_tenant)
-
-              {:noreply, socket}
-
-            {:error, error} ->
-              Logger.error("Failed to reload tenant #{updated_tenant.id}: #{inspect(error)}")
-              {:noreply, notify_error(socket, "Failed to reload tenant data")}
-          end
-
-        {:error, error} ->
-          require Logger
-          Logger.error("Failed to toggle tenant status: #{inspect(error)}")
-          {:noreply, notify_error(socket, "Failed to update tenant status")}
-      end
+      toggle_tenant_status(socket, tenant)
     else
       {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
     end
@@ -1895,6 +1641,219 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, socket}
   end
 
+  defp build_section_update_params("basic", params), do: %{name: params["name"]}
+
+  defp build_section_update_params("masking", params) do
+    %{
+      mask_headers: parse_list_field(params["mask_headers"]),
+      mask_query_params: parse_list_field(params["mask_query_params"]),
+      mask_body_patterns: parse_list_field(params["mask_body_patterns"]),
+      allow_filter_on_masked_data: params["allow_filter_on_masked_data"] == "true"
+    }
+  end
+
+  defp build_section_update_params("redaction", params) do
+    %{
+      redaction_enabled: params["redaction_enabled"] == "true",
+      redact_headers: parse_list_field(params["redact_headers"]),
+      redact_query_params: parse_list_field(params["redact_query_params"]),
+      redact_body_patterns: parse_list_field(params["redact_body_patterns"])
+    }
+  end
+
+  defp build_section_update_params("proxy", params) do
+    %{
+      recording_mode: String.to_existing_atom(params["recording_mode"]),
+      ignored_hosts: parse_list_field(params["ignored_hosts"]),
+      recorded_hosts: parse_list_field(params["recorded_hosts"]),
+      protocol_preference: String.to_existing_atom(params["protocol_preference"]),
+      client_protocol_preference: String.to_existing_atom(params["client_protocol_preference"]),
+      websocket_enabled: params["websocket_enabled"] == "true",
+      retry_policy: String.to_existing_atom(params["retry_policy"])
+    }
+  end
+
+  defp build_section_update_params("file_storage", params) do
+    %{
+      save_large_payload_to_file_domains:
+        parse_list_field(params["save_large_payload_to_file_domains"])
+    }
+  end
+
+  defp build_section_update_params("rate_limits", params) do
+    %{
+      rate_limit_enabled: params["rate_limit_enabled"] == "true",
+      rate_limit_http_per_second: parse_integer_field(params["rate_limit_http_per_second"]),
+      rate_limit_http_per_minute: parse_integer_field(params["rate_limit_http_per_minute"]),
+      rate_limit_http_per_hour: parse_integer_field(params["rate_limit_http_per_hour"]),
+      rate_limit_http_per_day: parse_integer_field(params["rate_limit_http_per_day"]),
+      rate_limit_http_per_week: parse_integer_field(params["rate_limit_http_per_week"]),
+      rate_limit_http_per_month: parse_integer_field(params["rate_limit_http_per_month"]),
+      rate_limit_websocket_per_second:
+        parse_integer_field(params["rate_limit_websocket_per_second"]),
+      rate_limit_websocket_per_minute:
+        parse_integer_field(params["rate_limit_websocket_per_minute"]),
+      rate_limit_websocket_per_hour: parse_integer_field(params["rate_limit_websocket_per_hour"]),
+      rate_limit_websocket_per_day: parse_integer_field(params["rate_limit_websocket_per_day"]),
+      rate_limit_websocket_per_week: parse_integer_field(params["rate_limit_websocket_per_week"]),
+      rate_limit_websocket_per_month:
+        parse_integer_field(params["rate_limit_websocket_per_month"])
+    }
+  end
+
+  defp build_section_update_params(_section, _params), do: %{}
+
+  defp handle_successful_section_update(
+         socket,
+         updated_tenant,
+         section,
+         update_params,
+         original_tenant
+       ) do
+    Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+    maybe_clear_connection_pools(section, update_params, original_tenant)
+
+    socket =
+      socket
+      |> assign(:tenant, updated_tenant)
+      |> assign(:editing_section, nil)
+      |> assign(:form_data, %{})
+      |> assign(:error, nil)
+      |> notify_success("Settings updated successfully")
+
+    {:noreply, socket}
+  end
+
+  defp maybe_clear_connection_pools("proxy", update_params, tenant) do
+    protocol_changed = protocol_preference_changed?(update_params, tenant)
+    client_protocol_changed = client_protocol_preference_changed?(update_params, tenant)
+
+    if protocol_changed || client_protocol_changed do
+      MintPoolHttpClient.remove_pools(tenant.id)
+      reason = pool_clear_reason(protocol_changed, client_protocol_changed)
+      Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
+    end
+  end
+
+  defp maybe_clear_connection_pools(_section, _update_params, _tenant), do: :ok
+
+  defp protocol_preference_changed?(params, tenant) do
+    Map.has_key?(params, :protocol_preference) &&
+      params.protocol_preference != tenant.protocol_preference
+  end
+
+  defp client_protocol_preference_changed?(params, tenant) do
+    Map.has_key?(params, :client_protocol_preference) &&
+      params.client_protocol_preference != tenant.client_protocol_preference
+  end
+
+  defp pool_clear_reason(true, true),
+    do: "protocol preference and client protocol preference changes"
+
+  defp pool_clear_reason(true, false), do: "protocol preference change"
+  defp pool_clear_reason(false, true), do: "client protocol preference change"
+
+  defp toggle_tenant_status(socket, tenant) do
+    case Ash.update(tenant, %{disabled: !tenant.disabled}, action: :update, authorize?: false) do
+      {:ok, updated_tenant} -> handle_tenant_toggle_success(socket, tenant, updated_tenant)
+      {:error, error} -> handle_tenant_toggle_error(socket, error)
+    end
+  end
+
+  defp handle_tenant_toggle_success(socket, tenant, updated_tenant) do
+    if updated_tenant.disabled, do: disable_tenant_cascade(updated_tenant.id)
+
+    case load_tenant(updated_tenant.id) do
+      {:ok, fresh_tenant} ->
+        action = if tenant.disabled, do: "enabled", else: "disabled"
+
+        socket =
+          socket
+          |> assign(:tenant, fresh_tenant)
+          |> notify_success("Tenant #{action} successfully")
+          |> load_api_keys(fresh_tenant)
+          |> load_proxy_users(fresh_tenant)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to reload tenant #{updated_tenant.id}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to reload tenant data")}
+    end
+  end
+
+  defp handle_tenant_toggle_error(socket, error) do
+    Logger.error("Failed to toggle tenant status: #{inspect(error)}")
+    {:noreply, notify_error(socket, "Failed to update tenant status")}
+  end
+
+  # Form data builders for edit_section handler
+  defp build_section_form_data("basic", tenant) do
+    %{"name" => tenant.name}
+  end
+
+  defp build_section_form_data("masking", tenant) do
+    %{
+      "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
+      "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
+      "mask_body_patterns" => Enum.join(tenant.mask_body_patterns || [], "\n"),
+      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data || false)
+    }
+  end
+
+  defp build_section_form_data("redaction", tenant) do
+    %{
+      "redaction_enabled" => to_string(tenant.redaction_enabled || false),
+      "redact_headers" => Enum.join(tenant.redact_headers || [], "\n"),
+      "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n"),
+      "redact_body_patterns" => Enum.join(tenant.redact_body_patterns || [], "\n")
+    }
+  end
+
+  defp build_section_form_data("proxy", tenant) do
+    %{
+      "recording_mode" => to_string(tenant.recording_mode || :record_all),
+      "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
+      "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
+      "protocol_preference" => to_string(tenant.protocol_preference || :auto),
+      "client_protocol_preference" => to_string(tenant.client_protocol_preference || :http1_only),
+      "websocket_enabled" => tenant.websocket_enabled || false,
+      "retry_policy" => to_string(tenant.retry_policy || :safe)
+    }
+  end
+
+  defp build_section_form_data("file_storage", tenant) do
+    %{
+      "save_large_payload_to_file_domains" =>
+        Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
+    }
+  end
+
+  @rate_limit_fields [
+    :rate_limit_enabled,
+    :rate_limit_http_per_second,
+    :rate_limit_http_per_minute,
+    :rate_limit_http_per_hour,
+    :rate_limit_http_per_day,
+    :rate_limit_http_per_week,
+    :rate_limit_http_per_month,
+    :rate_limit_websocket_per_second,
+    :rate_limit_websocket_per_minute,
+    :rate_limit_websocket_per_hour,
+    :rate_limit_websocket_per_day,
+    :rate_limit_websocket_per_week,
+    :rate_limit_websocket_per_month
+  ]
+
+  defp build_section_form_data("rate_limits", tenant) do
+    Map.new(@rate_limit_fields, fn field ->
+      default = if field == :rate_limit_enabled, do: false, else: ""
+      {to_string(field), to_string(Map.get(tenant, field) || default)}
+    end)
+  end
+
+  defp build_section_form_data(_section, _tenant), do: %{}
+
   defp load_tenant(tenant_id) do
     Ash.get(Tenant, tenant_id, actor: :system, authorize?: false)
   end
@@ -2084,6 +2043,52 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp format_changeset_errors(_), do: "Unknown error"
+
+  # Check if a user is already a member of the tenant
+  defp member_exists?(members, user, email) do
+    Enum.find(members, fn member ->
+      member.user_id == user.id ||
+        (member.user && String.downcase(to_string(member.user.email)) == String.downcase(email))
+    end)
+  end
+
+  # Format membership creation error messages
+  defp format_membership_error(error) do
+    cond do
+      String.contains?(inspect(error), "user_tenant_memberships_user_id_tenant_id_index") ->
+        "User is already a member of this organization"
+
+      String.contains?(inspect(error), "unique_constraint") ->
+        "This user is already a member"
+
+      true ->
+        format_changeset_errors(error)
+    end
+  end
+
+  # Create a new tenant membership
+  defp create_tenant_membership(user, tenant, role, current_user, socket) do
+    case UserTenantMembership.create(
+           %{user_id: user.id, tenant_id: tenant.id, role: role},
+           actor: current_user
+         ) do
+      {:ok, _membership} ->
+        socket =
+          socket
+          |> assign(:show_add_member_modal, false)
+          |> assign(:add_member_error, nil)
+          |> notify_success("Member added successfully")
+          |> load_tenant_users(tenant)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to add member to tenant #{tenant.id}: #{inspect(error)}")
+        error_message = format_membership_error(error)
+        socket = assign(socket, :add_member_error, error_message)
+        {:noreply, socket}
+    end
+  end
 
   defp find_or_create_user(email) do
     alias User

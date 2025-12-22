@@ -387,36 +387,38 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
     end
   end
 
+  @month_map %{
+    "Jan" => 1,
+    "Feb" => 2,
+    "Mar" => 3,
+    "Apr" => 4,
+    "May" => 5,
+    "Jun" => 6,
+    "Jul" => 7,
+    "Aug" => 8,
+    "Sep" => 9,
+    "Oct" => 10,
+    "Nov" => 11,
+    "Dec" => 12
+  }
+
   defp parse_openssl_date(date_str) do
     # Parse format like "Jan  1 00:00:00 2024 GMT"
-    # This is simplified - you might want to use a proper date parsing library
     [month_str, day, time, year, _tz] = String.split(date_str, " ", trim: true)
-
-    month =
-      case month_str do
-        "Jan" -> 1
-        "Feb" -> 2
-        "Mar" -> 3
-        "Apr" -> 4
-        "May" -> 5
-        "Jun" -> 6
-        "Jul" -> 7
-        "Aug" -> 8
-        "Sep" -> 9
-        "Oct" -> 10
-        "Nov" -> 11
-        "Dec" -> 12
-      end
-
+    month = Map.get(@month_map, month_str)
     [hour, minute, second] = String.split(time, ":")
 
+    build_datetime(year, month, day, hour, minute, second)
+  rescue
+    _ -> {:error, "Invalid date format"}
+  end
+
+  defp build_datetime(year, month, day, hour, minute, second) do
     DateTime.new!(
       Date.new!(String.to_integer(year), month, String.to_integer(day)),
       Time.new!(String.to_integer(hour), String.to_integer(minute), String.to_integer(second))
     )
     |> then(&{:ok, &1})
-  rescue
-    _ -> {:error, "Invalid date format"}
   end
 
   defp parse_fingerprint(output) do

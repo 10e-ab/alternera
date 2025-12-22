@@ -50,78 +50,65 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   :tenant_id, and :display_name.
   """
   def authenticate(headers, client_ip \\ nil) do
-    # First try IP-based authentication if client IP is provided
     ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
+    handle_ip_auth_result(ip_auth_result, headers)
+  end
 
-    # Check if IP auth succeeded and if the proxy user needs Basic auth
-    case ip_auth_result do
-      {:ok, proxy_user_id, ip, auth_mode, tenant_id, display_name} ->
-        # IP auth succeeded and we have the auth_mode from cache
-        case auth_mode do
-          :ip ->
-            # IP mode - skip Basic auth entirely
-            {:ok, proxy_user_id,
-             %{method: "ip", ip: ip, tenant_id: tenant_id, display_name: display_name}}
+  defp handle_ip_auth_result({:ok, proxy_user_id, ip, :ip, tenant_id, display_name}, _headers) do
+    {:ok, proxy_user_id,
+     %{method: "ip", ip: ip, tenant_id: tenant_id, display_name: display_name}}
+  end
 
-          _auth_mode ->
-            # User needs Basic auth (either :basic or :both mode)
-            basic_auth_result =
-              case get_proxy_authorization(headers) do
-                nil -> {:error, :no_auth_header}
-                auth_header -> authenticate_with_header(auth_header)
-              end
+  defp handle_ip_auth_result(
+         {:ok, proxy_user_id, ip, _auth_mode, _tenant_id, _display_name},
+         headers
+       ) do
+    verify_both_auth(proxy_user_id, ip, headers)
+  end
 
-            # Check if basic auth matches the same proxy user
-            case basic_auth_result do
-              {:ok, ^proxy_user_id, basic_tenant_id, basic_display_name} ->
-                # Both auth methods match the same proxy user
-                {:ok, proxy_user_id,
-                 %{
-                   method: "both",
-                   ip: ip,
-                   tenant_id: basic_tenant_id,
-                   display_name: basic_display_name
-                 }}
+  defp handle_ip_auth_result(ip_auth_result, headers) do
+    basic_auth_result = try_basic_auth(headers)
+    handle_basic_only_auth(basic_auth_result, ip_auth_result)
+  end
 
-              _ ->
-                {:error, :authentication_failed}
-            end
-        end
+  defp verify_both_auth(proxy_user_id, ip, headers) do
+    case try_basic_auth(headers) do
+      {:ok, ^proxy_user_id, tenant_id, display_name} ->
+        {:ok, proxy_user_id,
+         %{method: "both", ip: ip, tenant_id: tenant_id, display_name: display_name}}
 
       _ ->
-        # IP auth failed - try Basic authentication
-        basic_auth_result =
-          case get_proxy_authorization(headers) do
-            nil -> {:error, :no_auth_header}
-            auth_header -> authenticate_with_header(auth_header)
-          end
-
-        case basic_auth_result do
-          {:ok, proxy_user_id, tenant_id, display_name} ->
-            # Get the proxy user's auth mode to verify if IP was required
-            case get_proxy_user_auth_mode(proxy_user_id) do
-              :basic ->
-                # Only password required, we're good
-                {:ok, proxy_user_id,
-                 %{method: "basic", ip: nil, tenant_id: tenant_id, display_name: display_name}}
-
-              :both ->
-                # Both IP and password required, but IP auth failed
-                {:error, :ip_auth_required}
-
-              _ ->
-                # Should not happen (IP-only user authenticated with password?)
-                {:error, :authentication_failed}
-            end
-
-          _ ->
-            Logger.warning(
-              "Authentication failed - no valid credentials found (IP auth: #{inspect(ip_auth_result)}, Basic auth: #{inspect(basic_auth_result)})"
-            )
-
-            {:error, :authentication_failed}
-        end
+        {:error, :authentication_failed}
     end
+  end
+
+  defp try_basic_auth(headers) do
+    case get_proxy_authorization(headers) do
+      nil -> {:error, :no_auth_header}
+      auth_header -> authenticate_with_header(auth_header)
+    end
+  end
+
+  defp handle_basic_only_auth({:ok, proxy_user_id, tenant_id, display_name}, _ip_auth_result) do
+    case get_proxy_user_auth_mode(proxy_user_id) do
+      :basic ->
+        {:ok, proxy_user_id,
+         %{method: "basic", ip: nil, tenant_id: tenant_id, display_name: display_name}}
+
+      :both ->
+        {:error, :ip_auth_required}
+
+      _ ->
+        {:error, :authentication_failed}
+    end
+  end
+
+  defp handle_basic_only_auth(basic_auth_result, ip_auth_result) do
+    Logger.warning(
+      "Authentication failed - no valid credentials found (IP auth: #{inspect(ip_auth_result)}, Basic auth: #{inspect(basic_auth_result)})"
+    )
+
+    {:error, :authentication_failed}
   end
 
   defp get_proxy_user_auth_mode(proxy_user_id) do

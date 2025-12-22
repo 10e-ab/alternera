@@ -96,100 +96,95 @@ defmodule ReactiveProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    # Extract password fields for registration
-    password = attrs[:password] || attrs["password"]
-    password_confirmation = attrs[:password_confirmation] || attrs["password_confirmation"]
-    email = attrs[:email] || attrs["email"]
-
-    # Register the user first
-    user =
-      ReactiveProxy.Accounts.User
-      |> Ash.Changeset.for_create(:register_with_password, %{
-        email: email,
-        password: password,
-        password_confirmation: password_confirmation
-      })
-      |> Ash.create!(authorize?: false)
-
-    # Now update other fields if provided
-    update_attrs =
-      Map.drop(attrs, [
-        :email,
-        :password,
-        :password_confirmation,
-        "email",
-        "password",
-        "password_confirmation"
-      ])
+    user = register_user(attrs)
+    update_attrs = drop_registration_fields(attrs)
 
     if map_size(update_attrs) > 0 do
-      # Update admin status if needed
-      user =
-        if update_attrs[:is_super_admin] || update_attrs["is_super_admin"] do
-          Ash.update!(
-            user,
-            %{
-              is_super_admin: update_attrs[:is_super_admin] || update_attrs["is_super_admin"],
-              disabled: update_attrs[:disabled] || update_attrs["disabled"] || false
-            },
-            action: :update_admin_status,
-            authorize?: false
-          )
-        else
-          user
-        end
+      user
+      |> maybe_update_admin_status(update_attrs)
+      |> maybe_update_preferences(update_attrs)
+      |> maybe_update_name(update_attrs)
+      |> maybe_set_current_tenant(update_attrs)
+    else
+      user
+    end
+  end
 
-      # Update preferences if needed
-      user =
-        if update_attrs[:timezone] || update_attrs["timezone"] ||
-             update_attrs[:auto_pause_on_expand] || update_attrs["auto_pause_on_expand"] do
-          Ash.update!(
-            user,
-            %{
-              timezone: update_attrs[:timezone] || update_attrs["timezone"] || "UTC",
-              auto_pause_on_expand:
-                update_attrs[:auto_pause_on_expand] || update_attrs["auto_pause_on_expand"] ||
-                  false
-            },
-            action: :update_preferences,
-            authorize?: false
-          )
-        else
-          user
-        end
+  defp register_user(attrs) do
+    ReactiveProxy.Accounts.User
+    |> Ash.Changeset.for_create(:register_with_password, %{
+      email: get_attr(attrs, :email),
+      password: get_attr(attrs, :password),
+      password_confirmation: get_attr(attrs, :password_confirmation)
+    })
+    |> Ash.create!(authorize?: false)
+  end
 
-      # Update basic info if needed
-      user =
-        if update_attrs[:name] || update_attrs["name"] do
-          Ash.update!(
-            user,
-            %{
-              name: update_attrs[:name] || update_attrs["name"]
-            },
-            action: :update,
-            authorize?: false
-          )
-        else
-          user
-        end
+  defp drop_registration_fields(attrs) do
+    Map.drop(attrs, [
+      :email,
+      :password,
+      :password_confirmation,
+      "email",
+      "password",
+      "password_confirmation"
+    ])
+  end
 
-      # Set current tenant if provided
-      if update_attrs[:current_tenant_id] || update_attrs["current_tenant_id"] do
-        tenant_id = update_attrs[:current_tenant_id] || update_attrs["current_tenant_id"]
-        # First create membership if it doesn't exist
-        create_membership(user, %{id: tenant_id}, "tenant_admin")
-        # Then set as current
-        Ash.update!(
-          user,
-          %{
-            current_tenant_id: tenant_id
-          },
-          action: :set_current_tenant,
-          authorize?: false
-        )
-      else
-        user
-      end
+  defp get_attr(attrs, key), do: attrs[key] || attrs[to_string(key)]
+
+  defp maybe_update_admin_status(user, attrs) do
+    if get_attr(attrs, :is_super_admin) do
+      Ash.update!(
+        user,
+        %{
+          is_super_admin: get_attr(attrs, :is_super_admin),
+          disabled: get_attr(attrs, :disabled) || false
+        },
+        action: :update_admin_status,
+        authorize?: false
+      )
+    else
+      user
+    end
+  end
+
+  defp maybe_update_preferences(user, attrs) do
+    if get_attr(attrs, :timezone) || get_attr(attrs, :auto_pause_on_expand) do
+      Ash.update!(
+        user,
+        %{
+          timezone: get_attr(attrs, :timezone) || "UTC",
+          auto_pause_on_expand: get_attr(attrs, :auto_pause_on_expand) || false
+        },
+        action: :update_preferences,
+        authorize?: false
+      )
+    else
+      user
+    end
+  end
+
+  defp maybe_update_name(user, attrs) do
+    if get_attr(attrs, :name) do
+      Ash.update!(user, %{name: get_attr(attrs, :name)}, action: :update, authorize?: false)
+    else
+      user
+    end
+  end
+
+  defp maybe_set_current_tenant(user, attrs) do
+    tenant_id = get_attr(attrs, :current_tenant_id)
+
+    if tenant_id do
+      create_membership(user, %{id: tenant_id}, "tenant_admin")
+
+      Ash.update!(
+        user,
+        %{current_tenant_id: tenant_id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
     else
       user
     end

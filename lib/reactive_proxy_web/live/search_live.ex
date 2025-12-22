@@ -20,123 +20,44 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def mount(params, _session, socket) do
-    # Get current user and their tenant
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    # Use user-level timezone setting
+    # Load settings and filters
     timezone = (current_user && current_user.timezone) || "UTC"
-    mask_headers = Settings.get_mask_headers(tenant_id)
-    mask_query_params = Settings.get_mask_query_params(tenant_id)
-
-    # Load recording mode
-    recording_mode =
-      if tenant_id do
-        Settings.get_recording_mode(tenant_id)
-      else
-        :record_all
-      end
-
-    # Initialize filters - load from URL params if present
-    initial_filters = %{
-      "all" => params["all"] || "",
-      "id" => params["id"] || "",
-      "methods" => params["methods"] || [],
-      "status" => params["status"] || "",
-      "protocol" => params["protocol"] || "",
-      "client_protocol" => params["client_protocol"] || "",
-      "url" => params["url"] || "",
-      "query_params" => params["query_params"] || "",
-      "headers" => params["headers"] || "",
-      "body" => params["body"] || "",
-      "response_time_min" => params["response_time_min"] || "",
-      "response_time_max" => params["response_time_max"] || "",
-      "request_body_size" => params["request_body_size"] || "",
-      "response_body_size" => params["response_body_size"] || "",
-      "row_limit" => params["row_limit"] || "100",
-      "time_range" => params["time_range"] || "5",
-      "date_from" => params["date_from"] || "",
-      "date_to" => params["date_to"] || ""
-    }
-
-    # Store all URL params (including non-search ones like tab from monitor)
-    # Build current_uri from all params (preserving non-search params like tab)
+    {mask_headers, mask_query_params, recording_mode} = get_tenant_settings(tenant_id)
+    initial_filters = build_initial_filters(params)
+    active_count = count_active_filters(initial_filters)
+    query_structure = initialize_query_structure(params)
+    saved_searches = load_saved_searches(tenant_id, current_user.id)
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
-    # Check if we have active filters from URL params
-    active_count = count_active_filters(initial_filters)
-    has_filters = active_count > 0
-
-    # Determine search mode from params (simple or advanced)
-    search_mode = Map.get(params, "search_tab", "simple")
-
-    # Load or initialize advanced query structure
-    query_structure =
-      case params["advanced_query"] do
-        nil ->
-          QueryHelper.default_query()
-
-        encoded ->
-          case QueryEncoder.decode(encoded) do
-            {:ok, query} -> query
-            _ -> QueryHelper.default_query()
-          end
-      end
-
-    # Load saved searches for this tenant and user
-    saved_searches = load_saved_searches(tenant_id, socket.assigns.current_user.id)
-
-    # Initialize assigns
+    # Initialize socket with all assigns
     socket =
       socket
       |> assign(:page_title, "Search History")
-      |> assign(:current_scope, socket.assigns[:current_user])
+      |> assign(:current_scope, current_user)
       |> assign(:current_user, current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:current_tenant, current_tenant)
       |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
-      |> assign(:total_count, 0)
-      |> assign(:displayed_count, 0)
       |> assign(:timezone, timezone)
-      |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:active_filter_count, active_count)
-      |> assign(:expanded_rows, MapSet.new())
-      |> assign(:current_page, 1)
-      |> assign(:per_page, @page_size)
-      |> assign(:total_pages, 0)
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
-      |> assign(:search_mode, search_mode)
       |> assign(:query_structure, query_structure)
-      |> assign(:query_modified, false)
-      |> assign(:search_filters_collapsed, params["search_filters_collapsed"] == "true")
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
-      |> assign(:show_save_dialog, false)
-      |> assign(:show_load_dialog, false)
-      |> assign(:save_form, to_form(%{"name" => "", "description" => "", "shared" => "false"}))
-      |> assign(:search_shared, false)
-      |> assign(:show_test_details, false)
-      # Sorting
-      |> assign(:sort_field, :requested_at)
-      |> assign(:sort_direction, :desc)
-      # Timeline assigns
-      |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
-      |> assign(:timeline_loading, false)
-      |> assign(:timeline_has_data, false)
-      |> assign(:timeline_total_count, 0)
-      |> assign(:timeline_resolution, nil)
-      |> assign(:timeline_bucket_duration, 60)
-      |> assign(:timeline_buckets, [])
+      |> assign_search_state(initial_filters, params, active_count)
+      |> assign_pagination_state()
+      |> assign_timeline_state(params)
       |> stream(:http_exchanges, [], reset: true)
 
     # Defer data loading to after mount completes
-    if connected?(socket) and has_filters do
+    if connected?(socket) and active_count > 0 do
       send(self(), :load_data)
     end
 
@@ -145,38 +66,26 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    # Handle URL parameter changes from push_patch
     filters = load_filters_from_params(params, socket.assigns.filters)
+    changes = detect_param_changes(params, filters, socket)
+    search_filters_collapsed = params["search_filters_collapsed"] == "true"
 
-    # Check for search mode change
+    socket = maybe_update_timeline_collapsed(socket, changes.timeline_collapsed_changed, params)
+
+    if changes.should_reload do
+      handle_params_with_reload(socket, params, filters, changes, search_filters_collapsed)
+    else
+      handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed)
+    end
+  end
+
+  defp detect_param_changes(params, filters, socket) do
     new_search_mode = Map.get(params, "search_tab", "simple")
-    search_mode_changed = new_search_mode != socket.assigns.search_mode
-
-    # Check for timeline collapsed state change
     new_timeline_collapsed = params["timeline_collapsed"] == "true"
+    new_query_structure = parse_advanced_query(params, socket.assigns.query_structure)
+
+    search_mode_changed = new_search_mode != socket.assigns.search_mode
     timeline_collapsed_changed = new_timeline_collapsed != socket.assigns.timeline_collapsed
-
-    # Update timeline collapsed state if changed
-    socket =
-      if timeline_collapsed_changed do
-        assign(socket, :timeline_collapsed, new_timeline_collapsed)
-      else
-        socket
-      end
-
-    # Load or update advanced query structure from URL
-    new_query_structure =
-      case params["advanced_query"] do
-        nil ->
-          socket.assigns.query_structure
-
-        encoded ->
-          case QueryEncoder.decode(encoded) do
-            {:ok, query} -> query
-            _ -> socket.assigns.query_structure
-          end
-      end
-
     query_structure_changed = new_query_structure != socket.assigns.query_structure
     filters_changed = filters != socket.assigns.filters
 
@@ -184,59 +93,73 @@ defmodule ReactiveProxyWeb.SearchLive do
       Map.get(socket.assigns, :search_timestamp) !=
         Map.get(socket.assigns, :last_search_timestamp)
 
-    # In advanced mode, always reload if timestamp changed (Search button clicked)
-    # This ensures errors show up even if query hasn't changed
     should_reload =
       filters_changed || search_mode_changed || query_structure_changed ||
         (new_search_mode == "advanced" && timestamp_changed)
 
-    # Get collapsed state from URL params (single param for both modes)
-    search_filters_collapsed = params["search_filters_collapsed"] == "true"
+    %{
+      new_search_mode: new_search_mode,
+      new_query_structure: new_query_structure,
+      query_structure_changed: query_structure_changed,
+      timeline_collapsed_changed: timeline_collapsed_changed,
+      should_reload: should_reload
+    }
+  end
 
-    if should_reload do
-      active_count = count_active_filters(filters)
-      # Preserve all params including non-search ones like tab
-      current_uri = build_uri_with_all_params("/search", params, filters)
+  defp parse_advanced_query(%{"advanced_query" => encoded}, fallback) when is_binary(encoded) do
+    case QueryEncoder.decode(encoded) do
+      {:ok, query} -> query
+      _ -> fallback
+    end
+  end
 
-      socket =
+  defp parse_advanced_query(_params, fallback), do: fallback
+
+  defp maybe_update_timeline_collapsed(socket, true, params) do
+    assign(socket, :timeline_collapsed, params["timeline_collapsed"] == "true")
+  end
+
+  defp maybe_update_timeline_collapsed(socket, false, _params), do: socket
+
+  defp handle_params_with_reload(socket, params, filters, changes, search_filters_collapsed) do
+    active_count = count_active_filters(filters)
+    current_uri = build_uri_with_all_params("/search", params, filters)
+
+    socket =
+      socket
+      |> assign(:url_params, params)
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:active_filter_count, active_count)
+      |> assign(:current_uri, current_uri)
+      |> assign(:search_mode, changes.new_search_mode)
+      |> assign(:query_structure, changes.new_query_structure)
+      |> assign(:search_filters_collapsed, search_filters_collapsed)
+      |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
+      |> maybe_load_data()
+
+    {:noreply, socket}
+  end
+
+  defp handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed) do
+    socket =
+      if changes.query_structure_changed do
+        current_uri = build_uri_with_all_params("/search", params, filters)
+
         socket
         |> assign(:url_params, params)
-        |> assign(:filters, filters)
-        |> assign(:filter_form, to_form(filters))
-        |> assign(:active_filter_count, active_count)
         |> assign(:current_uri, current_uri)
-        |> assign(:search_mode, new_search_mode)
-        |> assign(:query_structure, new_query_structure)
+        |> assign(:query_structure, changes.new_query_structure)
         |> assign(:search_filters_collapsed, search_filters_collapsed)
-        |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
+      else
+        assign(socket, :search_filters_collapsed, search_filters_collapsed)
+      end
 
-      # Trigger data load if connected
-      socket =
-        if connected?(socket) do
-          load_and_filter_data(socket)
-        else
-          socket
-        end
+    {:noreply, socket}
+  end
 
-      {:noreply, socket}
-    else
-      # Even if we don't reload, update current_uri if query structure changed
-      socket =
-        if query_structure_changed do
-          current_uri = build_uri_with_all_params("/search", params, filters)
-
-          socket
-          |> assign(:url_params, params)
-          |> assign(:current_uri, current_uri)
-          |> assign(:query_structure, new_query_structure)
-          |> assign(:search_filters_collapsed, search_filters_collapsed)
-        else
-          socket
-          |> assign(:search_filters_collapsed, search_filters_collapsed)
-        end
-
-      {:noreply, socket}
-    end
+  defp maybe_load_data(socket) do
+    if connected?(socket), do: load_and_filter_data(socket), else: socket
   end
 
   @impl true
@@ -456,56 +379,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("prettify_body", params, socket) do
-    # Handle both formats
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
     record_type = params["record_type"] || params["record-type"]
 
-    # Find the record to get the full content
     record = find_record_by_id_and_type(record_id, record_type, socket)
-
-    case record do
-      nil ->
-        {:noreply, socket}
-
-      _ ->
-        # Get the displayable content
-        case ReactiveProxy.DataMasker.get_displayable_body_content(
-               record,
-               socket.assigns.current_user.current_tenant_id,
-               nil
-             ) do
-          {:ok, :text, content} ->
-            # Try to prettify as JSON (syntax highlighting done client-side)
-            case JsonFormatter.prettify_json(content) do
-              {:ok, prettified} ->
-                # Check if the JSON actually has nested JSON
-                actual_has_nested =
-                  case Jason.decode(content) do
-                    {:ok, json} -> JsonFormatter.has_nested_json?(json)
-                    _ -> false
-                  end
-
-                # Push event to update the display client-side
-                socket =
-                  push_event(socket, "update_body_display", %{
-                    "body_id" => body_id,
-                    "content" => prettified,
-                    "is_prettified" => true,
-                    "has_nested" => actual_has_nested
-                  })
-
-                {:noreply, socket}
-
-              :error ->
-                # Not JSON or prettification failed
-                {:noreply, socket}
-            end
-
-          _ ->
-            {:noreply, socket}
-        end
-    end
+    socket = maybe_prettify_body(socket, body_id, record)
+    {:noreply, socket}
   end
 
   def handle_event("show_raw_body", params, socket) do
@@ -1304,6 +1184,41 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Allowed sort fields for search results
   @sort_fields ~w(requested_at method url status_code response_time_ms)a
 
+  defp maybe_prettify_body(socket, _body_id, nil), do: socket
+
+  defp maybe_prettify_body(socket, body_id, record) do
+    tenant_id = socket.assigns.current_user.current_tenant_id
+
+    case ReactiveProxy.DataMasker.get_displayable_body_content(record, tenant_id, nil) do
+      {:ok, :text, content} -> try_prettify_json(socket, body_id, content)
+      _ -> socket
+    end
+  end
+
+  defp try_prettify_json(socket, body_id, content) do
+    case JsonFormatter.prettify_json(content) do
+      {:ok, prettified} ->
+        has_nested = check_has_nested_json(content)
+
+        push_event(socket, "update_body_display", %{
+          "body_id" => body_id,
+          "content" => prettified,
+          "is_prettified" => true,
+          "has_nested" => has_nested
+        })
+
+      :error ->
+        socket
+    end
+  end
+
+  defp check_has_nested_json(content) do
+    case Jason.decode(content) do
+      {:ok, json} -> JsonFormatter.has_nested_json?(json)
+      _ -> false
+    end
+  end
+
   defp parse_sort_field(nil), do: :requested_at
   defp parse_sort_field(""), do: :requested_at
 
@@ -1431,284 +1346,271 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    # Load the exchange with all its data
     case ReactiveProxy.Proxy.HttpExchange
          |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
-        # Check if the exchange has a response (status_code present)
         if exchange.status_code do
-          # Parse the URL to get full details
-          url_string = exchange.url || "/"
-          uri = URI.parse(url_string)
-
-          # Strip query parameters for cleaner test name
-          url_without_query =
-            if uri.query do
-              String.replace(url_string, "?#{uri.query}", "")
-            else
-              url_string
-            end
-
-          # Set name based on test type
-          test_name =
-            case test_type do
-              :mock -> "Mock #{exchange.method} #{url_without_query}"
-              :spy -> "Spy #{exchange.method} #{url_without_query}"
-              :probe -> "Probe #{exchange.method} #{url_without_query}"
-            end
-
-          # Create test from exchange data
-          test_params = %{
-            tenant_id: tenant_id,
-            name: test_name,
-            description: "Created from request #{exchange.id}",
-            enabled: true,
-            type: test_type,
-            priority: 100,
-            # Start with no conditions, will be added after creation
-            conditions: %{},
-            request_headers: exchange.request_headers,
-            query_params: exchange.query_params,
-            request_text_body: exchange.request_text_body,
-            request_binary_body: exchange.request_binary_body,
-            request_body_file_path: exchange.request_body_file_path,
-            request_content_type: exchange.request_content_type,
-            request_body_size: exchange.request_body_size,
-            request_storage_type: exchange.request_storage_type,
-            request_is_truncated: exchange.request_is_truncated,
-            status_code: exchange.status_code,
-            response_headers: filter_illegal_headers(exchange.response_headers),
-            response_text_body: exchange.response_text_body,
-            response_binary_body: exchange.response_binary_body,
-            response_body_file_path: exchange.response_body_file_path,
-            response_content_type: exchange.response_content_type,
-            response_body_size: exchange.response_body_size,
-            response_storage_type: exchange.response_storage_type,
-            response_is_truncated: exchange.response_is_truncated,
-            response_time_ms: exchange.response_time_ms,
-            # No delay by default
-            response_delay_ms: 0,
-            # Empty for mock type
-            assertions: %{},
-            client_ip: exchange.client_ip,
-            user_agent: exchange.user_agent,
-            created_from_request_id: exchange.id
-          }
-
-          case Ash.create(ReactiveProxy.Testing.Test, test_params,
-                 actor: current_user,
-                 tenant: tenant_id,
-                 authorize?: true
-               ) do
-            {:ok, created_test} ->
-              # Build conditions: method + URL + mock-id header (for mocks)
-              base_conditions = %{
-                "0" => %{
-                  "type" => "method",
-                  "operator" => "equals",
-                  "value" => exchange.method || "GET"
-                },
-                "1" => %{
-                  "type" => "url",
-                  "operator" => "equals_without_query",
-                  "pattern" => exchange.url || "/"
-                }
-              }
-
-              # For mocks, add a default REACTIVE-PROXY-TEST-ID header condition
-              updated_conditions =
-                if test_type == :mock do
-                  mock_id = Ash.UUID.generate()
-
-                  Map.put(base_conditions, "2", %{
-                    "type" => "header",
-                    "field" => "REACTIVE-PROXY-TEST-ID",
-                    "operator" => "equals",
-                    "value" => mock_id
-                  })
-                else
-                  base_conditions
-                end
-
-              case Ash.update(created_test, %{"conditions" => updated_conditions},
-                     actor: current_user,
-                     tenant: tenant_id,
-                     authorize?: true
-                   ) do
-                {:ok, _updated_test} ->
-                  test_type_name = if test_type == :mock, do: "Mock", else: "Spy"
-                  socket = notify_success(socket, "#{test_type_name} created successfully")
-                  {:noreply, socket}
-
-                {:error, update_error} ->
-                  Logger.error(
-                    "[SearchLive] Failed to update test conditions: #{inspect(update_error)}"
-                  )
-
-                  # Still created successfully, just without the condition
-                  test_type_name = if test_type == :mock, do: "Mock", else: "Spy"
-
-                  socket =
-                    notify_success(
-                      socket,
-                      "#{test_type_name} created (without REACTIVE_MOCK_ID condition)"
-                    )
-
-                  {:noreply, socket}
-              end
-
-            {:error, error} ->
-              test_type_name = if test_type == :mock, do: "mock", else: "assertion"
-              Logger.error("[SearchLive] Failed to create #{test_type_name}: #{inspect(error)}")
-              socket = notify_error(socket, "Failed to create #{test_type_name}")
-              {:noreply, socket}
-          end
+          do_create_test_from_exchange(exchange, test_type, tenant_id, current_user, socket)
         else
-          test_type_name = if test_type == :mock, do: "mock", else: "assertion"
-          socket = notify_error(socket, "No response available for this #{test_type_name}")
-          {:noreply, socket}
+          test_type_name = test_type_lowercase(test_type)
+          {:noreply, notify_error(socket, "No response available for this #{test_type_name}")}
         end
 
       {:error, _} ->
-        socket = notify_error(socket, "Request not found")
-        {:noreply, socket}
+        {:noreply, notify_error(socket, "Request not found")}
     end
   end
 
+  defp do_create_test_from_exchange(exchange, test_type, tenant_id, current_user, socket) do
+    test_params = build_search_test_params(exchange, test_type, tenant_id)
+
+    case Ash.create(ReactiveProxy.Testing.Test, test_params,
+           actor: current_user,
+           tenant: tenant_id,
+           authorize?: true
+         ) do
+      {:ok, created_test} ->
+        update_search_test_conditions(
+          created_test,
+          exchange,
+          test_type,
+          tenant_id,
+          current_user,
+          socket
+        )
+
+      {:error, error} ->
+        test_type_name = test_type_lowercase(test_type)
+        Logger.error("[SearchLive] Failed to create #{test_type_name}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to create #{test_type_name}")}
+    end
+  end
+
+  defp build_search_test_params(exchange, test_type, tenant_id) do
+    url_string = exchange.url || "/"
+    url_without_query = strip_url_query_params(url_string)
+    test_name = "#{test_type_titlecase(test_type)} #{exchange.method} #{url_without_query}"
+
+    %{
+      tenant_id: tenant_id,
+      name: test_name,
+      description: "Created from request #{exchange.id}",
+      enabled: true,
+      type: test_type,
+      priority: 100,
+      conditions: %{},
+      request_headers: exchange.request_headers,
+      query_params: exchange.query_params,
+      request_text_body: exchange.request_text_body,
+      request_binary_body: exchange.request_binary_body,
+      request_body_file_path: exchange.request_body_file_path,
+      request_content_type: exchange.request_content_type,
+      request_body_size: exchange.request_body_size,
+      request_storage_type: exchange.request_storage_type,
+      request_is_truncated: exchange.request_is_truncated,
+      status_code: exchange.status_code,
+      response_headers: filter_illegal_headers(exchange.response_headers),
+      response_text_body: exchange.response_text_body,
+      response_binary_body: exchange.response_binary_body,
+      response_body_file_path: exchange.response_body_file_path,
+      response_content_type: exchange.response_content_type,
+      response_body_size: exchange.response_body_size,
+      response_storage_type: exchange.response_storage_type,
+      response_is_truncated: exchange.response_is_truncated,
+      response_time_ms: exchange.response_time_ms,
+      response_delay_ms: 0,
+      assertions: %{},
+      client_ip: exchange.client_ip,
+      user_agent: exchange.user_agent,
+      created_from_request_id: exchange.id
+    }
+  end
+
+  defp strip_url_query_params(url_string) do
+    uri = URI.parse(url_string)
+    if uri.query, do: String.replace(url_string, "?#{uri.query}", ""), else: url_string
+  end
+
+  defp update_search_test_conditions(
+         created_test,
+         exchange,
+         test_type,
+         tenant_id,
+         current_user,
+         socket
+       ) do
+    conditions = build_search_test_conditions(exchange, test_type)
+
+    case Ash.update(created_test, %{"conditions" => conditions},
+           actor: current_user,
+           tenant: tenant_id,
+           authorize?: true
+         ) do
+      {:ok, _updated_test} ->
+        test_type_name = test_type_titlecase(test_type)
+        {:noreply, notify_success(socket, "#{test_type_name} created successfully")}
+
+      {:error, update_error} ->
+        Logger.error("[SearchLive] Failed to update test conditions: #{inspect(update_error)}")
+        test_type_name = test_type_titlecase(test_type)
+
+        {:noreply,
+         notify_success(socket, "#{test_type_name} created (without REACTIVE_MOCK_ID condition)")}
+    end
+  end
+
+  defp build_search_test_conditions(exchange, test_type) do
+    base = %{
+      "0" => %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
+      "1" => %{
+        "type" => "url",
+        "operator" => "equals_without_query",
+        "pattern" => exchange.url || "/"
+      }
+    }
+
+    if test_type == :mock do
+      Map.put(base, "2", %{
+        "type" => "header",
+        "field" => "REACTIVE-PROXY-TEST-ID",
+        "operator" => "equals",
+        "value" => Ash.UUID.generate()
+      })
+    else
+      base
+    end
+  end
+
+  defp test_type_titlecase(:mock), do: "Mock"
+  defp test_type_titlecase(:spy), do: "Spy"
+  defp test_type_titlecase(:probe), do: "Probe"
+
+  defp test_type_lowercase(:mock), do: "mock"
+  defp test_type_lowercase(_), do: "assertion"
+
   defp load_and_filter_data(socket, opts \\ []) do
     skip_timeline = Keyword.get(opts, :skip_timeline, false)
-
-    # Get page size from row_limit filter
     per_page = @page_size
-
-    # Calculate date range from filters
     date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
-
-    # Get current page offset
     current_page = socket.assigns.current_page
     offset = (current_page - 1) * per_page
 
-    # Build query based on search mode
-    base_query = ReactiveProxy.Proxy.HttpExchange
+    {query, query_error} = build_search_query(socket.assigns, date_range)
 
-    {query, query_error} =
-      case socket.assigns.search_mode do
-        "advanced" ->
-          # Use advanced query builder
-          Logger.debug(
-            "[Search] Building advanced query from structure: #{inspect(socket.assigns.query_structure)}"
-          )
-
-          Logger.debug(
-            "[Search] About to call QueryBuilder.build_query with base_query=#{inspect(base_query)}"
-          )
-
-          result = QueryBuilder.build_query(base_query, socket.assigns.query_structure)
-          Logger.debug("[Search] QueryBuilder.build_query returned: #{inspect(result)}")
-
-          case result do
-            {:ok, advanced_query} ->
-              Logger.debug(
-                "[Search] Advanced query built successfully, query: #{inspect(advanced_query)}"
-              )
-
-              # Apply date range filter to advanced query
-              advanced_query_with_date =
-                case date_range do
-                  {from, to} when from != nil and to != nil ->
-                    # Round up to_date to end of minute if seconds are 0
-                    to_rounded = round_up_to_end_of_minute(to)
-
-                    Logger.info(
-                      "[Search] Date range: from=#{inspect(from)} to_original=#{inspect(to)} to_rounded=#{inspect(to_rounded)}"
-                    )
-
-                    import Ash.Query
-                    filter(advanced_query, requested_at >= ^from and requested_at <= ^to_rounded)
-
-                  {nil, nil} ->
-                    advanced_query
-                end
-
-              {advanced_query_with_date, nil}
-
-            {:error, error} ->
-              Logger.error("[Search] Advanced query build failed: #{inspect(error)}")
-              # Fall back to base query
-              {Ash.Query.new(base_query), error}
-          end
-
-        "simple" ->
-          # Use existing simple search filters
-          {build_filtered_query(socket.assigns.filters, date_range), nil}
-      end
-
-    # Get current tenant from socket
-    current_tenant = socket.assigns[:current_tenant]
     current_user = socket.assigns[:current_user]
-    # Get the tenant_id for Ash queries
-    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+    tenant_id = get_tenant_id(socket.assigns)
 
-    # Get total count (without pagination)
-    {total_count, count_error} =
-      case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 30_000) do
-        {:ok, count} ->
-          {count, nil}
-
-        {:error, error} ->
-          Logger.error("[Search] Failed to count results: #{inspect(error)}")
-          {0, error}
-      end
-
-    # Get paginated results - need to load proxy_user relationship and test fields
-    sort_field = socket.assigns.sort_field
-    sort_direction = socket.assigns.sort_direction
-    Logger.info("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
-
-    paginated_query =
-      query
-      |> Ash.Query.sort([{sort_field, sort_direction}])
-      |> Ash.Query.limit(per_page)
-      |> Ash.Query.offset(offset)
-      |> Ash.Query.load([
-        :proxy_user,
-        :test_executed,
-        :executed_test_id,
-        :test_execution_id,
-        :test_assertion_failed
-      ])
+    {total_count, count_error} = count_query_results(query, current_user, tenant_id)
 
     {exchanges, read_error} =
-      case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
-        {:ok, results} ->
-          results =
-            results
-            |> Enum.map(fn exchange ->
-              # Pass the exchange directly, just add proxy_user_name and expanded state
-              exchange
-              |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
-              |> Map.put(:expanded, false)
-            end)
+      load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset)
 
-          # Apply complex filters only in simple mode
-          # (advanced mode already has all filters in the query)
-          filtered_results =
-            if socket.assigns.search_mode == "simple" do
-              apply_complex_filters(results, socket.assigns.filters)
-            else
-              results
-            end
+    log_search_results(exchanges, current_page, total_count, socket.assigns)
 
-          {filtered_results, nil}
+    socket
+    |> apply_search_results(exchanges, total_count, per_page, current_page)
+    |> handle_search_errors(query_error, count_error, read_error)
+    |> maybe_load_timeline_data(skip_timeline, tenant_id, date_range)
+  end
 
-        {:error, error} ->
-          Logger.error("[Search] Failed to load requests: #{inspect(error)}")
-          {[], error}
-      end
+  defp build_search_query(assigns, date_range) do
+    base_query = ReactiveProxy.Proxy.HttpExchange
 
-    # Log first 3 results to verify sort order
+    case assigns.search_mode do
+      "advanced" -> build_advanced_query(base_query, assigns.query_structure, date_range)
+      "simple" -> {build_filtered_query(assigns.filters, date_range), nil}
+    end
+  end
+
+  defp build_advanced_query(base_query, query_structure, date_range) do
+    Logger.debug("[Search] Building advanced query from structure: #{inspect(query_structure)}")
+
+    case QueryBuilder.build_query(base_query, query_structure) do
+      {:ok, query} ->
+        Logger.debug("[Search] Advanced query built successfully")
+        {apply_date_range_to_query(query, date_range), nil}
+
+      {:error, error} ->
+        Logger.error("[Search] Advanced query build failed: #{inspect(error)}")
+        {Ash.Query.new(base_query), error}
+    end
+  end
+
+  defp apply_date_range_to_query(query, {from, to}) when not is_nil(from) and not is_nil(to) do
+    to_rounded = round_up_to_end_of_minute(to)
+    Logger.info("[Search] Date range: from=#{inspect(from)} to_rounded=#{inspect(to_rounded)}")
+
+    import Ash.Query
+    filter(query, requested_at >= ^from and requested_at <= ^to_rounded)
+  end
+
+  defp apply_date_range_to_query(query, _), do: query
+
+  defp get_tenant_id(%{current_tenant: tenant}) when not is_nil(tenant), do: tenant.id
+  defp get_tenant_id(_), do: nil
+
+  defp count_query_results(query, current_user, tenant_id) do
+    case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 30_000) do
+      {:ok, count} ->
+        {count, nil}
+
+      {:error, error} ->
+        Logger.error("[Search] Failed to count results: #{inspect(error)}")
+        {0, error}
+    end
+  end
+
+  defp load_exchanges(query, assigns, current_user, tenant_id, per_page, offset) do
+    paginated_query = build_paginated_query(query, assigns, per_page, offset)
+
+    case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
+      {:ok, results} ->
+        exchanges = prepare_exchanges(results)
+        filtered = apply_mode_specific_filters(exchanges, assigns)
+        {filtered, nil}
+
+      {:error, error} ->
+        Logger.error("[Search] Failed to load requests: #{inspect(error)}")
+        {[], error}
+    end
+  end
+
+  defp build_paginated_query(query, assigns, per_page, offset) do
+    Logger.info(
+      "[Search] Applying sort: field=#{assigns.sort_field}, direction=#{assigns.sort_direction}"
+    )
+
+    query
+    |> Ash.Query.sort([{assigns.sort_field, assigns.sort_direction}])
+    |> Ash.Query.limit(per_page)
+    |> Ash.Query.offset(offset)
+    |> Ash.Query.load([
+      :proxy_user,
+      :test_executed,
+      :executed_test_id,
+      :test_execution_id,
+      :test_assertion_failed
+    ])
+  end
+
+  defp prepare_exchanges(results) do
+    Enum.map(results, fn exchange ->
+      exchange
+      |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
+      |> Map.put(:expanded, false)
+    end)
+  end
+
+  defp apply_mode_specific_filters(exchanges, %{search_mode: "simple", filters: filters}) do
+    apply_complex_filters(exchanges, filters)
+  end
+
+  defp apply_mode_specific_filters(exchanges, _assigns), do: exchanges
+
+  defp log_search_results(exchanges, current_page, total_count, assigns) do
     first_results =
-      Enum.take(exchanges, 3)
+      exchanges
+      |> Enum.take(3)
       |> Enum.map(fn e ->
         %{
           id: String.slice(e.id, 0, 8),
@@ -1719,58 +1621,61 @@ defmodule ReactiveProxyWeb.SearchLive do
       end)
 
     Logger.info(
-      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count}), sort: #{sort_field}/#{sort_direction}, first 3: #{inspect(first_results)}"
+      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count}), sort: #{assigns.sort_field}/#{assigns.sort_direction}, first 3: #{inspect(first_results)}"
     )
+  end
 
-    # Calculate pagination
+  defp apply_search_results(socket, exchanges, total_count, per_page, current_page) do
     total_pages = max(1, div(total_count + per_page - 1, per_page))
     current_page = min(current_page, total_pages)
 
-    socket =
-      socket
-      |> stream(:http_exchanges, exchanges, reset: true)
-      |> assign(:total_count, total_count)
-      |> assign(:displayed_count, length(exchanges))
-      |> assign(:current_page, current_page)
-      |> assign(:total_pages, total_pages)
-      |> assign(:per_page, per_page)
-
-    # Add notification if any step failed
-    socket =
-      cond do
-        query_error ->
-          Logger.error("[Search] Query build failed, notifying user: #{inspect(query_error)}")
-          notify_error(socket, "Search query failed: #{query_error}")
-
-        count_error ->
-          Logger.error("[Search] Count query failed, notifying user: #{inspect(count_error)}")
-          notify_error(socket, "Failed to count results: #{inspect(count_error)}")
-
-        read_error ->
-          Logger.error("[Search] Read query failed, notifying user: #{inspect(read_error)}")
-          notify_error(socket, "Failed to load results: #{inspect(read_error)}")
-
-        true ->
-          socket
-      end
-
-    # Load timeline data if we have a tenant and valid date range (skip for sort-only changes)
-    socket =
-      if !skip_timeline && tenant_id && date_range != {nil, nil} &&
-           !socket.assigns.timeline_collapsed do
-        load_timeline_data(socket, tenant_id, date_range)
-      else
-        if skip_timeline do
-          # Keep existing timeline data when just sorting
-          socket
-        else
-          socket
-          |> assign(:timeline_has_data, false)
-          |> assign(:timeline_buckets, [])
-        end
-      end
-
     socket
+    |> stream(:http_exchanges, exchanges, reset: true)
+    |> assign(:total_count, total_count)
+    |> assign(:displayed_count, length(exchanges))
+    |> assign(:current_page, current_page)
+    |> assign(:total_pages, total_pages)
+    |> assign(:per_page, per_page)
+  end
+
+  defp handle_search_errors(socket, query_error, count_error, read_error) do
+    cond do
+      query_error ->
+        Logger.error("[Search] Query build failed, notifying user: #{inspect(query_error)}")
+        notify_error(socket, "Search query failed: #{query_error}")
+
+      count_error ->
+        Logger.error("[Search] Count query failed, notifying user: #{inspect(count_error)}")
+        notify_error(socket, "Failed to count results: #{inspect(count_error)}")
+
+      read_error ->
+        Logger.error("[Search] Read query failed, notifying user: #{inspect(read_error)}")
+        notify_error(socket, "Failed to load results: #{inspect(read_error)}")
+
+      true ->
+        socket
+    end
+  end
+
+  defp maybe_load_timeline_data(socket, true, _tenant_id, _date_range), do: socket
+
+  defp maybe_load_timeline_data(socket, false, tenant_id, date_range)
+       when not is_nil(tenant_id) and date_range != {nil, nil} do
+    if socket.assigns.timeline_collapsed do
+      clear_timeline_data(socket)
+    else
+      load_timeline_data(socket, tenant_id, date_range)
+    end
+  end
+
+  defp maybe_load_timeline_data(socket, false, _tenant_id, _date_range) do
+    clear_timeline_data(socket)
+  end
+
+  defp clear_timeline_data(socket) do
+    socket
+    |> assign(:timeline_has_data, false)
+    |> assign(:timeline_buckets, [])
   end
 
   # Build a filtered query with all search filters applied at the database level
@@ -2090,50 +1995,46 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Load filters from URL params
   defp load_filters_from_params(params, default_filters) do
-    # Normalize methods - could be from URL as "methods[]" or from form as "methods"
-    methods =
-      cond do
-        # From URL query string: methods[]=POST&methods[]=GET
-        params["methods[]"] && is_list(params["methods[]"]) ->
-          params["methods[]"]
-
-        # From form or already normalized
-        params["methods"] && is_list(params["methods"]) ->
-          params["methods"]
-
-        # Comma-separated string (shouldn't happen but handle it)
-        is_binary(params["methods"]) && params["methods"] != "" ->
-          String.split(params["methods"], ",")
-
-        # Default
-        true ->
-          default_filters["methods"] || []
-      end
-
     %{
-      "all" => params["all"] || default_filters["all"] || "",
-      "id" => params["id"] || default_filters["id"] || "",
-      "methods" => methods,
-      "status" => params["status"] || default_filters["status"] || "",
-      "protocol" => params["protocol"] || default_filters["protocol"] || "",
-      "client_protocol" => params["client_protocol"] || default_filters["client_protocol"] || "",
-      "url" => params["url"] || default_filters["url"] || "",
-      "query_params" => params["query_params"] || default_filters["query_params"] || "",
-      "headers" => params["headers"] || default_filters["headers"] || "",
-      "body" => params["body"] || default_filters["body"] || "",
-      "response_time_min" =>
-        params["response_time_min"] || default_filters["response_time_min"] || "",
-      "response_time_max" =>
-        params["response_time_max"] || default_filters["response_time_max"] || "",
-      "request_body_size" =>
-        params["request_body_size"] || default_filters["request_body_size"] || "",
-      "response_body_size" =>
-        params["response_body_size"] || default_filters["response_body_size"] || "",
-      "row_limit" => params["row_limit"] || default_filters["row_limit"] || "100",
-      "time_range" => params["time_range"] || default_filters["time_range"] || "",
-      "date_from" => params["date_from"] || default_filters["date_from"] || "",
-      "date_to" => params["date_to"] || default_filters["date_to"] || ""
+      "all" => get_filter(params, default_filters, "all"),
+      "id" => get_filter(params, default_filters, "id"),
+      "methods" => parse_methods_filter(params, default_filters),
+      "status" => get_filter(params, default_filters, "status"),
+      "protocol" => get_filter(params, default_filters, "protocol"),
+      "client_protocol" => get_filter(params, default_filters, "client_protocol"),
+      "url" => get_filter(params, default_filters, "url"),
+      "query_params" => get_filter(params, default_filters, "query_params"),
+      "headers" => get_filter(params, default_filters, "headers"),
+      "body" => get_filter(params, default_filters, "body"),
+      "response_time_min" => get_filter(params, default_filters, "response_time_min"),
+      "response_time_max" => get_filter(params, default_filters, "response_time_max"),
+      "request_body_size" => get_filter(params, default_filters, "request_body_size"),
+      "response_body_size" => get_filter(params, default_filters, "response_body_size"),
+      "row_limit" => get_filter(params, default_filters, "row_limit", "100"),
+      "time_range" => get_filter(params, default_filters, "time_range"),
+      "date_from" => get_filter(params, default_filters, "date_from"),
+      "date_to" => get_filter(params, default_filters, "date_to")
     }
+  end
+
+  defp get_filter(params, defaults, key, fallback \\ "") do
+    params[key] || defaults[key] || fallback
+  end
+
+  defp parse_methods_filter(params, default_filters) do
+    cond do
+      params["methods[]"] && is_list(params["methods[]"]) ->
+        params["methods[]"]
+
+      params["methods"] && is_list(params["methods"]) ->
+        params["methods"]
+
+      is_binary(params["methods"]) && params["methods"] != "" ->
+        String.split(params["methods"], ",")
+
+      true ->
+        default_filters["methods"] || []
+    end
   end
 
   # Build URI preserving all params from URL (including non-search params like tab)
@@ -2297,16 +2198,22 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp build_timeline_query(socket, tenant_id, from, to) do
     import Ecto.Query
 
-    # Convert tenant_id to binary UUID
-    tenant_id_binary =
-      case Ecto.UUID.dump(tenant_id) do
-        {:ok, binary} -> binary
-        :error -> tenant_id
-      end
+    tenant_id_binary = convert_tenant_id_to_binary(tenant_id)
+    base_query = build_timeline_base_query(tenant_id_binary, from, to)
+    apply_timeline_search_mode(socket, base_query, tenant_id_binary, from, to)
+  end
 
-    # Start with base query (only tenant filter)
-    # Must include select clause when using table string instead of schema
-    base_query =
+  defp convert_tenant_id_to_binary(tenant_id) do
+    case Ecto.UUID.dump(tenant_id) do
+      {:ok, binary} -> binary
+      :error -> tenant_id
+    end
+  end
+
+  defp build_timeline_base_query(tenant_id_binary, from, to) do
+    import Ecto.Query
+
+    base =
       from(e in "http_exchanges",
         where: e.tenant_id == ^tenant_id_binary,
         select: %{
@@ -2326,58 +2233,68 @@ defmodule ReactiveProxyWeb.SearchLive do
         }
       )
 
-    # Add date range filters only if both from and to are present
-    base_query =
-      if from && to do
-        from(e in base_query,
-          where: e.requested_at >= ^from,
-          where: e.requested_at <= ^to
-        )
-      else
+    if from && to do
+      from(e in base, where: e.requested_at >= ^from, where: e.requested_at <= ^to)
+    else
+      base
+    end
+  end
+
+  defp apply_timeline_search_mode(
+         %{assigns: %{search_mode: "advanced"}} = socket,
+         base_query,
+         tenant_id_binary,
+         from,
+         to
+       ) do
+    build_advanced_timeline_query(socket, base_query, tenant_id_binary, from, to)
+  end
+
+  defp apply_timeline_search_mode(
+         %{assigns: %{search_mode: "simple"}} = socket,
+         base_query,
+         _tenant_id_binary,
+         _from,
+         _to
+       ) do
+    apply_simple_filters_to_ecto(base_query, socket.assigns.filters)
+  end
+
+  defp build_advanced_timeline_query(socket, base_query, tenant_id_binary, from, to) do
+    import Ecto.Query
+
+    case QueryBuilder.build_query(
+           ReactiveProxy.Proxy.HttpExchange,
+           socket.assigns.query_structure
+         ) do
+      {:ok, ash_query} ->
+        ash_query_with_dates = apply_date_range_to_ash_query(ash_query, from, to)
+        convert_ash_to_ecto_with_tenant(ash_query_with_dates, tenant_id_binary, base_query)
+
+      {:error, error} ->
+        Logger.warning("[Timeline] Failed to build Ash query: #{inspect(error)}")
         base_query
-      end
+    end
+  end
 
-    # Apply filters based on search mode
-    case socket.assigns.search_mode do
-      "advanced" ->
-        # For advanced mode, rebuild Ash query from query_structure and convert to Ecto
-        case QueryBuilder.build_query(
-               ReactiveProxy.Proxy.HttpExchange,
-               socket.assigns.query_structure
-             ) do
-          {:ok, ash_query} ->
-            # Apply date range filter to Ash query
-            ash_query_with_dates =
-              if from && to do
-                import Ash.Query
-                filter(ash_query, requested_at >= ^from and requested_at <= ^to)
-              else
-                ash_query
-              end
+  defp apply_date_range_to_ash_query(ash_query, nil, _to), do: ash_query
+  defp apply_date_range_to_ash_query(ash_query, _from, nil), do: ash_query
 
-            # Convert Ash query to Ecto query
-            case Ash.Query.data_layer_query(ash_query_with_dates) do
-              {:ok, ecto_query} ->
-                # CRITICAL: Add tenant_id filter to ensure tenant isolation
-                # The Ash query doesn't include tenant filtering, so we must add it here
-                from(e in ecto_query, where: e.tenant_id == ^tenant_id_binary)
+  defp apply_date_range_to_ash_query(ash_query, from, to) do
+    import Ash.Query
+    filter(ash_query, requested_at >= ^from and requested_at <= ^to)
+  end
 
-              {:error, error} ->
-                Logger.warning(
-                  "[Timeline] Failed to convert Ash query to Ecto: #{inspect(error)}"
-                )
+  defp convert_ash_to_ecto_with_tenant(ash_query, tenant_id_binary, base_query) do
+    import Ecto.Query
 
-                base_query
-            end
+    case Ash.Query.data_layer_query(ash_query) do
+      {:ok, ecto_query} ->
+        from(e in ecto_query, where: e.tenant_id == ^tenant_id_binary)
 
-          {:error, error} ->
-            Logger.warning("[Timeline] Failed to build Ash query: #{inspect(error)}")
-            base_query
-        end
-
-      "simple" ->
-        # For simple mode, apply all simple filters
-        apply_simple_filters_to_ecto(base_query, socket.assigns.filters)
+      {:error, error} ->
+        Logger.warning("[Timeline] Failed to convert Ash query to Ecto: #{inspect(error)}")
+        base_query
     end
   end
 
@@ -2472,27 +2389,32 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp apply_if(query, [], _fun), do: query
   defp apply_if(query, value, fun), do: fun.(query, value)
 
-  defp apply_status_filter(query, status) do
+  defp apply_status_filter(query, "2xx") do
+    import Ecto.Query
+    where(query, [e], e.status_code >= 200 and e.status_code < 300)
+  end
+
+  defp apply_status_filter(query, "3xx") do
+    import Ecto.Query
+    where(query, [e], e.status_code >= 300 and e.status_code < 400)
+  end
+
+  defp apply_status_filter(query, "4xx") do
+    import Ecto.Query
+    where(query, [e], e.status_code >= 400 and e.status_code < 500)
+  end
+
+  defp apply_status_filter(query, "5xx") do
+    import Ecto.Query
+    where(query, [e], e.status_code >= 500 and e.status_code < 600)
+  end
+
+  defp apply_status_filter(query, code) do
     import Ecto.Query
 
-    case status do
-      "2xx" ->
-        where(query, [e], e.status_code >= 200 and e.status_code < 300)
-
-      "3xx" ->
-        where(query, [e], e.status_code >= 300 and e.status_code < 400)
-
-      "4xx" ->
-        where(query, [e], e.status_code >= 400 and e.status_code < 500)
-
-      "5xx" ->
-        where(query, [e], e.status_code >= 500 and e.status_code < 600)
-
-      code ->
-        case Integer.parse(code) do
-          {status_code, _} -> where(query, [e], e.status_code == ^status_code)
-          :error -> query
-        end
+    case Integer.parse(code) do
+      {status_code, _} -> where(query, [e], e.status_code == ^status_code)
+      :error -> query
     end
   end
 
@@ -2548,4 +2470,98 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp round_up_to_end_of_minute(dt), do: dt
+
+  # Mount helper functions
+
+  @default_filters %{
+    "all" => "",
+    "id" => "",
+    "methods" => [],
+    "status" => "",
+    "protocol" => "",
+    "client_protocol" => "",
+    "url" => "",
+    "query_params" => "",
+    "headers" => "",
+    "body" => "",
+    "response_time_min" => "",
+    "response_time_max" => "",
+    "request_body_size" => "",
+    "response_body_size" => "",
+    "row_limit" => "100",
+    "time_range" => "5",
+    "date_from" => "",
+    "date_to" => ""
+  }
+
+  defp build_initial_filters(params) do
+    Map.merge(@default_filters, Map.take(params, Map.keys(@default_filters)))
+    |> Enum.map(fn {k, v} -> {k, v || @default_filters[k]} end)
+    |> Enum.into(%{})
+  end
+
+  defp get_tenant_settings(tenant_id) do
+    mask_headers = Settings.get_mask_headers(tenant_id)
+    mask_query_params = Settings.get_mask_query_params(tenant_id)
+
+    recording_mode =
+      if tenant_id do
+        Settings.get_recording_mode(tenant_id)
+      else
+        :record_all
+      end
+
+    {mask_headers, mask_query_params, recording_mode}
+  end
+
+  defp initialize_query_structure(params) do
+    case params["advanced_query"] do
+      nil ->
+        QueryHelper.default_query()
+
+      encoded ->
+        case QueryEncoder.decode(encoded) do
+          {:ok, query} -> query
+          _ -> QueryHelper.default_query()
+        end
+    end
+  end
+
+  defp assign_search_state(socket, filters, params, active_count) do
+    socket
+    |> assign(:filters, filters)
+    |> assign(:filter_form, to_form(filters))
+    |> assign(:active_filter_count, active_count)
+    |> assign(:search_mode, Map.get(params, "search_tab", "simple"))
+    |> assign(:search_filters_collapsed, params["search_filters_collapsed"] == "true")
+    |> assign(:query_modified, false)
+    |> assign(:show_save_dialog, false)
+    |> assign(:show_load_dialog, false)
+    |> assign(:save_form, to_form(%{"name" => "", "description" => "", "shared" => "false"}))
+    |> assign(:search_shared, false)
+    |> assign(:show_test_details, false)
+  end
+
+  defp assign_timeline_state(socket, params) do
+    socket
+    |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
+    |> assign(:timeline_loading, false)
+    |> assign(:timeline_has_data, false)
+    |> assign(:timeline_total_count, 0)
+    |> assign(:timeline_resolution, nil)
+    |> assign(:timeline_bucket_duration, 60)
+    |> assign(:timeline_buckets, [])
+  end
+
+  defp assign_pagination_state(socket) do
+    socket
+    |> assign(:total_count, 0)
+    |> assign(:displayed_count, 0)
+    |> assign(:current_page, 1)
+    |> assign(:per_page, @page_size)
+    |> assign(:total_pages, 0)
+    |> assign(:expanded_rows, MapSet.new())
+    |> assign(:sort_field, :requested_at)
+    |> assign(:sort_direction, :desc)
+  end
 end

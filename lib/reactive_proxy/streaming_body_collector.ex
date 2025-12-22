@@ -493,49 +493,49 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   defp get_file_extension("audio/" <> _), do: "audio"
   defp get_file_extension(_), do: "bin"
 
+  @magic_bytes [
+    {<<0x89, 0x50, 0x4E, 0x47>>, "image/png"},
+    {<<0xFF, 0xD8, 0xFF>>, "image/jpeg"},
+    {"GIF8", "image/gif"},
+    {"%PDF", "application/pdf"},
+    {"PK", "application/zip"}
+  ]
+
   defp detect_content_type_from_content(chunk) when is_binary(chunk) do
+    detect_by_binary_signature(chunk) ||
+      detect_by_text_structure(chunk) ||
+      detect_by_content_characteristics(chunk)
+  end
+
+  defp detect_by_binary_signature(chunk) do
+    Enum.find_value(@magic_bytes, fn {sig, content_type} ->
+      if String.starts_with?(chunk, sig), do: content_type
+    end)
+  end
+
+  defp detect_by_text_structure(chunk) do
+    trimmed = String.trim_leading(chunk)
+
     cond do
-      # JSON
-      String.starts_with?(String.trim_leading(chunk), "{") or
-          String.starts_with?(String.trim_leading(chunk), "[") ->
+      String.starts_with?(trimmed, "{") or String.starts_with?(trimmed, "[") ->
         "application/json"
 
-      # XML
-      String.starts_with?(String.trim_leading(chunk), "<?xml") or
-          String.starts_with?(String.trim_leading(chunk), "<") ->
+      String.starts_with?(trimmed, "<?xml") or String.starts_with?(trimmed, "<") ->
         "application/xml"
 
-      # Form data
       String.contains?(chunk, "=") and String.contains?(chunk, "&") ->
         "application/x-www-form-urlencoded"
 
-      # Binary signatures
-      String.starts_with?(chunk, <<0x89, 0x50, 0x4E, 0x47>>) ->
-        "image/png"
-
-      String.starts_with?(chunk, <<0xFF, 0xD8, 0xFF>>) ->
-        "image/jpeg"
-
-      String.starts_with?(chunk, "GIF8") ->
-        "image/gif"
-
-      String.starts_with?(chunk, "%PDF") ->
-        "application/pdf"
-
-      String.starts_with?(chunk, "PK") ->
-        "application/zip"
-
-      # Check for null bytes (likely binary)
-      String.contains?(chunk, <<0>>) ->
-        "application/octet-stream"
-
-      # Default to text if printable
-      String.printable?(chunk) ->
-        "text/plain"
-
-      # Fall back to binary
       true ->
-        "application/octet-stream"
+        nil
+    end
+  end
+
+  defp detect_by_content_characteristics(chunk) do
+    cond do
+      String.contains?(chunk, <<0>>) -> "application/octet-stream"
+      String.printable?(chunk) -> "text/plain"
+      true -> "application/octet-stream"
     end
   end
 end

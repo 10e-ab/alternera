@@ -132,7 +132,17 @@ defmodule Mix.Tasks.TestSsl do
   end
 
   defp test_ssl_server_handshake(host) do
-    # This mimics what the proxy does when acting as SSL server
+    {cert_file, key_file} = ensure_certificates(host)
+    {:ok, listen_socket} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listen_socket)
+    IO.puts("   Test server listening on port #{port}")
+
+    spawn(fn -> run_ssl_client(port) end)
+    handle_server_accept(listen_socket, cert_file, key_file)
+    :gen_tcp.close(listen_socket)
+  end
+
+  defp ensure_certificates(host) do
     cert_name = CertificateManager.get_cert_name_for_host(host)
     cert_file = Path.join("priv/ssl/certs", "#{cert_name}.pem")
     key_file = Path.join("priv/ssl/certs", "#{cert_name}-key.pem")
@@ -142,91 +152,40 @@ defmodule Mix.Tasks.TestSsl do
       CertificateManager.get_certificate_for_domain(host)
     end
 
-    # Create a test server socket
-    {:ok, listen_socket} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
-    {:ok, port} = :inet.port(listen_socket)
-    IO.puts("   Test server listening on port #{port}")
+    {cert_file, key_file}
+  end
 
-    # Spawn a client to connect to our test server
-    spawn(fn ->
-      Process.sleep(100)
+  defp run_ssl_client(port) do
+    Process.sleep(100)
 
-      case :gen_tcp.connect(~c"localhost", port, [:binary, active: false]) do
-        {:ok, client_socket} ->
-          IO.puts("   [Client] Connected to test server")
+    case :gen_tcp.connect(~c"localhost", port, [:binary, active: false]) do
+      {:ok, client_socket} ->
+        IO.puts("   [Client] Connected to test server")
+        perform_client_ssl_handshake(client_socket)
 
-          # Client initiates SSL handshake
-          case :ssl.connect(
-                 client_socket,
-                 [
-                   verify: :verify_none,
-                   versions: [:"tlsv1.2", :"tlsv1.3"]
-                 ],
-                 5000
-               ) do
-            {:ok, ssl_socket} ->
-              IO.puts("   [Client] ✓ SSL handshake successful")
-              :ssl.close(ssl_socket)
+      {:error, reason} ->
+        IO.puts("   [Client] Failed to connect: #{inspect(reason)}")
+    end
+  end
 
-            {:error, reason} ->
-              IO.puts("   [Client] ✗ SSL handshake failed: #{inspect(reason)}")
-          end
+  defp perform_client_ssl_handshake(socket) do
+    ssl_opts = [verify: :verify_none, versions: [:"tlsv1.2", :"tlsv1.3"]]
 
-        {:error, reason} ->
-          IO.puts("   [Client] Failed to connect: #{inspect(reason)}")
-      end
-    end)
+    case :ssl.connect(socket, ssl_opts, 5000) do
+      {:ok, ssl_socket} ->
+        IO.puts("   [Client] ✓ SSL handshake successful")
+        :ssl.close(ssl_socket)
 
-    # Accept connection and do SSL handshake (server side)
+      {:error, reason} ->
+        IO.puts("   [Client] ✗ SSL handshake failed: #{inspect(reason)}")
+    end
+  end
+
+  defp handle_server_accept(listen_socket, cert_file, key_file) do
     case :gen_tcp.accept(listen_socket, 5000) do
       {:ok, socket} ->
         IO.puts("   [Server] Client connected, starting SSL handshake...")
-
-        # These are the exact SSL options used by the proxy
-        ssl_opts = [
-          certfile: cert_file,
-          keyfile: key_file,
-          verify: :verify_none,
-          fail_if_no_peer_cert: false,
-          mode: :binary,
-          active: false,
-          packet: :raw,
-          versions: [:"tlsv1.2", :"tlsv1.3"],
-          middlebox_comp_mode: true,
-          honor_cipher_order: false
-        ]
-
-        IO.puts("   [Server] Using SSL options:")
-        IO.puts("   - certfile: #{cert_file}")
-        IO.puts("   - keyfile: #{key_file}")
-        IO.puts("   - versions: #{inspect(ssl_opts[:versions])}")
-        IO.puts("   - middlebox_comp_mode: #{ssl_opts[:middlebox_comp_mode]}")
-
-        case :ssl.handshake(socket, ssl_opts, 10_000) do
-          {:ok, ssl_socket} ->
-            IO.puts("   [Server] ✓ SSL handshake successful!")
-
-            case :ssl.connection_information(ssl_socket) do
-              {:ok, info} ->
-                IO.puts("   [Server] Protocol: #{inspect(info[:protocol])}")
-                IO.puts("   [Server] Cipher: #{inspect(info[:selected_cipher_suite])}")
-
-              _ ->
-                :ok
-            end
-
-            :ssl.close(ssl_socket)
-
-          {:error, {:options, :incompatible, incompatible_opts}} ->
-            IO.puts("   [Server] ✗ Incompatible SSL options: #{inspect(incompatible_opts)}")
-
-          {:error, {:tls_alert, {:decrypt_error, msg}}} ->
-            IO.puts("   [Server] ✗ TLS decrypt error: #{inspect(msg)}")
-
-          {:error, reason} ->
-            IO.puts("   [Server] ✗ SSL handshake failed: #{inspect(reason)}")
-        end
-
+        perform_server_ssl_handshake(socket, cert_file, key_file)
         :gen_tcp.close(socket)
 
       {:error, :timeout} ->
@@ -235,7 +194,66 @@ defmodule Mix.Tasks.TestSsl do
       {:error, reason} ->
         IO.puts("   [Server] ✗ Accept failed: #{inspect(reason)}")
     end
+  end
 
-    :gen_tcp.close(listen_socket)
+  defp perform_server_ssl_handshake(socket, cert_file, key_file) do
+    ssl_opts = build_server_ssl_opts(cert_file, key_file)
+    log_ssl_options(ssl_opts, cert_file, key_file)
+
+    case :ssl.handshake(socket, ssl_opts, 10_000) do
+      {:ok, ssl_socket} ->
+        IO.puts("   [Server] ✓ SSL handshake successful!")
+        log_connection_info(ssl_socket)
+        :ssl.close(ssl_socket)
+
+      {:error, error} ->
+        log_ssl_error(error)
+    end
+  end
+
+  defp build_server_ssl_opts(cert_file, key_file) do
+    [
+      certfile: cert_file,
+      keyfile: key_file,
+      verify: :verify_none,
+      fail_if_no_peer_cert: false,
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.2", :"tlsv1.3"],
+      middlebox_comp_mode: true,
+      honor_cipher_order: false
+    ]
+  end
+
+  defp log_ssl_options(ssl_opts, cert_file, key_file) do
+    IO.puts("   [Server] Using SSL options:")
+    IO.puts("   - certfile: #{cert_file}")
+    IO.puts("   - keyfile: #{key_file}")
+    IO.puts("   - versions: #{inspect(ssl_opts[:versions])}")
+    IO.puts("   - middlebox_comp_mode: #{ssl_opts[:middlebox_comp_mode]}")
+  end
+
+  defp log_connection_info(ssl_socket) do
+    case :ssl.connection_information(ssl_socket) do
+      {:ok, info} ->
+        IO.puts("   [Server] Protocol: #{inspect(info[:protocol])}")
+        IO.puts("   [Server] Cipher: #{inspect(info[:selected_cipher_suite])}")
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp log_ssl_error({:options, :incompatible, incompatible_opts}) do
+    IO.puts("   [Server] ✗ Incompatible SSL options: #{inspect(incompatible_opts)}")
+  end
+
+  defp log_ssl_error({:tls_alert, {:decrypt_error, msg}}) do
+    IO.puts("   [Server] ✗ TLS decrypt error: #{inspect(msg)}")
+  end
+
+  defp log_ssl_error(reason) do
+    IO.puts("   [Server] ✗ SSL handshake failed: #{inspect(reason)}")
   end
 end

@@ -117,185 +117,152 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp extract_condition_details(condition, request) do
-    case Map.get(condition, "type") do
-      "method" ->
-        expected = Map.get(condition, "value")
-        actual = request.method
+    type = Map.get(condition, "type")
+    dispatch_extract_details(type, condition, request)
+  end
 
-        %{
-          type: "method",
-          expected: expected,
-          actual: actual
-        }
+  defp dispatch_extract_details("method", condition, request) do
+    %{type: "method", expected: Map.get(condition, "value"), actual: request.method}
+  end
 
-      "url" ->
-        pattern = Map.get(condition, "pattern")
-        operator = Map.get(condition, "operator", "equals")
-        raw_actual = build_url_from_request(request, operator)
+  defp dispatch_extract_details("url", condition, request) do
+    extract_url_details(condition, request)
+  end
 
-        Logger.debug("[TestMatcher.extract_condition_details] URL condition:")
-        Logger.debug("  Raw pattern: #{inspect(pattern)}")
-        Logger.debug("  Raw actual: #{inspect(raw_actual)}")
-        Logger.debug("  Operator: #{inspect(operator)}")
+  defp dispatch_extract_details("host", condition, request) do
+    expected = Map.get(condition, "value") || Map.get(condition, "pattern")
+    %{type: "host", expected: expected, actual: request.host}
+  end
 
-        # Apply the same normalization as evaluation logic
-        normalized_actual = normalize_url(raw_actual)
-        normalized_pattern = normalize_url(pattern)
+  defp dispatch_extract_details("path", condition, request) do
+    %{type: "path", expected: Map.get(condition, "pattern"), actual: request.path}
+  end
 
-        Logger.debug("  Normalized pattern: #{inspect(normalized_pattern)}")
-        Logger.debug("  Normalized actual: #{inspect(normalized_actual)}")
+  defp dispatch_extract_details("header", condition, request) do
+    field = Map.get(condition, "field")
 
-        # Apply query param stripping if needed
-        {final_actual, final_pattern} =
-          if operator == "equals_without_query" do
-            {strip_query_params(normalized_actual), strip_query_params(normalized_pattern)}
-          else
-            {normalized_actual, normalized_pattern}
-          end
+    %{
+      type: "header",
+      field: field,
+      expected: Map.get(condition, "value"),
+      actual: get_header_value(request.headers, field)
+    }
+  end
 
-        Logger.debug("  Final pattern: #{inspect(final_pattern)}")
-        Logger.debug("  Final actual: #{inspect(final_actual)}")
-        Logger.debug("  Trimmed pattern: #{inspect(String.trim(final_pattern))}")
-        Logger.debug("  Match?: #{final_actual == String.trim(final_pattern)}")
+  defp dispatch_extract_details("query", condition, request) do
+    field = Map.get(condition, "field")
 
-        %{
-          type: "url",
-          expected: String.trim(final_pattern),
-          actual: final_actual
-        }
+    %{
+      type: "query",
+      field: field,
+      expected: Map.get(condition, "value"),
+      actual: Map.get(request.query_params, field)
+    }
+  end
 
-      "host" ->
-        # Support both "pattern" and "value" for backward compatibility
-        expected = Map.get(condition, "value") || Map.get(condition, "pattern")
-        actual = request.host
+  defp dispatch_extract_details("request_body", condition, request) do
+    %{
+      type: "request_body",
+      expected: Map.get(condition, "value"),
+      actual: get_request_body_as_string(request)
+    }
+  end
 
-        %{
-          type: "host",
-          expected: expected,
-          actual: actual
-        }
+  defp dispatch_extract_details("request_body_json", condition, request) do
+    extract_json_body_details(condition, request)
+  end
 
-      "path" ->
-        pattern = Map.get(condition, "pattern")
-        actual = request.path
+  defp dispatch_extract_details("request_body_xml", condition, request) do
+    extract_xml_body_details(condition, request)
+  end
 
-        %{
-          type: "path",
-          expected: pattern,
-          actual: actual
-        }
+  defp dispatch_extract_details("port", condition, request) do
+    %{
+      type: "port",
+      expected: Map.get(condition, "value"),
+      actual: HttpUtils.extract_port_from_request(request)
+    }
+  end
 
-      "header" ->
-        field = Map.get(condition, "field")
-        expected = Map.get(condition, "value")
-        actual = get_header_value(request.headers, field)
+  defp dispatch_extract_details(_, _condition, _request) do
+    %{type: "unknown", expected: nil, actual: nil}
+  end
 
-        %{
-          type: "header",
-          field: field,
-          expected: expected,
-          actual: actual
-        }
+  defp extract_url_details(condition, request) do
+    pattern = Map.get(condition, "pattern")
+    operator = Map.get(condition, "operator", "equals")
+    raw_actual = build_url_from_request(request, operator)
 
-      "query" ->
-        field = Map.get(condition, "field")
-        expected = Map.get(condition, "value")
-        actual = Map.get(request.query_params, field)
+    Logger.debug("[TestMatcher.extract_condition_details] URL condition:")
 
-        %{
-          type: "query",
-          field: field,
-          expected: expected,
-          actual: actual
-        }
+    Logger.debug(
+      "  Raw pattern: #{inspect(pattern)}, Raw actual: #{inspect(raw_actual)}, Operator: #{inspect(operator)}"
+    )
 
-      "request_body" ->
-        expected = Map.get(condition, "value")
-        actual = get_request_body_as_string(request)
+    normalized_actual = normalize_url(raw_actual)
+    normalized_pattern = normalize_url(pattern)
 
-        %{
-          type: "request_body",
-          expected: expected,
-          actual: actual
-        }
+    {final_actual, final_pattern} =
+      if operator == "equals_without_query" do
+        {strip_query_params(normalized_actual), strip_query_params(normalized_pattern)}
+      else
+        {normalized_actual, normalized_pattern}
+      end
 
-      "request_body_json" ->
-        json_path = Map.get(condition, "json_path", "$")
-        expected = Map.get(condition, "expected_value")
-        body = get_request_body_as_string(request)
+    Logger.debug(
+      "  Final pattern: #{inspect(final_pattern)}, Final actual: #{inspect(final_actual)}"
+    )
 
-        actual =
-          case parse_json_body(body) do
-            {:ok, json_data} ->
-              case Warpath.query(json_data, json_path) do
-                {:ok, value} -> value
-                {:error, _} -> nil
-              end
+    %{type: "url", expected: String.trim(final_pattern), actual: final_actual}
+  end
 
-            {:error, _} ->
-              nil
-          end
+  defp extract_json_body_details(condition, request) do
+    json_path = Map.get(condition, "json_path", "$")
+    expected = Map.get(condition, "expected_value")
+    body = get_request_body_as_string(request)
 
-        %{
-          type: "json",
-          path: json_path,
-          expected: expected,
-          actual: serialize_for_display(actual)
-        }
+    actual =
+      with {:ok, json_data} <- parse_json_body(body),
+           {:ok, value} <- Warpath.query(json_data, json_path) do
+        value
+      else
+        _ -> nil
+      end
 
-      "request_body_xml" ->
-        xpath = Map.get(condition, "xpath", "//root")
-        expected = Map.get(condition, "expected_value")
-        body = get_request_body_as_string(request)
+    %{type: "json", path: json_path, expected: expected, actual: serialize_for_display(actual)}
+  end
 
-        actual =
-          case parse_xml_body(body) do
-            {:ok, xml_doc} ->
-              try do
-                xpath_charlist = String.to_charlist(xpath)
-                raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+  defp extract_xml_body_details(condition, request) do
+    xpath = Map.get(condition, "xpath", "//root")
+    expected = Map.get(condition, "expected_value")
+    body = get_request_body_as_string(request)
 
-                if String.starts_with?(expected || "", ["<?xml", "<"]) do
-                  # Serialize for XML comparison
-                  raw_result
-                  |> Enum.map(&serialize_xml_element/1)
-                  |> Enum.reject(&is_nil/1)
-                  |> List.first()
-                else
-                  # Extract text values
-                  raw_result
-                  |> Enum.map(&extract_xml_node_value/1)
-                  |> Enum.reject(&(&1 == nil || &1 == ""))
-                  |> List.first()
-                end
-              rescue
-                _ -> nil
-              end
+    actual = extract_xml_value(body, xpath, expected)
 
-            {:error, _} ->
-              nil
-          end
+    %{type: "xml", path: xpath, expected: expected, actual: actual}
+  end
 
-        %{
-          type: "xml",
-          path: xpath,
-          expected: expected,
-          actual: actual
-        }
-
-      "port" ->
-        expected = Map.get(condition, "value")
-        actual = HttpUtils.extract_port_from_request(request)
-
-        %{
-          type: "port",
-          expected: expected,
-          actual: actual
-        }
-
-      _ ->
-        %{type: "unknown", expected: nil, actual: nil}
+  defp extract_xml_value(body, xpath, expected) do
+    case parse_xml_body(body) do
+      {:ok, xml_doc} -> query_xml_value(xml_doc, xpath, expected)
+      {:error, _} -> nil
     end
+  end
+
+  defp query_xml_value(xml_doc, xpath, expected) do
+    xpath_charlist = String.to_charlist(xpath)
+    raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+
+    if String.starts_with?(expected || "", ["<?xml", "<"]) do
+      raw_result |> Enum.map(&serialize_xml_element/1) |> Enum.reject(&is_nil/1) |> List.first()
+    else
+      raw_result
+      |> Enum.map(&extract_xml_node_value/1)
+      |> Enum.reject(&(&1 == nil || &1 == ""))
+      |> List.first()
+    end
+  rescue
+    _ -> nil
   end
 
   defp build_url_from_request(request, operator) do
@@ -440,70 +407,16 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp evaluate_condition(%{"type" => "url"} = condition, request) do
     operator = Map.get(condition, "operator", "equals")
-    # URL conditions use "pattern", not "value"
     pattern = String.trim(Map.get(condition, "pattern", ""))
+    request_url = build_request_url(request)
 
-    # Build the full URL from request components
-    scheme = request[:scheme] || "http"
-    # Use request[:host] directly to avoid header precedence issues
-    host = request[:host] || HttpUtils.get_host_from_request(request)
-    path = request[:path] || "/"
-    query_string = request[:query_string] || ""
-    port = request[:port]
-
-    Logger.debug("[TestMatcher] URL condition - Building URL from components:")
-    Logger.debug("  scheme: #{inspect(scheme)}")
-    Logger.debug("  host: #{inspect(host)}")
-    Logger.debug("  port: #{inspect(port)}")
-    Logger.debug("  path: #{inspect(path)}")
-    Logger.debug("  query_string: #{inspect(query_string)}")
-
-    # Construct full URL with proper port handling
-    # Include port if it's non-standard (not 80 for http or 443 for https)
-    request_url =
-      cond do
-        port && port != 80 && port != 443 ->
-          "#{scheme}://#{host}:#{port}#{path}"
-
-        port == 443 && scheme == "https" ->
-          "#{scheme}://#{host}#{path}"
-
-        port == 80 && scheme == "http" ->
-          "#{scheme}://#{host}#{path}"
-
-        port ->
-          "#{scheme}://#{host}:#{port}#{path}"
-
-        true ->
-          "#{scheme}://#{host}#{path}"
-      end
-
-    request_url = if query_string != "", do: "#{request_url}?#{query_string}", else: request_url
-
-    # Normalize both URLs to handle default port differences
-    # This ensures patterns with/without :443/:80 match correctly
     normalized_request = normalize_url(request_url)
     normalized_pattern = normalize_url(pattern)
 
-    # For equals_without_query, strip query params from both URLs
     {final_request, final_pattern} =
-      if operator == "equals_without_query" do
-        {strip_query_params(normalized_request), strip_query_params(normalized_pattern)}
-      else
-        {normalized_request, normalized_pattern}
-      end
+      apply_url_operator_normalization(operator, normalized_request, normalized_pattern)
 
-    Logger.debug("[TestMatcher] URL condition evaluation:")
-    Logger.debug("  Pattern: '#{pattern}'")
-    Logger.debug("  Normalized pattern: '#{normalized_pattern}'")
-    Logger.debug("  Request URL: '#{request_url}'")
-    Logger.debug("  Normalized request: '#{normalized_request}'")
-    Logger.debug("  Operator: #{operator}")
-
-    # Match using normalized URLs for consistent behavior
     match_result = match_pattern?(final_request, final_pattern, operator)
-
-    Logger.debug("  Match result: #{match_result}")
 
     if match_result do
       {:match, %{url: %{pattern: pattern, actual: request_url, operator: operator}}}
@@ -754,40 +667,57 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     :no_match
   end
 
+  defp build_request_url(request) do
+    scheme = request[:scheme] || "http"
+    host = request[:host] || HttpUtils.get_host_from_request(request)
+    path = request[:path] || "/"
+    query_string = request[:query_string] || ""
+    port = request[:port]
+
+    base_url = build_url_with_port(scheme, host, port, path)
+    if query_string != "", do: "#{base_url}?#{query_string}", else: base_url
+  end
+
+  defp build_url_with_port(scheme, host, port, path) when port in [nil, 80] and scheme == "http",
+    do: "#{scheme}://#{host}#{path}"
+
+  defp build_url_with_port(scheme, host, port, path)
+       when port in [nil, 443] and scheme == "https", do: "#{scheme}://#{host}#{path}"
+
+  defp build_url_with_port(scheme, host, nil, path), do: "#{scheme}://#{host}#{path}"
+  defp build_url_with_port(scheme, host, port, path), do: "#{scheme}://#{host}:#{port}#{path}"
+
+  defp apply_url_operator_normalization("equals_without_query", request, pattern) do
+    {strip_query_params(request), strip_query_params(pattern)}
+  end
+
+  defp apply_url_operator_normalization(_operator, request, pattern), do: {request, pattern}
+
   defp normalize_url(url) when is_binary(url) do
-    # Parse the URL and normalize it
     case URI.parse(url) do
-      %URI{scheme: "https", host: host, port: 443, path: path, query: query} ->
-        # Remove default HTTPS port
-        normalized_path = path || "/"
-        base = "https://#{host}#{normalized_path}"
-        if query, do: "#{base}?#{query}", else: base
-
-      %URI{scheme: "http", host: host, port: 80, path: path, query: query} ->
-        # Remove default HTTP port
-        normalized_path = path || "/"
-        base = "http://#{host}#{normalized_path}"
-        if query, do: "#{base}?#{query}", else: base
-
-      %URI{scheme: scheme, host: host, port: port, path: path, query: query} when port != nil ->
-        # Keep non-default ports
-        normalized_path = path || "/"
-        base = "#{scheme}://#{host}:#{port}#{normalized_path}"
-        if query, do: "#{base}?#{query}", else: base
-
-      %URI{scheme: scheme, host: host, path: path, query: query} ->
-        # No port specified
-        normalized_path = path || "/"
-        base = "#{scheme}://#{host}#{normalized_path}"
-        if query, do: "#{base}?#{query}", else: base
-
-      _ ->
-        # Fallback to original URL if parsing fails
-        url
+      %URI{host: nil} -> url
+      uri -> build_normalized_url(uri)
     end
   end
 
   defp normalize_url(url), do: url
+
+  defp build_normalized_url(%URI{
+         scheme: scheme,
+         host: host,
+         port: port,
+         path: path,
+         query: query
+       }) do
+    normalized_path = path || "/"
+    base = build_url_base(scheme, host, port)
+    if query, do: "#{base}#{normalized_path}?#{query}", else: "#{base}#{normalized_path}"
+  end
+
+  defp build_url_base("https", host, 443), do: "https://#{host}"
+  defp build_url_base("http", host, 80), do: "http://#{host}"
+  defp build_url_base(scheme, host, nil), do: "#{scheme}://#{host}"
+  defp build_url_base(scheme, host, port), do: "#{scheme}://#{host}:#{port}"
 
   defp strip_query_params(url) when is_binary(url) do
     # Remove query string from URL
@@ -1049,40 +979,31 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
-  defp match_json_value?(actual, expected) do
-    cond do
-      # Exact match
-      actual == expected ->
-        true
+  defp match_json_value?(actual, expected) when actual == expected, do: true
 
-      # JSON structure comparison - if expected is a JSON string and actual is a structure
-      (is_map(actual) || is_list(actual)) && is_binary(expected) &&
-          String.starts_with?(expected, ["{", "["]) ->
-        # Parse expected JSON string and compare structures
-        case Jason.decode(expected) do
-          {:ok, expected_structure} ->
-            actual == expected_structure
+  defp match_json_value?(actual, expected)
+       when (is_map(actual) or is_list(actual)) and is_binary(expected) do
+    if String.starts_with?(expected, ["{", "["]) do
+      match_json_structure(actual, expected)
+    else
+      serialize_json_value(actual) == expected
+    end
+  end
 
-          {:error, _} ->
-            # If parsing fails, fall back to string comparison
-            serialize_json_value(actual) == expected
-        end
+  defp match_json_value?(actual, expected) when is_binary(actual) and is_binary(expected) do
+    String.downcase(actual) == String.downcase(expected)
+  end
 
-      # If actual is a structure but expected isn't JSON, serialize actual for comparison
-      (is_map(actual) || is_list(actual)) && is_binary(expected) ->
-        serialize_json_value(actual) == expected
+  defp match_json_value?(actual, expected) when is_number(actual) or is_number(expected) do
+    to_string(actual) == to_string(expected)
+  end
 
-      # String comparison (case-insensitive if both strings)
-      is_binary(actual) && is_binary(expected) ->
-        String.downcase(actual) == String.downcase(expected)
+  defp match_json_value?(actual, expected), do: actual == expected
 
-      # Numeric comparison (convert to string for comparison)
-      is_number(actual) || is_number(expected) ->
-        to_string(actual) == to_string(expected)
-
-      # Default to strict equality
-      true ->
-        actual == expected
+  defp match_json_structure(actual, expected) do
+    case Jason.decode(expected) do
+      {:ok, expected_structure} -> actual == expected_structure
+      {:error, _} -> serialize_json_value(actual) == expected
     end
   end
 

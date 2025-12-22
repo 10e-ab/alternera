@@ -33,69 +33,54 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       iex> ReactiveProxy.Proxy.CertificateError.classify_ssl_error(:timeout)
       {:handshake_timeout, "SSL handshake timed out"}
   """
-  def classify_ssl_error(error_reason) do
-    case error_reason do
-      # TLS Alert errors (from client)
-      {:tls_alert, {:unknown_ca, _}} ->
-        {:alert_unknown_ca, "Client does not trust the proxy's CA certificate"}
+  def classify_ssl_error(error_reason), do: do_classify_ssl_error(error_reason)
 
-      {:tls_alert, {:bad_certificate, _}} ->
-        {:alert_bad_certificate, "Client rejected the proxy's certificate"}
+  # TLS Alert errors (from client)
+  defp do_classify_ssl_error({:tls_alert, {:unknown_ca, _}}),
+    do: {:alert_unknown_ca, "Client does not trust the proxy's CA certificate"}
 
-      {:tls_alert, {:certificate_expired, _}} ->
-        {:alert_certificate_expired, "The proxy's certificate has expired"}
+  defp do_classify_ssl_error({:tls_alert, {:bad_certificate, _}}),
+    do: {:alert_bad_certificate, "Client rejected the proxy's certificate"}
 
-      {:tls_alert, {:protocol_version, _}} ->
-        {:protocol_version, "SSL/TLS protocol version mismatch"}
+  defp do_classify_ssl_error({:tls_alert, {:certificate_expired, _}}),
+    do: {:alert_certificate_expired, "The proxy's certificate has expired"}
 
-      {:tls_alert, {:handshake_failure, _}} ->
-        {:cipher_mismatch, "SSL handshake failure - possibly cipher mismatch"}
+  defp do_classify_ssl_error({:tls_alert, {:protocol_version, _}}),
+    do: {:protocol_version, "SSL/TLS protocol version mismatch"}
 
-      {:tls_alert, {:insufficient_security, _}} ->
-        {:cipher_mismatch, "Client requires stronger security than proxy offers"}
+  defp do_classify_ssl_error({:tls_alert, {:handshake_failure, _}}),
+    do: {:cipher_mismatch, "SSL handshake failure - possibly cipher mismatch"}
 
-      {:tls_alert, alert_tuple} when is_tuple(alert_tuple) ->
-        alert_name = elem(alert_tuple, 0)
-        {:unknown, "TLS alert received: #{inspect(alert_name)}"}
+  defp do_classify_ssl_error({:tls_alert, {:insufficient_security, _}}),
+    do: {:cipher_mismatch, "Client requires stronger security than proxy offers"}
 
-      # Timeout errors
-      :timeout ->
-        {:handshake_timeout, "SSL handshake timed out"}
+  defp do_classify_ssl_error({:tls_alert, alert_tuple}) when is_tuple(alert_tuple),
+    do: {:unknown, "TLS alert received: #{inspect(elem(alert_tuple, 0))}"}
 
-      {:timeout, _} ->
-        {:handshake_timeout, "SSL handshake timed out"}
+  # Timeout errors
+  defp do_classify_ssl_error(:timeout), do: {:handshake_timeout, "SSL handshake timed out"}
+  defp do_classify_ssl_error({:timeout, _}), do: {:handshake_timeout, "SSL handshake timed out"}
 
-      # Protocol errors
-      :protocol_version ->
-        {:protocol_version, "SSL/TLS protocol version not supported"}
+  # Protocol errors
+  defp do_classify_ssl_error(:protocol_version),
+    do: {:protocol_version, "SSL/TLS protocol version not supported"}
 
-      {:protocol_version, _} ->
-        {:protocol_version, "SSL/TLS protocol version mismatch"}
+  defp do_classify_ssl_error({:protocol_version, _}),
+    do: {:protocol_version, "SSL/TLS protocol version mismatch"}
 
-      # Connection errors
-      :closed ->
-        {:unknown, "Connection closed during SSL handshake"}
+  # Connection errors
+  defp do_classify_ssl_error(:closed), do: {:unknown, "Connection closed during SSL handshake"}
 
-      {:error, :closed} ->
-        {:unknown, "Connection closed during SSL handshake"}
+  defp do_classify_ssl_error({:error, :closed}),
+    do: {:unknown, "Connection closed during SSL handshake"}
 
-      :econnreset ->
-        {:unknown, "Connection reset during SSL handshake"}
+  defp do_classify_ssl_error(:econnreset), do: {:unknown, "Connection reset during SSL handshake"}
 
-      :econnrefused ->
-        {:unknown, "Connection refused during SSL handshake"}
+  defp do_classify_ssl_error(:econnrefused),
+    do: {:unknown, "Connection refused during SSL handshake"}
 
-      # Generic catch-all
-      error when is_atom(error) ->
-        {:unknown, "SSL handshake failed: #{inspect(error)}"}
-
-      error when is_tuple(error) ->
-        {:unknown, "SSL handshake failed: #{inspect(error)}"}
-
-      error ->
-        {:unknown, "SSL handshake failed: #{inspect(error)}"}
-    end
-  end
+  # Generic catch-all
+  defp do_classify_ssl_error(error), do: {:unknown, "SSL handshake failed: #{inspect(error)}"}
 
   postgres do
     table "certificate_errors"

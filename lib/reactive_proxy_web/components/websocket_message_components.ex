@@ -671,51 +671,44 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp get_payload_info(message, key \\ nil) do
-    # Get full payload from proper storage fields
-    payload =
-      cond do
-        message.payload_text -> message.payload_text
-        message.payload_binary -> message.payload_binary
-        true -> message.payload_preview
-      end
-
-    info =
-      cond do
-        is_nil(payload) or payload == "" ->
-          %{is_json: false, is_prettified: false, has_nested: false, raw_payload: payload}
-
-        String.printable?(payload) ->
-          is_json =
-            case Jason.decode(payload) do
-              {:ok, _} -> true
-              {:error, _} -> false
-            end
-
-          has_nested =
-            if is_json do
-              case Jason.decode(payload) do
-                {:ok, json} -> JsonFormatter.has_nested_json?(json)
-                _ -> false
-              end
-            else
-              false
-            end
-
-          # Prettify by default if it's JSON
-          is_prettified = is_json
-
-          %{
-            is_json: is_json,
-            is_prettified: is_prettified,
-            has_nested: has_nested,
-            raw_payload: payload
-          }
-
-        true ->
-          %{is_json: false, is_prettified: false, has_nested: false, raw_payload: payload}
-      end
-
+    payload = get_message_payload(message)
+    info = analyze_payload(payload)
     if key, do: Map.get(info, key), else: info
+  end
+
+  defp get_message_payload(message) do
+    message.payload_text || message.payload_binary || message.payload_preview
+  end
+
+  defp analyze_payload(nil), do: build_payload_info(nil, false, false)
+  defp analyze_payload(""), do: build_payload_info("", false, false)
+
+  defp analyze_payload(payload) do
+    if String.printable?(payload) do
+      analyze_printable_payload(payload)
+    else
+      build_payload_info(payload, false, false)
+    end
+  end
+
+  defp analyze_printable_payload(payload) do
+    case Jason.decode(payload) do
+      {:ok, json} ->
+        has_nested = JsonFormatter.has_nested_json?(json)
+        build_payload_info(payload, true, has_nested)
+
+      {:error, _} ->
+        build_payload_info(payload, false, false)
+    end
+  end
+
+  defp build_payload_info(payload, is_json, has_nested) do
+    %{
+      is_json: is_json,
+      is_prettified: is_json,
+      has_nested: has_nested,
+      raw_payload: payload
+    }
   end
 
   defp format_query_params_for_copy(params) when is_map(params) do
