@@ -533,291 +533,43 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end)
 
     socket =
-      if filters_changed do
-        # Validate size filters
-        filter_errors = validate_size_filters(filters)
-
-        # Calculate date range for queries
-        {from_date, to_date} =
-          calculate_date_range(
-            socket.assigns.recorded_time_range,
-            socket.assigns.date_from,
-            socket.assigns.date_to,
-            socket.assigns.timezone
-          )
-
-        # Get total count
-        total_count =
-          count_http_exchanges_with_date_range(
-            from_date,
-            to_date,
-            socket.assigns.current_user
-          )
-
-        # Load first page with pagination
-        exchanges =
-          load_http_exchanges_with_date_range(
-            from_date,
-            to_date,
-            filters,
-            socket.assigns.current_user,
-            page: 1,
-            per_page: socket.assigns.recorded_per_page
-          )
-
-        filtered_exchanges = apply_filters(exchanges, filters)
-        active_count = count_active_filters(filters)
-
-        # Build current_uri from params for navbar link preservation
-        current_uri = build_current_uri(url_params)
-
-        socket
-        |> assign(:filters, filters)
-        |> assign(:filter_form, to_form(filters))
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:return_to, current_uri)
-        |> assign(:expanded_rows, MapSet.new())
-        |> assign(:recorded_page, 1)
-        |> assign(:recorded_total_count, total_count)
-        |> stream(:http_exchanges, filtered_exchanges, reset: true)
-        |> assign(:displayed_count, length(filtered_exchanges))
-        |> assign(:total_count, total_count)
-        |> assign(:active_filter_count, active_count)
-        |> assign(:filter_errors, filter_errors)
-      else
-        socket
-      end
+      apply_http_filters_update(socket, filters_changed, filters, url_params)
 
     socket =
-      if tab_changed do
-        # Update active tab, url_params, current_uri, and load data for the tab
-        current_uri = build_current_uri(url_params)
+      apply_tab_change(socket, tab_changed, new_tab, url_params)
 
-        # Update StreamBuffer active streams based on new tab (T030)
-        active_streams = streams_for_tab(new_tab, socket)
-        ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
-
-        socket
-        |> assign(:active_tab, new_tab)
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:return_to, current_uri)
-        |> load_tab_data(new_tab)
-      else
-        socket
-      end
+    time_range_opts = %{
+      new_time_range: new_time_range,
+      new_date_from: new_date_from,
+      new_date_to: new_date_to,
+      url_params: url_params
+    }
 
     socket =
-      if time_range_changed or date_range_changed do
-        # Update all time_range related assigns
-        time_range_str_for_ws =
-          if new_time_range == :custom, do: "custom", else: to_string(new_time_range)
-
-        updated_ws_message_filters =
-          Map.put(socket.assigns.ws_message_filters, "time_range", time_range_str_for_ws)
-
-        current_uri = build_current_uri(url_params)
-
-        # Calculate date range for queries
-        {from_date, to_date} =
-          calculate_date_range(
-            new_time_range,
-            new_date_from,
-            new_date_to,
-            socket.assigns.timezone
-          )
-
-        # Get total count for HTTP exchanges with new time range
-        total_count =
-          count_http_exchanges_with_date_range(from_date, to_date, socket.assigns.current_user)
-
-        # Load first page of data with new time range
-        exchanges =
-          load_http_exchanges_with_date_range(
-            from_date,
-            to_date,
-            socket.assigns.filters,
-            socket.assigns.current_user,
-            page: 1,
-            per_page: socket.assigns.recorded_per_page
-          )
-
-        filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
-
-        # Calculate minutes for error queries (errors still use minutes-based queries)
-        error_time_range_minutes =
-          if new_time_range == :custom do
-            {from_date, to_date} =
-              calculate_date_range(
-                :custom,
-                new_date_from,
-                new_date_to,
-                socket.assigns[:timezone] || "UTC"
-              )
-
-            if from_date && to_date do
-              DateTime.diff(to_date, from_date, :minute)
-            else
-              10_080
-            end
-          else
-            new_time_range
-          end
-
-        error_total_count =
-          count_error_exchanges(
-            error_time_range_minutes,
-            socket.assigns.error_filters,
-            socket.assigns.current_user
-          )
-
-        # Load first page of error data with new time range
-        errors =
-          load_error_exchanges(
-            error_time_range_minutes,
-            socket.assigns.error_filters,
-            socket.assigns.current_user,
-            page: 1,
-            per_page: socket.assigns.errors_per_page
-          )
-
-        socket =
-          socket
-          |> assign(:time_range, new_time_range)
-          |> assign(:recorded_time_range, new_time_range)
-          |> assign(:date_from, new_date_from)
-          |> assign(:date_to, new_date_to)
-          |> assign(:rules_time_range, new_time_range)
-          |> assign(:ws_time_range, new_time_range)
-          |> assign(:errors_time_range, new_time_range)
-          |> assign(:ws_message_filters, updated_ws_message_filters)
-          |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
-          |> assign(:url_params, url_params)
-          |> assign(:current_uri, current_uri)
-          |> assign(:return_to, current_uri)
-          |> assign(:recorded_page, 1)
-          |> assign(:recorded_total_count, total_count)
-          |> stream(:http_exchanges, filtered_exchanges, reset: true)
-          |> assign(:displayed_count, length(filtered_exchanges))
-          |> assign(:total_count, total_count)
-          |> assign(:errors_page, 1)
-          |> assign(:errors_total_count, error_total_count)
-          |> stream(:error_exchanges, errors, reset: true)
-          |> assign(:errors_displayed_count, length(errors))
-
-        # Reload data for other tabs based on active tab
-        socket =
-          case socket.assigns.active_tab do
-            "passthrough" ->
-              # Reload passthrough stats and hosts
-              if socket.assigns.current_tenant_id do
-                time_range_minutes =
-                  if new_time_range == :custom do
-                    if from_date && to_date do
-                      DateTime.diff(to_date, from_date, :minute)
-                    else
-                      5
-                    end
-                  else
-                    new_time_range
-                  end
-
-                stats =
-                  PassthroughStatsCollector.get_stats_for_time_range(
-                    socket.assigns.current_tenant_id,
-                    time_range_minutes
-                  )
-
-                send(self(), :load_hosts_data)
-
-                socket
-                |> assign(:passthrough_stats, stats)
-                |> assign(:hosts_loading, true)
-              else
-                socket
-              end
-
-            "applied_rules" ->
-              # Reload rule executions
-              if socket.assigns.current_tenant_id do
-                load_rule_executions(socket)
-              else
-                socket
-              end
-
-            "websocket" ->
-              # Reload WebSocket sessions
-              if socket.assigns.current_tenant_id do
-                load_websocket_data(socket)
-              else
-                socket
-              end
-
-            "websocket_messages" ->
-              # Reload WebSocket messages
-              if socket.assigns.current_tenant_id do
-                load_websocket_messages(
-                  socket,
-                  socket.assigns.ws_message_filters,
-                  socket.assigns.current_user
-                )
-              else
-                socket
-              end
-
-            _ ->
-              socket
-          end
-
-        socket
-      else
-        socket
-      end
+      apply_time_range_update(
+        socket,
+        time_range_changed or date_range_changed,
+        time_range_opts
+      )
 
     socket =
-      if pause_changed do
-        # Update pause state and notify StreamBuffer
-        active_streams = streams_for_tab(socket.assigns.active_tab, socket)
-
-        Enum.each(active_streams, fn stream_type ->
-          ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
-        end)
-
-        socket
-        |> assign(:paused, new_paused)
-        |> assign(:manually_paused, new_paused)
-      else
-        socket
-      end
+      maybe_handle_pause_changed(socket, pause_changed, new_paused)
 
     socket =
-      if stats_collapsed_changed do
-        # Update collapsed stats state and current_uri
-        current_uri = build_current_uri(url_params)
-
-        socket
-        |> assign(:stats_collapsed, new_stats_collapsed)
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:return_to, current_uri)
-      else
-        socket
-      end
+      maybe_handle_stats_collapsed_changed(
+        socket,
+        stats_collapsed_changed,
+        new_stats_collapsed,
+        url_params
+      )
 
     socket =
-      if filters_collapsed_changed do
-        # Update collapsed filters state and current_uri
-        current_uri = build_current_uri(url_params)
-
-        socket
-        |> assign(:filters_collapsed, new_filters_collapsed)
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:return_to, current_uri)
-      else
-        socket
-      end
+      maybe_handle_filters_collapsed_changed(
+        socket,
+        filters_collapsed_changed,
+        new_filters_collapsed,
+        url_params
+      )
 
     # Check for error filter parameter changes
     error_filters = %{
@@ -827,70 +579,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     }
 
     error_filters_changed = error_filters != socket.assigns.error_filters
-
-    socket =
-      if error_filters_changed do
-        # Update error filters and reload error data
-        url_params =
-          url_params
-          |> Map.merge(error_filters_to_url_params(error_filters))
-
-        current_uri = build_current_uri(url_params)
-
-        # Count active filters
-        active_count = count_active_error_filters(error_filters)
-
-        # Calculate time_range_minutes for custom date ranges
-        time_range_minutes =
-          if socket.assigns.errors_time_range == :custom do
-            {from_date, to_date} =
-              calculate_date_range(
-                :custom,
-                socket.assigns[:date_from],
-                socket.assigns[:date_to],
-                socket.assigns[:timezone] || "UTC"
-              )
-
-            if from_date && to_date do
-              DateTime.diff(to_date, from_date, :minute)
-            else
-              5
-            end
-          else
-            socket.assigns.errors_time_range
-          end
-
-        # Get total count with filters
-        total_count =
-          count_error_exchanges(
-            time_range_minutes,
-            error_filters,
-            socket.assigns.current_user
-          )
-
-        # Load first page with filters
-        errors =
-          load_error_exchanges(
-            time_range_minutes,
-            error_filters,
-            socket.assigns.current_user,
-            page: 1,
-            per_page: socket.assigns.errors_per_page
-          )
-
-        socket
-        |> assign(:error_filters, error_filters)
-        |> assign(:error_filter_form, to_form(error_filters))
-        |> assign(:errors_active_filter_count, active_count)
-        |> assign(:errors_page, 1)
-        |> assign(:errors_total_count, total_count)
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> stream(:error_exchanges, errors, reset: true)
-        |> assign(:errors_displayed_count, length(errors))
-      else
-        socket
-      end
+    socket = apply_error_filters_update(socket, error_filters_changed, error_filters, url_params)
 
     # Check for applied rules filter parameter changes
     rules_filters = %{
@@ -902,93 +591,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     }
 
     rules_filters_changed = rules_filters != socket.assigns.rules_filters
-
-    socket =
-      if rules_filters_changed do
-        # Calculate active filter count
-        active_count = count_active_rules_filters(rules_filters)
-
-        # Update URL params (shared across tabs)
-        url_params =
-          url_params
-          |> Map.put("rule_name", rules_filters["rule_name"])
-          |> Map.put("host", rules_filters["host"])
-          |> Map.put("method", rules_filters["method"])
-          |> Map.put("status", rules_filters["status"])
-          |> Map.put("path", rules_filters["path"])
-
-        current_uri = build_current_uri(url_params)
-
-        socket
-        |> assign(:rules_filters, rules_filters)
-        |> assign(:filter_form, to_form(rules_filters))
-        |> assign(:rules_active_filter_count, active_count)
-        |> assign(:rules_page, 1)
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> then(fn socket ->
-          # Only load data if we're on the applied_rules tab
-          if socket.assigns.active_tab == "applied_rules" do
-            load_rule_executions(socket)
-          else
-            socket
-          end
-        end)
-      else
-        socket
-      end
+    socket = apply_rules_filters_update(socket, rules_filters_changed, rules_filters)
 
     # Check for passthrough filter parameter changes
-    passthrough_host_filter = Map.get(params, "host", "")
-    passthrough_protocol_filter = Map.get(params, "protocol", "")
-
-    # Get current filters from hosts_data
-    current_hosts_data = socket.assigns.hosts_data || %{}
-    current_host_filter = Map.get(current_hosts_data, :host_filter, "")
-    current_protocol_filter = Map.get(current_hosts_data, :protocol_filter, "")
-
-    passthrough_filters_changed =
-      passthrough_host_filter != current_host_filter ||
-        passthrough_protocol_filter != current_protocol_filter
-
-    socket =
-      if passthrough_filters_changed do
-        # Update hosts_data with new filter values, preserving structure
-        updated_hosts_data =
-          merge_hosts_data_filters(
-            current_hosts_data,
-            passthrough_host_filter,
-            passthrough_protocol_filter
-          )
-
-        # Update URL params
-        url_params =
-          url_params
-          |> Map.put("host", passthrough_host_filter)
-          |> Map.put("protocol", passthrough_protocol_filter)
-
-        current_uri = build_current_uri(url_params)
-
-        socket
-        |> assign(:hosts_data, updated_hosts_data)
-        |> assign(:hosts_page, 1)
-        |> assign(:hosts_loading, true)
-        |> assign(:url_params, url_params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:passthrough_hosts_map, %{})
-        |> stream(:passthrough_hosts, [], reset: true)
-        |> then(fn socket ->
-          # Only load data if we're on the passthrough tab
-          if socket.assigns.active_tab == "passthrough" do
-            send(self(), :load_hosts_data)
-            socket
-          else
-            socket
-          end
-        end)
-      else
-        socket
-      end
+    socket = apply_passthrough_filters_update(socket, params)
 
     {:noreply, socket}
   end
@@ -1091,203 +697,39 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:new_request, request_or_id}, socket) do
-    # Update message counter for rate calculation
-    socket =
-      socket
-      |> update(:message_count, &(&1 + 1))
+    socket = update(socket, :message_count, &(&1 + 1))
+    emit_request_received_telemetry(socket)
 
-    # Emit telemetry for request received
-    :telemetry.execute(
-      @telemetry_prefix ++ [:request_received],
-      %{count: 1},
-      %{paused: socket.assigns.paused, displayed_count: socket.assigns.displayed_count}
-    )
+    cond do
+      socket.assigns.paused ->
+        {:noreply, handle_paused_request(socket)}
 
-    # Handle individual request - much simpler than batch processing
-    if socket.assigns.paused do
-      # When paused, completely ignore messages to prevent process overload
-      socket = update(socket, :dropped_messages, &(&1 + 1))
-
-      # Emit telemetry for dropped message
-      :telemetry.execute(
-        @telemetry_prefix ++ [:message_dropped],
-        %{count: 1},
-        %{reason: :paused}
-      )
-
-      {:noreply, socket}
-    else
-      # Only process if we're on the recorded traffic tab
-      if socket.assigns.active_tab != "recorded" do
-        # Not on recorded tab, ignore the message
+      socket.assigns.active_tab != "recorded" ->
         {:noreply, socket}
-      else
-        # On recorded tab - check if we're on page 1
-        if socket.assigns.recorded_page != 1 do
-          # Not on page 1, just track the count
-          socket = update(socket, :new_messages_count, &(&1 + 1))
-          {:noreply, socket}
-        else
-          # Process if not paused - let Phoenix streams handle size limits
-          # Check if we received just an ID or a full request
-          request =
-            case request_or_id do
-              %{id: _id, method: _} ->
-                # Full request object, use as-is
-                request_or_id
 
-              %{id: id} ->
-                # Just ID, fetch minimal fields for table display
-                # Old format - try to get from HttpExchange
-                tenant_id =
-                  socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
+      socket.assigns.recorded_page != 1 ->
+        {:noreply, update(socket, :new_messages_count, &(&1 + 1))}
 
-                actor = socket.assigns[:current_user] || :system
-
-                opts = [
-                  actor: actor,
-                  authorize?: socket.assigns[:current_user] != nil
-                ]
-
-                opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
-
-                case Ash.get(HttpExchange, id, opts) do
-                  {:ok, req} -> req
-                  _ -> nil
-                end
-
-              _ ->
-                nil
-            end
-
-          if request do
-            # Create a minimal exchange object with request data only
-            # This will be replaced when the full exchange arrives
-            new_exchange = %{
-              id: request.id,
-              method: request.method,
-              url: request.url,
-              requested_at: request.requested_at,
-              client_ip: request.client_ip,
-              # Mark that we only have request data (no response yet)
-              status_code: nil,
-              # Include rules_applied field from request or default to false
-              rules_applied: Map.get(request, :rules_applied, false),
-              applied_rule_ids: Map.get(request, :applied_rule_ids, []),
-              # Include headers, query_params, and tenant_id for filtering support
-              request_headers: Map.get(request, :request_headers),
-              query_params: Map.get(request, :query_params),
-              tenant_id: Map.get(request, :tenant_id),
-              # Default to collapsed
-              expanded: false
-            }
-
-            # Calculate date range for filtering
-            date_range =
-              calculate_date_range(
-                socket.assigns.recorded_time_range,
-                socket.assigns.date_from,
-                socket.assigns.date_to,
-                socket.assigns.timezone
-              )
-
-            passes_filter = passes_all_filters(new_exchange, socket.assigns.filters, date_range)
-
-            require Logger
-
-            if socket.assigns.filters["methods"] && socket.assigns.filters["methods"] != [] do
-              Logger.debug(
-                "Broadcast filter check: method=#{new_exchange.method}, filters=#{inspect(socket.assigns.filters["methods"])}, passes=#{passes_filter}"
-              )
-            end
-
-            if passes_filter do
-              socket =
-                socket
-                |> stream_insert(:http_exchanges, new_exchange,
-                  at: 0,
-                  limit: @page_size
-                )
-                |> update(:displayed_count, &min(&1 + 1, @page_size))
-                |> update(:total_count, &(&1 + 1))
-                |> assign(:last_request_id, request.id)
-
-              {:noreply, socket}
-            else
-              socket =
-                socket
-                |> update(:total_count, &(&1 + 1))
-                |> assign(:last_request_id, request.id)
-
-              {:noreply, socket}
-            end
-          else
-            # Request couldn't be fetched or was nil
-            {:noreply, socket}
-          end
-        end
-      end
+      true ->
+        {:noreply, process_new_request(socket, request_or_id)}
     end
   end
 
-  # Handler for new requests (pending - no response yet)
-
-  # Handler for the new combined exchange message from HttpExchangeRecorder
   def handle_info({:new_exchange, temp_request_id, exchange}, socket) do
-    # Update message counter
     socket = update(socket, :message_count, &(&1 + 1))
 
-    if socket.assigns.paused do
-      {:noreply, socket}
-    else
-      # Only process if we're on the recorded traffic tab
-      if socket.assigns.active_tab != "recorded" do
-        # Not on recorded tab, ignore the message
+    cond do
+      socket.assigns.paused ->
         {:noreply, socket}
-      else
-        # On recorded tab - check if we're on page 1
-        if socket.assigns.recorded_page != 1 do
-          # Not on page 1, just track the count
-          socket = update(socket, :new_messages_count, &(&1 + 1))
-          {:noreply, socket}
-        else
-          # Pass the exchange directly without conversion
-          # Just add the expanded state
-          updated_exchange =
-            exchange
-            |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
 
-          # Calculate date range for filtering
-          date_range =
-            calculate_date_range(
-              socket.assigns.recorded_time_range,
-              socket.assigns.date_from,
-              socket.assigns.date_to,
-              socket.assigns.timezone
-            )
+      socket.assigns.active_tab != "recorded" ->
+        {:noreply, socket}
 
-          if passes_all_filters(updated_exchange, socket.assigns.filters, date_range) do
-            # First, remove the temporary request if it exists
-            socket =
-              socket
-              |> stream_delete(:http_exchanges, %{id: temp_request_id})
-              |> stream_insert(:http_exchanges, updated_exchange,
-                at: 0,
-                limit: @page_size
-              )
+      socket.assigns.recorded_page != 1 ->
+        {:noreply, update(socket, :new_messages_count, &(&1 + 1))}
 
-            {:noreply, socket}
-          else
-            # Remove the temporary request since the complete exchange doesn't pass filters
-            socket =
-              socket
-              |> stream_delete(:http_exchanges, %{id: temp_request_id})
-              |> update(:displayed_count, &max(0, &1 - 1))
-
-            {:noreply, socket}
-          end
-        end
-      end
+      true ->
+        {:noreply, process_new_exchange(socket, temp_request_id, exchange)}
     end
   end
 
@@ -1300,23 +742,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       else
         # Calculate time_range_minutes from custom dates if applicable
         time_range_minutes =
-          if socket.assigns.time_range == :custom do
-            {from_date, to_date} =
-              calculate_date_range(
-                :custom,
-                socket.assigns[:date_from],
-                socket.assigns[:date_to],
-                socket.assigns[:timezone] || "UTC"
-              )
-
-            if from_date && to_date do
-              DateTime.diff(to_date, from_date, :minute)
-            else
-              5
-            end
-          else
-            socket.assigns.time_range
-          end
+          get_time_range_minutes(
+            socket.assigns.time_range,
+            socket.assigns[:date_from],
+            socket.assigns[:date_to],
+            socket.assigns[:timezone]
+          )
 
         # Fetch stats for the selected time range (not just current minute)
         stats =
@@ -1338,116 +769,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
          %{host: host, stats_type: type, metrics: metrics, timestamp: timestamp}},
         socket
       ) do
-    # Stream individual host updates if we're on the passthrough tab
-    if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
-      # Only stream on page 1, otherwise just count
-      if socket.assigns.hosts_page != 1 do
-        socket = update(socket, :new_hosts_count, &(&1 + 1))
+    cond do
+      not should_handle_passthrough_update?(socket) ->
         {:noreply, socket}
-      else
-        # Create or update the host entry in the stream
-        # Use consistent ID without type to merge all types for the same host
-        host_id = "host-#{host}"
 
-        # Get existing entry from stream if it exists
-        existing =
-          case socket.assigns[:passthrough_hosts_map] do
-            nil -> nil
-            map -> Map.get(map, host_id)
-          end
+      socket.assigns.hosts_page != 1 ->
+        {:noreply, update(socket, :new_hosts_count, &(&1 + 1))}
 
-        # Merge with existing data or create new entry
-        host_entry =
-          if existing do
-            # Merge the new data with existing
-            connection_count =
-              if type in [:https_passthrough, :https_fallback] do
-                Map.get(existing, :connection_count, 0) + Map.get(metrics, :connection_count, 0)
-              else
-                Map.get(existing, :connection_count, 0)
-              end
-
-            request_count =
-              if type == :http_passthrough do
-                Map.get(existing, :request_count, 0) + Map.get(metrics, :request_count, 0)
-              else
-                Map.get(existing, :request_count, 0)
-              end
-
-            %{
-              id: host_id,
-              host: host,
-              types: Enum.uniq([type | Map.get(existing, :types, [])]),
-              count: connection_count + request_count,
-              connection_count: connection_count,
-              request_count: request_count,
-              bytes_sent: Map.get(existing, :bytes_sent, 0) + Map.get(metrics, :bytes_sent, 0),
-              bytes_received:
-                Map.get(existing, :bytes_received, 0) + Map.get(metrics, :bytes_received, 0),
-              last_seen: timestamp,
-              fallback_count:
-                if(type == :https_fallback,
-                  do: Map.get(existing, :fallback_count, 0) + 1,
-                  else: Map.get(existing, :fallback_count, 0)
-                ),
-              # Would need to calculate based on total attempts
-              fallback_rate: 0.0
-            }
-          else
-            # New entry
-            connection_count =
-              if type in [:https_passthrough, :https_fallback],
-                do: Map.get(metrics, :connection_count, 0),
-                else: 0
-
-            request_count =
-              if type == :http_passthrough, do: Map.get(metrics, :request_count, 0), else: 0
-
-            %{
-              id: host_id,
-              host: host,
-              types: [type],
-              count: connection_count + request_count,
-              connection_count: connection_count,
-              request_count: request_count,
-              bytes_sent: Map.get(metrics, :bytes_sent, 0),
-              bytes_received: Map.get(metrics, :bytes_received, 0),
-              last_seen: timestamp,
-              fallback_count: if(type == :https_fallback, do: 1, else: 0),
-              fallback_rate: if(type == :https_fallback, do: 100.0, else: 0.0)
-            }
-          end
-
-        # Update the map for tracking
-        socket =
-          assign(
-            socket,
-            :passthrough_hosts_map,
-            Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
-          )
-
-        # Calculate date range for filtering
-        date_range =
-          calculate_date_range(
-            socket.assigns.time_range,
-            socket.assigns.date_from,
-            socket.assigns.date_to,
-            socket.assigns.timezone
-          )
-
-        # Check if host passes filters before streaming
-        host_filter = Map.get(socket.assigns.hosts_data, :host_filter, "")
-        protocol_filter = Map.get(socket.assigns.hosts_data, :protocol_filter, "")
-
-        if passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter, date_range) do
-          socket = stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
-          {:noreply, socket}
-        else
-          {:noreply, socket}
-        end
-      end
-    else
-      {:noreply, socket}
+      true ->
+        {:noreply,
+         process_passthrough_host_update(socket, %{
+           host: host,
+           type: type,
+           metrics: metrics,
+           timestamp: timestamp
+         })}
     end
   end
 
@@ -1594,44 +930,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:websocket_session_created, session}, socket) do
-    # IMPORTANT: Verify session belongs to current tenant (tenant isolation)
-    session_tenant_id = normalize_tenant_id(session.tenant_id)
-    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+    cond do
+      not should_handle_ws_session?(socket, session) ->
+        {:noreply, socket}
 
-    # Stream WebSocket session updates if we're on the websocket tab
-    if socket.assigns.active_tab == "websocket" and not is_nil(current_tenant_id) and
-         session_tenant_id == current_tenant_id do
-      # Don't update if paused
-      if socket.assigns.paused do
+      socket.assigns.paused ->
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
-      else
-        # Only stream on page 1, otherwise just count
-        if socket.assigns.ws_page != 1 do
-          socket = update(socket, :new_ws_sessions_count, &(&1 + 1))
-          {:noreply, socket}
-        else
-          # Check if session is within current time range
-          time_range_minutes = socket.assigns[:ws_time_range] || 5
-          start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
 
-          if DateTime.compare(session.connected_at, start_time) != :lt do
-            # Check if session passes filters before streaming
-            if ws_session_passes_filters?(session, socket.assigns.ws_session_filters) do
-              socket =
-                socket
-                |> stream_insert(:websocket_sessions, session, at: 0, limit: @page_size)
+      socket.assigns.ws_page != 1 ->
+        {:noreply, update(socket, :new_ws_sessions_count, &(&1 + 1))}
 
-              {:noreply, socket}
-            else
-              {:noreply, socket}
-            end
-          else
-            {:noreply, socket}
-          end
-        end
-      end
-    else
-      {:noreply, socket}
+      true ->
+        {:noreply, stream_ws_session_if_valid(socket, session)}
     end
   end
 
@@ -1670,126 +980,40 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:websocket_message_created, message}, socket) do
-    # Stream WebSocket message updates if we're on the websocket_messages tab
-    if socket.assigns.active_tab == "websocket_messages" and socket.assigns.current_tenant_id do
-      # Don't update if paused
-      if socket.assigns.paused do
+    cond do
+      not should_handle_ws_message?(socket) ->
+        {:noreply, socket}
+
+      socket.assigns.paused ->
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
-      else
-        # Only stream on page 1, otherwise just count
-        if socket.assigns.ws_messages_page != 1 do
-          socket = update(socket, :new_ws_messages_count, &(&1 + 1))
-          {:noreply, socket}
-        else
-          # Check if message matches current filters
-          filters = socket.assigns.ws_message_filters
 
-          # Calculate date range from ws_message_filters time_range
-          ws_time_range = parse_time_range(filters["time_range"], 5)
+      socket.assigns.ws_messages_page != 1 ->
+        {:noreply, update(socket, :new_ws_messages_count, &(&1 + 1))}
 
-          date_range =
-            calculate_date_range(
-              ws_time_range,
-              filters["date_from"] || socket.assigns.date_from,
-              filters["date_to"] || socket.assigns.date_to,
-              socket.assigns.timezone
-            )
+      ws_message_filters_active?(socket) ->
+        {:noreply, socket}
 
-          # Check if we need to filter by date range
-          has_date_filter =
-            case date_range do
-              {from_date, to_date} when not is_nil(from_date) or not is_nil(to_date) -> true
-              _ -> false
-            end
-
-          # Simple check - if filters are active, skip real-time updates
-          # User can refresh to see new messages with filters applied
-          if filters["direction"] == "all" and filters["message_type"] == "all" and
-               (!filters["session_id"] or filters["session_id"] == "") and
-               (!filters["url"] or filters["url"] == "") and
-               (!filters["payload"] or filters["payload"] == "") and
-               !has_date_filter do
-            # IMPORTANT: Load with tenant context to verify message belongs to current tenant
-            # If message belongs to different tenant, Ash.get will fail and we skip it
-            case WebSocketMessage
-                 |> Ash.get(message.id,
-                   tenant: socket.assigns.current_tenant_id,
-                   authorize?: false,
-                   load: [:session]
-                 ) do
-              {:ok, message_with_session} ->
-                # Message belongs to this tenant, display it
-                socket =
-                  socket
-                  |> stream_insert(:ws_messages_stream, message_with_session,
-                    at: 0,
-                    limit: @page_size
-                  )
-
-                {:noreply, socket}
-
-              {:error, _} ->
-                # Message doesn't belong to this tenant or doesn't exist, skip it
-                {:noreply, socket}
-            end
-          else
-            # Filters are active, don't auto-update
-            {:noreply, socket}
-          end
-        end
-      end
-    else
-      {:noreply, socket}
+      true ->
+        {:noreply, stream_ws_message_if_valid(socket, message)}
     end
   end
 
   def handle_info({:certificate_error_created, error}, socket) do
-    # IMPORTANT: Verify error belongs to current tenant (tenant isolation)
-    error_tenant_id = normalize_tenant_id(error.tenant_id)
-    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+    cond do
+      not should_handle_cert_error?(error, socket) ->
+        {:noreply, socket}
 
-    if socket.assigns.active_tab == "ssl_errors" and not is_nil(current_tenant_id) and
-         error_tenant_id == current_tenant_id do
-      if socket.assigns.paused do
+      socket.assigns.paused ->
         {:noreply, update(socket, :pending_updates, &(&1 + 1))}
-      else
-        # Only stream on page 1, otherwise just count
-        if socket.assigns.errors_page != 1 do
-          socket = update(socket, :new_errors_count, &(&1 + 1))
-          {:noreply, socket}
-        else
-          # Calculate date range for filtering
-          date_range =
-            calculate_date_range(
-              socket.assigns.errors_time_range,
-              socket.assigns.date_from,
-              socket.assigns.date_to,
-              socket.assigns.timezone
-            )
 
-          # Check if error passes filters before streaming
-          if ssl_error_passes_filters?(error, socket.assigns.error_filters, date_range) do
-            socket =
-              if socket.assigns.errors_paused do
-                # When paused, just increment pending counter
-                socket
-                |> update(:errors_pending_updates, &(&1 + 1))
-                |> update(:errors_total_count, &(&1 + 1))
-              else
-                socket
-                |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
-                |> update(:errors_displayed_count, &(&1 + 1))
-                |> update(:errors_total_count, &(&1 + 1))
-              end
+      socket.assigns.errors_page != 1 ->
+        {:noreply, update(socket, :new_errors_count, &(&1 + 1))}
 
-            {:noreply, socket}
-          else
-            {:noreply, socket}
-          end
-        end
-      end
-    else
-      {:noreply, socket}
+      not cert_error_passes_current_filters?(error, socket) ->
+        {:noreply, socket}
+
+      true ->
+        {:noreply, stream_cert_error(socket, error)}
     end
   end
 
@@ -1922,6 +1146,227 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_info({:apply_ws_message_filters, _filters_from_message}, socket) do
     apply_ws_message_filters_immediately(socket, socket.assigns.ws_message_filters)
+  end
+
+  # Request handling helpers (grouped after all handle_info definitions)
+  defp emit_request_received_telemetry(socket) do
+    :telemetry.execute(
+      @telemetry_prefix ++ [:request_received],
+      %{count: 1},
+      %{paused: socket.assigns.paused, displayed_count: socket.assigns.displayed_count}
+    )
+  end
+
+  defp handle_paused_request(socket) do
+    :telemetry.execute(@telemetry_prefix ++ [:message_dropped], %{count: 1}, %{reason: :paused})
+    update(socket, :dropped_messages, &(&1 + 1))
+  end
+
+  defp process_new_request(socket, request_or_id) do
+    request = resolve_request(request_or_id, socket)
+
+    if request do
+      stream_new_request(socket, request)
+    else
+      socket
+    end
+  end
+
+  defp resolve_request(%{id: _id, method: _} = request, _socket), do: request
+
+  defp resolve_request(%{id: id}, socket) do
+    tenant_id = socket.assigns[:current_user] && socket.assigns.current_user.current_tenant_id
+    actor = socket.assigns[:current_user] || :system
+    opts = [actor: actor, authorize?: socket.assigns[:current_user] != nil]
+    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
+
+    case Ash.get(HttpExchange, id, opts) do
+      {:ok, req} -> req
+      _ -> nil
+    end
+  end
+
+  defp resolve_request(_, _socket), do: nil
+
+  defp stream_new_request(socket, request) do
+    new_exchange = build_pending_exchange(request)
+
+    date_range =
+      calculate_date_range(
+        socket.assigns.recorded_time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    passes_filter = passes_all_filters(new_exchange, socket.assigns.filters, date_range)
+    log_filter_debug(socket, new_exchange, passes_filter)
+
+    if passes_filter do
+      socket
+      |> stream_insert(:http_exchanges, new_exchange, at: 0, limit: @page_size)
+      |> update(:displayed_count, &min(&1 + 1, @page_size))
+      |> update(:total_count, &(&1 + 1))
+      |> assign(:last_request_id, request.id)
+    else
+      socket
+      |> update(:total_count, &(&1 + 1))
+      |> assign(:last_request_id, request.id)
+    end
+  end
+
+  defp build_pending_exchange(request) do
+    %{
+      id: request.id,
+      method: request.method,
+      url: request.url,
+      requested_at: request.requested_at,
+      client_ip: request.client_ip,
+      status_code: nil,
+      rules_applied: Map.get(request, :rules_applied, false),
+      applied_rule_ids: Map.get(request, :applied_rule_ids, []),
+      request_headers: Map.get(request, :request_headers),
+      query_params: Map.get(request, :query_params),
+      tenant_id: Map.get(request, :tenant_id),
+      expanded: false
+    }
+  end
+
+  defp log_filter_debug(socket, exchange, passes_filter) do
+    if socket.assigns.filters["methods"] && socket.assigns.filters["methods"] != [] do
+      require Logger
+
+      Logger.debug(
+        "Broadcast filter check: method=#{exchange.method}, filters=#{inspect(socket.assigns.filters["methods"])}, passes=#{passes_filter}"
+      )
+    end
+  end
+
+  defp process_new_exchange(socket, temp_request_id, exchange) do
+    updated_exchange =
+      Map.put(exchange, :expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
+
+    date_range =
+      calculate_date_range(
+        socket.assigns.recorded_time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    if passes_all_filters(updated_exchange, socket.assigns.filters, date_range) do
+      socket
+      |> stream_delete(:http_exchanges, %{id: temp_request_id})
+      |> stream_insert(:http_exchanges, updated_exchange, at: 0, limit: @page_size)
+    else
+      socket
+      |> stream_delete(:http_exchanges, %{id: temp_request_id})
+      |> update(:displayed_count, &max(0, &1 - 1))
+    end
+  end
+
+  # WebSocket session/message helpers
+  defp should_handle_ws_message?(socket) do
+    socket.assigns.active_tab == "websocket_messages" and socket.assigns.current_tenant_id
+  end
+
+  defp should_handle_ws_session?(socket, session) do
+    session_tenant_id = normalize_tenant_id(session.tenant_id)
+    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+
+    socket.assigns.active_tab == "websocket" and
+      not is_nil(current_tenant_id) and
+      session_tenant_id == current_tenant_id
+  end
+
+  defp stream_ws_session_if_valid(socket, session) do
+    time_range_minutes = socket.assigns[:ws_time_range] || 5
+    start_time = DateTime.add(DateTime.utc_now(), -time_range_minutes * 60, :second)
+
+    if session_within_time_range?(session, start_time) and
+         ws_session_passes_filters?(session, socket.assigns.ws_session_filters) do
+      stream_insert(socket, :websocket_sessions, session, at: 0, limit: @page_size)
+    else
+      socket
+    end
+  end
+
+  defp session_within_time_range?(session, start_time) do
+    DateTime.compare(session.connected_at, start_time) != :lt
+  end
+
+  defp ws_message_filters_active?(socket) do
+    filters = socket.assigns.ws_message_filters
+    ws_time_range = parse_time_range(filters["time_range"], 5)
+
+    date_range =
+      calculate_date_range(
+        ws_time_range,
+        filters["date_from"] || socket.assigns.date_from,
+        filters["date_to"] || socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    has_date_filter =
+      case date_range do
+        {from_date, to_date} when not is_nil(from_date) or not is_nil(to_date) -> true
+        _ -> false
+      end
+
+    not (filters["direction"] == "all" and filters["message_type"] == "all" and
+           (is_nil(filters["session_id"]) or filters["session_id"] == "") and
+           (is_nil(filters["url"]) or filters["url"] == "") and
+           (is_nil(filters["payload"]) or filters["payload"] == "") and
+           not has_date_filter)
+  end
+
+  defp stream_ws_message_if_valid(socket, message) do
+    case Ash.get(WebSocketMessage, message.id,
+           tenant: socket.assigns.current_tenant_id,
+           authorize?: false,
+           load: [:session]
+         ) do
+      {:ok, message_with_session} ->
+        stream_insert(socket, :ws_messages_stream, message_with_session, at: 0, limit: @page_size)
+
+      {:error, _} ->
+        socket
+    end
+  end
+
+  # Certificate error helpers
+  defp should_handle_cert_error?(error, socket) do
+    error_tenant_id = normalize_tenant_id(error.tenant_id)
+    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+
+    socket.assigns.active_tab == "ssl_errors" and
+      not is_nil(current_tenant_id) and
+      error_tenant_id == current_tenant_id
+  end
+
+  defp cert_error_passes_current_filters?(error, socket) do
+    date_range =
+      calculate_date_range(
+        socket.assigns.errors_time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    ssl_error_passes_filters?(error, socket.assigns.error_filters, date_range)
+  end
+
+  defp stream_cert_error(socket, error) do
+    if socket.assigns.errors_paused do
+      socket
+      |> update(:errors_pending_updates, &(&1 + 1))
+      |> update(:errors_total_count, &(&1 + 1))
+    else
+      socket
+      |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
+      |> update(:errors_displayed_count, &(&1 + 1))
+      |> update(:errors_total_count, &(&1 + 1))
+    end
   end
 
   # Removed unused buffered message processing function
@@ -2955,23 +2400,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Calculate time_range_minutes for custom date ranges
     time_range_minutes =
-      if socket.assigns.errors_time_range == :custom do
-        {from_date, to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        if from_date && to_date do
-          DateTime.diff(to_date, from_date, :minute)
-        else
-          5
-        end
-      else
-        socket.assigns.errors_time_range
-      end
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
 
     # Load the requested page of error data
     errors =
@@ -3076,23 +2510,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Calculate time_range_minutes for custom date ranges
     time_range_minutes =
-      if socket.assigns.errors_time_range == :custom do
-        {from_date, to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        if from_date && to_date do
-          DateTime.diff(to_date, from_date, :minute)
-        else
-          5
-        end
-      else
-        socket.assigns.errors_time_range
-      end
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
 
     # Get total count with filters
     total_count =
@@ -3145,23 +2568,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Calculate time_range_minutes for custom date ranges
     time_range_minutes =
-      if socket.assigns.errors_time_range == :custom do
-        {from_date, to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        if from_date && to_date do
-          DateTime.diff(to_date, from_date, :minute)
-        else
-          5
-        end
-      else
-        socket.assigns.errors_time_range
-      end
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
 
     # Get total count without filters
     total_count =
@@ -3207,110 +2619,28 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id = socket.assigns.current_tenant_id
     current_user = socket.assigns.current_user
 
-    if tenant_id do
-      # Load the tenant
-      case Tenant.get_by_id(tenant_id, actor: current_user) do
-        {:ok, tenant} ->
-          # Get current skip list and add the new host if not already present
-          current_skip_list = tenant.ssl_skip_verification_hostnames || []
-
-          if host in current_skip_list do
-            socket = notify_info(socket, "#{host} is already in the skip list")
-            {:noreply, socket}
-          else
-            updated_skip_list = [host | current_skip_list]
-
-            # Update the tenant
-            case Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_skip_list},
-                   actor: current_user
-                 ) do
-              {:ok, updated_tenant} ->
-                # Update SettingsCache with new tenant settings
-                Settings.update_tenant_settings(tenant_id, updated_tenant)
-
-                # Optionally delete the error record since it's now in skip list
-                case Ash.get(CertificateError, error_id,
-                       tenant: tenant_id,
-                       authorize?: current_user != nil,
-                       actor: current_user || :system
-                     ) do
-                  {:ok, error_record} ->
-                    case CertificateError.destroy(error_record,
-                           authorize?: current_user != nil,
-                           actor: current_user || :system
-                         ) do
-                      :ok ->
-                        Logger.info(
-                          "Deleted certificate error #{error_id} after adding #{host} to skip list"
-                        )
-
-                      {:error, reason} ->
-                        Logger.warning(
-                          "Failed to delete certificate error #{error_id}: #{inspect(reason)}"
-                        )
-                    end
-
-                  {:error, reason} ->
-                    Logger.warning(
-                      "Failed to load certificate error #{error_id} for deletion: #{inspect(reason)}"
-                    )
-                end
-
-                # Calculate time_range_minutes for custom date ranges
-                time_range_minutes =
-                  if socket.assigns.errors_time_range == :custom do
-                    {from_date, to_date} =
-                      calculate_date_range(
-                        :custom,
-                        socket.assigns[:date_from],
-                        socket.assigns[:date_to],
-                        socket.assigns[:timezone] || "UTC"
-                      )
-
-                    if from_date && to_date do
-                      DateTime.diff(to_date, from_date, :minute)
-                    else
-                      5
-                    end
-                  else
-                    socket.assigns.errors_time_range
-                  end
-
-                # Reload errors to reflect the deletion
-                errors =
-                  load_error_exchanges(
-                    time_range_minutes,
-                    socket.assigns.error_filters,
-                    current_user,
-                    page: socket.assigns.errors_page,
-                    per_page: socket.assigns.errors_per_page
-                  )
-
-                socket =
-                  socket
-                  |> notify_success(
-                    "Added #{host} to verification skip list and removed error from list"
-                  )
-                  |> stream(:error_exchanges, errors, reset: true)
-                  |> assign(:errors_displayed_count, length(errors))
-
-                {:noreply, socket}
-
-              {:error, error} ->
-                Logger.error("Failed to update tenant skip list: #{inspect(error)}")
-                socket = notify_error(socket, "Failed to add host to skip list")
-                {:noreply, socket}
-            end
-          end
-
-        {:error, error} ->
-          Logger.error("Failed to load tenant: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to load tenant settings")
-          {:noreply, socket}
-      end
-    else
-      socket = notify_error(socket, "No tenant selected")
+    with {:ok, _} <- validate_tenant_id(tenant_id),
+         {:ok, tenant} <- Tenant.get_by_id(tenant_id, actor: current_user),
+         :ok <- validate_host_not_in_skip_list(host, tenant),
+         {:ok, updated_tenant} <- add_host_to_tenant_skip_list(tenant, host, current_user) do
+      Settings.update_tenant_settings(tenant_id, updated_tenant)
+      cleanup_certificate_error(error_id, tenant_id, current_user)
+      socket = reload_errors_after_skip_list_update(socket, host, current_user)
       {:noreply, socket}
+    else
+      {:error, :no_tenant} ->
+        {:noreply, notify_error(socket, "No tenant selected")}
+
+      {:error, :already_in_skip_list} ->
+        {:noreply, notify_info(socket, "#{host} is already in the skip list")}
+
+      {:error, :tenant_load_failed, error} ->
+        Logger.error("Failed to load tenant: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to load tenant settings")}
+
+      {:error, error} ->
+        Logger.error("Failed to update tenant skip list: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to add host to skip list")}
     end
   end
 
@@ -3318,112 +2648,44 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id = socket.assigns.current_tenant_id
     current_user = socket.assigns.current_user
 
-    if tenant_id do
-      # Load the certificate error to get the PEM
-      case Ash.get(CertificateError, error_id,
-             tenant: tenant_id,
-             authorize?: current_user != nil,
-             actor: current_user || :system
-           ) do
-        {:ok, error_record} ->
-          if error_record.server_certificate_pem do
-            # Use CertificateExtractor to parse the certificate
-            case CertificateExtractor.extract_from_pem(error_record.server_certificate_pem) do
-              {:ok, cert_info} ->
-                # Create UpstreamCaCertificate
-                attrs = %{
-                  tenant_id: tenant_id,
-                  name: "#{host} CA Certificate",
-                  description: "Imported from SSL error for #{host}",
-                  cert_pem: error_record.server_certificate_pem,
-                  subject: cert_info.subject,
-                  issuer: cert_info.issuer,
-                  valid_from: cert_info.valid_from,
-                  valid_until: cert_info.valid_until,
-                  serial_number: cert_info.serial_number,
-                  fingerprint_sha256: cert_info.fingerprint_sha256,
-                  key_type: cert_info.key_type,
-                  key_size: cert_info.key_size
-                }
+    result =
+      with {:ok, _} <- validate_tenant_id(tenant_id),
+           {:ok, error_record} <- get_certificate_error(error_id, tenant_id, current_user),
+           {:ok, _} <- validate_certificate_pem(error_record),
+           {:ok, cert_info} <- extract_certificate_info(error_record.server_certificate_pem),
+           attrs = build_certificate_attrs(host, error_record, cert_info, tenant_id),
+           {:ok, _ca_cert} <- UpstreamCaCertificate.create(attrs, authorize?: false) do
+        # Delete the error record (non-critical, just log if fails)
+        delete_certificate_error(error_record, current_user, error_id)
 
-                case UpstreamCaCertificate.create(attrs, authorize?: false) do
-                  {:ok, _ca_cert} ->
-                    # Delete the error record
-                    case CertificateError.destroy(error_record,
-                           authorize?: current_user != nil,
-                           actor: current_user || :system
-                         ) do
-                      :ok ->
-                        Logger.info(
-                          "Deleted certificate error #{error_id} after importing certificate"
-                        )
+        socket =
+          socket
+          |> reload_error_exchanges_stream(current_user)
+          |> notify_success("Certificate imported successfully for #{host}")
 
-                      {:error, reason} ->
-                        Logger.warning("Failed to delete certificate error: #{inspect(reason)}")
-                    end
-
-                    # Calculate time_range_minutes for custom date ranges
-                    time_range_minutes =
-                      if socket.assigns.errors_time_range == :custom do
-                        {from_date, to_date} =
-                          calculate_date_range(
-                            :custom,
-                            socket.assigns[:date_from],
-                            socket.assigns[:date_to],
-                            socket.assigns[:timezone] || "UTC"
-                          )
-
-                        if from_date && to_date do
-                          DateTime.diff(to_date, from_date, :minute)
-                        else
-                          5
-                        end
-                      else
-                        socket.assigns.errors_time_range
-                      end
-
-                    # Reload errors
-                    errors =
-                      load_error_exchanges(
-                        time_range_minutes,
-                        socket.assigns.error_filters,
-                        current_user,
-                        page: socket.assigns.errors_page,
-                        per_page: socket.assigns.errors_per_page
-                      )
-
-                    socket =
-                      socket
-                      |> notify_success("Certificate imported successfully for #{host}")
-                      |> stream(:error_exchanges, errors, reset: true)
-                      |> assign(:errors_displayed_count, length(errors))
-
-                    {:noreply, socket}
-
-                  {:error, error} ->
-                    Logger.error("Failed to import certificate: #{inspect(error)}")
-                    socket = notify_error(socket, "Failed to import certificate")
-                    {:noreply, socket}
-                end
-
-              {:error, reason} ->
-                Logger.error("Failed to extract certificate info: #{inspect(reason)}")
-                socket = notify_error(socket, "Failed to parse certificate")
-                {:noreply, socket}
-            end
-          else
-            socket = notify_error(socket, "No certificate data available for this error")
-            {:noreply, socket}
-          end
-
-        {:error, reason} ->
-          Logger.error("Failed to load certificate error: #{inspect(reason)}")
-          socket = notify_error(socket, "Failed to load error details")
-          {:noreply, socket}
+        {:noreply, socket}
       end
-    else
-      socket = notify_error(socket, "No tenant selected")
-      {:noreply, socket}
+
+    case result do
+      {:noreply, socket} ->
+        {:noreply, socket}
+
+      {:error, :no_tenant} ->
+        {:noreply, notify_error(socket, "No tenant selected")}
+
+      {:error, :no_certificate_pem} ->
+        {:noreply, notify_error(socket, "No certificate data available for this error")}
+
+      {:error, :not_found} ->
+        {:noreply, notify_error(socket, "Failed to load error details")}
+
+      {:error, :extract_failed, reason} ->
+        Logger.error("Failed to extract certificate info: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "Failed to parse certificate")}
+
+      {:error, error} ->
+        Logger.error("Failed to import certificate: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to import certificate")}
     end
   end
 
@@ -3434,107 +2696,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       ) do
     tenant_id = socket.assigns.current_tenant_id
     current_user = socket.assigns.current_user
+    port_int = String.to_integer(port)
 
-    if tenant_id do
-      # Use CertificateExtractor to extract the certificate
-      port_int = String.to_integer(port)
-
-      case CertificateExtractor.extract_from_host(host, port_int) do
-        {:ok, cert_info} ->
-          # Create UpstreamCaCertificate
-          attrs = %{
-            tenant_id: tenant_id,
-            name: "#{host} CA Certificate",
-            description: "Extracted from #{host}:#{port}",
-            cert_pem: cert_info.pem,
-            subject: cert_info.subject,
-            issuer: cert_info.issuer,
-            valid_from: cert_info.valid_from,
-            valid_until: cert_info.valid_until,
-            serial_number: cert_info.serial_number,
-            fingerprint_sha256: cert_info.fingerprint_sha256,
-            key_type: cert_info.key_type,
-            key_size: cert_info.key_size
-          }
-
-          case UpstreamCaCertificate.create(attrs, authorize?: false) do
-            {:ok, _ca_cert} ->
-              # Delete the error record
-              case Ash.get(CertificateError, error_id,
-                     tenant: tenant_id,
-                     authorize?: current_user != nil,
-                     actor: current_user || :system
-                   ) do
-                {:ok, error_record} ->
-                  case CertificateError.destroy(error_record,
-                         authorize?: current_user != nil,
-                         actor: current_user || :system
-                       ) do
-                    :ok ->
-                      Logger.info(
-                        "Deleted certificate error #{error_id} after extracting certificate"
-                      )
-
-                    {:error, reason} ->
-                      Logger.warning("Failed to delete certificate error: #{inspect(reason)}")
-                  end
-
-                {:error, _reason} ->
-                  Logger.warning("Failed to load certificate error for deletion")
-              end
-
-              # Calculate time_range_minutes for custom date ranges
-              time_range_minutes =
-                if socket.assigns.errors_time_range == :custom do
-                  {from_date, to_date} =
-                    calculate_date_range(
-                      :custom,
-                      socket.assigns[:date_from],
-                      socket.assigns[:date_to],
-                      socket.assigns[:timezone] || "UTC"
-                    )
-
-                  if from_date && to_date do
-                    DateTime.diff(to_date, from_date, :minute)
-                  else
-                    5
-                  end
-                else
-                  socket.assigns.errors_time_range
-                end
-
-              # Reload errors
-              errors =
-                load_error_exchanges(
-                  time_range_minutes,
-                  socket.assigns.error_filters,
-                  current_user,
-                  page: socket.assigns.errors_page,
-                  per_page: socket.assigns.errors_per_page
-                )
-
-              socket =
-                socket
-                |> notify_success("Certificate extracted and imported successfully for #{host}")
-                |> stream(:error_exchanges, errors, reset: true)
-                |> assign(:errors_displayed_count, length(errors))
-
-              {:noreply, socket}
-
-            {:error, error} ->
-              Logger.error("Failed to import extracted certificate: #{inspect(error)}")
-              socket = notify_error(socket, "Failed to import certificate")
-              {:noreply, socket}
-          end
-
-        {:error, reason} ->
-          Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
-          socket = notify_error(socket, "Failed to extract certificate from host: #{reason}")
-          {:noreply, socket}
-      end
-    else
-      socket = notify_error(socket, "No tenant selected")
+    with {:ok, _} <- validate_tenant_id(tenant_id),
+         {:ok, cert_info} <- extract_certificate_from_host(host, port_int),
+         {:ok, _ca_cert} <- create_upstream_ca_certificate(cert_info, tenant_id, host, port) do
+      cleanup_certificate_error_by_id(error_id, tenant_id, current_user)
+      socket = reload_errors_after_certificate_action(socket, host, current_user, "extracted and imported")
       {:noreply, socket}
+    else
+      {:error, :no_tenant} ->
+        {:noreply, notify_error(socket, "No tenant selected")}
+
+      {:error, :extraction_failed, reason} ->
+        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "Failed to extract certificate from host: #{reason}")}
+
+      {:error, error} ->
+        Logger.error("Failed to import extracted certificate: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to import certificate")}
     end
   end
 
@@ -3835,395 +3015,105 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("skip_ssl_verification_host", %{"url" => url}, socket) do
-    # Extract host from URL
-    host =
-      case URI.parse(url) do
-        %URI{host: nil} -> nil
-        %URI{host: host} -> host
-      end
+    current_user = socket.assigns[:current_user]
 
-    if host do
-      current_user = socket.assigns[:current_user]
-
-      if current_user && current_user.current_tenant_id do
-        # Get tenant settings
-        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hostnames = tenant.ssl_skip_verification_hostnames || []
-
-            # Check if host is already in the list
-            if host in current_hostnames do
-              socket =
-                socket
-                |> notify_info("Host #{host} already skips SSL verification")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Host #{host} already skips SSL verification"
-                })
-
-              {:noreply, socket}
-            else
-              # Add the new host to the skip list
-              updated_hostnames = [host | current_hostnames]
-
-              case Tenant.update(
-                     tenant,
-                     %{ssl_skip_verification_hostnames: updated_hostnames},
-                     actor: current_user
-                   ) do
-                {:ok, updated_tenant} ->
-                  # Update SettingsCache with new tenant settings
-                  # This updates the shared cache that all processes use
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket =
-                    socket
-                    |> notify_success("Added #{host} to SSL skip verification list")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{host} to SSL skip verification list. SSL certificates for this host will no longer be verified."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, error} ->
-                  Logger.error("Failed to update SSL skip verification list: #{inspect(error)}")
-
-                  socket =
-                    socket
-                    |> notify_error("Failed to update SSL skip verification list")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update SSL skip verification list. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
-            end
-
-          {:error, reason} ->
-            Logger.error("Failed to load tenant settings: #{inspect(reason)}")
-
-            socket =
-              socket
-              |> notify_error("Failed to load tenant settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load tenant settings. Please try again."
-              })
-
-            {:noreply, socket}
-        end
-      else
-        socket =
-          socket
-          |> notify_error("SSL configuration requires tenant context")
-          |> push_event("notification", %{
-            type: "error",
-            message: "SSL configuration is only available for tenants"
-          })
-
-        {:noreply, socket}
-      end
+    with {:ok, host} <- extract_host_from_url(url),
+         {:ok, tenant_id} <- get_current_tenant_id(current_user),
+         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         :ok <- check_host_not_in_skip_list(host, tenant),
+         {:ok, updated_tenant} <- add_host_to_ssl_skip_list(tenant, host, current_user) do
+      Settings.update_tenant_settings(tenant.id, updated_tenant)
+      {:noreply, notify_ssl_skip_added(socket, host)}
     else
-      socket =
-        socket
-        |> notify_error("Could not extract host from URL")
-        |> push_event("notification", %{
-          type: "error",
-          message: "Could not extract host from URL"
-        })
+      {:error, :no_host} ->
+        {:noreply, notify_with_event(socket, :error, "Could not extract host from URL")}
 
-      {:noreply, socket}
+      {:error, :no_tenant} ->
+        {:noreply, notify_with_event(socket, :error, "SSL configuration requires tenant context", "SSL configuration is only available for tenants")}
+
+      {:error, {:already_in_list, host}} ->
+        {:noreply, notify_with_event(socket, :info, "Host #{host} already skips SSL verification")}
+
+      {:error, reason} ->
+        Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
+        {:noreply, notify_with_event(socket, :error, "Failed to update SSL skip verification list", "Failed to update SSL skip verification list. Please try again.")}
     end
   end
 
   def handle_event("skip_ssl_verification_domain", %{"url" => url}, socket) do
-    # Extract the top-level domain from the URL
-    domain =
-      case URI.parse(url) do
-        %URI{host: nil} -> nil
-        %URI{host: host} -> Settings.extract_top_domain(host)
-      end
+    current_user = socket.assigns[:current_user]
 
-    if domain do
-      current_user = socket.assigns[:current_user]
-
-      if current_user && current_user.current_tenant_id do
-        # Get tenant settings
-        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hostnames = tenant.ssl_skip_verification_hostnames || []
-
-            # Use wildcard pattern for domain
-            pattern = "*.#{domain}"
-
-            # Check if pattern is already in the list
-            if pattern in current_hostnames do
-              socket =
-                socket
-                |> notify_info("Domain #{domain} already skips SSL verification")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Domain #{domain} already skips SSL verification"
-                })
-
-              {:noreply, socket}
-            else
-              # Add the wildcard pattern to the skip list
-              updated_hostnames = [pattern | current_hostnames]
-
-              case Tenant.update(
-                     tenant,
-                     %{ssl_skip_verification_hostnames: updated_hostnames},
-                     actor: current_user
-                   ) do
-                {:ok, updated_tenant} ->
-                  # Update SettingsCache with new tenant settings
-                  # This updates the shared cache that all processes use
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket =
-                    socket
-                    |> notify_success("Added domain #{domain} to SSL skip verification list")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added domain #{domain} to SSL skip verification list. All subdomains will skip SSL verification."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, error} ->
-                  Logger.error("Failed to update SSL skip verification list: #{inspect(error)}")
-
-                  socket =
-                    socket
-                    |> notify_error("Failed to update SSL skip verification list")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update SSL skip verification list. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
-            end
-
-          {:error, reason} ->
-            Logger.error("Failed to load tenant settings: #{inspect(reason)}")
-
-            socket =
-              socket
-              |> notify_error("Failed to load tenant settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load tenant settings. Please try again."
-              })
-
-            {:noreply, socket}
-        end
-      else
-        socket =
-          socket
-          |> notify_error("SSL configuration requires tenant context")
-          |> push_event("notification", %{
-            type: "error",
-            message: "SSL configuration is only available for tenants"
-          })
-
-        {:noreply, socket}
-      end
+    with {:ok, domain} <- extract_domain_from_url(url),
+         pattern = "*.#{domain}",
+         {:ok, tenant_id} <- get_current_tenant_id(current_user),
+         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         :ok <- check_pattern_not_in_skip_list(pattern, tenant, domain),
+         {:ok, updated_tenant} <- add_pattern_to_ssl_skip_list(tenant, pattern, current_user) do
+      Settings.update_tenant_settings(tenant.id, updated_tenant)
+      {:noreply, notify_ssl_domain_skip_added(socket, domain)}
     else
-      socket =
-        socket
-        |> notify_error("Could not extract domain from URL")
-        |> push_event("notification", %{
-          type: "error",
-          message: "Could not extract domain from URL"
-        })
+      {:error, :no_domain} ->
+        {:noreply, notify_with_event(socket, :error, "Could not extract domain from URL")}
 
-      {:noreply, socket}
+      {:error, :no_tenant} ->
+        {:noreply, notify_with_event(socket, :error, "SSL configuration requires tenant context", "SSL configuration is only available for tenants")}
+
+      {:error, {:already_in_list, domain}} ->
+        {:noreply, notify_with_event(socket, :info, "Domain #{domain} already skips SSL verification")}
+
+      {:error, reason} ->
+        Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
+        {:noreply, notify_with_event(socket, :error, "Failed to update SSL skip verification list", "Failed to update SSL skip verification list. Please try again.")}
     end
   end
 
   def handle_event("record_passthrough_host", %{"host" => host}, socket) do
-    if host do
-      current_user = socket.assigns[:current_user]
+    current_user = socket.assigns[:current_user]
 
-      if current_user && current_user.current_tenant_id do
-        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hosts = tenant.recorded_hosts || []
-
-            if host in current_hosts do
-              socket =
-                socket
-                |> notify_info("Host #{host} is already in the recorded list")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Host #{host} is already in the recorded list"
-                })
-
-              {:noreply, socket}
-            else
-              updated_hosts = [host | current_hosts]
-
-              case Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user) do
-                {:ok, updated_tenant} ->
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket =
-                    socket
-                    |> notify_success("Added #{host} to recorded hosts")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{host} to recorded hosts. This host will now be recorded."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, _error} ->
-                  socket =
-                    socket
-                    |> notify_error("Failed to update recorded hosts")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update recorded hosts. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
-            end
-
-          {:error, _} ->
-            socket =
-              socket
-              |> notify_error("Failed to load tenant settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load tenant settings. Please try again."
-              })
-
-            {:noreply, socket}
-        end
-      else
-        socket =
-          socket
-          |> notify_error("No tenant found")
-          |> push_event("notification", %{
-            type: "error",
-            message: "No tenant found. Please contact support."
-          })
-
-        {:noreply, socket}
-      end
+    with {:ok, host} <- validate_host(host),
+         {:ok, tenant_id} <- get_current_tenant_id(current_user),
+         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         :ok <- check_host_not_in_recorded_list(host, tenant),
+         {:ok, updated_tenant} <- add_host_to_recorded_list(tenant, host, current_user) do
+      Settings.update_tenant_settings(tenant.id, updated_tenant)
+      {:noreply, notify_recorded_host_added(socket, host)}
     else
-      socket =
-        socket
-        |> notify_error("Invalid host")
-        |> push_event("notification", %{
-          type: "error",
-          message: "Invalid host"
-        })
+      {:error, :invalid_host} ->
+        {:noreply, notify_with_event(socket, :error, "Invalid host")}
 
-      {:noreply, socket}
+      {:error, :no_tenant} ->
+        {:noreply, notify_with_event(socket, :error, "No tenant found", "No tenant found. Please contact support.")}
+
+      {:error, {:already_in_list, host}} ->
+        {:noreply, notify_with_event(socket, :info, "Host #{host} is already in the recorded list")}
+
+      {:error, _reason} ->
+        {:noreply, notify_with_event(socket, :error, "Failed to update recorded hosts", "Failed to update recorded hosts. Please try again.")}
     end
   end
 
   def handle_event("record_passthrough_domain", %{"host" => host}, socket) do
-    domain = if host, do: Settings.extract_top_domain(host), else: nil
+    current_user = socket.assigns[:current_user]
 
-    if domain do
-      current_user = socket.assigns[:current_user]
-
-      if current_user && current_user.current_tenant_id do
-        case Tenant.get_by_id(%{id: current_user.current_tenant_id},
-               actor: current_user
-             ) do
-          {:ok, tenant} ->
-            current_hosts = tenant.recorded_hosts || []
-
-            if domain in current_hosts do
-              socket =
-                socket
-                |> notify_info("Domain #{domain} is already in the recorded list")
-                |> push_event("notification", %{
-                  type: "info",
-                  message: "Domain #{domain} is already in the recorded list"
-                })
-
-              {:noreply, socket}
-            else
-              updated_hosts = [domain | current_hosts]
-
-              case Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user) do
-                {:ok, updated_tenant} ->
-                  Settings.update_tenant_settings(tenant.id, updated_tenant)
-
-                  socket =
-                    socket
-                    |> notify_success("Added domain #{domain} to recorded hosts")
-                    |> push_event("notification", %{
-                      type: "success",
-                      message:
-                        "Successfully added #{domain} to recorded hosts. All subdomains will now be recorded."
-                    })
-
-                  {:noreply, socket}
-
-                {:error, _error} ->
-                  socket =
-                    socket
-                    |> notify_error("Failed to update recorded hosts")
-                    |> push_event("notification", %{
-                      type: "error",
-                      message: "Failed to update recorded hosts. Please try again."
-                    })
-
-                  {:noreply, socket}
-              end
-            end
-
-          {:error, _} ->
-            socket =
-              socket
-              |> notify_error("Failed to load tenant settings")
-              |> push_event("notification", %{
-                type: "error",
-                message: "Failed to load tenant settings. Please try again."
-              })
-
-            {:noreply, socket}
-        end
-      else
-        socket =
-          socket
-          |> notify_error("No tenant found")
-          |> push_event("notification", %{
-            type: "error",
-            message: "No tenant found. Please contact support."
-          })
-
-        {:noreply, socket}
-      end
+    with {:ok, domain} <- extract_domain_from_host(host),
+         {:ok, tenant_id} <- get_current_tenant_id(current_user),
+         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         :ok <- check_domain_not_in_recorded_list(domain, tenant),
+         {:ok, updated_tenant} <- add_domain_to_recorded_list(tenant, domain, current_user) do
+      Settings.update_tenant_settings(tenant.id, updated_tenant)
+      {:noreply, notify_recorded_domain_added(socket, domain)}
     else
-      socket =
-        socket
-        |> notify_error("Could not extract domain from host")
-        |> push_event("notification", %{
-          type: "error",
-          message: "Could not extract domain from host"
-        })
+      {:error, :no_domain} ->
+        {:noreply, notify_with_event(socket, :error, "Could not extract domain from host")}
 
-      {:noreply, socket}
+      {:error, :no_tenant} ->
+        {:noreply, notify_with_event(socket, :error, "No tenant found", "No tenant found. Please contact support.")}
+
+      {:error, {:already_in_list, domain}} ->
+        {:noreply, notify_with_event(socket, :info, "Domain #{domain} is already in the recorded list")}
+
+      {:error, _reason} ->
+        {:noreply, notify_with_event(socket, :error, "Failed to update recorded hosts", "Failed to update recorded hosts. Please try again.")}
     end
   end
 
@@ -4316,152 +3206,29 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("expand_nested_json", params, socket) do
-    # Handle both old hyphenated and new underscore formats
-    body_id = params["body_id"] || params["body-id"]
-    record_id = params["record_id"] || params["record-id"]
-    record_type = params["record_type"] || params["record-type"]
+    %{body_id: body_id, record_id: record_id, record_type: record_type} =
+      extract_body_display_params(params)
 
-    # Extract body_type from body_id for HTTP exchanges
-    body_type =
-      cond do
-        String.contains?(body_id || "", "probe") -> "probe"
-        String.contains?(body_id || "", "response") -> "response"
-        true -> nil
-      end
+    body_type = extract_body_type_from_id(body_id)
+    tenant_id = socket.assigns.current_user.current_tenant_id
 
-    # Find the record to get the full content
-    record =
-      find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
+    record = find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
+    content = get_record_displayable_content(record, tenant_id, body_type, record_type)
 
-    case record do
-      nil ->
-        {:noreply, socket}
-
-      _ ->
-        # Get the displayable content - handle WebSocket messages differently
-        content =
-          if record_type == "websocket_message" do
-            payload =
-              cond do
-                record.payload_text -> record.payload_text
-                record.payload_binary -> record.payload_binary
-                true -> record.payload_preview || ""
-              end
-
-            {:ok, :text, payload}
-          else
-            ReactiveProxy.DataMasker.get_displayable_body_content(
-              record,
-              socket.assigns.current_user.current_tenant_id,
-              body_type
-            )
-          end
-
-        case content do
-          {:ok, :text, text_content} ->
-            # Try to prettify with nested expansion
-            case JsonFormatter.prettify_json_with_nested(text_content, true) do
-              {:ok, expanded} ->
-                # Push event to update the display client-side
-                socket =
-                  push_event(socket, "update_body_display", %{
-                    "body_id" => body_id,
-                    "content" => expanded,
-                    "is_expanded" => true,
-                    "is_prettified" => true
-                  })
-
-                {:noreply, socket}
-
-              :error ->
-                # If expansion fails, show error
-                socket = notify_error(socket, "Failed to expand nested JSON")
-                {:noreply, socket}
-            end
-
-          _ ->
-            {:noreply, socket}
-        end
-    end
+    {:noreply, expand_nested_json_content(socket, body_id, content)}
   end
 
   def handle_event("prettify_body", params, socket) do
-    # Handle both formats
-    body_id = params["body_id"] || params["body-id"]
-    record_id = params["record_id"] || params["record-id"]
-    record_type = params["record_type"] || params["record-type"]
+    %{body_id: body_id, record_id: record_id, record_type: record_type} =
+      extract_body_display_params(params)
 
-    # Extract body_type from body_id (e.g., "body-request-..." -> "probe")
-    body_type =
-      cond do
-        String.contains?(body_id || "", "probe") -> "probe"
-        String.contains?(body_id || "", "response") -> "response"
-        true -> nil
-      end
+    body_type = extract_body_type_from_id(body_id)
+    tenant_id = socket.assigns.current_user.current_tenant_id
 
-    # Check if content has nested JSON for the expand button
-    has_nested =
-      case find_record_by_id_and_type_from_db(
-             record_id,
-             record_type,
-             socket.assigns[:current_user]
-           ) do
-        nil ->
-          # Record lookup failed, don't make assumptions
-          nil
+    has_nested = detect_nested_json_for_prettify(record_id, record_type, body_type, tenant_id, socket)
+    event_payload = build_prettify_event_payload(body_id, has_nested)
 
-        record ->
-          # Handle WebSocket messages differently
-          content =
-            if record_type == "websocket_message" do
-              payload =
-                cond do
-                  record.payload_text -> record.payload_text
-                  record.payload_binary -> record.payload_binary
-                  true -> record.payload_preview || ""
-                end
-
-              {:ok, :text, payload}
-            else
-              ReactiveProxy.DataMasker.get_displayable_body_content(
-                record,
-                socket.assigns.current_user.current_tenant_id,
-                body_type
-              )
-            end
-
-          case content do
-            {:ok, :text, text_content} ->
-              case Jason.decode(text_content) do
-                {:ok, json} -> JsonFormatter.has_nested_json?(json)
-                _ -> false
-              end
-
-            # Can't determine
-            _ ->
-              nil
-          end
-      end
-
-    # Toggle back to prettified state with nested detection
-    event_payload =
-      if is_nil(has_nested) do
-        # Don't include has_nested if we couldn't determine it
-        %{
-          "body_id" => body_id,
-          "is_prettified" => true
-        }
-      else
-        %{
-          "body_id" => body_id,
-          "is_prettified" => true,
-          "has_nested" => has_nested
-        }
-      end
-
-    socket = push_event(socket, "update_body_display", event_payload)
-
-    {:noreply, socket}
+    {:noreply, push_event(socket, "update_body_display", event_payload)}
   end
 
   # Handle both param formats (hyphen and underscore) for compatibility
@@ -4540,13 +3307,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {from_date, to_date} =
       calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
 
-    # Convert date range to minutes for error queries (approximate)
-    time_range_minutes =
-      if from_date && to_date do
-        DateTime.diff(to_date, from_date, :minute)
-      else
-        5
-      end
+    # Convert date range to minutes for error queries
+    time_range_minutes = get_minutes_from_dates(from_date, to_date)
 
     # Get total count for the custom time range
     total_count =
@@ -4651,13 +3413,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {from_date, to_date} =
       calculate_date_range(:custom, date_from, date_to, socket.assigns.timezone)
 
-    # Convert date range to minutes for passthrough stats (approximate)
-    time_range_minutes =
-      if from_date && to_date do
-        DateTime.diff(to_date, from_date, :minute)
-      else
-        5
-      end
+    # Convert date range to minutes for passthrough stats
+    time_range_minutes = get_minutes_from_dates(from_date, to_date)
 
     # Get stats for the custom time range
     stats =
@@ -4789,216 +3546,174 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    # Load the exchange with all its data
-    case HttpExchange
-         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        # Check if the exchange has a response (status_code present)
-        if exchange.status_code do
-          # Create test from exchange data
-          # Parse the URL to get full details
-          url_string = exchange.url || "/"
-          uri = URI.parse(url_string)
+    with {:ok, exchange} <- Ash.get(HttpExchange, request_id, actor: current_user, tenant: tenant_id),
+         :ok <- validate_exchange_has_response(exchange, test_type),
+         test_params <- build_test_params_from_exchange(exchange, test_type, tenant_id),
+         {:ok, created_test} <- create_test_record(test_params, current_user, tenant_id) do
+      finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket)
+    else
+      {:error, :no_response} ->
+        test_type_name = test_type_display_name(test_type, :lowercase)
+        socket = notify_error(socket, "Request must have a response to create a #{test_type_name}")
+        {:noreply, socket}
 
-          # Strip query parameters for cleaner test name
-          url_without_query =
-            if uri.query do
-              String.replace(url_string, "?#{uri.query}", "")
-            else
-              url_string
-            end
-
-          # Set name based on test type
-          test_name =
-            case test_type do
-              :mock -> "Mock #{exchange.method} #{url_without_query}"
-              :spy -> "Spy #{exchange.method} #{url_without_query}"
-              :probe -> "Probe #{exchange.method} #{url_without_query}"
-            end
-
-          base_test_params = %{
-            tenant_id: tenant_id,
-            name: test_name,
-            description: "Created from request #{exchange.id}",
-            enabled: true,
-            type: test_type,
-            priority: 100,
-            # Start with no conditions, we'll add them after creation
-            conditions: %{},
-            request_headers: exchange.request_headers,
-            query_params: exchange.query_params,
-            request_text_body: exchange.request_text_body,
-            request_binary_body: exchange.request_binary_body,
-            request_body_file_path: exchange.request_body_file_path,
-            request_content_type: exchange.request_content_type,
-            request_body_size: exchange.request_body_size,
-            request_storage_type: exchange.request_storage_type,
-            request_is_truncated: exchange.request_is_truncated,
-            status_code: exchange.status_code,
-            response_headers: convert_headers_to_structured_list(exchange.response_headers),
-            response_text_body: exchange.response_text_body,
-            response_binary_body: exchange.response_binary_body,
-            response_body_file_path: exchange.response_body_file_path,
-            response_content_type: exchange.response_content_type,
-            response_body_size: exchange.response_body_size,
-            response_storage_type: exchange.response_storage_type,
-            response_is_truncated: exchange.response_is_truncated,
-            response_time_ms: exchange.response_time_ms,
-            # No delay by default
-            response_delay_ms: 0,
-            # Empty for mock type
-            assertions: %{},
-            client_ip: exchange.client_ip,
-            user_agent: exchange.user_agent,
-            created_from_request_id: exchange.id
-          }
-
-          # For probes, add target_url and target_method
-          test_params =
-            if test_type == :probe do
-              Map.merge(base_test_params, %{
-                target_url: url_string,
-                target_method: exchange.method || "GET"
-              })
-            else
-              base_test_params
-            end
-
-          case Ash.create(Test, test_params,
-                 actor: current_user,
-                 tenant: tenant_id,
-                 authorize?: true
-               ) do
-            {:ok, created_test} ->
-              # Build conditions: method + URL + mock-id header (for mocks) + any reactive-proxy-* headers
-              base_conditions = %{
-                "0" => %{
-                  "type" => "method",
-                  "operator" => "equals",
-                  "value" => exchange.method || "GET"
-                },
-                "1" => %{
-                  "type" => "url",
-                  "operator" => "equals_without_query",
-                  "pattern" => exchange.url || "/"
-                }
-              }
-
-              # For mocks, add a default REACTIVE-PROXY-TEST-ID header condition
-              base_conditions =
-                if test_type == :mock do
-                  mock_id = Ash.UUID.generate()
-
-                  Map.put(base_conditions, "2", %{
-                    "type" => "header",
-                    "field" => "REACTIVE-PROXY-TEST-ID",
-                    "operator" => "equals",
-                    "value" => mock_id
-                  })
-                else
-                  base_conditions
-                end
-
-              # Add header conditions for any reactive-proxy-* headers
-              request_headers = exchange.request_headers || %{}
-
-              # Determine starting index for reactive headers
-              starting_index = if test_type == :mock, do: 3, else: 2
-
-              reactive_headers =
-                request_headers
-                |> Enum.filter(fn {key, _value} ->
-                  String.downcase(key) |> String.starts_with?("reactive-proxy-")
-                end)
-                |> Enum.with_index(starting_index)
-                |> Enum.map(fn {{key, value}, index} ->
-                  {Integer.to_string(index),
-                   %{
-                     "type" => "header",
-                     "field" => key,
-                     "operator" => "equals",
-                     "value" => value
-                   }}
-                end)
-                |> Map.new()
-
-              updated_conditions = Map.merge(base_conditions, reactive_headers)
-
-              case Ash.update(created_test, %{"conditions" => updated_conditions},
-                     actor: current_user,
-                     tenant: tenant_id,
-                     authorize?: true
-                   ) do
-                {:ok, updated_test} ->
-                  header_count = map_size(reactive_headers)
-
-                  condition_desc =
-                    if header_count > 0 do
-                      "URL + #{header_count} header condition(s)"
-                    else
-                      "URL condition"
-                    end
-
-                  # Create a notification with a link to edit the test
-                  test_type_name = test_type_display_name(test_type)
-                  message = "#{test_type_name} created with #{condition_desc}"
-
-                  # Build return URL to come back to current monitor view
-                  return_to = build_current_uri(socket.assigns.url_params)
-
-                  edit_url =
-                    "/tests/#{updated_test.id}/edit?return_to=#{URI.encode_www_form(return_to)}"
-
-                  socket =
-                    socket
-                    |> put_flash(:info, message)
-                    |> push_event("notification", %{
-                      type: "success",
-                      message: message,
-                      link: edit_url,
-                      link_text: "Edit #{String.downcase(test_type_name)}",
-                      duration: 10_000
-                    })
-
-                  {:noreply, socket}
-
-                {:error, update_error} ->
-                  Logger.error(
-                    "[ProxyMonitorLive] Failed to update test conditions: #{inspect(update_error)}"
-                  )
-
-                  # Still created successfully, just without the condition
-                  test_type_name = test_type_display_name(test_type)
-
-                  socket =
-                    notify_success(socket, "#{test_type_name} created (without conditions)")
-
-                  {:noreply, socket}
-              end
-
-            {:error, error} ->
-              test_type_name = test_type_display_name(test_type, :lowercase)
-
-              Logger.error(
-                "[ProxyMonitorLive] Failed to create #{test_type_name}: #{inspect(error)}"
-              )
-
-              socket = notify_error(socket, "Failed to create #{test_type_name}")
-              {:noreply, socket}
-          end
-        else
-          test_type_name = test_type_display_name(test_type, :lowercase)
-
-          socket =
-            notify_error(socket, "Request must have a response to create a #{test_type_name}")
-
-          {:noreply, socket}
-        end
-
-      {:error, _} ->
+      {:error, :not_found} ->
         socket = notify_error(socket, "Request not found")
         {:noreply, socket}
+
+      {:error, error} ->
+        test_type_name = test_type_display_name(test_type, :lowercase)
+        Logger.error("[ProxyMonitorLive] Failed to create #{test_type_name}: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to create #{test_type_name}")
+        {:noreply, socket}
     end
+  end
+
+  defp validate_exchange_has_response(exchange, _test_type) do
+    if exchange.status_code, do: :ok, else: {:error, :no_response}
+  end
+
+  defp build_test_params_from_exchange(exchange, test_type, tenant_id) do
+    url_string = exchange.url || "/"
+    uri = URI.parse(url_string)
+
+    url_without_query =
+      if uri.query, do: String.replace(url_string, "?#{uri.query}", ""), else: url_string
+
+    test_name = build_test_name(test_type, exchange.method, url_without_query)
+
+    base_params = %{
+      tenant_id: tenant_id,
+      name: test_name,
+      description: "Created from request #{exchange.id}",
+      enabled: true,
+      type: test_type,
+      priority: 100,
+      conditions: %{},
+      request_headers: exchange.request_headers,
+      query_params: exchange.query_params,
+      request_text_body: exchange.request_text_body,
+      request_binary_body: exchange.request_binary_body,
+      request_body_file_path: exchange.request_body_file_path,
+      request_content_type: exchange.request_content_type,
+      request_body_size: exchange.request_body_size,
+      request_storage_type: exchange.request_storage_type,
+      request_is_truncated: exchange.request_is_truncated,
+      status_code: exchange.status_code,
+      response_headers: convert_headers_to_structured_list(exchange.response_headers),
+      response_text_body: exchange.response_text_body,
+      response_binary_body: exchange.response_binary_body,
+      response_body_file_path: exchange.response_body_file_path,
+      response_content_type: exchange.response_content_type,
+      response_body_size: exchange.response_body_size,
+      response_storage_type: exchange.response_storage_type,
+      response_is_truncated: exchange.response_is_truncated,
+      response_time_ms: exchange.response_time_ms,
+      response_delay_ms: 0,
+      assertions: %{},
+      client_ip: exchange.client_ip,
+      user_agent: exchange.user_agent,
+      created_from_request_id: exchange.id
+    }
+
+    if test_type == :probe do
+      Map.merge(base_params, %{target_url: url_string, target_method: exchange.method || "GET"})
+    else
+      base_params
+    end
+  end
+
+  defp build_test_name(:mock, method, url), do: "Mock #{method} #{url}"
+  defp build_test_name(:spy, method, url), do: "Spy #{method} #{url}"
+  defp build_test_name(:probe, method, url), do: "Probe #{method} #{url}"
+
+  defp create_test_record(test_params, current_user, tenant_id) do
+    Ash.create(Test, test_params, actor: current_user, tenant: tenant_id, authorize?: true)
+  end
+
+  defp finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket) do
+    conditions = build_test_conditions(exchange, test_type)
+
+    case Ash.update(created_test, %{"conditions" => conditions},
+           actor: current_user,
+           tenant: tenant_id,
+           authorize?: true
+         ) do
+      {:ok, updated_test} ->
+        notify_test_created_success(socket, updated_test, test_type, conditions)
+
+      {:error, update_error} ->
+        Logger.error("[ProxyMonitorLive] Failed to update test conditions: #{inspect(update_error)}")
+        test_type_name = test_type_display_name(test_type)
+        socket = notify_success(socket, "#{test_type_name} created (without conditions)")
+        {:noreply, socket}
+    end
+  end
+
+  defp build_test_conditions(exchange, test_type) do
+    base_conditions = %{
+      "0" => %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
+      "1" => %{"type" => "url", "operator" => "equals_without_query", "pattern" => exchange.url || "/"}
+    }
+
+    base_conditions = maybe_add_mock_header_condition(base_conditions, test_type)
+    reactive_headers = build_reactive_header_conditions(exchange.request_headers || %{}, test_type)
+    Map.merge(base_conditions, reactive_headers)
+  end
+
+  defp maybe_add_mock_header_condition(conditions, :mock) do
+    mock_id = Ash.UUID.generate()
+
+    Map.put(conditions, "2", %{
+      "type" => "header",
+      "field" => "REACTIVE-PROXY-TEST-ID",
+      "operator" => "equals",
+      "value" => mock_id
+    })
+  end
+
+  defp maybe_add_mock_header_condition(conditions, _), do: conditions
+
+  defp build_reactive_header_conditions(request_headers, test_type) do
+    starting_index = if test_type == :mock, do: 3, else: 2
+
+    request_headers
+    |> Enum.filter(fn {key, _value} ->
+      String.downcase(key) |> String.starts_with?("reactive-proxy-")
+    end)
+    |> Enum.with_index(starting_index)
+    |> Enum.map(fn {{key, value}, index} ->
+      {Integer.to_string(index),
+       %{"type" => "header", "field" => key, "operator" => "equals", "value" => value}}
+    end)
+    |> Map.new()
+  end
+
+  defp notify_test_created_success(socket, updated_test, test_type, conditions) do
+    # Count reactive headers (total conditions - base conditions)
+    base_count = if test_type == :mock, do: 3, else: 2
+    header_count = max(0, map_size(conditions) - base_count)
+
+    condition_desc =
+      if header_count > 0, do: "URL + #{header_count} header condition(s)", else: "URL condition"
+
+    test_type_name = test_type_display_name(test_type)
+    message = "#{test_type_name} created with #{condition_desc}"
+    return_to = build_current_uri(socket.assigns.url_params)
+    edit_url = "/tests/#{updated_test.id}/edit?return_to=#{URI.encode_www_form(return_to)}"
+
+    socket =
+      socket
+      |> put_flash(:info, message)
+      |> push_event("notification", %{
+        type: "success",
+        message: message,
+        link: edit_url,
+        link_text: "Edit #{String.downcase(test_type_name)}",
+        duration: 10_000
+      })
+
+    {:noreply, socket}
   end
 
   defp test_type_display_name(test_type, case_type \\ :titlecase)
@@ -5227,17 +3942,254 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       filters["body"] not in [nil, ""]
   end
 
+  # ==========================================================================
+  # Filter Application Helpers - Reduce complexity by extracting filter logic
+  # ==========================================================================
+
+  defp apply_exchange_filters(query, filters) do
+    query
+    |> apply_exchange_method_filter(filters)
+    |> apply_exchange_url_filter(filters)
+    |> apply_exchange_id_filter(filters)
+    |> apply_exchange_status_filter(filters)
+    |> apply_exchange_protocol_filter(filters)
+    |> apply_exchange_client_protocol_filter(filters)
+    |> apply_exchange_response_time_filters(filters)
+    |> apply_exchange_request_body_size_filter(filters)
+    |> apply_exchange_response_body_size_filter(filters)
+  end
+
+  defp apply_exchange_method_filter(query, filters) do
+    case filters["methods"] do
+      methods when is_list(methods) and methods != [] ->
+        Ash.Query.filter(query, method in ^methods)
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_url_filter(query, filters) do
+    case filters["url"] do
+      url when is_binary(url) and url != "" ->
+        Ash.Query.filter(query, contains(url, ^url))
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_id_filter(query, filters) do
+    case filters["id"] do
+      id_filter when is_binary(id_filter) and id_filter != "" ->
+        id_terms =
+          id_filter
+          |> String.split("|")
+          |> Enum.map(&String.trim/1)
+          |> Enum.reject(&(&1 == ""))
+
+        if Enum.empty?(id_terms) do
+          query
+        else
+          Enum.reduce(id_terms, query, fn term, acc_query ->
+            Ash.Query.filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
+          end)
+        end
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_status_filter(query, filters) do
+    case filters["status"] do
+      status when is_binary(status) and status != "" ->
+        status_codes = parse_exchange_status_codes(status)
+
+        if status_codes == [] do
+          query
+        else
+          Ash.Query.filter(query, status_code in ^status_codes)
+        end
+
+      _ ->
+        query
+    end
+  end
+
+  defp parse_exchange_status_codes(status_string) do
+    status_string
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.flat_map(fn code ->
+      case Integer.parse(code) do
+        {int, ""} -> [int]
+        _ -> []
+      end
+    end)
+  end
+
+  defp apply_exchange_protocol_filter(query, filters) do
+    case filters["protocol"] do
+      "http1" -> Ash.Query.filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
+      "http2" -> Ash.Query.filter(query, protocol_version == "HTTP/2")
+      "none" -> Ash.Query.filter(query, is_nil(protocol_version) or protocol_version == "")
+      _ -> query
+    end
+  end
+
+  defp apply_exchange_client_protocol_filter(query, filters) do
+    case filters["client_protocol"] do
+      "http1" -> Ash.Query.filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
+      "http2" -> Ash.Query.filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
+      "none" -> Ash.Query.filter(query, is_nil(client_protocol) or client_protocol == "")
+      _ -> query
+    end
+  end
+
+  defp apply_exchange_response_time_filters(query, filters) do
+    query
+    |> apply_exchange_response_time_min(filters)
+    |> apply_exchange_response_time_max(filters)
+  end
+
+  defp apply_exchange_response_time_min(query, filters) do
+    case filters["response_time_min"] do
+      min when is_binary(min) and min != "" ->
+        case Integer.parse(min) do
+          {min_ms, ""} -> Ash.Query.filter(query, response_time_ms >= ^min_ms)
+          _ -> query
+        end
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_response_time_max(query, filters) do
+    case filters["response_time_max"] do
+      max when is_binary(max) and max != "" ->
+        case Integer.parse(max) do
+          {max_ms, ""} -> Ash.Query.filter(query, response_time_ms <= ^max_ms)
+          _ -> query
+        end
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_request_body_size_filter(query, filters) do
+    apply_exchange_size_filter(query, filters["request_body_size"], :request_body_size)
+  end
+
+  defp apply_exchange_response_body_size_filter(query, filters) do
+    apply_exchange_size_filter(query, filters["response_body_size"], :response_body_size)
+  end
+
+  defp apply_exchange_size_filter(query, size, field) when is_binary(size) and size != "" do
+    case parse_size_filter(size) do
+      {:ok, operator, size_bytes, _unit} ->
+        apply_exchange_size_comparison(query, field, operator, size_bytes)
+
+      :error ->
+        query
+    end
+  end
+
+  defp apply_exchange_size_filter(query, _, _), do: query
+
+  defp apply_exchange_size_comparison(query, :request_body_size, operator, size_bytes) do
+    case operator do
+      :>= -> Ash.Query.filter(query, request_body_size >= ^size_bytes)
+      :<= -> Ash.Query.filter(query, request_body_size <= ^size_bytes)
+      :> -> Ash.Query.filter(query, request_body_size > ^size_bytes)
+      :< -> Ash.Query.filter(query, request_body_size < ^size_bytes)
+      :== -> Ash.Query.filter(query, request_body_size == ^size_bytes)
+    end
+  end
+
+  defp apply_exchange_size_comparison(query, :response_body_size, operator, size_bytes) do
+    case operator do
+      :>= -> Ash.Query.filter(query, response_body_size >= ^size_bytes)
+      :<= -> Ash.Query.filter(query, response_body_size <= ^size_bytes)
+      :> -> Ash.Query.filter(query, response_body_size > ^size_bytes)
+      :< -> Ash.Query.filter(query, response_body_size < ^size_bytes)
+      :== -> Ash.Query.filter(query, response_body_size == ^size_bytes)
+    end
+  end
+
+  defp apply_tenant_context(query, nil), do: query
+  defp apply_tenant_context(query, %{current_tenant_id: nil}), do: query
+
+  defp apply_tenant_context(query, %{current_tenant_id: tenant_id}) do
+    Ash.Query.set_tenant(query, tenant_id)
+  end
+
+  defp execute_exchange_query(query, current_user) do
+    actor = current_user || :system
+
+    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, exchanges} ->
+        load_proxy_users_and_build(exchanges, actor, current_user)
+
+      {:error, reason} ->
+        Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
+        []
+    end
+  end
+
+  defp load_proxy_users_and_build(exchanges, actor, current_user) do
+    tenant = current_user && current_user.current_tenant_id
+
+    case Ash.load(exchanges, [:proxy_user],
+           actor: actor,
+           authorize?: current_user != nil,
+           tenant: tenant
+         ) do
+      {:ok, loaded_exchanges} ->
+        build_exchanges_from_table(loaded_exchanges)
+
+      _ ->
+        build_exchanges_from_table(exchanges)
+    end
+  end
+
+  # ==========================================================================
+  # End Filter Application Helpers
+  # ==========================================================================
+
   # Define default arguments once
   defp load_http_exchanges_with_time(time_range_minutes, filters, current_user, opts) do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, 20)
     offset = (page - 1) * per_page
-
-    # Calculate cutoff time based on time range
     cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+    fields = get_exchange_fields(filters)
 
-    # Base fields always needed for table display
-    base_fields = [
+    HttpExchange
+    |> Ash.Query.filter(requested_at >= ^cutoff_time)
+    |> Ash.Query.sort(requested_at: :desc)
+    |> Ash.Query.offset(offset)
+    |> Ash.Query.limit(per_page)
+    |> Ash.Query.select(fields)
+    |> apply_exchange_filters(filters)
+    |> apply_tenant_context(current_user)
+    |> execute_exchange_query(current_user)
+  end
+
+  defp get_exchange_fields(filters) do
+    base_fields = exchange_base_fields()
+
+    if needs_extra_fields_for_filters?(filters) do
+      base_fields ++ exchange_extra_fields()
+    else
+      base_fields
+    end
+  end
+
+  defp exchange_base_fields do
+    [
       :id,
       :method,
       :url,
@@ -5270,297 +4222,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :http2_stream_id,
       :http2_multiplexed
     ]
+  end
 
-    # Add fields needed for filtering if filters are active
-    fields =
-      if needs_extra_fields_for_filters?(filters) do
-        base_fields ++
-          [
-            :request_headers,
-            :query_params,
-            :user_agent,
-            :client_ip,
-            :request_text_body,
-            :request_binary_body,
-            :response_headers,
-            :response_text_body,
-            :response_binary_body
-          ]
-      else
-        base_fields
-      end
-
-    query =
-      HttpExchange
-      |> Ash.Query.filter(requested_at >= ^cutoff_time)
-      |> Ash.Query.sort(requested_at: :desc)
-      |> Ash.Query.offset(offset)
-      |> Ash.Query.limit(per_page)
-      |> Ash.Query.select(fields)
-
-    # Apply method filter at database level if provided
-    query =
-      case filters["methods"] do
-        methods when is_list(methods) and methods != [] ->
-          require Logger
-          Logger.info("Applying database method filter: #{inspect(methods)}")
-          Ash.Query.filter(query, method in ^methods)
-
-        other ->
-          require Logger
-          Logger.info("No method filter applied, got: #{inspect(other)}")
-          query
-      end
-
-    # Apply URL filter at database level if provided
-    query =
-      case filters["url"] do
-        url when is_binary(url) and url != "" ->
-          require Logger
-          Logger.info("Applying database URL filter: #{inspect(url)}")
-          Ash.Query.filter(query, contains(url, ^url))
-
-        _ ->
-          query
-      end
-
-    # Apply ID filter at database level - supports partial UUID matching with OR (|) separator
-    query =
-      case filters["id"] do
-        id_filter when is_binary(id_filter) and id_filter != "" ->
-          # Split by | for OR search
-          id_terms =
-            id_filter
-            |> String.split("|")
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-
-          if Enum.empty?(id_terms) do
-            query
-          else
-            require Logger
-            Logger.info("Applying database ID filter: #{inspect(id_terms)}")
-
-            # Build OR conditions for each ID term using fragment for partial UUID matching
-            Enum.reduce(id_terms, query, fn term, acc_query ->
-              Ash.Query.filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
-            end)
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply status filter at database level if provided
-    query =
-      case filters["status"] do
-        status when is_binary(status) and status != "" ->
-          require Logger
-          Logger.info("Applying database status filter: #{inspect(status)}")
-          # Support comma-separated status codes
-          status_codes =
-            status
-            |> String.split(",")
-            |> Enum.map(&String.trim/1)
-            |> Enum.flat_map(fn code ->
-              case Integer.parse(code) do
-                {int, ""} ->
-                  [int]
-
-                {_int, _remainder} ->
-                  Logger.warning("Invalid status code format, ignoring: #{inspect(code)}")
-                  []
-
-                :error ->
-                  Logger.warning("Invalid status code format, ignoring: #{inspect(code)}")
-                  []
-              end
-            end)
-
-          if status_codes == [] do
-            query
-          else
-            Ash.Query.filter(query, status_code in ^status_codes)
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply protocol filter at database level if provided
-    query =
-      case filters["protocol"] do
-        "http1" ->
-          require Logger
-          Logger.info("Applying database protocol filter: HTTP/1.x")
-          Ash.Query.filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
-
-        "http2" ->
-          require Logger
-          Logger.info("Applying database protocol filter: HTTP/2")
-          Ash.Query.filter(query, protocol_version == "HTTP/2")
-
-        "none" ->
-          require Logger
-          Logger.info("Applying database protocol filter: none")
-          Ash.Query.filter(query, is_nil(protocol_version) or protocol_version == "")
-
-        _ ->
-          query
-      end
-
-    # Apply client protocol filter at database level if provided
-    query =
-      case filters["client_protocol"] do
-        "http1" ->
-          require Logger
-          Logger.info("Applying database client protocol filter: HTTP/1.x")
-          Ash.Query.filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
-
-        "http2" ->
-          require Logger
-          Logger.info("Applying database client protocol filter: HTTP/2")
-          Ash.Query.filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
-
-        "none" ->
-          require Logger
-          Logger.info("Applying database client protocol filter: none")
-          Ash.Query.filter(query, is_nil(client_protocol) or client_protocol == "")
-
-        _ ->
-          query
-      end
-
-    # Apply response time filters at database level if provided
-    query =
-      case filters["response_time_min"] do
-        min when is_binary(min) and min != "" ->
-          case Integer.parse(min) do
-            {min_value, ""} ->
-              require Logger
-              Logger.info("Applying database response_time_min filter: >= #{min_value}ms")
-              Ash.Query.filter(query, response_time_ms >= ^min_value)
-
-            _ ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    query =
-      case filters["response_time_max"] do
-        max when is_binary(max) and max != "" ->
-          case Integer.parse(max) do
-            {max_value, ""} ->
-              require Logger
-              Logger.info("Applying database response_time_max filter: <= #{max_value}ms")
-              Ash.Query.filter(query, response_time_ms <= ^max_value)
-
-            _ ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply request body size filter at database level if provided
-    query =
-      case filters["request_body_size"] do
-        size when is_binary(size) and size != "" ->
-          case parse_size_filter(size) do
-            {:ok, operator, size_bytes, _unit} ->
-              require Logger
-
-              Logger.info(
-                "Applying database request_body_size filter: #{operator} #{size_bytes} bytes"
-              )
-
-              case operator do
-                :>= -> Ash.Query.filter(query, request_body_size >= ^size_bytes)
-                :<= -> Ash.Query.filter(query, request_body_size <= ^size_bytes)
-                :> -> Ash.Query.filter(query, request_body_size > ^size_bytes)
-                :< -> Ash.Query.filter(query, request_body_size < ^size_bytes)
-                :== -> Ash.Query.filter(query, request_body_size == ^size_bytes)
-              end
-
-            :error ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply response body size filter at database level if provided
-    query =
-      case filters["response_body_size"] do
-        size when is_binary(size) and size != "" ->
-          case parse_size_filter(size) do
-            {:ok, operator, size_bytes, _unit} ->
-              require Logger
-
-              Logger.info(
-                "Applying database response_body_size filter: #{operator} #{size_bytes} bytes"
-              )
-
-              case operator do
-                :>= -> Ash.Query.filter(query, response_body_size >= ^size_bytes)
-                :<= -> Ash.Query.filter(query, response_body_size <= ^size_bytes)
-                :> -> Ash.Query.filter(query, response_body_size > ^size_bytes)
-                :< -> Ash.Query.filter(query, response_body_size < ^size_bytes)
-                :== -> Ash.Query.filter(query, response_body_size == ^size_bytes)
-              end
-
-            :error ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Set tenant context if user has current_tenant_id
-    query =
-      if current_user && current_user.current_tenant_id do
-        Ash.Query.set_tenant(query, current_user.current_tenant_id)
-      else
-        query
-      end
-
-    # Use the current_user as actor if available, otherwise system
-    actor = current_user || :system
-
-    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
-      {:ok, exchanges} ->
-        Logger.info(
-          "Loaded #{length(exchanges)} exchanges (page #{page}, offset #{offset}) from last #{time_range_minutes} minutes with filters: #{inspect(filters["methods"])}"
-        )
-
-        if exchanges != [] do
-          Logger.info("First exchange method: #{hd(exchanges).method}")
-        end
-
-        # Load proxy_user relationship to show display names
-        case Ash.load(exchanges, [:proxy_user],
-               actor: actor,
-               authorize?: current_user != nil,
-               tenant: current_user && current_user.current_tenant_id
-             ) do
-          {:ok, loaded_exchanges} ->
-            build_exchanges_from_table(loaded_exchanges)
-
-          _ ->
-            build_exchanges_from_table(exchanges)
-        end
-
-      {:error, reason} ->
-        require Logger
-        Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
-        []
-    end
+  defp exchange_extra_fields do
+    [
+      :request_headers,
+      :query_params,
+      :user_agent,
+      :client_ip,
+      :request_text_body,
+      :request_binary_body,
+      :response_headers,
+      :response_text_body,
+      :response_binary_body
+    ]
   end
 
   defp count_http_exchanges_with_time(time_range_minutes, current_user) do
@@ -5634,256 +4309,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, 20)
     offset = (page - 1) * per_page
+    fields = get_exchange_fields(filters)
 
-    # Base fields always needed for table display
-    base_fields = [
-      :id,
-      :method,
-      :url,
-      :requested_at,
-      :request_body_size,
-      :request_storage_type,
-      :request_is_truncated,
-      :request_body_decompressed,
-      :status_code,
-      :response_time_ms,
-      :responded_at,
-      :response_body_size,
-      :response_storage_type,
-      :response_is_truncated,
-      :response_body_decompressed,
-      :proxy_user_id,
-      :rules_applied,
-      :applied_rule_ids,
-      :rule_evaluation_mode,
-      :rule_evaluation_time_us,
-      :compiled_rules_version,
-      :test_executed,
-      :executed_test_id,
-      :test_execution_id,
-      :test_assertion_failed,
-      :protocol_version,
-      :client_protocol,
-      :protocol_negotiated,
-      :alpn_protocol,
-      :http2_stream_id,
-      :http2_multiplexed
-    ]
+    HttpExchange
+    |> apply_date_range_filter(from_date, to_date)
+    |> Ash.Query.sort(requested_at: :desc)
+    |> Ash.Query.offset(offset)
+    |> Ash.Query.limit(per_page)
+    |> Ash.Query.select(fields)
+    |> apply_exchange_filters(filters)
+    |> apply_tenant_context(current_user)
+    |> execute_exchange_query(current_user)
+  end
 
-    # Add fields needed for filtering if filters are active
-    fields =
-      if needs_extra_fields_for_filters?(filters) do
-        base_fields ++
-          [
-            :request_headers,
-            :query_params,
-            :user_agent,
-            :client_ip,
-            :request_text_body,
-            :request_binary_body,
-            :response_headers,
-            :response_text_body,
-            :response_binary_body
-          ]
-      else
-        base_fields
-      end
-
-    query =
-      HttpExchange
-      |> then(fn q ->
-        if from_date, do: Ash.Query.filter(q, requested_at >= ^from_date), else: q
-      end)
-      |> then(fn q -> if to_date, do: Ash.Query.filter(q, requested_at <= ^to_date), else: q end)
-      |> Ash.Query.sort(requested_at: :desc)
-      |> Ash.Query.offset(offset)
-      |> Ash.Query.limit(per_page)
-      |> Ash.Query.select(fields)
-
-    # Apply method filter at database level if provided
-    query =
-      case filters["methods"] do
-        methods when is_list(methods) and methods != [] ->
-          Ash.Query.filter(query, method in ^methods)
-
-        _ ->
-          query
-      end
-
-    # Apply URL filter at database level if provided
-    query =
-      case filters["url"] do
-        url when is_binary(url) and url != "" ->
-          Ash.Query.filter(query, contains(url, ^url))
-
-        _ ->
-          query
-      end
-
-    # Apply ID filter at database level
-    query =
-      case filters["id"] do
-        id_filter when is_binary(id_filter) and id_filter != "" ->
-          id_terms =
-            id_filter
-            |> String.split("|")
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-
-          if Enum.empty?(id_terms) do
-            query
-          else
-            Enum.reduce(id_terms, query, fn term, acc_query ->
-              Ash.Query.filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
-            end)
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply status filter at database level if provided
-    query =
-      case filters["status"] do
-        status when is_binary(status) and status != "" ->
-          status_codes =
-            status
-            |> String.split(",")
-            |> Enum.map(&String.trim/1)
-            |> Enum.flat_map(fn code ->
-              case Integer.parse(code) do
-                {int, ""} -> [int]
-                _ -> []
-              end
-            end)
-
-          if status_codes == [] do
-            query
-          else
-            Ash.Query.filter(query, status_code in ^status_codes)
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply protocol filter at database level if provided
-    query =
-      case filters["protocol"] do
-        "http1" -> Ash.Query.filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
-        "http2" -> Ash.Query.filter(query, protocol_version == "HTTP/2")
-        "none" -> Ash.Query.filter(query, is_nil(protocol_version) or protocol_version == "")
-        _ -> query
-      end
-
-    # Apply client protocol filter at database level if provided
-    query =
-      case filters["client_protocol"] do
-        "http1" -> Ash.Query.filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
-        "http2" -> Ash.Query.filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
-        "none" -> Ash.Query.filter(query, is_nil(client_protocol) or client_protocol == "")
-        _ -> query
-      end
-
-    # Apply response time filters at database level
-    query =
-      case filters["response_time_min"] do
-        min when is_binary(min) and min != "" ->
-          case Integer.parse(min) do
-            {min_ms, ""} -> Ash.Query.filter(query, response_time_ms >= ^min_ms)
-            _ -> query
-          end
-
-        _ ->
-          query
-      end
-
-    query =
-      case filters["response_time_max"] do
-        max when is_binary(max) and max != "" ->
-          case Integer.parse(max) do
-            {max_ms, ""} -> Ash.Query.filter(query, response_time_ms <= ^max_ms)
-            _ -> query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply request body size filter at database level if provided
-    query =
-      case filters["request_body_size"] do
-        size when is_binary(size) and size != "" ->
-          case parse_size_filter(size) do
-            {:ok, operator, size_bytes, _unit} ->
-              case operator do
-                :>= -> Ash.Query.filter(query, request_body_size >= ^size_bytes)
-                :<= -> Ash.Query.filter(query, request_body_size <= ^size_bytes)
-                :> -> Ash.Query.filter(query, request_body_size > ^size_bytes)
-                :< -> Ash.Query.filter(query, request_body_size < ^size_bytes)
-                :== -> Ash.Query.filter(query, request_body_size == ^size_bytes)
-              end
-
-            :error ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Apply response body size filter at database level if provided
-    query =
-      case filters["response_body_size"] do
-        size when is_binary(size) and size != "" ->
-          case parse_size_filter(size) do
-            {:ok, operator, size_bytes, _unit} ->
-              case operator do
-                :>= -> Ash.Query.filter(query, response_body_size >= ^size_bytes)
-                :<= -> Ash.Query.filter(query, response_body_size <= ^size_bytes)
-                :> -> Ash.Query.filter(query, response_body_size > ^size_bytes)
-                :< -> Ash.Query.filter(query, response_body_size < ^size_bytes)
-                :== -> Ash.Query.filter(query, response_body_size == ^size_bytes)
-              end
-
-            :error ->
-              query
-          end
-
-        _ ->
-          query
-      end
-
-    # Set tenant context if user has current_tenant_id
-    query =
-      if current_user && current_user.current_tenant_id do
-        Ash.Query.set_tenant(query, current_user.current_tenant_id)
-      else
-        query
-      end
-
-    # Use the current_user as actor if available, otherwise system
-    actor = current_user || :system
-
-    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
-      {:ok, exchanges} ->
-        # Load proxy_user relationship to show display names
-        case Ash.load(exchanges, [:proxy_user],
-               actor: actor,
-               authorize?: current_user != nil,
-               tenant: current_user && current_user.current_tenant_id
-             ) do
-          {:ok, loaded_exchanges} ->
-            build_exchanges_from_table(loaded_exchanges)
-
-          _ ->
-            build_exchanges_from_table(exchanges)
-        end
-
-      {:error, reason} ->
-        Logger.error("Failed to load HTTP exchanges with date range: #{inspect(reason)}")
-        []
-    end
+  defp apply_date_range_filter(query, from_date, to_date) do
+    query
+    |> then(fn q ->
+      if from_date, do: Ash.Query.filter(q, requested_at >= ^from_date), else: q
+    end)
+    |> then(fn q ->
+      if to_date, do: Ash.Query.filter(q, requested_at <= ^to_date), else: q
+    end)
   end
 
   defp load_error_exchanges(time_range_minutes, filters, current_user, opts) do
@@ -5891,52 +4337,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     per_page = Keyword.get(opts, :per_page, 20)
     offset = (page - 1) * per_page
 
-    # Calculate cutoff time based on time range
-    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
-
-    # Start with base query for certificate errors
     query =
-      CertificateError
-      |> Ash.Query.filter(occurred_at >= ^cutoff_time)
-
-    # Apply host filter if specified (supporting both "url" and "host" keys for backward compatibility)
-    query =
-      case Map.get(filters, "host", Map.get(filters, "url", "")) do
-        "" -> query
-        host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
-      end
-
-    # Apply error message filter if specified
-    query =
-      case Map.get(filters, "message", "") do
-        "" -> query
-        msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
-      end
-
-    # Apply direction filter if specified
-    query =
-      case Map.get(filters, "direction", "") do
-        "" -> query
-        "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
-        "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
-        _ -> query
-      end
-
-    query =
-      query
+      build_error_query(time_range_minutes, filters, current_user)
       |> Ash.Query.sort(occurred_at: :desc)
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
 
-    # Set tenant context if user has current_tenant_id
-    query =
-      if current_user && current_user.current_tenant_id do
-        Ash.Query.set_tenant(query, current_user.current_tenant_id)
-      else
-        query
-      end
-
-    # Use the current_user as actor if available, otherwise system
     actor = current_user || :system
 
     case Ash.read(query, actor: actor, authorize?: current_user != nil) do
@@ -5954,44 +4360,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp count_error_exchanges(time_range_minutes, filters, current_user) do
-    # Calculate cutoff time based on time range
-    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
-
-    query =
-      CertificateError
-      |> Ash.Query.filter(occurred_at >= ^cutoff_time)
-
-    # Apply host filter if specified (supporting both "url" and "host" keys for backward compatibility)
-    query =
-      case Map.get(filters, "host", Map.get(filters, "url", "")) do
-        "" -> query
-        host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
-      end
-
-    # Apply error message filter if specified
-    query =
-      case Map.get(filters, "message", "") do
-        "" -> query
-        msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
-      end
-
-    # Apply direction filter if specified
-    query =
-      case Map.get(filters, "direction", "") do
-        "" -> query
-        "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
-        "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
-        _ -> query
-      end
-
-    # Set tenant context if user has current_tenant_id
-    query =
-      if current_user && current_user.current_tenant_id do
-        Ash.Query.set_tenant(query, current_user.current_tenant_id)
-      else
-        query
-      end
-
+    query = build_error_query(time_range_minutes, filters, current_user)
     actor = current_user || :system
 
     case Ash.count(query, actor: actor, authorize?: current_user != nil) do
@@ -6002,6 +4371,219 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         Logger.error("Failed to count certificate errors: #{inspect(reason)}")
         0
     end
+  end
+
+  # Build base query for certificate errors with filters applied
+  defp build_error_query(time_range_minutes, filters, current_user) do
+    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+
+    CertificateError
+    |> Ash.Query.filter(occurred_at >= ^cutoff_time)
+    |> apply_error_host_filter(filters)
+    |> apply_error_message_filter(filters)
+    |> apply_error_direction_filter(filters)
+    |> apply_error_tenant_context(current_user)
+  end
+
+  defp apply_error_host_filter(query, filters) do
+    case Map.get(filters, "host", Map.get(filters, "url", "")) do
+      "" -> query
+      host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
+    end
+  end
+
+  defp apply_error_message_filter(query, filters) do
+    case Map.get(filters, "message", "") do
+      "" -> query
+      msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
+    end
+  end
+
+  defp apply_error_direction_filter(query, filters) do
+    case Map.get(filters, "direction", "") do
+      "" -> query
+      "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
+      "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
+      _ -> query
+    end
+  end
+
+  defp apply_error_tenant_context(query, current_user) do
+    if current_user && current_user.current_tenant_id do
+      Ash.Query.set_tenant(query, current_user.current_tenant_id)
+    else
+      query
+    end
+  end
+
+  # Helper functions for skip list and certificate import operations
+  defp validate_tenant_id(nil), do: {:error, :no_tenant}
+  defp validate_tenant_id(_tenant_id), do: {:ok, :valid}
+
+  defp validate_host_not_in_skip_list(host, tenant) do
+    current_skip_list = tenant.ssl_skip_verification_hostnames || []
+    if host in current_skip_list, do: {:error, :already_in_skip_list}, else: :ok
+  end
+
+  defp add_host_to_tenant_skip_list(tenant, host, current_user) do
+    current_skip_list = tenant.ssl_skip_verification_hostnames || []
+    updated_skip_list = [host | current_skip_list]
+    Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_skip_list}, actor: current_user)
+  end
+
+  defp cleanup_certificate_error(error_id, tenant_id, current_user) do
+    actor = current_user || :system
+    authorize? = current_user != nil
+
+    with {:ok, error_record} <- Ash.get(CertificateError, error_id, tenant: tenant_id, authorize?: authorize?, actor: actor),
+         :ok <- CertificateError.destroy(error_record, authorize?: authorize?, actor: actor) do
+      Logger.info("Deleted certificate error #{error_id} after adding host to skip list")
+    else
+      {:error, reason} ->
+        Logger.warning("Failed to delete certificate error #{error_id}: #{inspect(reason)}")
+    end
+  end
+
+  defp reload_errors_after_skip_list_update(socket, host, current_user) do
+    reload_errors_after_certificate_action(socket, host, current_user, "added to verification skip list")
+  end
+
+  defp reload_errors_after_certificate_action(socket, host, current_user, action_description) do
+    time_range_minutes =
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
+
+    errors =
+      load_error_exchanges(
+        time_range_minutes,
+        socket.assigns.error_filters,
+        current_user,
+        page: socket.assigns.errors_page,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket
+    |> notify_success("Certificate #{action_description} successfully for #{host}")
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
+
+  defp extract_certificate_from_host(host, port) do
+    case CertificateExtractor.extract_from_host(host, port) do
+      {:ok, cert_info} -> {:ok, cert_info}
+      {:error, reason} -> {:error, :extraction_failed, reason}
+    end
+  end
+
+  defp create_upstream_ca_certificate(cert_info, tenant_id, host, port) do
+    attrs = %{
+      tenant_id: tenant_id,
+      name: "#{host} CA Certificate",
+      description: "Extracted from #{host}:#{port}",
+      cert_pem: cert_info.pem,
+      subject: cert_info.subject,
+      issuer: cert_info.issuer,
+      valid_from: cert_info.valid_from,
+      valid_until: cert_info.valid_until,
+      serial_number: cert_info.serial_number,
+      fingerprint_sha256: cert_info.fingerprint_sha256,
+      key_type: cert_info.key_type,
+      key_size: cert_info.key_size
+    }
+
+    UpstreamCaCertificate.create(attrs, authorize?: false)
+  end
+
+  defp cleanup_certificate_error_by_id(error_id, tenant_id, current_user) do
+    actor = current_user || :system
+    authorize? = current_user != nil
+
+    with {:ok, error_record} <- Ash.get(CertificateError, error_id, tenant: tenant_id, authorize?: authorize?, actor: actor),
+         :ok <- CertificateError.destroy(error_record, authorize?: authorize?, actor: actor) do
+      Logger.info("Deleted certificate error #{error_id}")
+    else
+      {:error, reason} ->
+        Logger.warning("Failed to delete certificate error #{error_id}: #{inspect(reason)}")
+    end
+  end
+
+  defp get_certificate_error(error_id, tenant_id, current_user) do
+    case Ash.get(CertificateError, error_id,
+           tenant: tenant_id,
+           authorize?: current_user != nil,
+           actor: current_user || :system
+         ) do
+      {:ok, record} -> {:ok, record}
+      {:error, _} -> {:error, :not_found}
+    end
+  end
+
+  defp validate_certificate_pem(%{server_certificate_pem: nil}), do: {:error, :no_certificate_pem}
+  defp validate_certificate_pem(%{server_certificate_pem: ""}), do: {:error, :no_certificate_pem}
+  defp validate_certificate_pem(_record), do: {:ok, :valid}
+
+  defp extract_certificate_info(pem) do
+    case CertificateExtractor.extract_from_pem(pem) do
+      {:ok, cert_info} -> {:ok, cert_info}
+      {:error, reason} -> {:error, :extract_failed, reason}
+    end
+  end
+
+  defp build_certificate_attrs(host, error_record, cert_info, tenant_id) do
+    %{
+      tenant_id: tenant_id,
+      name: "#{host} CA Certificate",
+      description: "Imported from SSL error for #{host}",
+      cert_pem: error_record.server_certificate_pem,
+      subject: cert_info.subject,
+      issuer: cert_info.issuer,
+      valid_from: cert_info.valid_from,
+      valid_until: cert_info.valid_until,
+      serial_number: cert_info.serial_number,
+      fingerprint_sha256: cert_info.fingerprint_sha256,
+      key_type: cert_info.key_type,
+      key_size: cert_info.key_size
+    }
+  end
+
+  defp delete_certificate_error(error_record, current_user, error_id) do
+    case CertificateError.destroy(error_record,
+           authorize?: current_user != nil,
+           actor: current_user || :system
+         ) do
+      :ok ->
+        Logger.info("Deleted certificate error #{error_id} after importing certificate")
+
+      {:error, reason} ->
+        Logger.warning("Failed to delete certificate error: #{inspect(reason)}")
+    end
+  end
+
+  defp reload_error_exchanges_stream(socket, current_user) do
+    time_range_minutes =
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
+
+    errors =
+      load_error_exchanges(
+        time_range_minutes,
+        socket.assigns.error_filters,
+        current_user,
+        page: socket.assigns.errors_page,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
   end
 
   defp count_active_error_filters(filters) do
@@ -6593,46 +5175,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Parse size filter input like ">100KB", "<1MB", "500KB"
   defp parse_size_filter(input) when is_binary(input) do
     input = String.trim(input)
+    {operator, value, preserve_unit?} = extract_size_operator(input)
 
-    cond do
-      String.starts_with?(input, ">=") ->
-        case parse_size_with_unit(String.slice(input, 2..-1//1)) do
-          {:ok, bytes, _unit} -> {:ok, :>=, bytes, nil}
-          :error -> :error
-        end
+    case parse_size_with_unit(value) do
+      {:ok, bytes, unit} ->
+        {:ok, operator, bytes, if(preserve_unit?, do: unit, else: nil)}
 
-      String.starts_with?(input, "<=") ->
-        case parse_size_with_unit(String.slice(input, 2..-1//1)) do
-          {:ok, bytes, _unit} -> {:ok, :<=, bytes, nil}
-          :error -> :error
-        end
-
-      String.starts_with?(input, ">") ->
-        case parse_size_with_unit(String.slice(input, 1..-1//1)) do
-          {:ok, bytes, _unit} -> {:ok, :>, bytes, nil}
-          :error -> :error
-        end
-
-      String.starts_with?(input, "<") ->
-        case parse_size_with_unit(String.slice(input, 1..-1//1)) do
-          {:ok, bytes, _unit} -> {:ok, :<, bytes, nil}
-          :error -> :error
-        end
-
-      String.starts_with?(input, "=") ->
-        case parse_size_with_unit(String.slice(input, 1..-1//1)) do
-          {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
-          :error -> :error
-        end
-
-      true ->
-        # Default to == (equal to) if no operator specified
-        case parse_size_with_unit(input) do
-          {:ok, bytes, unit} -> {:ok, :==, bytes, unit}
-          :error -> :error
-        end
+      :error ->
+        :error
     end
   end
+
+  # Extract operator from size filter input
+  defp extract_size_operator(">=" <> rest), do: {:>=, rest, false}
+  defp extract_size_operator("<=" <> rest), do: {:<=, rest, false}
+  defp extract_size_operator(">" <> rest), do: {:>, rest, false}
+  defp extract_size_operator("<" <> rest), do: {:<, rest, false}
+  defp extract_size_operator("=" <> rest), do: {:==, rest, true}
+  defp extract_size_operator(input), do: {:==, input, true}
 
   # Validate size filter inputs
   defp validate_size_filters(filters) do
@@ -6698,47 +5258,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Returns {:ok, bytes, unit} where unit is :gb, :mb, :kb, :b or nil
   defp parse_size_with_unit(input) when is_binary(input) do
     input = String.trim(input)
-    upper_input = String.upcase(input)
+    {num_part, multiplier, unit} = extract_size_unit(input)
+
+    case parse_number(num_part) do
+      {:ok, num} -> {:ok, trunc(num * multiplier), unit}
+      :error -> :error
+    end
+  end
+
+  # Extract unit and multiplier from size input
+  defp extract_size_unit(input) do
+    upper = String.upcase(input)
 
     cond do
-      String.ends_with?(upper_input, "GB") ->
-        num_part = String.slice(input, 0..-3//1)
-
-        case parse_number(num_part) do
-          {:ok, num} -> {:ok, trunc(num * 1024 * 1024 * 1024), :gb}
-          :error -> :error
-        end
-
-      String.ends_with?(upper_input, "MB") ->
-        num_part = String.slice(input, 0..-3//1)
-
-        case parse_number(num_part) do
-          {:ok, num} -> {:ok, trunc(num * 1024 * 1024), :mb}
-          :error -> :error
-        end
-
-      String.ends_with?(upper_input, "KB") ->
-        num_part = String.slice(input, 0..-3//1)
-
-        case parse_number(num_part) do
-          {:ok, num} -> {:ok, trunc(num * 1024), :kb}
-          :error -> :error
-        end
-
-      String.ends_with?(upper_input, "B") ->
-        num_part = String.slice(input, 0..-2//1)
-
-        case parse_number(num_part) do
-          {:ok, num} -> {:ok, trunc(num), :b}
-          :error -> :error
-        end
-
-      true ->
-        # No unit specified, treat as bytes
-        case parse_number(input) do
-          {:ok, num} -> {:ok, trunc(num), :b}
-          :error -> :error
-        end
+      String.ends_with?(upper, "GB") -> {String.slice(input, 0..-3//1), 1024 * 1024 * 1024, :gb}
+      String.ends_with?(upper, "MB") -> {String.slice(input, 0..-3//1), 1024 * 1024, :mb}
+      String.ends_with?(upper, "KB") -> {String.slice(input, 0..-3//1), 1024, :kb}
+      String.ends_with?(upper, "B") -> {String.slice(input, 0..-2//1), 1, :b}
+      true -> {input, 1, :b}
     end
   end
 
@@ -6770,8 +5307,135 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp parse_time_range(value, _default) when is_integer(value) and value > 0, do: value
-  defp parse_time_range(_, default), do: default
+  # SSL skip list helper functions
+  defp extract_host_from_url(url) do
+    case URI.parse(url) do
+      %URI{host: nil} -> {:error, :no_host}
+      %URI{host: host} -> {:ok, host}
+    end
+  end
+
+  defp extract_domain_from_url(url) do
+    case URI.parse(url) do
+      %URI{host: nil} -> {:error, :no_domain}
+      %URI{host: host} -> {:ok, Settings.extract_top_domain(host)}
+    end
+  end
+
+  defp get_current_tenant_id(nil), do: {:error, :no_tenant}
+  defp get_current_tenant_id(%{current_tenant_id: nil}), do: {:error, :no_tenant}
+  defp get_current_tenant_id(%{current_tenant_id: tenant_id}), do: {:ok, tenant_id}
+
+  defp check_host_not_in_skip_list(host, tenant) do
+    current_hostnames = tenant.ssl_skip_verification_hostnames || []
+    if host in current_hostnames, do: {:error, {:already_in_list, host}}, else: :ok
+  end
+
+  defp add_host_to_ssl_skip_list(tenant, host, current_user) do
+    current_hostnames = tenant.ssl_skip_verification_hostnames || []
+    updated_hostnames = [host | current_hostnames]
+    Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_hostnames}, actor: current_user)
+  end
+
+  defp notify_ssl_skip_added(socket, target) do
+    socket
+    |> notify_success("Added #{target} to SSL skip verification list")
+    |> push_event("notification", %{
+      type: "success",
+      message: "Successfully added #{target} to SSL skip verification list. SSL certificates will no longer be verified."
+    })
+  end
+
+  defp notify_with_event(socket, type, message) do
+    notify_with_event(socket, type, message, message)
+  end
+
+  defp notify_with_event(socket, :error, flash_msg, event_msg) do
+    socket
+    |> notify_error(flash_msg)
+    |> push_event("notification", %{type: "error", message: event_msg})
+  end
+
+  defp notify_with_event(socket, :info, flash_msg, event_msg) do
+    socket
+    |> notify_info(flash_msg)
+    |> push_event("notification", %{type: "info", message: event_msg})
+  end
+
+  defp check_pattern_not_in_skip_list(pattern, tenant, domain) do
+    current_hostnames = tenant.ssl_skip_verification_hostnames || []
+    if pattern in current_hostnames, do: {:error, {:already_in_list, domain}}, else: :ok
+  end
+
+  defp add_pattern_to_ssl_skip_list(tenant, pattern, current_user) do
+    current_hostnames = tenant.ssl_skip_verification_hostnames || []
+    updated_hostnames = [pattern | current_hostnames]
+    Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_hostnames}, actor: current_user)
+  end
+
+  defp notify_ssl_domain_skip_added(socket, domain) do
+    socket
+    |> notify_success("Added domain #{domain} to SSL skip verification list")
+    |> push_event("notification", %{
+      type: "success",
+      message: "Successfully added domain #{domain} to SSL skip verification list. All subdomains will skip SSL verification."
+    })
+  end
+
+  # Recorded hosts helper functions
+  defp validate_host(nil), do: {:error, :invalid_host}
+  defp validate_host(""), do: {:error, :invalid_host}
+  defp validate_host(host), do: {:ok, host}
+
+  defp extract_domain_from_host(nil), do: {:error, :no_domain}
+  defp extract_domain_from_host(""), do: {:error, :no_domain}
+
+  defp extract_domain_from_host(host) do
+    case Settings.extract_top_domain(host) do
+      nil -> {:error, :no_domain}
+      domain -> {:ok, domain}
+    end
+  end
+
+  defp check_host_not_in_recorded_list(host, tenant) do
+    current_hosts = tenant.recorded_hosts || []
+    if host in current_hosts, do: {:error, {:already_in_list, host}}, else: :ok
+  end
+
+  defp check_domain_not_in_recorded_list(domain, tenant) do
+    current_hosts = tenant.recorded_hosts || []
+    if domain in current_hosts, do: {:error, {:already_in_list, domain}}, else: :ok
+  end
+
+  defp add_host_to_recorded_list(tenant, host, current_user) do
+    current_hosts = tenant.recorded_hosts || []
+    updated_hosts = [host | current_hosts]
+    Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user)
+  end
+
+  defp add_domain_to_recorded_list(tenant, domain, current_user) do
+    current_hosts = tenant.recorded_hosts || []
+    updated_hosts = [domain | current_hosts]
+    Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user)
+  end
+
+  defp notify_recorded_host_added(socket, host) do
+    socket
+    |> notify_success("Added #{host} to recorded hosts")
+    |> push_event("notification", %{
+      type: "success",
+      message: "Successfully added #{host} to recorded hosts. This host will now be recorded."
+    })
+  end
+
+  defp notify_recorded_domain_added(socket, domain) do
+    socket
+    |> notify_success("Added domain #{domain} to recorded hosts")
+    |> push_event("notification", %{
+      type: "success",
+      message: "Successfully added #{domain} to recorded hosts. All subdomains will now be recorded."
+    })
+  end
 
   # Parse pause param from URL params
   defp parse_pause_param(nil), do: false
@@ -7266,6 +5930,134 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
+  # Check if we should handle passthrough updates (on passthrough tab with tenant)
+  defp should_handle_passthrough_update?(socket) do
+    socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id != nil
+  end
+
+  # Process a passthrough host update - builds entry and streams if passes filters
+  defp process_passthrough_host_update(socket, %{host: host, type: type, metrics: metrics, timestamp: timestamp}) do
+    host_id = "host-#{host}"
+    existing = get_existing_host_entry(socket, host_id)
+    host_entry = build_passthrough_host_entry(existing, host, type, metrics, timestamp, host_id)
+
+    socket = update_passthrough_hosts_map(socket, host_id, host_entry)
+    stream_passthrough_host_if_passes_filters(socket, host_entry)
+  end
+
+  defp get_existing_host_entry(socket, host_id) do
+    case socket.assigns[:passthrough_hosts_map] do
+      nil -> nil
+      map -> Map.get(map, host_id)
+    end
+  end
+
+  defp build_passthrough_host_entry(nil, host, type, metrics, timestamp, host_id) do
+    build_new_host_entry(host, type, metrics, timestamp, host_id)
+  end
+
+  defp build_passthrough_host_entry(existing, host, type, metrics, timestamp, host_id) do
+    merge_existing_host_entry(existing, host, type, metrics, timestamp, host_id)
+  end
+
+  defp build_new_host_entry(host, type, metrics, timestamp, host_id) do
+    connection_count = calculate_new_connection_count(type, metrics)
+    request_count = calculate_new_request_count(type, metrics)
+
+    %{
+      id: host_id,
+      host: host,
+      types: [type],
+      count: connection_count + request_count,
+      connection_count: connection_count,
+      request_count: request_count,
+      bytes_sent: Map.get(metrics, :bytes_sent, 0),
+      bytes_received: Map.get(metrics, :bytes_received, 0),
+      last_seen: timestamp,
+      fallback_count: if(type == :https_fallback, do: 1, else: 0),
+      fallback_rate: if(type == :https_fallback, do: 100.0, else: 0.0)
+    }
+  end
+
+  defp merge_existing_host_entry(existing, host, type, metrics, timestamp, host_id) do
+    connection_count = calculate_merged_connection_count(type, existing, metrics)
+    request_count = calculate_merged_request_count(type, existing, metrics)
+
+    %{
+      id: host_id,
+      host: host,
+      types: Enum.uniq([type | Map.get(existing, :types, [])]),
+      count: connection_count + request_count,
+      connection_count: connection_count,
+      request_count: request_count,
+      bytes_sent: Map.get(existing, :bytes_sent, 0) + Map.get(metrics, :bytes_sent, 0),
+      bytes_received: Map.get(existing, :bytes_received, 0) + Map.get(metrics, :bytes_received, 0),
+      last_seen: timestamp,
+      fallback_count: calculate_fallback_count(type, existing),
+      fallback_rate: 0.0
+    }
+  end
+
+  defp calculate_new_connection_count(type, metrics) when type in [:https_passthrough, :https_fallback] do
+    Map.get(metrics, :connection_count, 0)
+  end
+
+  defp calculate_new_connection_count(_type, _metrics), do: 0
+
+  defp calculate_new_request_count(:http_passthrough, metrics), do: Map.get(metrics, :request_count, 0)
+  defp calculate_new_request_count(_type, _metrics), do: 0
+
+  defp calculate_merged_connection_count(type, existing, metrics) when type in [:https_passthrough, :https_fallback] do
+    Map.get(existing, :connection_count, 0) + Map.get(metrics, :connection_count, 0)
+  end
+
+  defp calculate_merged_connection_count(_type, existing, _metrics) do
+    Map.get(existing, :connection_count, 0)
+  end
+
+  defp calculate_merged_request_count(:http_passthrough, existing, metrics) do
+    Map.get(existing, :request_count, 0) + Map.get(metrics, :request_count, 0)
+  end
+
+  defp calculate_merged_request_count(_type, existing, _metrics) do
+    Map.get(existing, :request_count, 0)
+  end
+
+  defp calculate_fallback_count(:https_fallback, existing) do
+    Map.get(existing, :fallback_count, 0) + 1
+  end
+
+  defp calculate_fallback_count(_type, existing) do
+    Map.get(existing, :fallback_count, 0)
+  end
+
+  defp update_passthrough_hosts_map(socket, host_id, host_entry) do
+    assign(
+      socket,
+      :passthrough_hosts_map,
+      Map.put(socket.assigns[:passthrough_hosts_map] || %{}, host_id, host_entry)
+    )
+  end
+
+  defp stream_passthrough_host_if_passes_filters(socket, host_entry) do
+    date_range =
+      calculate_date_range(
+        socket.assigns.time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    host_filter = Map.get(socket.assigns.hosts_data, :host_filter, "")
+    protocol_filter = Map.get(socket.assigns.hosts_data, :protocol_filter, "")
+
+    if passthrough_host_passes_filters?(host_entry, host_filter, protocol_filter, date_range) do
+      stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
+    else
+      socket
+    end
+  end
+
   # Validate row limit is within acceptable range
   defp validate_row_limit(row_limit_str) when is_binary(row_limit_str) do
     case Integer.parse(row_limit_str) do
@@ -7288,6 +6080,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Masking functions for sensitive data
 
+  # Helper to calculate time range in minutes from socket assigns
+  # Extracted to reduce cyclomatic complexity in handle_params
+  defp get_time_range_minutes(time_range, date_from, date_to, timezone, default \\ 5)
+
+  defp get_time_range_minutes(:custom, date_from, date_to, timezone, default) do
+    {from, to} = calculate_date_range(:custom, date_from, date_to, timezone || "UTC")
+    if from && to, do: DateTime.diff(to, from, :minute), else: default
+  end
+
+  defp get_time_range_minutes(time_range, _date_from, _date_to, _timezone, _default)
+       when is_integer(time_range),
+       do: time_range
+
+  # Helper for when dates are already calculated
+  defp get_minutes_from_dates(from_date, to_date, default \\ 5)
+  defp get_minutes_from_dates(nil, _to, default), do: default
+  defp get_minutes_from_dates(_from, nil, default), do: default
+
+  defp get_minutes_from_dates(from_date, to_date, _default),
+    do: DateTime.diff(to_date, from_date, :minute)
+
   defp clean_filter_params(filters) when is_map(filters) do
     filters
     |> Enum.map(fn
@@ -7305,25 +6118,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # URL parameter handling functions
   defp load_filters_from_params(params, default_filters) do
-    # Normalize methods - could be from URL as "methods[]" or from form as "methods"
-    methods =
-      cond do
-        # From URL query string: methods[]=POST&methods[]=GET
-        params["methods[]"] && is_list(params["methods[]"]) ->
-          params["methods[]"]
-
-        # From form or already normalized
-        params["methods"] && is_list(params["methods"]) ->
-          params["methods"]
-
-        # Comma-separated string (shouldn't happen but handle it)
-        is_binary(params["methods"]) && params["methods"] != "" ->
-          String.split(params["methods"], ",")
-
-        # Default
-        true ->
-          default_filters["methods"] || []
-      end
+    methods = normalize_methods_param(params, default_filters)
 
     default_filters
     |> Map.merge(%{
@@ -7344,6 +6139,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       "row_limit" => params["row_limit"] || "10"
     })
     |> clean_filter_params()
+  end
+
+  # Normalize methods param from various formats
+  defp normalize_methods_param(params, default_filters) do
+    cond do
+      # From URL query string: methods[]=POST&methods[]=GET
+      is_list(params["methods[]"]) -> params["methods[]"]
+      # From form or already normalized
+      is_list(params["methods"]) -> params["methods"]
+      # Comma-separated string
+      is_binary(params["methods"]) and params["methods"] != "" -> String.split(params["methods"], ",")
+      # Default
+      true -> default_filters["methods"] || []
+    end
   end
 
   defp load_ws_session_filters_from_params(params, default_filters) do
@@ -7490,23 +6299,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if socket.assigns.current_tenant_id do
       # Calculate time_range_minutes from custom dates if applicable
       time_range_minutes =
-        if socket.assigns.time_range == :custom do
-          {from_date, to_date} =
-            calculate_date_range(
-              :custom,
-              socket.assigns[:date_from],
-              socket.assigns[:date_to],
-              socket.assigns[:timezone] || "UTC"
-            )
-
-          if from_date && to_date do
-            DateTime.diff(to_date, from_date, :minute)
-          else
-            5
-          end
-        else
-          socket.assigns.time_range
-        end
+        get_time_range_minutes(
+          socket.assigns.time_range,
+          socket.assigns[:date_from],
+          socket.assigns[:date_to],
+          socket.assigns[:timezone]
+        )
 
       stats =
         PassthroughStatsCollector.get_stats_for_time_range(
@@ -7566,23 +6364,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Calculate time_range_minutes for custom date ranges
     time_range_minutes =
-      if socket.assigns.errors_time_range == :custom do
-        {from_date, to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        if from_date && to_date do
-          DateTime.diff(to_date, from_date, :minute)
-        else
-          5
-        end
-      else
-        socket.assigns.errors_time_range
-      end
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
 
     # Get total error count (status >= 400)
     total_count =
@@ -7660,23 +6447,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Calculate time_range_minutes for custom date ranges
     time_range_minutes =
-      if socket.assigns.errors_time_range == :custom do
-        {from_date, to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        if from_date && to_date do
-          DateTime.diff(to_date, from_date, :minute)
-        else
-          5
-        end
-      else
-        socket.assigns.errors_time_range
-      end
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
 
     # Get total SSL error count
     total_count =
@@ -7860,6 +6636,95 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp find_record_by_id_and_type_from_db(_record_id, _type, _current_user), do: nil
 
+  # Extract and normalize body display params from various formats
+  defp extract_body_display_params(params) do
+    %{
+      body_id: params["body_id"] || params["body-id"],
+      record_id: params["record_id"] || params["record-id"],
+      record_type: params["record_type"] || params["record-type"]
+    }
+  end
+
+  # Extract body_type from body_id string
+  defp extract_body_type_from_id(nil), do: nil
+
+  defp extract_body_type_from_id(body_id) do
+    cond do
+      String.contains?(body_id, "probe") -> "probe"
+      String.contains?(body_id, "response") -> "response"
+      true -> nil
+    end
+  end
+
+  # Get displayable content from a record (handles both HTTP exchanges and WebSocket messages)
+  defp get_record_displayable_content(nil, _tenant_id, _body_type, _record_type), do: nil
+
+  defp get_record_displayable_content(record, _tenant_id, _body_type, "websocket_message") do
+    payload = get_websocket_payload(record)
+    {:ok, :text, payload}
+  end
+
+  defp get_record_displayable_content(record, tenant_id, body_type, _record_type) do
+    ReactiveProxy.DataMasker.get_displayable_body_content(record, tenant_id, body_type)
+  end
+
+  defp get_websocket_payload(record) do
+    cond do
+      record.payload_text -> record.payload_text
+      record.payload_binary -> record.payload_binary
+      true -> record.payload_preview || ""
+    end
+  end
+
+  # Check if text content has nested JSON
+  defp check_nested_json({:ok, :text, text_content}) do
+    case Jason.decode(text_content) do
+      {:ok, json} -> JsonFormatter.has_nested_json?(json)
+      _ -> false
+    end
+  end
+
+  defp check_nested_json(_), do: nil
+
+  # Detect nested JSON for prettify body event
+  defp detect_nested_json_for_prettify(record_id, record_type, body_type, tenant_id, socket) do
+    case find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user]) do
+      nil -> nil
+      record ->
+        content = get_record_displayable_content(record, tenant_id, body_type, record_type)
+        check_nested_json(content)
+    end
+  end
+
+  # Build event payload for prettify body - includes has_nested only if determined
+  defp build_prettify_event_payload(body_id, nil) do
+    %{"body_id" => body_id, "is_prettified" => true}
+  end
+
+  defp build_prettify_event_payload(body_id, has_nested) do
+    %{"body_id" => body_id, "is_prettified" => true, "has_nested" => has_nested}
+  end
+
+  # Expand nested JSON content and push event to client
+  defp expand_nested_json_content(socket, _body_id, nil), do: socket
+
+  defp expand_nested_json_content(socket, body_id, {:ok, :text, text_content}) do
+    case JsonFormatter.prettify_json_with_nested(text_content, true) do
+      {:ok, expanded} ->
+        push_event(socket, "update_body_display", %{
+          "body_id" => body_id,
+          "content" => expanded,
+          "is_expanded" => true,
+          "is_prettified" => true
+        })
+
+      :error ->
+        notify_error(socket, "Failed to expand nested JSON")
+    end
+  end
+
+  defp expand_nested_json_content(socket, _body_id, _content), do: socket
+
   # Helper to find a request by ID for response updates
 
   # Check if an exchange passes all current filters
@@ -8005,23 +6870,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Calculate time_range_minutes from custom dates if applicable
     time_range_minutes =
-      if rules_time_range == :custom do
-        {from_date, to_date} =
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            socket.assigns[:timezone] || "UTC"
-          )
-
-        if from_date && to_date do
-          DateTime.diff(to_date, from_date, :minute)
-        else
-          5
-        end
-      else
-        rules_time_range
-      end
+      get_time_range_minutes(
+        rules_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
 
     if tenant_id && current_user do
       try do
@@ -8718,165 +7572,347 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     assign(socket, :rate_limit_stats, updated_stats)
   end
-
-  # Extract core processing logic for direct calling from batch
-  defp process_new_request(socket, request_or_id) do
-    # Update message counter
-    socket = update(socket, :message_count, &(&1 + 1))
-
-    # Skip if paused, wrong tab, or wrong page
-    cond do
-      socket.assigns.paused ->
-        update(socket, :dropped_messages, &(&1 + 1))
-
-      socket.assigns.active_tab != "recorded" ->
-        socket
-
-      socket.assigns.recorded_page != 1 ->
-        update(socket, :new_messages_count, &(&1 + 1))
-
-      true ->
-        # Process the request - ensure it has all required fields for filtering and display
-        request =
-          case request_or_id do
-            %{id: id, method: _method, url: _url} = req ->
-              # Full request - ensure all required fields exist
-              # Add row_id=id so complete exchange can match via row_id
-              req
-              |> Map.put_new(:status_code, nil)
-              |> Map.put_new(:expanded, false)
-              |> Map.put_new(:response_time_ms, nil)
-              |> Map.put_new(:requested_at, Map.get(req, :timestamp) || DateTime.utc_now())
-              # Set row_id for DOM tracking
-              |> Map.put(:row_id, id)
-
-            %{id: id} ->
-              # Minimal request - add all required fields
-              %{
-                id: id,
-                # Set row_id for DOM tracking
-                row_id: id,
-                method: Map.get(request_or_id, :method, "GET"),
-                url: Map.get(request_or_id, :url, ""),
-                status_code: nil,
-                requested_at: Map.get(request_or_id, :requested_at, DateTime.utc_now()),
-                response_time_ms: nil,
-                client_ip: Map.get(request_or_id, :client_ip),
-                rules_applied: Map.get(request_or_id, :rules_applied, false),
-                applied_rule_ids: Map.get(request_or_id, :applied_rule_ids, []),
-                request_headers: Map.get(request_or_id, :request_headers),
-                query_params: Map.get(request_or_id, :query_params),
-                tenant_id: Map.get(request_or_id, :tenant_id),
-                expanded: false
-              }
-
-            _ ->
-              # Unknown format - ensure status_code and expanded exist
-              request_or_id
-              |> Map.put_new(:status_code, nil)
-              |> Map.put_new(:expanded, false)
-              # Set row_id for DOM tracking
-              |> Map.put(:row_id, Map.get(request_or_id, :id))
-          end
-
-        # Calculate date range for filtering
-        date_range =
-          calculate_date_range(
-            socket.assigns.recorded_time_range,
-            socket.assigns.date_from,
-            socket.assigns.date_to,
-            socket.assigns.timezone
-          )
-
-        # Check if request passes filters before inserting
-        if passes_all_filters(request, socket.assigns.filters, date_range) do
-          socket
-          |> stream_insert(:http_exchanges, request, at: 0, limit: @page_size)
-          |> update(:displayed_count, &min(&1 + 1, @page_size))
-        else
-          # Request filtered out - don't insert
-          socket
-        end
-    end
-  end
-
-  defp process_new_exchange(socket, temp_request_id, exchange) do
-    Logger.debug(
-      "[ProxyMonitor] process_new_exchange called - exchange_id: #{exchange.id}, temp_request_id: #{inspect(temp_request_id)}, test_executed: #{Map.get(exchange, :test_executed, false)}"
-    )
-
-    # Skip if paused, wrong tab, or wrong page
-    cond do
-      socket.assigns.paused ->
-        Logger.debug("[ProxyMonitor] Skipping - paused")
-        socket
-
-      socket.assigns.active_tab != "recorded" ->
-        Logger.debug("[ProxyMonitor] Skipping - wrong tab: #{socket.assigns.active_tab}")
-        socket
-
-      socket.assigns.recorded_page != 1 ->
-        Logger.debug("[ProxyMonitor] Skipping - wrong page: #{socket.assigns.recorded_page}")
-        socket
-
-      true ->
-        # Keep exchange.id as the real database ID, add row_id for LiveView DOM tracking
-        # - exchange.id = real database ID (for filtering, display, and API)
-        # - row_id = temp_request_id (for LiveView DOM tracking - prevents flicker)
-        updated_exchange =
-          exchange
-          # Use temp ID for DOM row tracking
-          |> Map.put(:row_id, temp_request_id)
-          |> Map.put(:expanded, MapSet.member?(socket.assigns.expanded_rows, temp_request_id))
-
-        # Keep exchange.id as the REAL database ID!
-
-        # Calculate date range for filtering
-        date_range =
-          calculate_date_range(
-            socket.assigns.recorded_time_range,
-            socket.assigns.date_from,
-            socket.assigns.date_to,
-            socket.assigns.timezone
-          )
-
-        # Check filters against the real database ID (exchange.id)
-        if passes_all_filters(updated_exchange, socket.assigns.filters, date_range) do
-          Logger.debug(
-            "[ProxyMonitor] Inserting exchange into stream - test_executed: #{Map.get(updated_exchange, :test_executed)}, executed_test_id: #{inspect(Map.get(updated_exchange, :executed_test_id))}"
-          )
-
-          Logger.debug("[ProxyMonitor] Exchange keys: #{inspect(Map.keys(updated_exchange))}")
-
-          # For mocked exchanges (where temp_request_id == exchange.id), there's no pending request
-          # so we need to insert at position 0 instead of trying to update a non-existent row
-          # Compare as strings since exchange.id might be Ash UUID and temp_request_id is string
-          is_mocked = to_string(temp_request_id) == to_string(exchange.id)
-
-          socket =
-            if is_mocked do
-              Logger.debug("[ProxyMonitor] Mocked exchange - inserting at top")
-
-              socket
-              |> stream_insert(:http_exchanges, updated_exchange, at: 0, limit: @page_size)
-            else
-              # Normal exchange - update the existing pending request row
-              socket
-              |> stream_insert(:http_exchanges, updated_exchange, limit: @page_size)
-            end
-
-          socket
-        else
-          Logger.debug("[ProxyMonitor] Exchange filtered out")
-          # Remove the temporary request since the complete exchange doesn't pass filters
-          # Note: still need to delete by id since the initial request used id
-          stream_delete(socket, :http_exchanges, %{id: temp_request_id})
-        end
-    end
-  end
-
   # Helper to normalize tenant_id to string for comparison
   defp normalize_tenant_id(nil), do: nil
   defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
   defp normalize_tenant_id(str) when is_binary(str), do: str
+
+  # Handle params helpers - extracted to reduce handle_params complexity
+
+  defp maybe_handle_pause_changed(socket, false, _new_paused), do: socket
+
+  defp maybe_handle_pause_changed(socket, true, new_paused) do
+    active_streams = streams_for_tab(socket.assigns.active_tab, socket)
+
+    Enum.each(active_streams, fn stream_type ->
+      ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
+    end)
+
+    socket
+    |> assign(:paused, new_paused)
+    |> assign(:manually_paused, new_paused)
+  end
+
+  defp maybe_handle_stats_collapsed_changed(socket, false, _new_stats_collapsed, _url_params),
+    do: socket
+
+  defp maybe_handle_stats_collapsed_changed(socket, true, new_stats_collapsed, url_params) do
+    current_uri = build_current_uri(url_params)
+
+    socket
+    |> assign(:stats_collapsed, new_stats_collapsed)
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> assign(:return_to, current_uri)
+  end
+
+  defp maybe_handle_filters_collapsed_changed(socket, false, _new_filters_collapsed, _url_params),
+    do: socket
+
+  defp maybe_handle_filters_collapsed_changed(socket, true, new_filters_collapsed, url_params) do
+    current_uri = build_current_uri(url_params)
+
+    socket
+    |> assign(:filters_collapsed, new_filters_collapsed)
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> assign(:return_to, current_uri)
+  end
+
+  defp apply_time_range_update(socket, false, _opts), do: socket
+
+  defp apply_time_range_update(socket, true, opts) do
+    %{
+      new_time_range: new_time_range,
+      new_date_from: new_date_from,
+      new_date_to: new_date_to,
+      url_params: url_params
+    } = opts
+
+    time_range_str_for_ws =
+      if new_time_range == :custom, do: "custom", else: to_string(new_time_range)
+
+    updated_ws_message_filters =
+      Map.put(socket.assigns.ws_message_filters, "time_range", time_range_str_for_ws)
+
+    current_uri = build_current_uri(url_params)
+
+    {from_date, to_date} =
+      calculate_date_range(new_time_range, new_date_from, new_date_to, socket.assigns.timezone)
+
+    total_count =
+      count_http_exchanges_with_date_range(from_date, to_date, socket.assigns.current_user)
+
+    exchanges =
+      load_http_exchanges_with_date_range(
+        from_date,
+        to_date,
+        socket.assigns.filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.recorded_per_page
+      )
+
+    filtered_exchanges = apply_filters(exchanges, socket.assigns.filters)
+
+    error_time_range_minutes =
+      get_time_range_minutes(new_time_range, new_date_from, new_date_to, socket.assigns[:timezone], 10_080)
+
+    error_total_count =
+      count_error_exchanges(
+        error_time_range_minutes,
+        socket.assigns.error_filters,
+        socket.assigns.current_user
+      )
+
+    errors =
+      load_error_exchanges(
+        error_time_range_minutes,
+        socket.assigns.error_filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket
+    |> assign(:time_range, new_time_range)
+    |> assign(:recorded_time_range, new_time_range)
+    |> assign(:date_from, new_date_from)
+    |> assign(:date_to, new_date_to)
+    |> assign(:rules_time_range, new_time_range)
+    |> assign(:ws_time_range, new_time_range)
+    |> assign(:errors_time_range, new_time_range)
+    |> assign(:ws_message_filters, updated_ws_message_filters)
+    |> assign(:ws_message_filter_form, to_form(updated_ws_message_filters))
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> assign(:return_to, current_uri)
+    |> assign(:recorded_page, 1)
+    |> assign(:recorded_total_count, total_count)
+    |> stream(:http_exchanges, filtered_exchanges, reset: true)
+    |> assign(:displayed_count, length(filtered_exchanges))
+    |> assign(:total_count, total_count)
+    |> assign(:errors_page, 1)
+    |> assign(:errors_total_count, error_total_count)
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+    |> reload_active_tab_data(new_time_range, new_date_from, new_date_to)
+  end
+
+  defp reload_active_tab_data(socket, new_time_range, new_date_from, new_date_to) do
+    case socket.assigns.active_tab do
+      "passthrough" ->
+        reload_passthrough_tab(socket, new_time_range, new_date_from, new_date_to)
+
+      "applied_rules" ->
+        if socket.assigns.current_tenant_id, do: load_rule_executions(socket), else: socket
+
+      "websocket" ->
+        if socket.assigns.current_tenant_id, do: load_websocket_data(socket), else: socket
+
+      "websocket_messages" ->
+        if socket.assigns.current_tenant_id do
+          load_websocket_messages(socket, socket.assigns.ws_message_filters, socket.assigns.current_user)
+        else
+          socket
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp reload_passthrough_tab(socket, new_time_range, new_date_from, new_date_to) do
+    if socket.assigns.current_tenant_id do
+      time_range_minutes =
+        get_time_range_minutes(new_time_range, new_date_from, new_date_to, socket.assigns[:timezone])
+
+      stats =
+        PassthroughStatsCollector.get_stats_for_time_range(
+          socket.assigns.current_tenant_id,
+          time_range_minutes
+        )
+
+      send(self(), :load_hosts_data)
+
+      socket
+      |> assign(:passthrough_stats, stats)
+      |> assign(:hosts_loading, true)
+    else
+      socket
+    end
+  end
+
+  defp apply_http_filters_update(socket, false, _filters, _url_params), do: socket
+
+  defp apply_http_filters_update(socket, true, filters, url_params) do
+    filter_errors = validate_size_filters(filters)
+
+    {from_date, to_date} =
+      calculate_date_range(
+        socket.assigns.recorded_time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    total_count =
+      count_http_exchanges_with_date_range(from_date, to_date, socket.assigns.current_user)
+
+    exchanges =
+      load_http_exchanges_with_date_range(
+        from_date,
+        to_date,
+        filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.recorded_per_page
+      )
+
+    filtered_exchanges = apply_filters(exchanges, filters)
+    active_count = count_active_filters(filters)
+    current_uri = build_current_uri(url_params)
+
+    socket
+    |> assign(:filters, filters)
+    |> assign(:filter_form, to_form(filters))
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> assign(:return_to, current_uri)
+    |> assign(:expanded_rows, MapSet.new())
+    |> assign(:recorded_page, 1)
+    |> assign(:recorded_total_count, total_count)
+    |> stream(:http_exchanges, filtered_exchanges, reset: true)
+    |> assign(:displayed_count, length(filtered_exchanges))
+    |> assign(:total_count, total_count)
+    |> assign(:active_filter_count, active_count)
+    |> assign(:filter_errors, filter_errors)
+  end
+
+  defp apply_tab_change(socket, false, _new_tab, _url_params), do: socket
+
+  defp apply_tab_change(socket, true, new_tab, url_params) do
+    current_uri = build_current_uri(url_params)
+    active_streams = streams_for_tab(new_tab, socket)
+    ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
+
+    socket
+    |> assign(:active_tab, new_tab)
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> assign(:return_to, current_uri)
+    |> load_tab_data(new_tab)
+  end
+
+  defp apply_error_filters_update(socket, false, _error_filters, _url_params), do: socket
+
+  defp apply_error_filters_update(socket, true, error_filters, url_params) do
+    url_params = Map.merge(url_params, error_filters_to_url_params(error_filters))
+    current_uri = build_current_uri(url_params)
+    active_count = count_active_error_filters(error_filters)
+
+    time_range_minutes =
+      get_time_range_minutes(
+        socket.assigns.errors_time_range,
+        socket.assigns[:date_from],
+        socket.assigns[:date_to],
+        socket.assigns[:timezone]
+      )
+
+    total_count =
+      count_error_exchanges(time_range_minutes, error_filters, socket.assigns.current_user)
+
+    errors =
+      load_error_exchanges(
+        time_range_minutes,
+        error_filters,
+        socket.assigns.current_user,
+        page: 1,
+        per_page: socket.assigns.errors_per_page
+      )
+
+    socket
+    |> assign(:error_filters, error_filters)
+    |> assign(:error_filter_form, to_form(error_filters))
+    |> assign(:errors_active_filter_count, active_count)
+    |> assign(:errors_page, 1)
+    |> assign(:errors_total_count, total_count)
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
+
+  defp apply_rules_filters_update(socket, false, _rules_filters), do: socket
+
+  defp apply_rules_filters_update(socket, true, rules_filters) do
+    active_count = count_active_rules_filters(rules_filters)
+
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("rule_name", rules_filters["rule_name"])
+      |> Map.put("host", rules_filters["host"])
+      |> Map.put("method", rules_filters["method"])
+      |> Map.put("status", rules_filters["status"])
+      |> Map.put("path", rules_filters["path"])
+
+    current_uri = build_current_uri(url_params)
+
+    socket
+    |> assign(:rules_filters, rules_filters)
+    |> assign(:filter_form, to_form(rules_filters))
+    |> assign(:rules_active_filter_count, active_count)
+    |> assign(:rules_page, 1)
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, current_uri)
+    |> then(fn socket ->
+      if socket.assigns.active_tab == "applied_rules" do
+        load_rule_executions(socket)
+      else
+        socket
+      end
+    end)
+  end
+
+  defp apply_passthrough_filters_update(socket, params) do
+    host_filter = Map.get(params, "host", "")
+    protocol_filter = Map.get(params, "protocol", "")
+    current_hosts_data = socket.assigns.hosts_data || %{}
+    current_host_filter = Map.get(current_hosts_data, :host_filter, "")
+    current_protocol_filter = Map.get(current_hosts_data, :protocol_filter, "")
+
+    filters_changed =
+      host_filter != current_host_filter || protocol_filter != current_protocol_filter
+
+    if filters_changed do
+      updated_hosts_data =
+        merge_hosts_data_filters(current_hosts_data, host_filter, protocol_filter)
+
+      url_params =
+        socket.assigns.url_params
+        |> Map.put("host", host_filter)
+        |> Map.put("protocol", protocol_filter)
+
+      current_uri = build_current_uri(url_params)
+
+      socket
+      |> assign(:hosts_data, updated_hosts_data)
+      |> assign(:hosts_page, 1)
+      |> assign(:hosts_loading, true)
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+      |> assign(:passthrough_hosts_map, %{})
+      |> stream(:passthrough_hosts, [], reset: true)
+      |> then(fn socket ->
+        if socket.assigns.active_tab == "passthrough" do
+          send(self(), :load_hosts_data)
+          socket
+        else
+          socket
+        end
+      end)
+    else
+      socket
+    end
+  end
 end

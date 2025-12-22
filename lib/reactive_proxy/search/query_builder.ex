@@ -299,22 +299,28 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_uuid_field(query, field, operator, value, negate) do
     case {operator, negate} do
       {"contains", false} ->
-        filter(query, fragment("CAST(? AS TEXT) ILIKE ?", field(^field), ^"%#{value}%"))
+        filter(query, fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{value}%"))
 
       {"contains", true} ->
-        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", field(^field), ^"%#{value}%"))
+        filter(
+          query,
+          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{value}%")
+        )
 
       {"not_contains", _} ->
-        filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", field(^field), ^"%#{value}%"))
+        filter(
+          query,
+          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{value}%")
+        )
 
       {"eq", false} ->
-        filter(query, field(^field) == ^value)
+        filter(query, ^Ash.Expr.ref(field) == ^value)
 
       {"eq", true} ->
-        filter(query, field(^field) != ^value)
+        filter(query, ^Ash.Expr.ref(field) != ^value)
 
       {"not_eq", _} ->
-        filter(query, field(^field) != ^value)
+        filter(query, ^Ash.Expr.ref(field) != ^value)
 
       _ ->
         query
@@ -325,22 +331,22 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_string_field(query, field, operator, value, negate) do
     case {operator, negate} do
       {"contains", false} ->
-        filter(query, ilike(field(^field), ^"%#{value}%"))
+        filter(query, ilike(^Ash.Expr.ref(field), ^"%#{value}%"))
 
       {"contains", true} ->
-        filter(query, not ilike(field(^field), ^"%#{value}%"))
+        filter(query, not ilike(^Ash.Expr.ref(field), ^"%#{value}%"))
 
       {"not_contains", _} ->
-        filter(query, not ilike(field(^field), ^"%#{value}%"))
+        filter(query, not ilike(^Ash.Expr.ref(field), ^"%#{value}%"))
 
       {"eq", false} ->
-        filter(query, field(^field) == ^value)
+        filter(query, ^Ash.Expr.ref(field) == ^value)
 
       {"eq", true} ->
-        filter(query, field(^field) != ^value)
+        filter(query, ^Ash.Expr.ref(field) != ^value)
 
       {"not_eq", _} ->
-        filter(query, field(^field) != ^value)
+        filter(query, ^Ash.Expr.ref(field) != ^value)
 
       _ ->
         query
@@ -351,25 +357,25 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_enum_field(query, field, operator, value, negate) do
     case {operator, negate} do
       {"eq", false} ->
-        filter(query, field(^field) == ^value)
+        filter(query, ^Ash.Expr.ref(field) == ^value)
 
       {"eq", true} ->
-        filter(query, field(^field) != ^value)
+        filter(query, ^Ash.Expr.ref(field) != ^value)
 
       {"not_eq", _} ->
-        filter(query, field(^field) != ^value)
+        filter(query, ^Ash.Expr.ref(field) != ^value)
 
       {"in", false} ->
         values = parse_list_value(value)
-        filter(query, field(^field) in ^values)
+        filter(query, ^Ash.Expr.ref(field) in ^values)
 
       {"in", true} ->
         values = parse_list_value(value)
-        filter(query, field(^field) not in ^values)
+        filter(query, ^Ash.Expr.ref(field) not in ^values)
 
       {"not_in", _} ->
         values = parse_list_value(value)
-        filter(query, field(^field) not in ^values)
+        filter(query, ^Ash.Expr.ref(field) not in ^values)
 
       _ ->
         query
@@ -381,27 +387,27 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     case {operator, negate} do
       {"eq", false} ->
         code = parse_integer(value)
-        filter(query, field(^field) == ^code)
+        filter(query, ^Ash.Expr.ref(field) == ^code)
 
       {"eq", true} ->
         code = parse_integer(value)
-        filter(query, field(^field) != ^code)
+        filter(query, ^Ash.Expr.ref(field) != ^code)
 
       {"not_eq", _} ->
         code = parse_integer(value)
-        filter(query, field(^field) != ^code)
+        filter(query, ^Ash.Expr.ref(field) != ^code)
 
       {"in", false} ->
         codes = parse_list_value(value) |> Enum.map(&parse_integer/1)
-        filter(query, field(^field) in ^codes)
+        filter(query, ^Ash.Expr.ref(field) in ^codes)
 
       {"in", true} ->
         codes = parse_list_value(value) |> Enum.map(&parse_integer/1)
-        filter(query, field(^field) not in ^codes)
+        filter(query, ^Ash.Expr.ref(field) not in ^codes)
 
       {"not_in", _} ->
         codes = parse_list_value(value) |> Enum.map(&parse_integer/1)
-        filter(query, field(^field) not in ^codes)
+        filter(query, ^Ash.Expr.ref(field) not in ^codes)
 
       {op, _} when op in ["gt", "gte", "lt", "lte"] ->
         apply_numeric_comparison(query, field, op, value)
@@ -416,12 +422,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     num = parse_integer(value)
 
     case operator do
-      "eq" -> filter(query, field(^field) == ^num)
-      "not_eq" -> filter(query, field(^field) != ^num)
-      "gt" -> filter(query, field(^field) > ^num)
-      "gte" -> filter(query, field(^field) >= ^num)
-      "lt" -> filter(query, field(^field) < ^num)
-      "lte" -> filter(query, field(^field) <= ^num)
+      "eq" -> filter(query, ^Ash.Expr.ref(field) == ^num)
+      "not_eq" -> filter(query, ^Ash.Expr.ref(field) != ^num)
+      "gt" -> filter(query, ^Ash.Expr.ref(field) > ^num)
+      "gte" -> filter(query, ^Ash.Expr.ref(field) >= ^num)
+      "lt" -> filter(query, ^Ash.Expr.ref(field) < ^num)
+      "lte" -> filter(query, ^Ash.Expr.ref(field) <= ^num)
       _ -> query
     end
   end
@@ -432,13 +438,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
     case {operator, negate} do
       {"contains", false} ->
-        filter(query, ilike(field(^field), ^pattern))
+        filter(query, ilike(^Ash.Expr.ref(field), ^pattern))
 
       {"contains", true} ->
-        filter(query, not ilike(field(^field), ^pattern))
+        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
 
       {"not_contains", _} ->
-        filter(query, not ilike(field(^field), ^pattern))
+        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
 
       _ ->
         query
@@ -452,16 +458,16 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
     case {bool_value, effective_negate} do
       {true, false} ->
-        filter(query, field(^field) == true)
+        filter(query, ^Ash.Expr.ref(field) == true)
 
       {true, true} ->
-        filter(query, is_nil(field(^field)) or field(^field) == false)
+        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) == false)
 
       {false, false} ->
-        filter(query, is_nil(field(^field)) or field(^field) == false)
+        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) == false)
 
       {false, true} ->
-        filter(query, field(^field) == true)
+        filter(query, ^Ash.Expr.ref(field) == true)
     end
   end
 
