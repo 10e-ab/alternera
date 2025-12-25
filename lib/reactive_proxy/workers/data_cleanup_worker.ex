@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   }
 
   alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxy.Testing.TestExecution
 
   @doc """
   Main entry point for Oban jobs.
@@ -116,6 +117,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       rule_executions_deleted: 0,
       passthrough_stats_deleted: 0,
       certificate_errors_deleted: 0,
+      test_executions_deleted: 0,
       files_deleted: 0,
       storage_freed_mb: 0.0
     }
@@ -126,7 +128,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
          {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
          {:ok, stats} <- cleanup_rule_executions(tenant, stats),
          {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
-         {:ok, stats} <- cleanup_certificate_errors(tenant, stats) do
+         {:ok, stats} <- cleanup_certificate_errors(tenant, stats),
+         {:ok, stats} <- cleanup_test_executions(tenant, stats) do
       enforce_storage_limits(tenant, stats)
     end
   end
@@ -355,6 +358,39 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end
   end
 
+  defp cleanup_test_executions(tenant, stats) do
+    retention_days = tenant.retention_test_executions_days
+
+    if retention_days && retention_days > 0 do
+      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+
+      executions_to_delete =
+        TestExecution
+        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date))
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      execution_count = length(executions_to_delete)
+
+      case Ash.bulk_destroy(executions_to_delete, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant.id
+           ) do
+        %{errors: []} ->
+          {:ok, Map.put(stats, :test_executions_deleted, execution_count)}
+
+        %{errors: errors} when is_list(errors) and errors != [] ->
+          Logger.error("Failed to delete some test executions: #{inspect(errors)}")
+          {:ok, Map.put(stats, :test_executions_deleted, execution_count - length(errors))}
+
+        _ ->
+          {:ok, Map.put(stats, :test_executions_deleted, execution_count)}
+      end
+    else
+      {:ok, stats}
+    end
+  end
+
   defp enforce_storage_limits(_tenant, stats) do
     # TODO: Implement size-based cleanup
     # This would:
@@ -452,6 +488,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         rule_executions_deleted: Map.get(stats, :rule_executions_deleted, 0),
         passthrough_stats_deleted: Map.get(stats, :passthrough_stats_deleted, 0),
         certificate_errors_deleted: Map.get(stats, :certificate_errors_deleted, 0),
+        test_executions_deleted: Map.get(stats, :test_executions_deleted, 0),
         files_deleted: Map.get(stats, :files_deleted, 0),
         storage_freed_mb: Map.get(stats, :storage_freed_mb, 0.0),
         duration_seconds: duration,

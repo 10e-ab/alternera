@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
   end
 
   actions do
-    defaults [:read]
+    defaults [:read, :destroy]
 
     create :create do
       primary? true
@@ -131,6 +131,11 @@ defmodule ReactiveProxy.Testing.TestExecution do
 
     # For create, handled by multitenancy
     policy action_type(:create) do
+      authorize_if always()
+    end
+
+    # For destroy, handled by multitenancy
+    policy action_type(:destroy) do
       authorize_if always()
     end
   end

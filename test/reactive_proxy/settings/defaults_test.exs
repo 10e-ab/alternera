@@ -119,6 +119,12 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert is_integer(days)
       assert days == 7
     end
+
+    test "retention_test_executions_days/0 returns integer (default 7)" do
+      days = Defaults.retention_test_executions_days()
+      assert is_integer(days)
+      assert days == 7
+    end
   end
 
   describe "section/1" do
@@ -151,7 +157,8 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert Map.has_key?(section, :retention_certificate_errors_days)
       assert Map.has_key?(section, :retention_passthrough_stats_days)
       assert Map.has_key?(section, :retention_rule_executions_days)
-      assert length(Map.keys(section)) == 5
+      assert Map.has_key?(section, :retention_test_executions_days)
+      assert length(Map.keys(section)) == 6
     end
 
     test ":network returns map with network fields" do

@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   }
 
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Workers.DataCleanupWorker
 
   import ReactiveProxyWeb.NotificationHelpers
@@ -899,6 +900,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         parse_integer_field(params["retention_passthrough_stats_days"]),
       retention_certificate_errors_days:
         parse_integer_field(params["retention_certificate_errors_days"]),
+      retention_test_executions_days:
+        parse_integer_field(params["retention_test_executions_days"]),
       max_http_exchanges_storage_mb: parse_integer_field(params["max_http_exchanges_storage_mb"]),
       max_websocket_messages_storage_mb:
         parse_integer_field(params["max_websocket_messages_storage_mb"])
@@ -1173,6 +1176,47 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     else
       Logger.warning("User #{current_user.id} is not super admin, cannot delete exchanges")
       {:noreply, notify_error(socket, "You must be a super admin to delete exchanges")}
+    end
+  end
+
+  def handle_event("delete_all_test_executions", _params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    Logger.debug("Delete all test executions clicked for tenant #{tenant.id}")
+
+    # Only super admins can delete test executions from tenant admin page
+    if current_user.is_super_admin do
+      query =
+        TestExecution
+        |> Ash.Query.new()
+
+      Logger.debug("Executing bulk_destroy for test executions, tenant #{tenant.id}")
+
+      case Ash.bulk_destroy(query, :destroy, %{},
+             tenant: tenant.id,
+             actor: current_user,
+             return_errors?: true,
+             return_records?: false
+           ) do
+        %Ash.BulkResult{status: :success} ->
+          Logger.info("Successfully deleted all test executions for tenant #{tenant.id}")
+
+          {:noreply,
+           socket
+           |> notify_success("All test executions have been deleted successfully")
+           |> load_tenant_stats(tenant)}
+
+        result ->
+          Logger.error("Failed to delete test executions: #{inspect(result)}")
+
+          {:noreply,
+           socket
+           |> notify_error("Failed to delete test executions: #{inspect(result.errors)}")}
+      end
+    else
+      Logger.warning("User #{current_user.id} is not super admin, cannot delete test executions")
+      {:noreply, notify_error(socket, "You must be a super admin to delete test executions")}
     end
   end
 
@@ -2832,6 +2876,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           tenant,
           tenant.retention_certificate_errors_days,
           :occurred_at
+        ),
+      test_executions:
+        count_resource_stats(
+          TestExecution,
+          tenant,
+          tenant.retention_test_executions_days,
+          :inserted_at
         )
     }
 

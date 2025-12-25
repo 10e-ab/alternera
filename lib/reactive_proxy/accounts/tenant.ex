@@ -72,6 +72,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :retention_rule_executions_days,
         :retention_passthrough_stats_days,
         :retention_certificate_errors_days,
+        :retention_test_executions_days,
         :max_http_exchanges_storage_mb,
         :max_websocket_messages_storage_mb,
         # Rate limiting fields
@@ -157,6 +158,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :retention_rule_executions_days,
         :retention_passthrough_stats_days,
         :retention_certificate_errors_days,
+        :retention_test_executions_days,
         :max_http_exchanges_storage_mb,
         :max_websocket_messages_storage_mb,
         # Rate limiting fields
@@ -383,6 +385,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     attribute :retention_certificate_errors_days, :integer do
       description "Number of days to retain certificate errors (0 = disable cleanup, null = system default)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :retention_test_executions_days, :integer do
+      description "Number of days to retain test executions (0 = disable cleanup, null = system default)"
       allow_nil? true
       public? true
       constraints min: 0
